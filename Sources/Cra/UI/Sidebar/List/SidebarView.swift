@@ -702,7 +702,7 @@ final class SidebarTopBarView: NSView {
             let text = peek.url.isEmpty ? "Search or Enter URL…"
                 : host.isEmpty ? SuggestionEngine.humanURL(peek.url) : host.replacingOccurrences(of: "www.", with: "")
             pill.show(text: text, url: peek.url, hasTab: !peek.url.isEmpty, colors: colors, active: active, pinned: [], tabID: peek.id,
-                      editInPlace: store.settings.editAddressInPlace, peek: true)
+                      editInPlace: store.settings.editAddressInPlace, peek: true, quote: ui.quoteSelectionPage == peek.id && store.settings.sharedQuotesEnabled)
             pill.onTranslate = {}
         } else if compact {
             let url = tab?.tab?.url ?? ""
@@ -731,7 +731,8 @@ final class SidebarTopBarView: NSView {
                       translate: line,
                       tabID: tab?.id,
                       // An empty split pane has no address: the bar's "Search or Enter URL…" fills it.
-                      editInPlace: store.settings.editAddressInPlace && tab?.isEmptyTab != true)
+                      editInPlace: store.settings.editAddressInPlace && tab?.isEmptyTab != true,
+                      quote: line == nil && tab != nil && ui.quoteSelectionPage == tab?.id && store.settings.sharedQuotesEnabled)
             let tabID = tab?.id
             pill.onTranslate = { [weak self] in
                 guard let self, let tabID else { return }
@@ -911,6 +912,7 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
     private var model: (pinned: [(String, String, NSImage?)], active: Bool)?
     /// The field shows a Peek's page (#648): Copy Link is its only accessory.
     private var showsPeek = false
+    private var showsQuote = false
 
     override init(frame: NSRect) {
         tip = ArcTooltipAnchorView(frame: .zero)
@@ -944,7 +946,7 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
 
     func show(text: String, url: String, hasTab: Bool, colors: SidebarColors, active: Bool,
               pinned: [(String, String, NSImage?)], protectedMedia: String? = nil, translate: String? = nil,
-              tabID: UUID? = nil, editInPlace: Bool = false, peek: Bool = false) {
+              tabID: UUID? = nil, editInPlace: Bool = false, peek: Bool = false, quote: Bool = false) {
         // Another tab, or the option turned off, ends the edit; the same tab loading keeps it. A Peek
         // passes its own id, so the field going over to it, or back to the tab, ends an edit too (#648).
         if field != nil, tabID != editingTab || !editInPlace { endEditing(commit: false) }
@@ -954,16 +956,22 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
         self.tabID = tabID
         field?.textColor = colors.textPrimary
         self.protectedMedia = protectedMedia
-        translateLine.isHidden = translate == nil
-        translateLine.title = translate ?? ""
-        translateLine.tint = colors.textSecondary
+        showsQuote = quote
+        translateLine.isHidden = translate == nil && !quote
+        translateLine.title = quote ? "Share Quote" : translate ?? ""
+        translateLine.isQuote = quote
+        translateLine.tint = quote ? colors.textPrimary : colors.textSecondary
         translateLine.hoverTint = colors.textPrimary
-        translateLine.action = { [weak self] in self?.onTranslate() }
+        translateLine.action = { [weak self] in
+            guard let self else { return }
+            if self.showsQuote, let id = self.tabID { self.actions?.copySidebarQuote(id) } else { self.onTranslate() }
+        }
         self.colors = colors
         self.hasTab = hasTab
         tip.text = url
         label.stringValue = text
-        label.textColor = hasTab ? colors.textPrimary : colors.textTertiary
+        label.font = .systemFont(ofSize: quote ? 11 : 13)
+        label.textColor = quote ? colors.textSecondary : hasTab ? colors.textPrimary : colors.textTertiary
         model = (pinned, active)
         refreshAccessories(animated: false)
         refreshFill()
@@ -1006,10 +1014,12 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
                 }
                 accessories.append(b)
             case .copyURL:
-                let copy = SidebarGlyphButton(symbol: "link", size: 28, height: 28, iconSize: 14, weight: .regular, help: "Copy URL (⇧⌘C)", colors: colors) {}
+                let id = showsQuote ? tabID : nil
+                let copy = SidebarGlyphButton(symbol: id == nil ? "link" : "quote.bubble", size: 28, height: 28,
+                                             iconSize: 14, weight: .regular, help: id == nil ? "Copy URL (⇧⌘C)" : "Copy URL as Quote (⌃⇧⌘C)", colors: colors) {}
                 // Arc confirms a click here in place as well as with the toast; ⇧⌘C only toasts (#361).
                 copy.action = { [weak copy] in
-                    actions.performAction("copyURL")
+                    if let id { actions.copySidebarQuote(id) } else { actions.performAction("copyURL") }
                     copy?.playCopyCheck(glyphSize: 14)
                 }
                 copy.active = m.active
@@ -1180,6 +1190,17 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
 final class TranslateLineButton: NSView {
     var action: () -> Void = {}
     private let label = NSTextField.sidebarLabel(size: 12)
+    var isQuote = false {
+        didSet {
+            guard oldValue != isQuote else { return }
+            label.font = .systemFont(ofSize: isQuote ? 13 : 12, weight: isQuote ? .semibold : .regular)
+        }
+    }
+    override var acceptsFirstResponder: Bool { isQuote }
+    override func keyDown(with event: NSEvent) {
+        if isQuote, event.keyCode == 49 || event.keyCode == 36 { action() }
+        else { super.keyDown(with: event) }
+    }
     var tint = NSColor.secondaryLabelColor { didSet { refresh() } }
     var hoverTint = NSColor.labelColor { didSet { refresh() } }
     private var hovering = false { didSet { refresh() } }
@@ -1216,6 +1237,10 @@ final class TranslateLineButton: NSView {
         super.layout()
         let h = label.intrinsicContentSize.height
         label.frame = NSRect(x: -SidebarText.inset, y: (bounds.height - h) / 2, width: bounds.width + 2 * SidebarText.inset, height: h)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
     }
 
     override func accessibilityPerformPress() -> Bool { action(); return true }

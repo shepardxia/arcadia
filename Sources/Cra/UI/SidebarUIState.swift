@@ -45,6 +45,7 @@ final class SidebarUIState {
     /// The Peek on screen over this window, if any: with the address in the sidebar the field and its
     /// ← → ↻ stand for it (PeekAddress, GitHub #648).
     var peekPage: PeekAddress.Page?
+    var quoteSelectionPage: UUID?
     var isCompact = false
     /// The window is in macOS fullscreen (no traffic lights), not a page's element fullscreen.
     var windowFullscreen = false
@@ -233,6 +234,7 @@ final class SidebarActions {
     /// (#416). The tab is a split pane's, or nil for the one in front.
     var showBackForwardMenu: (UUID?, BackForwardMenu.Direction, NSView) -> Void = { _, _, _ in }
     var reload: () -> Void = {}
+    var copySidebarQuote: (UUID) -> Void = { _ in }
     var editSpace: (Space?) -> Void = { _ in }
     /// Move to ▸ New Space… on picked tabs: the new space sheet, and the tabs go to the space it makes.
     var newSpaceWith: ([UUID]) -> Void = { _ in }

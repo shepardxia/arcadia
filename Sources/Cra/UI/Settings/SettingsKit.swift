@@ -451,12 +451,14 @@ struct SettingsTileRow: View {
 
     let title: String
     let symbol: String
+    let note: String?
     let tile: Tile
     @Binding var isOn: Bool
 
-    init(_ title: String, symbol: String, tile: Tile, isOn: Binding<Bool>) {
+    init(_ title: String, symbol: String, tile: Tile, note: String? = nil, isOn: Binding<Bool>) {
         self.title = title
         self.symbol = symbol
+        self.note = note
         self.tile = tile
         self._isOn = isOn
     }
@@ -467,7 +469,13 @@ struct SettingsTileRow: View {
                 Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: 20, height: 20)
                     .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(tile.color))
-                Text(title).font(.system(size: 13))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 13))
+                    if let note {
+                        Text(note).font(.system(size: 11)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
         } trailing: {
             Toggle(title, isOn: $isOn).toggleStyle(.arcSwitch).labelsHidden()

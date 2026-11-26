@@ -13,6 +13,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     var store: SidebarStore { app.store }
     let sidebarUI = SidebarUIState()
     let sidebarActions = SidebarActions()
+    private let quoteSelection = QuoteSelectionObserver()
     let overlay = OverlayState()
     private var debugFindResults = false
     let commandBar: CommandBarController
@@ -446,6 +447,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         // The sidebar's ← → ↻ act on the Peek its address field shows (#648), else on the tab.
         // The click made this window key: the keys go back to the Peek, so ⌘[ and ⌘R carry on there.
         // ⌘-click opens the page that way in a new tab instead (#797).
+        sidebarActions.copySidebarQuote = { [weak self] id in
+            guard let self, self.store.settings.sharedQuotesEnabled, self.sidebarUI.quoteSelectionPage == id else { return }
+            if let peek = self.sidebarPeek {
+                if peek.peekID == id { PageCommands.copyURLAsQuote(peek) }
+            } else if self.browsers.visibleTabID == id, self.selectedTab?.id == id {
+                PageCommands.copyURLAsQuote(self)
+            }
+        }
         sidebarActions.goBack = { [weak self] in
             guard let self else { return }
             guard let peek = self.sidebarPeek else { self.commandClicked ? self.openHistoryInNewTab(.back) : self.goBack(); return }
@@ -1124,6 +1133,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         if sidebarUI.pageThemeColor != themeColor { sidebarUI.pageThemeColor = themeColor }
         for (id, rt) in browsers.runtimes where sidebarUI.progress[id] != rt.progress { sidebarUI.progress[id] = rt.progress }
         syncNavStates(browsers.visibleTabIDs)
+        followQuoteSelection()
         syncSlowResponse()
     }
 
@@ -3055,6 +3065,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                              canGoForward: p.browser?.canGoForward ?? false, isLoading: p.browser?.isLoading ?? false)
         }
         if sidebarUI.peekPage != page { sidebarUI.peekPage = page }
+        followQuoteSelection()
+    }
+
+    private func followQuoteSelection() {
+        let peek = sidebarPeek
+        let enabled = store.settings.sharedQuotesEnabled && !store.settings.showToolbar && !isTornDown && !isPutAway
+        quoteSelection.follow(enabled ? (peek == nil ? currentBrowser : peek?.browser) : nil, page: peek?.peekID ?? browsers.visibleTabID) { [weak self] id in
+            if self?.sidebarUI.quoteSelectionPage != id { self?.sidebarUI.quoteSelectionPage = id }
+        }
     }
 
     /// Arc keeps a Peek per tab (#242): each shows while its tab is on screen here, waits out of
@@ -6464,6 +6483,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
     func windowWillClose(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
+        quoteSelection.follow(nil, page: nil) { [weak self] _ in self?.sidebarUI.quoteSelectionPage = nil }
         // A page being made goes with its window: the space it was opened on gets its theme back.
         cancelSpaceCreation()
         askOnPage.reset()
@@ -6499,6 +6519,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     func putAway() {
         guard !isPutAway else { return }
         isPutAway = true
+        followQuoteSelection()
         TidyDownloadsService.shared.cancel(window: windowID)
         dismissTransientUI()
         sidePanel.hide()
@@ -6557,6 +6578,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// the sidebar) and it lets go of everything that would keep it alive.
     func tearDown() {
         isTornDown = true
+        followQuoteSelection()
         endOffScreenWait()
         dismissTransientUI()
         sidePanel.hide()

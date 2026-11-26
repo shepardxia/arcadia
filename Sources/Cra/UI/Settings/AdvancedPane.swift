@@ -10,7 +10,6 @@ struct AdvancedPane: View {
         @Bindable var store = store
         SettingsCardPane {
             // Arc's Advanced (Arc 1.172.2, GitHub #372): three cards of switches on coloured tiles, then buttons.
-            // Its Shared Quotes switch isn't in Cra (the links it makes are arc.net's).
             SettingsCard {
                 SettingsTileRow("Play Arc sound effects", symbol: "speaker.wave.2.fill", tile: .blue, isOn: $store.settings.soundEffects)
                 SettingsCardDivider()
@@ -22,6 +21,9 @@ struct AdvancedPane: View {
                 SettingsTileRow("Allow window dragging from the top of webpages", symbol: "rectangle.topthird.inset.filled", tile: .green, isOn: $store.settings.pageTopWindowDrag)
                 SettingsCardDivider()
                 SettingsTileRow("Show full URL when Toolbar is enabled", symbol: "ellipsis.rectangle", tile: .red, isOn: $store.settings.toolbarShowsFullURL)
+                SettingsCardDivider()
+                SettingsTileRow("Enable Shared Quotes when highlighting text.", symbol: "quote.bubble.fill", tile: .red,
+                                note: "If disabled, you can still copy URL as a quote using ⌃⇧⌘C.", isOn: $store.settings.sharedQuotesEnabled)
             }
             .padding(.top, 9)
             SettingsCard {

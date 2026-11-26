@@ -48,14 +48,17 @@ enum PageCommands {
     /// scrolls to it (CleanURL.quote; Arc's own link goes through arc.net).
     static func copyURLAsQuote(_ host: PageCommandHost) {
         guard let b = host.commandBrowser, let url = host.commandPage?.url else { return }
-        b.sendDevToolsMethod("Runtime.evaluate", params: #"{"expression":"getSelection().toString()","returnByValue":true}"#) { [weak host] result, _ in
+        let generation = b.navigationStarts
+        b.evaluate(inIsolatedWorld: PageScript.world, params: #"{"expression":"document.getSelection()?.toString()","returnByValue":true}"#) { [weak host, weak b] result, _ in
             MainActor.assumeIsolated {
+                guard let host, let b, !b.isClosed, host.commandWindow?.isVisible == true,
+                      host.commandBrowser === b, b.navigationStarts == generation, host.commandPage?.url == url else { return }
                 let value = result.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
                 let text = (value?["result"] as? [String: Any])?["value"] as? String ?? ""
-                guard let quote = CleanURL.quote(text, url: url) else { host?.showCommandToast("Select Text to Copy as a Quote", action: nil); return }
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(quote, forType: .string)
-                host?.showCommandToast("Copied Link", subtitle: "With Quote", action: nil)
+                guard let quote = CleanURL.quote(text, url: url) else { host.showCommandToast("Select Text to Copy as a Quote", action: nil); return }
+                AppDelegate.pasteboard.clearContents()
+                AppDelegate.pasteboard.setString(quote, forType: .string)
+                host.showCommandToast("Copied Link", subtitle: "With Quote", action: nil)
             }
         }
     }

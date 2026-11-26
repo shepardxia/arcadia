@@ -688,8 +688,7 @@ final class PaneToolbarView: NSView {
 
     /// Arc's menu on the toolbar address (Arc 1.172.1): Copy URL, Capture…, Capture Full Page,
     /// Manage Extensions…, then Show Full URL / Hide Full URL for the normal bar (the developer
-    /// bar always shows it) and Hide Toolbar. Arc's Share ▸ is in the Site Control Center here, and
-    /// Shared Quotes go through arc.net, so neither is listed.
+    /// bar always shows it). Shared Quotes can also be toggled here.
     private func addressMenu() -> NSMenu? {
         guard model.kind == .normal || model.kind == .developer else { return nil }
         let menu = NSMenu()
@@ -706,6 +705,9 @@ final class PaneToolbarView: NSView {
                 self?.store.settings.toolbarShowsFullURL.toggle()
             }))
         }
+        menu.addItem(ToolbarMenuAction.item(store.settings.sharedQuotesEnabled ? "Disable Shared Quotes" : "Enable Shared Quotes", { [weak self] in
+            self?.store.settings.sharedQuotesEnabled.toggle()
+        }))
         // The page's own toolbar, not a split pane's or the developer bar: those never hide.
         if ui.splitPaneIDs.count <= 1, model.kind == .normal {
             let hides = ToolbarMenuAction.item("Automatically Hide Toolbar", { [weak self] in self?.store.settings.autoHideToolbar.toggle() })

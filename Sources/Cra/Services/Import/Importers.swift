@@ -83,13 +83,14 @@ struct ImportedSettings {
     var sidebarWidth: Double?
     var showToolbar: Bool?
     var toolbarShowsFullURL: Bool?
+    var sharedQuotesEnabled: Bool?
     var linkRoutes: [ImportedLinkRoute] = []
     var defaultLinkDestination: ImportedLinkDestination?
     /// Arc's domainToProfilePreferences, by site, so two reads of one file are equal.
     var siteProfiles: [ImportedSiteProfile] = []
 
     var isEmpty: Bool {
-        autoArchive == nil && sidebarWidth == nil && showToolbar == nil && toolbarShowsFullURL == nil && linkRoutes.isEmpty && defaultLinkDestination == nil
+        autoArchive == nil && sidebarWidth == nil && showToolbar == nil && toolbarShowsFullURL == nil && sharedQuotesEnabled == nil && linkRoutes.isEmpty && defaultLinkDestination == nil
             && siteProfiles.isEmpty
     }
 }
@@ -196,12 +197,12 @@ enum ArcImporter {
 
     /// Arc's View ▸ Show Toolbar (topBarURLEnabled, off by default); nil when Arc never stored it.
     static var showsToolbar: Bool? {
-        UserDefaults(suiteName: "company.thebrowser.Browser")?.object(forKey: "topBarURLEnabled") as? Bool
+        preference("topBarURLEnabled") as? Bool
     }
 
     /// Arc's "Show Full URL" on the toolbar address (off by default); nil when Arc never stored it.
     static var showsFullURL: Bool? {
-        UserDefaults(suiteName: "company.thebrowser.Browser")?.object(forKey: "toolbarShowFullURLsEnabledPreference") as? Bool
+        preference("toolbarShowFullURLsEnabledPreference") as? Bool
     }
 
     /// Arc's domainToProfilePreferences: site → profile folder ("Default", "Profile 1"), written when a
@@ -209,10 +210,14 @@ enum ArcImporter {
     /// company.thebrowser.Browser.plist, so a test never reads this Mac's Arc.
     static var siteProfileFolders: [String: String] {
         let key = "domainToProfilePreferences"
+        return preference(key) as? [String: String] ?? [:]
+    }
+
+    private static func preference(_ key: String) -> Any? {
         if ProcessInfo.processInfo.environment["CRA_ARC_DIR"] != nil {
-            return NSDictionary(contentsOf: supportDir.appendingPathComponent("company.thebrowser.Browser.plist"))?[key] as? [String: String] ?? [:]
+            return NSDictionary(contentsOf: supportDir.appendingPathComponent("company.thebrowser.Browser.plist"))?[key]
         }
-        return UserDefaults(suiteName: "company.thebrowser.Browser")?.dictionary(forKey: key) as? [String: String] ?? [:]
+        return UserDefaults(suiteName: "company.thebrowser.Browser")?.object(forKey: key)
     }
 
     /// With `favicons` (a User Data folder, for an import), a tab Arc's caches have no icon for takes its
@@ -351,11 +356,12 @@ enum ArcImporter {
            let prefs = wroot["sidebarViewPreferences"] as? [String: Any], let w = prefs["sidebarWidth"] as? Double {
             plan.settings.sidebarWidth = w
         }
-        if let threshold = UserDefaults(suiteName: "company.thebrowser.Browser")?.string(forKey: "autoArchiveTimeThreshold") {
+        if let threshold = preference("autoArchiveTimeThreshold") as? String {
             plan.settings.autoArchive = AutoArchiveThreshold(rawValue: threshold)
         }
         plan.settings.showToolbar = showsToolbar
         plan.settings.toolbarShowsFullURL = showsFullURL
+        plan.settings.sharedQuotesEnabled = preference("shareQuoteLinkEnabledPreference") as? Bool
         plan.settings.siteProfiles = siteProfileFolders.sorted { $0.key < $1.key }.map { ImportedSiteProfile(site: $0.key, folder: $0.value) }
         if let ldata = try? Data(contentsOf: supportDir.appendingPathComponent("StorableLinkRouting.json")),
            let lroot = try? JSONSerialization.jsonObject(with: ldata) as? [String: Any] {
@@ -742,6 +748,7 @@ extension SidebarStore {
             if let w = plan.settings.sidebarWidth { prefs.sidebarWidth = SidebarWidth.clamped(w) }
             if let t = plan.settings.showToolbar { settings.showToolbar = t }
             if let f = plan.settings.toolbarShowsFullURL { settings.toolbarShowsFullURL = f }
+            if let enabled = plan.settings.sharedQuotesEnabled { settings.sharedQuotesEnabled = enabled }
             // Air Traffic Control, pointed at the spaces of the same name.
             func destination(_ d: ImportedLinkDestination) -> LinkDestination {
                 switch d {

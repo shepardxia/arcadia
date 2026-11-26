@@ -644,6 +644,17 @@ final class FloatingSidebarController {
         let t = CraTuning.shared
         for v in [blur, lift, gradientHost as NSView?].compactMap({ $0 }) { v.frame = slider.bounds }
         gradientHost?.palette = pal
+        if let material = pal.windowMaterial {
+            blur.isHidden = false
+            lift.isHidden = true
+            blur.material = material
+            blur.appearance = nil
+            blur.isEmphasized = true
+            blur.state = .followsWindowActiveState
+            return
+        }
+        blur.isEmphasized = false
+        blur.state = .active
         blur.isHidden = !pal.vibrant
         lift.isHidden = !pal.vibrant
         // Translucent sidebar (#366): the HUD material, which lets the page under the panel through;

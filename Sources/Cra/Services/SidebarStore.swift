@@ -529,7 +529,7 @@ final class SidebarStore {
         guard settings.shareThemeWithWebsites, !isIncognito(item: id),
               let theme = spaceID(ofItem: id).flatMap({ spaces[$0]?.theme }) else { return nil }
         let dark = settings.websiteAppearance == .dark || (settings.websiteAppearance == .automatic && systemDark)
-        return ":root { " + ArcThemeData.declarations(palette: ArcThemeData.palette(theme: theme, dark: dark), gradient: theme.colors) + " }"
+        return ":root { " + ArcThemeData.declarations(theme: theme, dark: dark) + " }"
     }
 
     func hidesSpaceHeader(_ id: UUID) -> Bool {

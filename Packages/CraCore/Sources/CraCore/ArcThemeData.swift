@@ -1,4 +1,8 @@
 import Foundation
+import CoreGraphics
+#if canImport(AppKit)
+import AppKit
+#endif
 
 /// Arc's Settings ▸ Advanced "Allow websites to get your theme data": pages get the space's
 /// semantic palette as CSS variables (`--arc-palette-title` … `--arc-palette-minContrastColor`, names
@@ -45,6 +49,38 @@ public enum ArcThemeData {
     /// The palette of a Cra space theme in the scheme its pages see.
     public static func palette(theme: SpaceTheme, dark: Bool) -> [(String, Color)] {
         palette(shadedDark: theme.shadedDark, shaded: theme.shaded, midTone: theme.midTone, tintedLight: theme.tintedLight, dark: dark)
+    }
+
+    public static func declarations(theme: SpaceTheme, dark: Bool) -> String {
+        let shown = theme.resolved(systemDark: dark)
+        let background = shown.backdrop
+        var properties = palette(theme: shown, dark: dark).map { "--arc-palette-\($0.0): \($0.1.css);" }
+        func css(_ stop: SpaceThemeBackdrop.Stop) -> String {
+            #if canImport(AppKit)
+            let color = NSColor(red: stop.red, green: stop.green, blue: stop.blue, alpha: stop.alpha)
+            if let p3 = color.usingColorSpace(.displayP3) {
+                return Color(RGB(p3.redComponent, p3.greenComponent, p3.blueComponent), p3.alphaComponent).css
+            }
+            #else
+            let color = CGColor(srgbRed: stop.red, green: stop.green, blue: stop.blue, alpha: stop.alpha)
+            if let space = CGColorSpace(name: CGColorSpace.displayP3),
+               let c = color.converted(to: space, intent: .defaultIntent, options: nil)?.components, c.count == 4 {
+                return Color(RGB(c[0], c[1], c[2]), c[3]).css
+            }
+            #endif
+            return Color(RGB(stop.red, stop.green, stop.blue), stop.alpha).css
+        }
+        if background.base.count == 1, background.overlay == nil {
+            properties.append("--arc-background-simple-color: \(css(background.base[0]));")
+        } else {
+            for (i, stop) in background.base.enumerated() {
+                properties.append("--arc-background-gradient-color\(i): \(css(stop));")
+            }
+            for (i, stop) in (background.overlay ?? []).enumerated() {
+                properties.append("--arc-background-gradient-overlay-color\(i): \(css(stop));")
+            }
+        }
+        return properties.joined(separator: " ")
     }
 
     /// The `:root` declarations a page gets: the palette, then the background's colours.

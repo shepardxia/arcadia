@@ -6,6 +6,15 @@ import SwiftUI
 /// semanticColorPalette from the window theme.
 struct SpacePalette {
     let isDark: Bool
+    let backdrop: SpaceThemeBackdrop
+    var windowMaterial: NSVisualEffectView.Material? {
+        guard vibrant, !glass, let style = backdrop.translucency else { return nil }
+        switch style {
+        case .light: return .light
+        case .dark: return .dark
+        case .auto: return .windowBackground
+        }
+    }
     let gradientColors: [Color]
     let textPrimary: Color
     let textSecondary: Color
@@ -144,7 +153,7 @@ extension SpaceTheme {
         let bottom = stops[stops.count - 1]
         let playerGround = alphaBottom < 1 ? Color(white: material).blendedToward(bottom, alphaBottom) : bottom
         var palette = SpacePalette(
-            isDark: dark,
+            isDark: dark, backdrop: backdrop,
             gradientColors: stops,
             textPrimary: dark ? .white.opacity(0.92) : SpaceTheme.inkColor(self.accent ?? base[0]),
             textSecondary: dark ? .white.opacity(0.6) : .black.opacity(0.5),
@@ -235,41 +244,11 @@ extension Color {
     }
 }
 
-struct NoiseOverlay: View {
-    let amount: Double
-    let texture: SpaceThemeTexture
-    @Environment(\.controlActiveState) private var activeState
-
-    var body: some View {
-        Image(nsImage: NoiseTexture.image(for: texture))
-            .resizable(resizingMode: .tile)
-            .opacity(amount * texture.strength * (activeState == .inactive ? 0.25 : 1))
-            .allowsHitTesting(false)
-    }
-}
-
-struct SpaceBackground: View {
+struct SpaceBackground: NSViewRepresentable {
     let palette: SpacePalette
 
-    var body: some View {
-        gradient
-    }
-
-    private var gradient: some View {
-        let colors = Self.samples(palette)
-        let stops = colors.enumerated().map { i, c in
-            Gradient.Stop(color: Color(nsColor: c), location: Double(i) / Double(max(1, colors.count - 1)))
-        }
-        return ZStack {
-            // Arc's axis (#669): 45° from the top left, the last colour 0.76 of the way to the far corner.
-            GeometryReader { g in
-                let e = SpaceGradient.unitEnd(width: g.size.width, height: g.size.height)
-                LinearGradient(stops: stops, startPoint: .topLeading, endPoint: UnitPoint(x: e.x, y: e.y))
-            }
-            NoiseOverlay(amount: palette.noise, texture: palette.texture)
-        }
-        .ignoresSafeArea()
-    }
+    func makeNSView(context: Context) -> PaletteBackgroundView { PaletteBackgroundView(palette: palette) }
+    func updateNSView(_ view: PaletteBackgroundView, context: Context) { view.palette = palette }
 
     /// Colours sampled evenly along the gradient, blended in Oklab as Arc's are (#669); a gradient
     /// layer's straight blend between this many is within 1/255 of the curve.
@@ -312,12 +291,14 @@ final class PaletteBackgroundView: NSView {
     var palette: SpacePalette { didSet { apply() } }
     private let gradient = CAGradientLayer()
     private let noise = ThemeNoiseView()
+    private let backdrop = LayeredBackdrop()
 
     init(palette: SpacePalette) {
         self.palette = palette
         super.init(frame: .zero)
         wantsLayer = true
         layer?.addSublayer(gradient)
+        if let backdrop { layer?.addSublayer(backdrop.layer) }
         addSubview(noise)
         apply()
     }
@@ -332,8 +313,29 @@ final class PaletteBackgroundView: NSView {
         CATransaction.setDisableActions(true)
         gradient.colors = colors.map(\.cgColor)
         gradient.locations = colors.indices.map { NSNumber(value: Double($0) / Double(max(1, colors.count - 1))) }
+        drawBackdrop()
         CATransaction.commit()
         noise.apply([palette.texture: palette.noise * palette.texture.strength])
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsLayout = true
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
+    private func drawBackdrop() {
+        guard let backdrop else { return }
+        let endpoint = LayeredBackdrop.Endpoint(theme: palette.backdrop, dark: effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+        backdrop.layer.frame = bounds
+        backdrop.update(from: endpoint, to: endpoint, fraction: 0)
+        let rendered = window != nil && !palette.glass && backdrop.draw(size: bounds.size, scale: window?.backingScaleFactor ?? 1)
+        backdrop.layer.isHidden = !rendered
+        gradient.isHidden = rendered
     }
 
     override func layout() {
@@ -344,6 +346,7 @@ final class PaletteBackgroundView: NSView {
         let axis = SpaceBackground.layerAxis(bounds.size)
         gradient.startPoint = axis.start
         gradient.endPoint = axis.end
+        drawBackdrop()
         CATransaction.commit()
         noise.frame = bounds
     }
@@ -359,8 +362,13 @@ final class PagedGradientView: NSView {
     private let ui: SidebarUIState
     private let gradient = CAGradientLayer()
     private let noise = ThemeNoiseView()
+    private let backdrop = LayeredBackdrop()
     private var placed: (index: Int, ids: [UUID], swipe: CGFloat)?
     private var pendingVelocity = 0.0
+    private let positionLayer = CALayer()
+    private var displayLink: CADisplayLink?
+    private var shownPalettes: [SpacePalette] = []
+
     private static let samples = SpaceBackground.sampleCount
     private static let settleKey = "settle"
 
@@ -371,6 +379,8 @@ final class PagedGradientView: NSView {
         wantsLayer = true
         gradient.locations = (0..<Self.samples).map { NSNumber(value: Double($0) / Double(Self.samples - 1)) }
         layer?.addSublayer(gradient)
+        if let backdrop { layer?.addSublayer(backdrop.layer) }
+        layer?.addSublayer(positionLayer)
         addSubview(noise)
         ui.observeSpaceSwipe { [weak self] in self?.swipeChanged() }
         observe()
@@ -388,7 +398,6 @@ final class PagedGradientView: NSView {
             _ = SidebarGlassSetting.shared.isOn
         } onChange: { [weak self] in
             Task { @MainActor in
-                self?.placed = nil
                 self?.observe()
             }
         }
@@ -399,6 +408,48 @@ final class PagedGradientView: NSView {
         if ui.spaceSwipe == 0 { pendingVelocity = ui.spaceSettleVelocity }
         // Under the fingers the tint follows at once; a settle waits for the space change.
         if ui.spaceSwipe != 0 { update() } else { needsLayout = true }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsLayout = true
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { stopTracking() }
+        needsLayout = true
+    }
+
+    private func stopTracking() {
+        displayLink?.invalidate()
+        displayLink = nil
+        positionLayer.removeAnimation(forKey: Self.settleKey)
+    }
+
+    @objc private func drawBackdrop() {
+        guard let backdrop, !shownPalettes.isEmpty else { return }
+        let position = positionLayer.animation(forKey: Self.settleKey) == nil ? positionLayer.zPosition :
+            positionLayer.presentation()?.zPosition ?? positionLayer.zPosition
+        let p = min(max(position, 0), Double(shownPalettes.count - 1))
+        let left = Int(p), right = min(left + 1, shownPalettes.count - 1)
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let from = shownPalettes[left], to = shownPalettes[right]
+        backdrop.update(from: .init(theme: from.backdrop, dark: dark), to: .init(theme: to.backdrop, dark: dark),
+                        fraction: Float(p - Double(left)))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backdrop.layer.frame = bounds
+        let rendered = window != nil && !from.glass && backdrop.draw(size: bounds.size, scale: window?.backingScaleFactor ?? 1)
+        backdrop.layer.isHidden = !rendered
+        gradient.isHidden = rendered
+        CATransaction.commit()
+        if positionLayer.animation(forKey: Self.settleKey) == nil { stopTracking() }
     }
 
     override func layout() {
@@ -432,6 +483,12 @@ final class PagedGradientView: NSView {
         }
         let moved = placed.map { $0.index != index || $0.swipe != 0 } ?? false
         let sameSpaces = placed?.ids == ids
+        let oldPosition = positionLayer.presentation()?.zPosition ?? positionLayer.zPosition
+        shownPalettes = palettes
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        positionLayer.zPosition = position
+        CATransaction.commit()
         placed = (index, ids, swipe)
         if swipe == 0, moved, sameSpaces, let from = gradient.presentation()?.colors ?? gradient.colors {
             // The strip's spring, Arc's (LibrarySwipe.response, #613): on Dia's 0.4 s the tint trailed the sidebar.
@@ -445,17 +502,34 @@ final class PagedGradientView: NSView {
             setColors(target)
             gradient.add(spring, forKey: Self.settleKey)
             noise.apply(textureAmounts, spring: spring)
+            if backdrop != nil && window != nil {
+                let movement = spring.copy() as! CASpringAnimation
+                movement.keyPath = "zPosition"
+                movement.fromValue = oldPosition
+                movement.toValue = position
+                positionLayer.add(movement, forKey: Self.settleKey)
+                if displayLink == nil {
+                    let link = self.displayLink(target: self, selector: #selector(drawBackdrop))
+                    link.add(to: .main, forMode: .common)
+                    displayLink = link
+                }
+            }
         } else {
-            if swipe != 0 { gradient.removeAnimation(forKey: Self.settleKey) }
+            if swipe != 0 || !sameSpaces { stopTracking(); gradient.removeAnimation(forKey: Self.settleKey) }
             noise.apply(textureAmounts)
             setColors(target)
         }
+        drawBackdrop()
     }
 
-    /// `cra://debug?spaceGradient=<label>`: the layer's axis and colours, which run at Arc's 45° from
-    /// the top left, the last colour 0.76 of the way to the far corner (#669).
+    /// Report the active renderer for the spaceGradient debug URL.
     var debugReadout: String {
         let w = bounds.width, h = bounds.height
+        if let backdrop, !backdrop.layer.isHidden {
+            let x = LayeredBackdrop.horizontalWeight(bounds.size)
+            return String(format: "size %dx%d metal baseTopRight %.3f baseBottomLeft %.3f overlay vertical",
+                          Int(w), Int(h), min(1, x * 4 / 3), min(1, (1 - x) * 4 / 3))
+        }
         let s = gradient.startPoint, e = gradient.endPoint
         // Where the layer puts the far corner and the top right / bottom left, as `SpaceGradient.position` does.
         func at(_ x: Double, _ y: Double) -> Double {

@@ -792,6 +792,7 @@ enum CraLog {
 }
 
 struct SpacePalette {
+    var windowMaterial: NSVisualEffectView.Material?
     var vibrant = false
     var isDark = false
     var glass = false

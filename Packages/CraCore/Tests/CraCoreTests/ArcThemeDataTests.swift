@@ -29,13 +29,15 @@ struct ArcThemeDataTests {
     }
 
     @Test func declaresEveryNameArcUses() {
-        let css = ArcThemeData.declarations(palette: ArcThemeData.palette(shadedDark: Self.sd, shaded: Self.mid, midTone: Self.mid, tintedLight: Self.tl, dark: false),
-                                            gradient: ["#F8D558", "#A4F454"])
+        let theme = SpaceTheme(colors: ["#FF0000", "#FFFFFF", "#000000"], intensity: 1, noise: 0, appearance: "light")
+        let css = ArcThemeData.declarations(theme: theme, dark: false)
         for name in ["title", "subtitle", "background", "backgroundExtra", "foregroundPrimary", "foregroundSecondary",
                      "foregroundTertiary", "focus", "hover", "cutoutColor", "maxContrastColor", "minContrastColor"] {
             #expect(css.contains("--arc-palette-\(name): #"))
         }
-        #expect(css.contains("--arc-background-gradient-color1: #A4F454FF;"))
+        #expect(css.contains("--arc-background-gradient-color1: #FFFFFFFF;"))
+        #expect(css.contains("--arc-background-gradient-overlay-color0: #00000000;"))
+        #expect(css.contains("--arc-background-gradient-overlay-color1: #000000FF;"))
     }
 
     /// Measured live on Arc's default blue palette, dark scheme, 7 Nov 2026: what a page read from

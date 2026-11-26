@@ -31,16 +31,30 @@ public enum ArcThemeImport {
             String(format: "#%02X%02X%02X", Int((comp(c, "red") * 255).rounded()),
                    Int((comp(c, "green") * 255).rounded()), Int((comp(c, "blue") * 255).rounded()))
         }
+        func stop(_ c: [String: Any]) -> SpaceThemeBackdrop.Stop {
+            .init(red: c["red"] as? Double ?? 0, green: c["green"] as? Double ?? 0,
+                  blue: c["blue"] as? Double ?? 0, alpha: c["alpha"] as? Double ?? 1)
+        }
         func texture(_ modifiers: [String: Any]?) -> SpaceThemeTexture {
             (modifiers?["overlay"] as? String).flatMap(SpaceThemeTexture.init(rawValue:)) ?? .grain
         }
         let c0 = ((v["style"] as? [String: Any])?["color"] as? [String: Any])?["_0"] as? [String: Any]
+        if let payload = (c0?["basicColor"] as? [String: Any])?["_0"] as? [String: Any] {
+            let color = payload["color"] as? [String: Any] ?? payload
+            if color["red"] != nil {
+                var t = solidTheme(hexOf(color), intensity: 1, noise: 0, appearance: appearance)
+                t.background = SpaceThemeBackdrop(base: [stop(color)], overlay: nil, intensity: nil)
+                return t
+            }
+        }
         // A solid colour (Arc's colour picker with one dot) is `blendedSingleColor`. Themes
         // Cra can't read still carry Arc's derived palette, whose mid tone keeps the hue.
         if let s = (c0?["blendedSingleColor"] as? [String: Any])?["_0"] as? [String: Any], let c = s["color"] as? [String: Any] {
             let mods = s["modifiers"] as? [String: Any]
-            return solidTheme(hexOf(c), intensity: mods?["intensityFactor"] as? Double ?? 1,
+            var t = solidTheme(hexOf(c), intensity: mods?["intensityFactor"] as? Double ?? 1,
                               noise: mods?["noiseFactor"] as? Double ?? 0, appearance: appearance, texture: texture(mods))
+            t.background = SpaceThemeBackdrop(base: [stop(c)], overlay: nil, intensity: t.intensity)
+            return t
         }
         guard let bg2 = c0?["blendedGradient"] as? [String: Any], let g = bg2["_0"] as? [String: Any],
               let base = g["baseColors"] as? [[String: Any]], !base.isEmpty else {
@@ -67,7 +81,8 @@ public enum ArcThemeImport {
         }
         var colors = [hex(0), hex(1)]
         let mods = g["modifiers"] as? [String: Any]
-        var intensity = mods?["intensityFactor"] as? Double ?? 0.5
+        let nativeIntensity = mods?["intensityFactor"] as? Double ?? 0.5
+        var intensity = nativeIntensity
         if vibrant && appearance != "dark" {
             // Fitted to Arc over white and black backdrops: the top stop is the
             // first base colour nudged toward the second and 30% toward white;
@@ -99,7 +114,9 @@ public enum ArcThemeImport {
             intensity = 1
         }
         return SpaceTheme(colors: colors, intensity: intensity,
-                          noise: mods?["noiseFactor"] as? Double ?? 0.15, appearance: appearance, vibrant: vibrant, accent: accent, texture: texture(mods))
+                          noise: mods?["noiseFactor"] as? Double ?? 0.15, appearance: appearance, vibrant: vibrant, accent: accent, texture: texture(mods),
+                          background: SpaceThemeBackdrop(base: base.map(stop), overlay: overlays.map(stop), intensity: nativeIntensity,
+                                                        translucency: (g["translucencyStyle"] as? String).flatMap(SpaceThemeBackdrop.Translucency.init(rawValue:))))
     }
 
     /// One flat colour (SpaceTheme.solid). Arc draws it the same whether or not it is

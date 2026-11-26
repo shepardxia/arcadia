@@ -55,7 +55,9 @@ struct ArcThemeImportTests {
     @Test func vibrantLightGradient() throws {
         let theme = try #require(Self.theme("gradientVibrantLight"))
         #expect(theme == SpaceTheme(colors: ["#F1E58A", "#FBC67D"], intensity: 0.25217215013901756, noise: 0.35,
-                                    appearance: "light", vibrant: true, accent: "#F8D558"))
+                                    appearance: "light", vibrant: true, accent: "#F8D558", background: theme.background))
+        #expect(theme.background?.base.count == 2 && theme.background?.overlay?.count == 2)
+        #expect((theme.background?.overlay?.last?.red ?? 0) > 1)
     }
 
     /// Arc's Auto theme keeps both halves and follows macOS (#155; until 0.1.28 only the dark half came over).
@@ -63,9 +65,11 @@ struct ArcThemeImportTests {
         let theme = try #require(Self.theme("gradientAppearanceBasedDark"))
         #expect(theme.appearance == "auto" && theme.followsSystem)
         #expect(theme.resolved(systemDark: true) == SpaceTheme(colors: ["#2C273B", "#32263A"], intensity: 1, noise: 0,
-                                                               appearance: "dark", accent: "#010220"))
+                                                               appearance: "dark", accent: "#010220", background: theme.resolved(systemDark: true).background))
+        #expect(theme.resolved(systemDark: true).background?.intensity == 0.8)
         #expect(theme.resolved(systemDark: false) == SpaceTheme(colors: ["#CDCDFC", "#FFE5E5"], intensity: 0.5, noise: 0,
-                                                                appearance: "light", accent: "#C8CAFF"))
+                                                                appearance: "light", accent: "#C8CAFF", background: theme.background))
+        #expect(theme.background?.intensity == 0.5)
     }
 
     /// Arc's `single` theme never follows macOS: one without `contentOverBackgroundAppearance` takes
@@ -96,7 +100,8 @@ struct ArcThemeImportTests {
         ab["light"] = nil
         bg["appearanceBased"] = ab; wt["background"] = bg; info["windowTheme"] = wt; space["customInfo"] = info
         let theme = try #require(ArcThemeImport.theme(from: space))
-        #expect(theme == SpaceTheme(colors: ["#2C273B", "#32263A"], intensity: 1, noise: 0, appearance: "dark", accent: "#010220"))
+        #expect(theme == SpaceTheme(colors: ["#2C273B", "#32263A"], intensity: 1, noise: 0, appearance: "dark", accent: "#010220", background: theme.resolved(systemDark: true).background))
+        #expect(theme.resolved(systemDark: true).background?.intensity == 0.8)
     }
 
     /// A style Cra can't read falls back to the mid tone of Arc's derived palette, which keeps the hue.

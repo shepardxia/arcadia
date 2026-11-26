@@ -20,9 +20,15 @@ struct SpaceStyleEditor: View {
     init(theme: SpaceTheme, onChange: @escaping (SpaceTheme) -> Void) {
         _theme = State(initialValue: theme)
         // A one-colour theme stores its colour twice (a flat fill): one handle on the pad.
-        let key = theme.key ?? (theme.solid || Set(theme.colors).count == 1 ? Array(theme.colors.prefix(1)) : theme.colors)
+        let originals = theme.background.map { background in
+            (Array(background.base.prefix(2)) + Array((background.overlay ?? []).suffix(1))).map { stop in
+                func byte(_ value: Double) -> Int { Int((min(1, max(0, value)) * 255).rounded()) }
+                return String(format: "#%02X%02X%02X", byte(stop.red), byte(stop.green), byte(stop.blue))
+            }
+        }
+        let key = theme.key ?? originals ?? (theme.solid || Set(theme.colors).count == 1 ? Array(theme.colors.prefix(1)) : theme.colors)
         _pad = State(initialValue: PadState(key: key, wheel: theme.wheel ?? SpaceColorPresets.wheel(of: key),
-                                            intensity: theme.intensity, noise: theme.noise, texture: theme.texture, appearance: theme.appearance))
+                                            intensity: theme.background?.intensity ?? theme.intensity, noise: theme.noise, texture: theme.texture, appearance: theme.appearance))
         // The page with the space's colour, else the one shown last (Arc: currentThemeEditorPresetPage).
         let last = UserDefaults.standard.integer(forKey: Self.pageKey)
         _swatchPage = State(initialValue: SpaceColorPresets.page(of: key)
@@ -86,12 +92,29 @@ struct SpaceStyleEditor: View {
         )
         .environment(\.colorScheme, lightCard ? .light : .dark)
         .environment(\.editorInk, lightCard ? .black : .white)
-        // Opening the editor leaves the theme as it is; the first change rebuilds it from the pad.
-        .onChange(of: pad) { _, p in
-            let previousDark = theme.dark?.texture
-            var updated = SpaceThemeVariants.theme(key: p.key, intensity: p.intensity, noise: p.noise, appearance: p.appearance, wheel: p.wheel)
-            updated.texture = p.texture
-            updated.dark?.texture = theme.texture == p.texture ? previousDark ?? p.texture : p.texture
+        .onChange(of: pad) { old, p in
+            var updated = theme
+            if old.key != p.key || old.appearance != p.appearance || old.wheel != p.wheel {
+                updated = SpaceThemeVariants.theme(key: p.key, intensity: p.intensity, noise: p.noise,
+                                                   appearance: p.appearance, wheel: p.wheel)
+                updated.texture = p.texture
+                updated.dark?.texture = p.texture
+            } else {
+                if old.intensity != p.intensity {
+                    updated.intensity = p.intensity
+                    updated.background?.intensity = p.intensity
+                    updated.dark?.intensity = p.intensity
+                    updated.dark?.background?.intensity = p.intensity
+                }
+                if old.noise != p.noise {
+                    updated.noise = p.noise
+                    updated.dark?.noise = p.noise
+                }
+                if old.texture != p.texture {
+                    updated.texture = p.texture
+                    updated.dark?.texture = p.texture
+                }
+            }
             theme = updated
             onChange(updated)
         }

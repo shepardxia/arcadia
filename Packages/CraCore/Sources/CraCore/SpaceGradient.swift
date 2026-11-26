@@ -71,12 +71,20 @@ public enum SpaceGradient {
         return (0..<n).map { color(stops, at: Double($0) / Double(n - 1)) }
     }
 
+    public static func labComponents(_ color: RGBA) -> SIMD4<Float> {
+        let lab = Oklab(color)
+        return SIMD4(Float(lab.L), Float(lab.a), Float(lab.b), Float(color.a))
+    }
+
     struct Oklab {
         var L, a, b: Double
         init(L: Double, a: Double, b: Double) { self.L = L; self.a = a; self.b = b }
 
         init(_ c: RGBA) {
-            func lin(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+            func lin(_ v: Double) -> Double {
+                let m = abs(v)
+                return m <= 0.04045 ? v / 12.92 : copysign(pow((m + 0.055) / 1.055, 2.4), v)
+            }
             let (r, g, b) = (lin(c.r), lin(c.g), lin(c.b))
             let l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
             let m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)

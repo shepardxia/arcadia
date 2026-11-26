@@ -23,6 +23,36 @@ public enum SpaceThemeTexture: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// The original Arc stops, before deriving contrast and toolbar colors.
+public struct SpaceThemeBackdrop: Codable, Equatable, Sendable {
+    public struct Stop: Codable, Equatable, Sendable {
+        public var red, green, blue, alpha: Double
+        public init(red: Double, green: Double, blue: Double, alpha: Double = 1) {
+            self.red = red
+            self.green = green
+            self.blue = blue
+            self.alpha = alpha
+        }
+        public init?(hex: String) {
+            guard let c = HexColor.components(hex) else { return nil }
+            self.init(red: c.r, green: c.g, blue: c.b)
+        }
+    }
+    public enum Translucency: String, Codable, Sendable { case light, dark, auto }
+    public var translucency: Translucency?
+    public var base: [Stop]
+    /// A gradient can have no overlay stops. A simple color has no overlay field.
+    public var overlay: [Stop]?
+    /// A basic color has no intensity modifier.
+    public var intensity: Double?
+    public init(base: [Stop], overlay: [Stop]?, intensity: Double?, translucency: Translucency? = nil) {
+        self.translucency = translucency
+        self.base = base
+        self.overlay = overlay
+        self.intensity = intensity
+    }
+}
+
 public struct SpaceTheme: Codable, Equatable {
     /// One or two hex colors blended into a gradient (Arc: blendedGradient.baseColors).
     public var colors: [String]
@@ -31,6 +61,7 @@ public struct SpaceTheme: Codable, Equatable {
     /// 0...1 grain overlay (Arc: noiseFactor).
     public var noise: Double
     public var texture: SpaceThemeTexture = .grain
+    public var background: SpaceThemeBackdrop? = nil
     /// "auto" | "light" | "dark" (Arc: contentOverBackgroundAppearance).
     public var appearance: String
     /// Arc's isVibrant: the gradient is laid over the blurred desktop at
@@ -61,6 +92,7 @@ public struct SpaceTheme: Codable, Equatable {
         public var intensity: Double
         public var noise: Double
         public var texture: SpaceThemeTexture = .grain
+        public var background: SpaceThemeBackdrop? = nil
         public var vibrant: Bool = false
         public var accent: String? = nil
         public var solid: Bool = false
@@ -72,16 +104,18 @@ public struct SpaceTheme: Codable, Equatable {
             colors = try c.decode([String].self, forKey: .colors)
             intensity = try c.decode(Double.self, forKey: .intensity)
             noise = try c.decodeIfPresent(Double.self, forKey: .noise) ?? 0
+            background = try c.decodeIfPresent(SpaceThemeBackdrop.self, forKey: .background)
             texture = (try? c.decode(SpaceThemeTexture.self, forKey: .texture)) ?? .grain
             vibrant = try c.decodeIfPresent(Bool.self, forKey: .vibrant) ?? false
             accent = try c.decodeIfPresent(String.self, forKey: .accent)
             solid = try c.decodeIfPresent(Bool.self, forKey: .solid) ?? false
         }
 
-        public init(colors: [String], intensity: Double, noise: Double, vibrant: Bool = false, accent: String? = nil, solid: Bool = false, texture: SpaceThemeTexture = .grain) {
+        public init(colors: [String], intensity: Double, noise: Double, vibrant: Bool = false, accent: String? = nil, solid: Bool = false, texture: SpaceThemeTexture = .grain, background: SpaceThemeBackdrop? = nil) {
             self.colors = colors
             self.intensity = intensity
             self.noise = noise
+            self.background = background
             self.texture = texture
             self.vibrant = vibrant
             self.accent = accent
@@ -90,7 +124,7 @@ public struct SpaceTheme: Codable, Equatable {
     }
 
     public init(colors: [String], intensity: Double, noise: Double, appearance: String, vibrant: Bool = false, accent: String? = nil,
-         solid: Bool = false, dark: Variant? = nil, key: [String]? = nil, wheel: SpaceThemeWheel? = nil, texture: SpaceThemeTexture = .grain) {
+         solid: Bool = false, dark: Variant? = nil, key: [String]? = nil, wheel: SpaceThemeWheel? = nil, texture: SpaceThemeTexture = .grain, background: SpaceThemeBackdrop? = nil) {
         self.colors = colors
         self.intensity = intensity
         self.noise = noise
@@ -101,7 +135,19 @@ public struct SpaceTheme: Codable, Equatable {
         self.dark = dark
         self.key = key
         self.wheel = wheel
+        self.background = background
         self.texture = texture
+    }
+
+    /// Arc saves the third color-wheel handle as a transparent-to-color vertical overlay.
+    public var backdrop: SpaceThemeBackdrop {
+        if let background, !background.base.isEmpty { return background }
+        let stops = colors.compactMap(SpaceThemeBackdrop.Stop.init(hex:))
+        let base = Array(stops.prefix(solid ? 1 : 2))
+        let overlay: [SpaceThemeBackdrop.Stop]? = solid || stops.count == 1 ? nil :
+            stops.count > 2 ? [.init(red: 0, green: 0, blue: 0, alpha: 0), stops[2]] : []
+        return .init(base: base.isEmpty ? [.init(red: 0.5, green: 0.5, blue: 0.5)] : base,
+                     overlay: overlay, intensity: intensity)
     }
 
     /// Arc's Auto: a light and a dark half, shown as macOS' appearance says.
@@ -116,6 +162,7 @@ public struct SpaceTheme: Codable, Equatable {
         colors = try c.decodeIfPresent([String].self, forKey: .colors) ?? ["#1C242B", "#3A3660"]
         intensity = try c.decodeIfPresent(Double.self, forKey: .intensity) ?? 0.8
         noise = try c.decodeIfPresent(Double.self, forKey: .noise) ?? 0.15
+        background = try c.decodeIfPresent(SpaceThemeBackdrop.self, forKey: .background)
         texture = (try? c.decode(SpaceThemeTexture.self, forKey: .texture)) ?? .grain
         appearance = try c.decodeIfPresent(String.self, forKey: .appearance) ?? "auto"
         vibrant = try c.decodeIfPresent(Bool.self, forKey: .vibrant) ?? false
@@ -129,7 +176,7 @@ public struct SpaceTheme: Codable, Equatable {
     }
 
     var variant: Variant {
-        Variant(colors: colors, intensity: intensity, noise: noise, vibrant: vibrant, accent: accent, solid: solid, texture: texture)
+        Variant(colors: colors, intensity: intensity, noise: noise, vibrant: vibrant, accent: accent, solid: solid, texture: texture, background: background)
     }
 
     /// Auto follows macOS; Light and Dark keep their look whatever macOS shows.
@@ -142,7 +189,7 @@ public struct SpaceTheme: Codable, Equatable {
         if let d = dark {
             if !systemDark { var t = self; t.appearance = "light"; t.dark = nil; return t }
             var t = SpaceTheme(colors: d.colors, intensity: d.intensity, noise: d.noise, appearance: "dark", vibrant: d.vibrant,
-                               accent: d.accent, solid: d.solid, texture: d.texture)
+                               accent: d.accent, solid: d.solid, texture: d.texture, background: d.background)
             // The pad's colours belong to both halves: the dark one is the editor's too (drawnOverMaterial).
             t.key = key
             return t

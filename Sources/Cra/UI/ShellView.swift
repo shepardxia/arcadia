@@ -38,7 +38,8 @@ final class ShellView: NSView {
     /// System Settings ▸ Accessibility ▸ Display ▸ Reduce transparency (or Increase contrast):
     /// AppKit's materials, and Arc's sidebar, go opaque. The backdrop layer path follows (GitHub #156).
     private var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-    var usesBackdropLayer: Bool { (solidBackdrop || vibrantLight && !vibrantDark) && backdropLayer != nil }
+    private var themeMaterial: NSVisualEffectView.Material?
+    var usesBackdropLayer: Bool { themeMaterial == nil && (solidBackdrop || vibrantLight && !vibrantDark) && backdropLayer != nil }
     /// Lifts the dark blur toward Arc's mid-grey base before the gradient goes on.
     let vibrancyLift = NSView()
     let backgroundHost: NSView
@@ -257,7 +258,8 @@ final class ShellView: NSView {
     /// A space's theme in one refresh: set one flag at a time, a switch from a vibrant to a solid
     /// space drew a frame with the vibrant calibration (two cra.log lines, dim 0.36 then 0.30).
     func setTheme(vibrantDark: Bool, vibrantLight: Bool, solid: Bool, lightMaterial: Bool = false, darkGradient: Bool = false,
-                  glass: Bool = false) {
+                  glass: Bool = false, material: NSVisualEffectView.Material? = nil) {
+        themeMaterial = material
         self.vibrantDark = vibrantDark
         self.vibrantLight = vibrantLight
         solidBackdrop = solid
@@ -312,6 +314,17 @@ final class ShellView: NSView {
     }
 
     func refreshLift() {
+        if let themeMaterial {
+            backdropHost.isHidden = true
+            vibrancyLift.isHidden = true
+            vibrancy.isHidden = false
+            vibrancy.appearance = nil
+            vibrancy.material = themeMaterial
+            vibrancy.state = .followsWindowActiveState
+            vibrancy.isEmphasized = true
+            return
+        }
+        vibrancy.isEmphasized = false
         let t = CraTuning.shared
         let lift = vibrantDark ? (windowActive ? 0.15 : 0.93) : (windowActive ? t.liftActive : t.liftInactive)
         vibrancyLift.layer?.backgroundColor = NSColor(white: 1, alpha: lift).cgColor

@@ -204,6 +204,10 @@ struct SettingsRoot: View {
                     SettingsCardDivider()
                     SettingsCardRow { Text("Extensions") } trailing: { Button("Extension Settings…") { nav.show(.extensions) } }
                 }
+                DisclosureGroup("More app icons") {
+                    IconPane(additional: true).settingsNested()
+                }
+                .padding(.top, 14)
                 SystemIntegrationSettings()
                 TabsPane().settingsNested().padding(.top, 20)
                 AdditionalLinkSettings()

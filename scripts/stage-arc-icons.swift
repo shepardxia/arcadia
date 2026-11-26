@@ -1,0 +1,47 @@
+import AppKit
+import Foundation
+
+// Local builds can use the installed reference's artwork. Only the selected images enter
+// the staged app. The resulting bundle no longer needs access to the reference application.
+let arcURL = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+let output = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+let iconset = URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true)
+let files = FileManager.default
+
+enum AssetError: Error { case missing(String) }
+func writePNG(_ rep: NSImageRep, to file: URL) throws {
+    guard let cg = rep.cgImage(forProposedRect: nil, context: nil, hints: nil),
+          let data = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
+        throw AssetError.missing(file.lastPathComponent)
+    }
+    try data.write(to: file)
+}
+
+guard let app = Bundle(url: arcURL), let appIcon = app.image(forResource: "AppIcon"),
+      let artURL = app.url(forResource: "ARCClients_BaseAssets", withExtension: "bundle"),
+      let catalog = Bundle(url: artURL) else { throw AssetError.missing("Arc icon catalog") }
+
+try files.createDirectory(at: iconset, withIntermediateDirectories: true)
+for rep in appIcon.representations {
+    let size = Int(rep.size.width)
+    guard [16, 32, 128, 256, 512].contains(size),
+          rep.pixelsWide == size || rep.pixelsWide == size * 2 else { continue }
+    let scale = rep.pixelsWide == size ? "" : "@2x"
+    try writePNG(rep, to: iconset.appendingPathComponent("icon_\(size)x\(size)\(scale).png"))
+}
+
+let icons = output.appendingPathComponent("app-icons", isDirectory: true)
+let previews = icons.appendingPathComponent("previews", isDirectory: true)
+try files.createDirectory(at: previews, withIntermediateDirectories: true)
+for (id, name) in [("original", "Original"), ("candy", "Candy"), ("hologram", "Hologram"),
+                   ("neon", "Neon"), ("fluted-glass", "FlutedGlass"), ("schoolbook", "Schoolbook"),
+                   ("colorful", "Colorful")] {
+    let key = "AppIcon" + name
+    guard let rep = catalog.image(forResource: key)?.representations.max(by: { $0.pixelsWide < $1.pixelsWide }),
+          let preview = catalog.image(forResource: key + "Preview")?.tiffRepresentation else {
+        throw AssetError.missing(key)
+    }
+    try writePNG(rep, to: icons.appendingPathComponent(id + ".png"))
+    // The preview catalog has separate hand-drawn standard and Retina renditions.
+    try preview.write(to: previews.appendingPathComponent(id + ".tiff"))
+}

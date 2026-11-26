@@ -3,7 +3,7 @@ import Security
 import Observation
 import UniformTypeIdentifiers
 
-/// The app icon picked in Settings ▸ General: the bundled Segments icon, one of the
+/// The app icon picked in Settings: the bundled icon, one of the
 /// alternates in resources/app-icons, or an image of the user's own. Arc does the same
 /// (AppIconClient + a Dock tile plug-in): the running app swaps
 /// `NSApp.applicationIconImage`, and CraDockTile keeps the choice in the Dock after Cra
@@ -19,20 +19,19 @@ final class AppIconManager {
         let name: String
     }
 
-    static let defaultID = "segments"
+    static let defaultID = Bundle.main.object(forInfoDictionaryKey: "CraBundledIconID") as? String ?? "segments"
     static let customID = "custom"
-    /// Segments, then Arc's own icon set in Arc's order (its AppIcon cases: original, candy, hologram, neon,
-    /// flutedGlass, schoolbook, colorful, and the canary and Early Birds channel icons), redrawn around Cra's C
-    /// by Provok (github.com/mat-up/cra-icons, MIT; sources in brand/arc-icons), then Cra's earlier alternates.
     static let presets = [
-        Option(id: defaultID, name: "Segments"),
-        Option(id: "original", name: "Original"),
+        Option(id: "original", name: "The Original Arc"),
         Option(id: "candy", name: "Candy"),
         Option(id: "hologram", name: "Hologram"),
         Option(id: "neon", name: "Neon"),
         Option(id: "fluted-glass", name: "Fluted Glass"),
         Option(id: "schoolbook", name: "Schoolbook"),
         Option(id: "colorful", name: "Colorful"),
+    ]
+    static let additionalPresets = [
+        Option(id: "segments", name: "Segments"),
         Option(id: "canary", name: "Canary"),
         Option(id: "early-birds", name: "Early Birds"),
         Option(id: "midnight", name: "Midnight"),
@@ -58,17 +57,17 @@ final class AppIconManager {
     private init() {
         let stored = UserDefaults.standard.string(forKey: Keys.selected) ?? Self.defaultID
         let custom = NSImage(contentsOf: Self.customURL)
-        let known = Self.presets.contains { $0.id == stored } || (stored == Self.customID && custom != nil)
+        let known = (Self.presets + Self.additionalPresets).contains { $0.id == stored } || (stored == Self.customID && custom != nil)
         selectedID = known ? stored : Self.defaultID
         customImage = custom
     }
 
-    /// The picked icon as the Dock tile gets it, nil while the Dock draws the bundle's own (Segments, in the
+    /// The picked icon as the Dock tile gets it, nil while the Dock draws the bundle's own (in the
     /// system's icon style; AppIconBundle.dockImage). Chromium's download view draws it too (ChromiumDockTile).
     @ObservationIgnored private(set) var dockImage: NSImage?
 
     /// This launch found a Finder icon an earlier Cra put on Cra.app (#724), so the Dock's cache of the bundle's
-    /// icon may still be that pick: Segments is given to the Dock until Cra quits (AppIconBundle.dockImage).
+    /// icon may still be that pick: the bundled image is given to the Dock until Cra quits (AppIconBundle.dockImage).
     @ObservationIgnored private var bundleIconStale = false
     /// The app has given the Dock a picture (applicationIconImage) that it hasn't taken back.
     @ObservationIgnored private var gaveDockImage = false
@@ -84,7 +83,7 @@ final class AppIconManager {
     }
 
     /// Cra just came back to the Dock (Keep Cra in the menu bar, #231). macOS registers the app
-    /// anew with the bundle's icon, so the ⌘-Tab switcher shows Segments until the icon is set
+    /// anew with the bundle's icon, so the ⌘-Tab switcher shows the default until the icon is set
     /// again (GitHub #319).
     func applyAfterReturningToDock() {
         setDockImage()
@@ -97,6 +96,11 @@ final class AppIconManager {
         id == Self.customID ? customImage : imageURL(for: id).flatMap(NSImage.init(contentsOf:))
     }
 
+    func preview(for id: String) -> NSImage? {
+        Bundle.main.url(forResource: id, withExtension: "tiff", subdirectory: "app-icons/previews")
+            .flatMap(NSImage.init(contentsOf:))
+    }
+
     private func imageURL(for id: String) -> URL? {
         id == Self.customID ? Self.customURL : Bundle.main.url(forResource: id, withExtension: "png", subdirectory: "app-icons")
     }
@@ -104,7 +108,7 @@ final class AppIconManager {
     /// `remember` false (cra://debug?appIcon=) shows the icon without writing the defaults, which a test
     /// copy shares with the installed Cra.
     func select(_ id: String, remember: Bool = true) {
-        guard id == Self.defaultID || id == Self.customID || Self.presets.contains(where: { $0.id == id }) else { return }
+        guard id == Self.defaultID || id == Self.customID || (Self.presets + Self.additionalPresets).contains(where: { $0.id == id }) else { return }
         guard id != Self.customID || customImage != nil else { return }
         selectedID = id
         if remember { UserDefaults.standard.set(id, forKey: Keys.selected) }

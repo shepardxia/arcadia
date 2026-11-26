@@ -2,39 +2,46 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Arc's Icon tab (Arc 1.172.2, GitHub #372): a radio list of the app icons, a 64 pt picture and its name on each row,
-/// "CURRENT ICON" under the chosen one. Cra's list is its own set, then the user's own image (a row of its own with
-/// Remove and Choose Image…; an image dropped on it is used).
+/// The Icon tab uses Arc's seven picker previews. The fork's other options live in Additional Settings.
 struct IconPane: View {
+    var additional = false
     private let icons = AppIconManager.shared
     @State private var error: String?
 
     var body: some View {
+        let options = additional ? AppIconManager.additionalPresets : AppIconManager.presets
         SettingsCardPane {
             SettingsCard {
-                ForEach(Array(AppIconManager.presets.enumerated()), id: \.element.id) { i, option in
-                    if i > 0 { divider }
-                    IconRow(name: option.name, image: icons.image(for: option.id), selected: icons.selectedID == option.id) {
+                ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
+                    if index > 0 { divider }
+                    let preview = icons.preview(for: option.id)
+                    IconRow(name: option.name, credit: option.id == "candy" ? "by Dmitry Novikov" : nil,
+                            image: preview ?? icons.image(for: option.id), isPickerArtwork: preview != nil,
+                            selected: icons.selectedID == option.id) {
                         icons.select(option.id)
                     } trailing: { EmptyView() }
                 }
-                divider
-                IconRow(name: "Your own icon", image: icons.customImage, selected: icons.selectedID == AppIconManager.customID) {
-                    if icons.customImage == nil { chooseImage() } else { icons.select(AppIconManager.customID) }
-                } trailing: {
-                    if icons.customImage != nil {
-                        Button("Remove") { icons.removeCustom(); error = nil }
+                if additional {
+                    divider
+                    IconRow(name: "Your own icon", image: icons.customImage, selected: icons.selectedID == AppIconManager.customID) {
+                        if icons.customImage == nil { chooseImage() } else { icons.select(AppIconManager.customID) }
+                    } trailing: {
+                        if icons.customImage != nil {
+                            Button("Remove") { icons.removeCustom(); error = nil }
+                        }
+                        Button("Choose Image…") { chooseImage() }
                     }
-                    Button("Choose Image…") { chooseImage() }
-                }
-                .dropDestination(for: URL.self) { urls, _ in
-                    guard let url = urls.first else { return false }
-                    use(url)
-                    return true
+                    .dropDestination(for: URL.self) { urls, _ in
+                        guard let url = urls.first else { return false }
+                        use(url)
+                        return true
+                    }
                 }
             }
-            SettingsFootnote("Pick any image or drop one on “Your own icon”. It’s sized to match the other icons in the Dock, and a photo or a logo on a background fills the rounded tile. The Dock keeps the icon after Cra quits.")
-            if let error { SettingsFootnote(error).foregroundStyle(.red) }
+            if additional {
+                SettingsFootnote("Pick any image or drop one on “Your own icon”.")
+                if let error { SettingsFootnote(error).foregroundStyle(.red) }
+            }
         }
     }
 
@@ -71,7 +78,9 @@ private let iconRowCorner = iconRowSize * 14.3 / 64
 /// One row of the list: the radio, the 64 pt icon, its name (14 pt semibold) and "CURRENT ICON" under the chosen one.
 private struct IconRow<Trailing: View>: View {
     let name: String
+    var credit: String? = nil
     let image: NSImage?
+    var isPickerArtwork = false
     let selected: Bool
     let action: () -> Void
     @ViewBuilder let trailing: Trailing
@@ -81,9 +90,10 @@ private struct IconRow<Trailing: View>: View {
             Button(action: action) {
                 HStack(spacing: 0) {
                     radio.padding(.leading, 16)
-                    icon.frame(width: iconRowCanvas, height: iconRowCanvas).frame(width: iconRowSize, height: iconRowSize).padding(.leading, 20)
+                    icon.frame(width: isPickerArtwork ? iconRowSize : iconRowCanvas, height: isPickerArtwork ? iconRowSize : iconRowCanvas).frame(width: iconRowSize, height: iconRowSize).padding(.leading, 20)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(name).font(.system(size: 14, weight: .semibold))
+                        if let credit { Text(credit).font(.system(size: 11)).foregroundStyle(.secondary) }
                         if selected {
                             Text("CURRENT ICON").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.settingsBlue)
                         }

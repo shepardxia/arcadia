@@ -1,12 +1,10 @@
-# Arc's icon set, redrawn around Cra's C by Provok (mat-up/cra-icons): each of the nine is in the Icon tab's
-# list and its picture ships in the app, so the Dock is given it ("given=<id>" needs the bundled PNG; an id the
-# list doesn't know is ignored). The pick never goes on Cra.app itself (#724). appIcon= picks without remembering,
-# so the run never writes the defaults the installed Cra reads.
+# Select each supported preset. The Dock draws the bundled choice itself.
+# These selections are process-local and leave the installed app's preference alone.
 home
 seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
 cra://debug?appIcon=original
 cra://debug?dockTile=original
-expect-log dock tile original: .* given=original$
+expect-log dock tile original: .* given=(none|original)$
 cra://debug?appIcon=candy
 cra://debug?dockTile=candy
 expect-log dock tile candy: .* given=candy$
@@ -31,6 +29,6 @@ expect-log dock tile canary: .* given=canary$
 cra://debug?appIcon=early-birds
 cra://debug?dockTile=early-birds
 expect-log dock tile early-birds: .* given=early-birds$
-cra://debug?appIcon=segments
+cra://debug?appIcon=bundled
 cra://debug?bundleIcon=end
 expect-log bundle icon end: custom=0 file=0

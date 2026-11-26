@@ -3011,7 +3011,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             if let label = dict["handoff"] { CraLog.note("handoff \(label): \(handoff.offered?.absoluteString ?? "none")"); return }
             if let label = dict["dockTile"] { CraLog.note("dock tile \(label): \(AppIconManager.shared.dockTileReadout())"); return }
             // appIcon=<id>: picks an icon without remembering it; bundleIcon=<label>: Finder's icon on the app.
-            if let id = dict["appIcon"] { AppIconManager.shared.select(id, remember: false); return }
+            if let id = dict["appIcon"] {
+                AppIconManager.shared.select(id == "bundled" ? AppIconManager.defaultID : id, remember: false)
+                return
+            }
             if let label = dict["bundleIcon"] { AppIconManager.shared.logBundleIcon(label); return }
             // bundleIconPut=<id>: that icon on Cra.app as 0.1.54 put it, for a launch to take off (#724).
             if let id = dict["bundleIconPut"] { AppIconManager.shared.putBundleIconForTest(id); return }

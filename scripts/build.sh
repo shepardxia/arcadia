@@ -107,6 +107,12 @@ cp resources/Cra.sdef "$APP/Contents/Resources/Cra.sdef"
 [ -d resources/blocklist ] && cp -R resources/blocklist "$APP/Contents/Resources/blocklist"
 [ -d resources/browsers ] && cp -R resources/browsers "$APP/Contents/Resources/browsers"
 [ -d resources/app-icons ] && cp -R resources/app-icons "$APP/Contents/Resources/app-icons"
+ARC_REFERENCE="${CRA_ARC_REFERENCE:-/Applications/Arc.app}"
+if [ "${CRA_RELEASE:-}" != 1 ] && [ "${CRA_SIGN_IDENTITY:--}" = - ] && [ -d "$ARC_REFERENCE/Contents/Resources/ARCClients_BaseAssets.bundle" ]; then
+  swift scripts/stage-arc-icons.swift "$ARC_REFERENCE" "$APP/Contents/Resources" "$STAGE/Arc.iconset"
+  iconutil -c icns "$STAGE/Arc.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
+  /usr/libexec/PlistBuddy -c "Add :CraBundledIconID string original" "$APP/Contents/Info.plist"
+fi
 [ -d resources/licenses ] && cp -R resources/licenses "$APP/Contents/Resources/licenses"
 cp -R resources/theme-textures "$APP/Contents/Resources/theme-textures"
 cp -R resources/easel-export "$APP/Contents/Resources/easel-export"
@@ -122,6 +128,9 @@ if [ "$ENGINE" = chromium ]; then
   # Chrome's helpers name Chromium's icon in an asset catalog, which macOS prefers to their app.icns (Cra's, from
   # engine/chromium/apply.sh): without the catalog they show Cra's icon in notifications and their prompt.
   for helper in "$APP/Contents/Frameworks/$FW_NAME.framework/Versions/"*/Helpers/*.app; do
+    if [ -f "$helper/Contents/Resources/app.icns" ]; then
+      cp "$APP/Contents/Resources/AppIcon.icns" "$helper/Contents/Resources/app.icns"
+    fi
     rm -f "$helper/Contents/Resources/Assets.car"
     /usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$helper/Contents/Info.plist" 2>/dev/null || true
   done
@@ -150,7 +159,7 @@ rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$APP
   # it under System Settings ▸ Notifications: Cra's name and icon there, like Arc's helper.
   if [ "$NAME_SUFFIX" = " (Alerts)" ]; then
     mkdir -p "$HELPER/Contents/Resources"
-    cp resources/AppIcon.icns "$HELPER/Contents/Resources/AppIcon.icns"
+    cp "$APP/Contents/Resources/AppIcon.icns" "$HELPER/Contents/Resources/AppIcon.icns"
     /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Cra" -c "Add :CFBundleIconFile string AppIcon" \
       -c "Add :NSUserNotificationAlertStyle string alert" "$HELPER/Contents/Info.plist"
   fi

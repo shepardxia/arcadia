@@ -208,6 +208,7 @@ struct SettingsRoot: View {
                     IconPane(additional: true).settingsNested()
                 }
                 .padding(.top, 14)
+                AdditionalProfileSettings(nav: nav, actions: actions).padding(.top, 14)
                 SystemIntegrationSettings()
                 TabsPane().settingsNested().padding(.top, 20)
                 AdditionalLinkSettings()

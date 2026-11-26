@@ -6,16 +6,12 @@ import SwiftUI
 /// ("Your Profiles", how many Spaces use each, + − and rename under it) and the chosen profile's cards on the right:
 /// its search engine, how long tabs stay before they are archived, the app "New …" documents open in (#375), where
 /// downloads go, and "Your Data and Settings", which open Chromium's pages for that profile. Arc only deletes profiles no space uses, and never Default.
-/// Cra adds the website languages and "Rebuild from Arc…" to the right-hand cards.
 struct ProfilesPane: View {
     let nav: SettingsNavigation
     let actions: SettingsActions
     @Environment(SidebarStore.self) private var store
-    /// Bumped when the spell check switch writes Chromium's pref, so the row reads it again (#715).
-    @State private var spellCheckChanges = 0
 
     var body: some View {
-        @Bindable var store = store
         let current = store.profile(nav.profileSelection)?.id
         VStack(alignment: .leading, spacing: 20) {
             Text("Profiles help keep your data separate across Spaces — like history, logins, cookies, and extensions. You can use any Profile across one or more Spaces.")
@@ -43,12 +39,13 @@ struct ProfilesPane: View {
                 .padding(.leading, 12)
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
             Rectangle().fill(Color.settingsHairline).frame(height: 1)
-            VStack(spacing: 0) {
-                profileRow(store.profileName(nil), id: nil, current: current)
-                ForEach(store.profiles) { profileRow($0.name, id: $0.id, current: current) }
+            ScrollView {
+                VStack(spacing: 0) {
+                    profileRow(store.profileName(nil), id: nil, current: current)
+                    ForEach(store.profiles) { profileRow($0.name, id: $0.id, current: current) }
+                }
+                .padding(.horizontal, 10).padding(.top, 10)
             }
-            .padding(.horizontal, 10).padding(.top, 10)
-            Spacer(minLength: 0)
             Rectangle().fill(Color.settingsHairline).frame(height: 1)
             HStack(spacing: 0) {
                 barButton("plus", help: "Create Profile…") { actions.newProfile() }
@@ -102,34 +99,16 @@ struct ProfilesPane: View {
     private enum DownloadChoice: Hashable { case folder, ask, other }
 
     @ViewBuilder private func detail(for profileID: UUID?) -> some View {
-        @Bindable var store = store
         let path = store.profilePath(profile: profileID)
-        // This profile's own timer, as in Arc (#693).
-        let archive = Binding<AutoArchiveChoice>(
-            get: { store.settings.autoArchive(profileID: profileID) },
-            set: { store.settings.setAutoArchive($0, profileID: profileID, otherProfiles: store.profiles.map(\.id)) })
         VStack(alignment: .leading, spacing: 0) {
             ProfileSearchCard(profile: profileID, actions: actions)
             SettingsCard {
-                SettingsCardRow { Text("Archive tabs after").font(.system(size: 13)) } trailing: {
-                    Picker("Archive tabs after", selection: archive) {
-                        ForEach(AutoArchiveThreshold.allCases) { Text($0.label).tag(AutoArchiveChoice.after($0)) }
-                        Divider()
-                        Text("Never").tag(AutoArchiveChoice.never)
-                    }
-                    .labelsHidden().fixedSize()
-                }
+                ProfileArchiveRow(profileID: profileID)
                 SettingsCardDivider()
                 // Arc's "New documents": the app the command bar's "New …" command opens (#375).
                 SettingsCardRow { Text("New documents").font(.system(size: 13)).fixedSize() } trailing: { documentPicker(profileID) }
                 SettingsCardDivider()
                 SettingsCardRow { Text("Download location").font(.system(size: 13)).fixedSize() } trailing: { downloadPicker(profileID) }
-                SettingsCardDivider()
-                // Not in Arc's card: the website languages are Chromium's, per profile (#209).
-                languageRow(profileID: profileID)
-                SettingsCardDivider()
-                // Not in Arc's card either: Chromium's spell check, per profile (#715).
-                spellCheckRow(profileID: profileID)
             }
             .padding(.top, 9)
 
@@ -140,12 +119,7 @@ struct ProfilesPane: View {
                     dataRow(page, profileID: profileID)
                 }
             }
-            if profileID == nil, ArcProfileRebuilder.isAvailable {
-                // Spaces an Arc import left on Default, back on their Arc profiles (#131).
-                Button("Rebuild from Arc…") { actions.rebuildArcProfiles() }
-                    .help("Put spaces imported from Arc back on the profiles they use in Arc, with their sign-ins and extensions.")
-                    .padding(.top, 14)
-            }
+
         }
         .id("\(profileID?.uuidString ?? "default")-\(nav.shown)")  // read again each time Settings comes up: Chromium's page may have changed them
         .disabled(path == nil && profileID != nil)
@@ -206,7 +180,7 @@ struct ProfilesPane: View {
             Label(FileManager.default.displayName(atPath: folder.path), systemImage: "folder").tag(DownloadChoice.folder)
             Text("Other…").tag(DownloadChoice.other)
             Divider()
-            Text("Ask Where to Save Each File").tag(DownloadChoice.ask)
+            Text("Ask every time").tag(DownloadChoice.ask)
         }
         .labelsHidden()
         .fixedSize()
@@ -224,6 +198,89 @@ struct ProfilesPane: View {
         }
         .labelsHidden()
         .fixedSize()
+    }
+
+    private func rename(_ id: UUID?) {
+        guard let window = AppDialog.parentWindow else { return }
+        let dialog = AppDialog(title: "Rename your Profile",
+                               message: "This won’t affect the names of any of the Spaces associated with this Profile.",
+                               actions: [DialogAction("Save"), .cancel], input: store.profileName(id), placeholder: "Profile name", requiresInput: true,
+                               icon: .none, width: 496, buttonSpacing: 30, buttonOutset: 0)
+        dialog.present(over: window) { response in
+            guard response == .alertFirstButtonReturn, let name = dialog.input else { return }
+            store.renameProfile(id, to: name)
+        }
+    }
+
+    private func delete(_ profile: BrowserProfile) {
+        guard let window = AppDialog.parentWindow else { return }
+        let dialog = AppDialog(title: "Delete “\(profile.name)”?",
+                               message: "Deleting this Profile will permanently remove any cookies, history, preferences, and logins that belong to it.",
+                               actions: [DialogAction("Delete Profile", role: .destructive), .cancel])
+        dialog.present(over: window) { response in
+            if response == .alertFirstButtonReturn { store.deleteProfile(profile.id) }
+        }
+    }
+}
+
+private struct ProfileArchiveRow: View {
+    let profileID: UUID?
+    var extended = false
+    @Environment(SidebarStore.self) private var store
+
+    var body: some View {
+        let selected = store.settings.autoArchive(profileID: profileID)
+        let arcChoices: [AutoArchiveThreshold] = [.twelveHours, .twentyFourHours, .sevenDays, .thirtyDays]
+        // Keep a saved extended choice visible when returning to the standard pane.
+        let choices = AutoArchiveThreshold.allCases.filter { extended || arcChoices.contains($0) || selected == .after($0) }
+        SettingsCardRow { Text("Archive tabs after").font(.system(size: 13)) } trailing: {
+            Picker("Archive tabs after", selection: Binding(get: { selected }, set: {
+                store.settings.setAutoArchive($0, profileID: profileID, otherProfiles: store.profiles.map(\.id))
+            })) {
+                ForEach(choices) { Text($0.label).tag(AutoArchiveChoice.after($0)) }
+                if extended || selected == .never {
+                    Divider()
+                    Text("Never").tag(AutoArchiveChoice.never)
+                }
+            }
+            .labelsHidden().fixedSize()
+        }
+    }
+}
+
+/// Extra controls use the same selected profile as the Profiles tab.
+struct AdditionalProfileSettings: View {
+    let nav: SettingsNavigation
+    let actions: SettingsActions
+    @Environment(SidebarStore.self) private var store
+    @State private var spellCheckChanges = 0
+
+    var body: some View {
+        @Bindable var nav = nav
+        let profileID = store.profile(nav.profileSelection)?.id
+        DisclosureGroup("Additional profile settings") {
+            VStack(alignment: .leading, spacing: 0) {
+                Picker("Profile", selection: $nav.profileSelection) {
+                    Text(store.profileName(nil)).tag(nil as UUID?)
+                    ForEach(store.profiles) { Text($0.name).tag(Optional($0.id)) }
+                }
+                .fixedSize().padding(.vertical, 8)
+                SettingsCard {
+                    languageRow(profileID: profileID)
+                    SettingsCardDivider()
+                    spellCheckRow(profileID: profileID)
+                    SettingsCardDivider()
+                    ProfileArchiveRow(profileID: profileID, extended: true)
+                }
+                if profileID == nil, ArcProfileRebuilder.isAvailable {
+                    // Spaces an Arc import left on Default, back on their Arc profiles (#131).
+                    Button("Rebuild from Arc…") { actions.rebuildArcProfiles() }
+                        .help("Put spaces imported from Arc back on the profiles they use in Arc, with their sign-ins and extensions.")
+                        .padding(.top, 14)
+                }
+            }
+            .id("\(profileID?.uuidString ?? "default")-\(nav.shown)")
+        }
     }
 
     private func languageRow(profileID: UUID?) -> some View {
@@ -277,27 +334,6 @@ struct ProfilesPane: View {
             .flatMap(BrowserLanguages.codes(preferencesFile:)) ?? []
     }
 
-    private func rename(_ id: UUID?) {
-        guard let window = AppDialog.parentWindow else { return }
-        let dialog = AppDialog(title: "Rename your Profile",
-                               message: "This won’t affect the names of any of the Spaces associated with this Profile.",
-                               actions: [DialogAction("Save"), .cancel], input: store.profileName(id), placeholder: "Profile name", requiresInput: true,
-                               icon: .none, width: 496, buttonSpacing: 30, buttonOutset: 0)
-        dialog.present(over: window) { response in
-            guard response == .alertFirstButtonReturn, let name = dialog.input else { return }
-            store.renameProfile(id, to: name)
-        }
-    }
-
-    private func delete(_ profile: BrowserProfile) {
-        guard let window = AppDialog.parentWindow else { return }
-        let dialog = AppDialog(title: "Delete “\(profile.name)”?",
-                               message: "Deleting this Profile will permanently remove any cookies, history, preferences, and logins that belong to it.",
-                               actions: [DialogAction("Delete Profile", role: .destructive), .cancel])
-        dialog.present(over: window) { response in
-            if response == .alertFirstButtonReturn { store.deleteProfile(profile.id) }
-        }
-    }
 }
 
 /// Search Settings edits the same loaded Chromium profile as this card.

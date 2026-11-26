@@ -116,7 +116,7 @@ private struct PreviewsSheet: View {
             Text("Save a click! Hover your mouse over a Folder, Pinned, or Favorited tab to quickly preview what you need from that site!")
                 .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 12) {
-                Toggle("Folders", isOn: $store.settings.folderPreviews)
+                Toggle("Arc Folders", isOn: $store.settings.folderPreviews)
                 Toggle("Google Calendar", isOn: $store.settings.calendarHoverPreview)
                 Toggle("Google Mail", isOn: $store.settings.favoritePreviews)
                 Toggle("Outlook Calendar", isOn: $store.settings.outlookCalendarPreviews)

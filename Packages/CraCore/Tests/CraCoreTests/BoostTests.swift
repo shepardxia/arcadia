@@ -94,7 +94,9 @@ struct BoostTests {
     }
 
     @Test func twentyFontsFiveToARow() {
-        #expect(Boost.fonts.count == 20 && Set(Boost.fonts).count == 20)
+        #expect(Boost.fonts[2] == "ui-serif")
+        #expect(Boost.pickerIndices.map { Boost.fonts[$0] } == Boost.pickerFonts)
+        #expect(Boost.pickerIndices.count == 20 && Set(Boost.pickerIndices).count == 20)
     }
 }
 

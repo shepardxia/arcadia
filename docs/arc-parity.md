@@ -427,6 +427,7 @@ the app's `SpaceCreationView`. Positions are from the sidebar card's top-left, i
 
 ## Boosts, measured (Arc 1.172.1, Victor's Arc, 7 Nov 2026)
 
+- The font grid follows the 20 options in Arc 1.174’s native picker, from the system font through Wingdings. The names in saved Cra Boosts and share links keep their original meaning. The generated font and case selectors leave icon elements alone.
 - The command bar's "New Boost" opens the editor for the open site: a 183 × 588 pt floating panel 10 pt in
   from the window's right edge and 215 pt down (AX `boostsEditor`). Header 40 pt: Done (grey ✕), "My Boost ⌄"
   (Rename this Boost…, Shuffle, Reset all Edits, Delete this Boost, All Boosts…), Undo. A 147 pt colour wheel in a

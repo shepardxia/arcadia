@@ -51,13 +51,24 @@ public struct Boost: Codable, Equatable, Identifiable, Sendable {
         zapped = []; css = ""; js = ""
     }
 
-    /// The 20 fonts of the editor's grid (Arc ships its own; these are the Mac's), 5 to a row.
-    public static let fonts = [
+    /// The order of the 20 font options in Arc 1.174's picker.
+    public static let pickerFonts = [
+        "-apple-system", "Helvetica Neue", "Avenir", "Futura", "DIN Alternate",
+        "Arial Rounded MT Bold", "PT Mono", "Courier", "Times New Roman", "Charter",
+        "Baskerville", "Hoefler Text", "Palatino", "Chalkboard", "SignPainter",
+        "Snell Roundhand", "Papyrus", "Apple Chancery", "Luminari", "Wingdings",
+    ]
+
+    // Cra saved a font by index. Keep the original slots for installed and shared Boosts.
+    private static let originalFonts = [
         "-apple-system", "ui-rounded", "ui-serif", "ui-monospace", "Helvetica Neue",
         "Avenir Next", "Futura", "Gill Sans", "Optima", "Georgia",
         "Palatino", "Baskerville", "Didot", "American Typewriter", "Menlo",
         "Snell Roundhand", "Copperplate", "Chalkboard SE", "Rockwell", "Marker Felt",
     ]
+
+    public static let fonts = originalFonts + pickerFonts.filter { !originalFonts.contains($0) }
+    public static let pickerIndices = pickerFonts.map { fonts.firstIndex(of: $0)! }
 
     /// The host a boost is keyed by: lowercased, "www." dropped.
     public static func siteHost(_ host: String) -> String {
@@ -146,14 +157,14 @@ public struct Boost: Codable, Equatable, Identifiable, Sendable {
             if invert { rules.append("img, video, picture, canvas, iframe, svg image { filter: invert(1) hue-rotate(180deg) !important; }") }
         }
         if let font, Self.fonts.indices.contains(font) {
-            rules.append("body, body * { font-family: \"\(Self.fonts[font])\", sans-serif !important; }")
+            rules.append("*:not(i, .material-symbols-outlined, .material-icons) { font-family: \"\(Self.fonts[font])\", sans-serif !important; }")
         }
         if textScale != 1 { rules.append("html { zoom: \(fmt(textScale)) !important; }") }
         switch textCase {
         case .none: break
-        case .upper: rules.append("body, body * { text-transform: uppercase !important; }")
-        case .lower: rules.append("body, body * { text-transform: lowercase !important; }")
-        case .capitalize: rules.append("body, body * { text-transform: capitalize !important; }")
+        case .upper: rules.append("*:not(i, .material-symbols-outlined, .material-icons) { text-transform: uppercase !important; }")
+        case .lower: rules.append("*:not(i, .material-symbols-outlined, .material-icons) { text-transform: lowercase !important; }")
+        case .capitalize: rules.append("*:not(i, .material-symbols-outlined, .material-icons) { text-transform: capitalize !important; }")
         }
         if !zapped.isEmpty { rules.append(zapped.joined(separator: ", ") + " { display: none !important; }") }
         if !css.isEmpty { rules.append(css) }

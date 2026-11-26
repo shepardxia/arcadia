@@ -140,9 +140,9 @@ struct SharedBoostTests {
     static let everyFieldSheet = """
         html { filter: invert(1) hue-rotate(180deg) sepia(0.4) hue-rotate(178deg) saturate(1.8) contrast(1.2) brightness(0.9) saturate(1.1) !important; }
         img, video, picture, canvas, iframe, svg image { filter: invert(1) hue-rotate(180deg) !important; }
-        body, body * { font-family: "Georgia", sans-serif !important; }
+        *:not(i, .material-symbols-outlined, .material-icons) { font-family: "Georgia", sans-serif !important; }
         html { zoom: 1.15 !important; }
-        body, body * { text-transform: uppercase !important; }
+        *:not(i, .material-symbols-outlined, .material-icons) { text-transform: uppercase !important; }
         .ad, #promo { display: none !important; }
         a { color: red }
         """
@@ -163,9 +163,9 @@ struct SharedBoostTests {
     static let everyFieldEngineSheet = """
         html { filter: invert(1) hue-rotate(180deg) contrast(1.2) brightness(0.9) saturate(1.1) !important; }
         img, video, picture, canvas, iframe, svg image { filter: invert(1) hue-rotate(180deg) !important; }
-        body, body * { font-family: "Georgia", sans-serif !important; }
+        *:not(i, .material-symbols-outlined, .material-icons) { font-family: "Georgia", sans-serif !important; }
         html { zoom: 1.15 !important; }
-        body, body * { text-transform: uppercase !important; }
+        *:not(i, .material-symbols-outlined, .material-icons) { text-transform: uppercase !important; }
         .ad, #promo { display: none !important; }
         a { color: red }
         """

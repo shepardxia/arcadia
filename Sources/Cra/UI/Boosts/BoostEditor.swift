@@ -216,7 +216,7 @@ final class BoostEditorModel {
         change {
             $0.hue = Double.random(in: 0..<1)
             $0.strength = Double.random(in: 0.3...0.8)
-            $0.font = Int.random(in: 0..<Boost.fonts.count)
+            $0.font = Boost.pickerIndices.randomElement()
         }
     }
 
@@ -263,10 +263,12 @@ final class BoostEditorModel {
 }
 
 private enum BoostStyle {
-    static let panel = Color(red: 0.976, green: 0.976, blue: 0.984)
-    static let button = Color(red: 0.91, green: 0.91, blue: 0.925)
-    static let ink = Color(white: 0.2)
-    static let secondary = Color(white: 0.55)
+    static let artwork = Bundle.main.url(forResource: "BoostArtwork", withExtension: "bundle").flatMap(Bundle.init(url:))
+    static let panel = Color(.displayP3, red: 253 / 255, green: 253 / 255, blue: 1)
+    static let header = Color(.displayP3, red: 245 / 255, green: 245 / 255, blue: 247 / 255)
+    static let button = Color(.displayP3, red: 235 / 255, green: 235 / 255, blue: 237 / 255)
+    static let ink = Color(white: 0.227)
+    static let secondary = Color(white: 0.60)
 }
 
 private struct BoostEditorView: View {
@@ -274,8 +276,8 @@ private struct BoostEditorView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider().opacity(0.4)
+            header.background(model.showingCode ? Color(white: 247 / 255) : BoostStyle.header)
+            Rectangle().fill(Color.black.opacity(0.06)).frame(height: 0.5)
             if model.showingCode { code } else { controls }
         }
         // Arc lays the panel out at its final width and keeps it centred while the window
@@ -313,7 +315,7 @@ private struct BoostEditorView: View {
     private var boostHeader: some View {
         HStack(spacing: 0) {
             Button { model.onClose() } label: {
-                Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(Color(white: 0.6))
+                Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(Color(white: 0.67))
                     .frame(width: 40, height: 40)
             }
             .buttonStyle(.plain).help("Done")
@@ -330,8 +332,8 @@ private struct BoostEditorView: View {
                 .disabled(!BoostInstall.canShare(model.boost))
                 Button("All Boosts…") { NotificationCenter.default.post(name: .craShowBoostsLibrary, object: nil) }
             } label: {
-                HStack(spacing: 4) {
-                    Text(model.boost.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(BoostStyle.ink).lineLimit(1)
+                HStack(spacing: 8) {
+                    Text(model.boost.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(BoostStyle.ink).lineLimit(1)
                     Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(BoostStyle.ink)
                 }
             }
@@ -340,26 +342,27 @@ private struct BoostEditorView: View {
             Button { model.undo() } label: {
                 Image(systemName: "arrow.counterclockwise").font(.system(size: 14, weight: .semibold)).frame(width: 40, height: 40)
             }
-            .buttonStyle(.plain).foregroundStyle(model.history.isEmpty ? Color(white: 0.75) : BoostStyle.ink).disabled(model.history.isEmpty).help("Undo")
+            .buttonStyle(.plain).foregroundStyle(model.history.isEmpty ? Color(white: 0.4) : BoostStyle.ink).disabled(model.history.isEmpty).help("Undo")
         }
         .frame(height: 40)
     }
 
     private var controls: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 15) {
             ColorWheel(hue: model.boost.hue, strength: model.boost.strength) { h, s in
                 model.change { $0.hue = h; $0.strength = s }
             }
             .frame(width: 147, height: 147)
+            .shadow(color: .black.opacity(0.20), radius: 5, y: 1.5)
             .padding(.top, 18)
             HStack(spacing: 10) {
                 square("lightbulb", on: model.boost.invert, help: "Invert lightness") { model.change { $0.invert.toggle() } }
                 square("slider.horizontal.3", on: model.showingColors, help: "Advanced color controls") { model.showingColors.toggle() }
                     .popover(isPresented: $model.showingColors, arrowEdge: .bottom) { advanced }
-                square("nosign", on: false, help: "Reset to original colors") {
+                square("nosign", on: false, help: "Reset to original colors", dim: model.boost.colorsUntouched) {
                     model.change { $0.hue = 0; $0.strength = 0; $0.invert = false; $0.contrast = 50; $0.brightness = 50; $0.saturation = 50 }
                 }
-                .opacity(model.boost.colorsUntouched ? 0.45 : 1)
+                .allowsHitTesting(!model.boost.colorsUntouched)
             }
             fonts
             HStack(spacing: 9) {
@@ -412,7 +415,7 @@ private struct BoostEditorView: View {
     private var fonts: some View {
         let columns = Array(repeating: GridItem(.fixed(26), spacing: 1.5), count: 5)
         return LazyVGrid(columns: columns, spacing: 0) {
-            ForEach(Boost.fonts.indices, id: \.self) { i in
+            ForEach(Boost.pickerIndices, id: \.self) { i in
                 Button { model.change { $0.font = $0.font == i ? nil : i } } label: {
                     BoostFontCell(index: i, selected: model.boost.font == i)
                 }
@@ -421,13 +424,13 @@ private struct BoostEditorView: View {
         }
         .padding(.vertical, 8).padding(.horizontal, 5)
         .frame(width: 147)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.white).shadow(color: .black.opacity(0.08), radius: 4, y: 1))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.white).shadow(color: .black.opacity(0.15), radius: 5, y: 1.5))
     }
 
-    private func square(_ symbol: String, on: Bool, help: String, size: CGFloat = 42, _ action: @escaping () -> Void) -> some View {
+    private func square(_ symbol: String, on: Bool, help: String, size: CGFloat = 42, dim: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 15))
-                .foregroundStyle(on ? .white : BoostStyle.ink)
+                .foregroundStyle(on ? .white : BoostStyle.ink.opacity(dim ? 0.3 : 1))
                 .frame(width: size, height: 38)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(on ? BoostStyle.ink : BoostStyle.button))
         }
@@ -436,7 +439,7 @@ private struct BoostEditorView: View {
 
     private func wide(_ title: String, trailing: String?, count: Int = 0, on: Bool = false) -> some View {
         HStack {
-            Text(title).font(.system(size: 14, weight: .semibold))
+            Text(title).font(.system(size: 14, weight: .medium))
             if count > 0 { Spacer(); Text("\(count)").font(.system(size: 13, weight: .semibold)).monospacedDigit() }
             else if let trailing { Spacer(); Image(systemName: trailing).font(.system(size: 13, weight: .semibold)) }
         }
@@ -465,7 +468,7 @@ private struct BoostEditorView: View {
                 Spacer()
             }
             .padding(.horizontal, 15)
-            .frame(height: 69).background(BoostStyle.panel)
+            .frame(height: 69).background(.white)
         }
         .frame(width: 480)
     }
@@ -511,7 +514,7 @@ struct BoostFontCell: View {
     private static let glyphs: [NSImage] = Boost.fonts.map { image(font(css: $0)) }
 
     /// The page's CSS family as a Mac font: the system's own designs for the ui-* names.
-    static func font(css name: String, size: CGFloat = 13) -> NSFont {
+    static func font(css name: String, size: CGFloat = 12) -> NSFont {
         let system = NSFont.systemFont(ofSize: size)
         func design(_ d: NSFontDescriptor.SystemDesign) -> NSFont {
             system.fontDescriptor.withDesign(d).flatMap { NSFont(descriptor: $0, size: size) } ?? system
@@ -542,7 +545,7 @@ struct BoostFontCell: View {
     /// the cell's middle. Logs "boost fonts: worst dx=… dy=… (<font>)".
     @MainActor static func debugMeasure() {
         var worst = (dx: 0.0, dy: 0.0, font: "")
-        for i in Boost.fonts.indices {
+        for i in Boost.pickerIndices {
             let r = ImageRenderer(content: BoostFontCell(index: i).environment(\.colorScheme, .light))
             r.scale = 2
             guard let cg = r.cgImage, let ink = inkBounds(cg) else { continue }
@@ -576,6 +579,15 @@ private struct ColorWheel: View {
     let strength: Double
     let set: (Double, Double) -> Void
 
+    // Grays sampled clockwise around the neutral frame in Arc's editor.
+    private static let metal: [Color] = [110, 125, 141, 158, 192, 228, 235, 226, 224, 223, 224, 226,
+                                         224, 166, 109, 55, 62, 73, 86, 98, 103, 99, 101, 102, 110]
+        .map { Color(white: Double($0) / 255) }
+    private static func greyHandle(_ top: Double, _ bottom: Double) -> AnyShapeStyle {
+        AnyShapeStyle(LinearGradient(colors: [Color(white: top / 255), Color(white: bottom / 255)],
+                                     startPoint: .top, endPoint: .bottom))
+    }
+
     private func color(_ c: BoostWheel.HSB) -> Color { Color(hue: c.hue, saturation: c.saturation, brightness: c.brightness) }
 
     var body: some View {
@@ -586,32 +598,33 @@ private struct ColorWheel: View {
             let accent = color(BoostWheel.accent(hue: hue, strength: strength))
             ZStack {
                 if strength > 0 {
-                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .fill(AngularGradient(stops: BoostWheel.ringStops.map { .init(color: color(BoostWheel.ring($0.hue)), location: $0.hue) }, center: .center))
                 } else {
-                    // Arc's frame: brushed metal, dark at the top left and right, light at the bottom.
-                    RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .fill(AngularGradient(colors: [Color(white: 0.55), Color(white: 0.25), Color(white: 0.45), Color(white: 0.85),
-                                                       Color(white: 0.95), Color(white: 0.7), Color(white: 0.55)], center: .center, angle: .degrees(180)))
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(AngularGradient(colors: Self.metal, center: .center))
                 }
-                RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white).padding(7)
-                Canvas { ctx, s in
-                    for x in stride(from: 12.0, to: s.width - 12, by: 6) {
-                        for y in stride(from: 12.0, to: s.height - 12, by: 6) {
-                            ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 1, height: 1)), with: .color(.black.opacity(0.12)))
-                        }
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(white: 0.955), .white], startPoint: .top, endPoint: .bottom))
+                    .overlay {
+                        Image("DotGrid", bundle: BoostStyle.artwork).resizable(resizingMode: .tile).opacity(0.09)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                    // The orbit both handles are on, and the line between them.
-                    let r = hypot(h.big.x, h.big.y)
-                    ctx.stroke(Path(ellipseIn: CGRect(x: c - r, y: c - r, width: 2 * r, height: 2 * r)), with: .color(Color(white: 0.92)), lineWidth: 1.5)
-                    var line = Path()
-                    line.move(to: small)
-                    line.addLine(to: big)
-                    ctx.stroke(line, with: .color(accent), lineWidth: 2)
+                    .padding(7)
+                if strength > 0 {
+                    Canvas { ctx, _ in
+                        // The orbit both handles are on, and the line between them.
+                        let r = hypot(h.big.x, h.big.y)
+                        ctx.stroke(Path(ellipseIn: CGRect(x: c - r, y: c - r, width: 2 * r, height: 2 * r)), with: .color(Color(white: 0.92)), lineWidth: 1.5)
+                        var line = Path()
+                        line.move(to: small)
+                        line.addLine(to: big)
+                        ctx.stroke(line, with: .color(accent), lineWidth: 2)
+                    }
                 }
-                Circle().fill(accent).frame(width: 22, height: 22).overlay(Circle().stroke(.white, lineWidth: 3)).shadow(radius: 1.5)
+                Circle().fill(strength > 0 ? AnyShapeStyle(accent) : Self.greyHandle(34, 66)).frame(width: 22, height: 22).overlay(Circle().stroke(.white, lineWidth: 3)).shadow(radius: 1.5)
                     .position(small)
-                Circle().fill(color(BoostWheel.tint(hue: hue, strength: strength)))
+                Circle().fill(strength > 0 ? AnyShapeStyle(color(BoostWheel.tint(hue: hue, strength: strength))) : Self.greyHandle(94, 124))
                     .frame(width: 32, height: 32).overlay(Circle().stroke(.white, lineWidth: 3)).shadow(radius: 2)
                     .position(big)
             }
@@ -643,7 +656,7 @@ private struct CodeEditor: NSViewRepresentable {
         tv.isAutomaticQuoteSubstitutionEnabled = false
         tv.isAutomaticDashSubstitutionEnabled = false
         tv.isAutomaticSpellingCorrectionEnabled = false
-        tv.backgroundColor = NSColor(srgbRed: 0.13, green: 0.13, blue: 0.15, alpha: 1)
+        tv.backgroundColor = NSColor(srgbRed: 32 / 255, green: 33 / 255, blue: 36 / 255, alpha: 1)
         tv.textColor = NSColor(white: 0.92, alpha: 1)
         tv.insertionPointColor = .white
         tv.textContainerInset = NSSize(width: 10, height: 10)

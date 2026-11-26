@@ -307,7 +307,9 @@ enum AskOnPageLocalModel {
     }
     static var estimatesTokens: Bool {
         if TidyTabsService.fakeModel { return true }
+        #if compiler(>=6.3)
         if #available(macOS 26.4, *) { return false }
+        #endif
         return true
     }
     static var tokenCount: AskOnPagePrompt.TokenCount {
@@ -317,10 +319,12 @@ enum AskOnPageLocalModel {
             if TidyTabsService.fakeModel { return (instructions.utf8.count + prompt.utf8.count + 2) / 3 + 256 }
             #if canImport(FoundationModels)
             if #available(macOS 26.0, *) {
+                #if compiler(>=6.3)
                 if #available(macOS 26.4, *) {
                     let counts = try await measuredCounts(instructions: instructions, prompt: prompt)
                     return counts.total
                 }
+                #endif
                 return try byteEstimate(instructions: instructions, prompt: prompt)
             }
             #endif
@@ -351,6 +355,7 @@ enum AskOnPageLocalModel {
         guard let final = try? AskOnPageGeneratedSummary(raw) else { throw AskOnPageService.Failure.invalidAnswer }
         return .init(excerpts: [], answer: AskOnPage.listed(points: final.points))
     }
+    #if compiler(>=6.3)
     @available(macOS 26.4, *)
     static func measuredCounts(instructions: String, prompt: String) async throws -> (base: Int, schema: Int, typed: Int, total: Int) {
         let model = SystemLanguageModel.default
@@ -362,6 +367,7 @@ enum AskOnPageLocalModel {
             responseFormat: .init(type: AskOnPageGeneratedAnswer.self)))])
         return (base, schema, typed, max(typed, base + schema))
     }
+    #endif
     #endif
 
     #if canImport(FoundationModels)

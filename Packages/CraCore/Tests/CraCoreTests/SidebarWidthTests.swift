@@ -1,8 +1,16 @@
 import CraCore
+import Foundation
 import Testing
 
 /// The sidebar's width range is Arc's: 164–500 pt (issue #287).
 struct SidebarWidthTests {
+    @Test func defaultAndRestoredWindowWidths() throws {
+        #expect(WindowPrefs().sidebarWidth == 228)
+        let decoder = JSONDecoder()
+        #expect(try decoder.decode(WindowPrefs.self, from: Data("{}".utf8)).sidebarWidth == 228)
+        #expect(try decoder.decode(WindowPrefs.self, from: Data(#"{"sidebarWidth":328}"#.utf8)).sidebarWidth == 328)
+    }
+
     /// A sidebar kept narrow in Arc (the report's is about 160 pt) gets as narrow in Cra:
     /// down to Arc's 164 pt, where Cra stopped at 220.
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/287"))

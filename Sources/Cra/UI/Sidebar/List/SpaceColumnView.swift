@@ -107,9 +107,8 @@ final class SpaceColumnView: NSView {
 /// The space's emoji and name. Arc 1.171 (live, 1 Nov): a click collapses or expands the pinned
 /// tabs; on hover the fill comes in, the chevron takes the icon's place and the ••• button
 /// (sidebarSpaceEditButton) shows at the trailing edge, all in one frame. The ••• and a
-/// right-click open the same space menu at the pointer. Collapsed, the chevron points right. Arc keeps
-/// it in the icon's place while collapsed; Cra shows the icon at rest and the chevron only on hover
-/// (X DM, 4 Nov), except for a space without an icon, where the chevron is all that shows the state.
+/// right-click open the same space menu at the pointer. A collapsed space keeps its right-pointing
+/// chevron in the icon's place when the pointer leaves.
 /// A Blank Window's header, Arc 1.172 2x captures (6 Nov): the name's glyphs 16.5 pt from the
 /// window's edge, "Move to…" (grey, 11 pt medium, 49 pt wide) ending 25.5 pt from the sidebar's
 /// edge. The offsets are fitted on Cra's own captures of the same points.
@@ -250,8 +249,7 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
         done.textColor = colors.textTertiary
         chevron.contentTintColor = colors.textSecondary
         more.tint = colors.textSecondary
-        let hasIcon = !(emoji.stringValue.isEmpty && symbol.image == nil)
-        let showsChevron = lit || (collapsed && !hasIcon)
+        let showsChevron = lit || collapsed
         chevron.alphaValue = showsChevron ? 1 : 0
         emoji.alphaValue = showsChevron ? 0 : 1
         symbol.alphaValue = showsChevron ? 0 : 1
@@ -909,7 +907,7 @@ final class FavoritesGridView: NSView {
             if animated && t.frame != .zero && t.alphaValue > 0 { t.animator().frame = f } else { t.frame = f }
             if let v = notes[id], let p = playing[id] {
                 // The notes rise from the playing pane's icon and slide along with their tile.
-                let cells = FavoriteTileMetrics.cellFrames(in: NSRect(origin: .zero, size: f.size), count: p.count, vertical: p.vertical)
+                let cells = FavoritesLayout.paneFrames(in: NSRect(origin: .zero, size: f.size), count: p.count, vertical: p.vertical, scale: window?.backingScaleFactor ?? 1)
                 let field = MusicNotes.field(over: cells[min(p.cell, cells.count - 1)].offsetBy(dx: f.minX, dy: f.minY))
                 if animated && v.frame != .zero && !v.isHidden { v.animator().frame = field } else { v.frame = field }
             }
@@ -1341,32 +1339,13 @@ final class FavoritePeekBadge: NSView {
 }
 
 enum FavoriteTileMetrics {
-    static let corner: CGFloat = 13
+    static let corner: CGFloat = 12
     /// A site's icon on a tile (Arc 1.172.1 at 1x, 9 Nov 2026, GitHub #293): 16 pt, centred with the
     /// half point dropped, so 15 pt under the top of a 47 pt tile. Cra drew 20 pt, which looked heavy.
     static let favicon: CGFloat = 16
-    /// The cut between a split's cells (AppTrayItemMaskShape.lineWidth).
-    static let cut: CGFloat = 2
-
-    /// Cell frames along the tile, whole points, the last cell taking what rounding leaves.
-    static func cellFrames(in bounds: CGRect, count n: Int, vertical: Bool) -> [CGRect] {
-        guard n > 1 else { return [bounds] }
-        let length = vertical ? bounds.height : bounds.width
-        let each = (length - CGFloat(n - 1) * cut) / CGFloat(n)
-        var start: CGFloat = 0
-        return (0..<n).map { i in
-            let end = i == n - 1 ? length : (start + each).rounded()
-            defer { start = end + cut }
-            return vertical ? CGRect(x: 0, y: start, width: bounds.width, height: end - start)
-                            : CGRect(x: start, y: 0, width: end - start, height: bounds.height)
-        }
-    }
 }
 
-/// A favorite tile. Arc 1.170: 13 pt circular corners; the active tile is the hover fill with a
-/// 2 pt darker rim; inactive tiles sit ~4.5% darker than the sidebar. A picked tile colour keeps
-/// its hue in every state; hover and selection shade it. With the logo outline setting on, the
-/// rim is a Dia-like gradient of the open site's logo colours instead (PR #267).
+/// A Favorite tile keeps its badge and shadow outside the clipped icon background.
 final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
     let itemID: UUID
     private let spaceID: UUID
@@ -1376,16 +1355,11 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
     private let rim = CAGradientLayer()
     private let rimMask = CAShapeLayer()
     private var favicons: [SidebarFaviconView] = []
-    /// Cuts a split's tile into its cells.
+    private let background = CALayer()
+    private let glow = CALayer()
+    private var paneGlows: [FavoritePaneGlow] = []
     private let cutMask = CAShapeLayer()
-    /// The tile's mask while it is cut: the cut shape, and room for the Peek badge and its
-    /// shadow past the tile's corner.
-    private let tileMask = CALayer()
-    private let badgeRoom = CALayer()
     private var peekBadge: FavoritePeekBadge?
-    /// The tile's own clipping while a badge sticks out past it (a layer corner radius turns
-    /// clipping on, macOS 26), put back once the badge has gone.
-    private var clipsWithoutBadge: Bool?
     private let unreadDot = CALayer()
     /// Live Calendar's Show Time to Next Meeting ("12m", "Now") at the tile's top right.
     private let countdown = CATextLayer()
@@ -1410,7 +1384,7 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
         guard let b = peekBadge else { return nil }
         let f = b.frame
         // Anything clipping the tile or the badge cuts the badge (or its shadow) at the tile's edge.
-        let clipped = clipsToBounds || layer?.masksToBounds == true || (layer?.mask != nil && badgeRoom.isHidden)
+        let clipped = clipsToBounds || layer?.masksToBounds == true
             || b.clipsToBounds || b.layer?.masksToBounds == true
         return String(format: "frame=%.0f,%.0f,%.0fx%.0f inset=%.0f icon=%d clipped=%d", f.minX, f.minY, f.width, f.height,
                       f.maxX - bounds.maxX, b.hasIcon ? 1 : 0, clipped ? 1 : 0)
@@ -1422,9 +1396,17 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
         self.grid = grid
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = FavoriteTileMetrics.corner
-        shade.cornerRadius = FavoriteTileMetrics.corner
-        layer?.addSublayer(shade)
+        clipsToBounds = false
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = 0.1
+        layer?.shadowRadius = 2
+        layer?.shadowOffset = CGSize(width: 0, height: 1)
+        background.cornerRadius = FavoriteTileMetrics.corner
+        background.cornerCurve = .continuous
+        background.masksToBounds = true
+        layer?.addSublayer(background)
+        background.addSublayer(shade)
+        background.addSublayer(glow)
         rim.type = .conic
         rim.startPoint = CGPoint(x: 0.5, y: 0.5)
         rim.endPoint = CGPoint(x: 0.5, y: 0)
@@ -1434,11 +1416,6 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
         rim.mask = rimMask
         rim.zPosition = 5
         layer?.addSublayer(rim)
-        cutMask.fillRule = .evenOdd
-        tileMask.addSublayer(cutMask)
-        badgeRoom.backgroundColor = NSColor.black.cgColor
-        badgeRoom.isHidden = true
-        tileMask.addSublayer(badgeRoom)
         unreadDot.cornerRadius = 3
         layer?.addSublayer(unreadDot)
         countdown.fontSize = 9
@@ -1470,11 +1447,18 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
         while favicons.count < m.cells.count {
             let f = SidebarFaviconView(size: FavoriteTileMetrics.favicon)
             favicons.append(f)
+            let pane = FavoritePaneGlow()
+            paneGlows.append(pane)
+            glow.addSublayer(pane.layer)
             addSubview(f)
         }
-        while favicons.count > m.cells.count { favicons.removeLast().removeFromSuperview() }
+        while favicons.count > m.cells.count {
+            favicons.removeLast().removeFromSuperview()
+            paneGlows.removeLast().layer.removeFromSuperlayer()
+        }
+        for (pane, cell) in zip(paneGlows, m.cells) { pane.show(cell.icon) }
         // Arc 1.171: the open split's tile is one selected tile; the cut shows while it is closed.
-        layer?.mask = m.cells.count > 1 && !m.selected ? tileMask : nil
+        background.mask = m.cells.count > 1 && !m.selected ? cutMask : nil
         if let url = liveCalendarURL, let store = grid?.store {
             LiveCalendarClient.shared.watch(favorite: url, profilePath: store.profilePath(item: itemID))
         }
@@ -1494,13 +1478,22 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if let hex = m.tileColor {
-            layer?.backgroundColor = NSColor(hex: hex).cgColor
+            background.backgroundColor = NSColor(hex: hex).cgColor
             shade.backgroundColor = (m.selected || hovering ? (dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.07)) : .clear).cgColor
         } else {
-            let fill: NSColor = m.selected ? (palette.isDark ? NSColor.white.withAlphaComponent(0.13) : NSColor.white.withAlphaComponent(0.38))
-                : NSColor(hovering ? palette.pillHoverFill : palette.pillFill)
-            layer?.backgroundColor = fill.cgColor
-            shade.backgroundColor = NSColor.clear.cgColor
+            background.backgroundColor = NSColor(palette.pillFill).cgColor
+            shade.backgroundColor = m.selected ? NSColor.white.withAlphaComponent(dark ? 0.45 : 0.8).cgColor : nil
+        }
+        let opacity: Float = dark ? (hovering ? 0.3 : 0.2) : (hovering ? 0.1 : 0)
+        if glow.opacity != opacity {
+            if window != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                let animation = CABasicAnimation(keyPath: "opacity")
+                animation.fromValue = glow.presentation()?.opacity ?? glow.opacity
+                animation.toValue = opacity
+                animation.duration = 0.12
+                glow.add(animation, forKey: "opacity")
+            }
+            glow.opacity = opacity
         }
         if m.logoOutline {
             let selectedCell = m.cells.first { $0.id == m.openCell } ?? m.cells.first
@@ -1542,36 +1535,31 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        background.frame = bounds
         shade.frame = bounds
+        glow.frame = bounds
         rim.frame = bounds
         rimMask.frame = bounds
         let inset = rimMask.lineWidth / 2
-        rimMask.path = CGPath(roundedRect: bounds.insetBy(dx: inset, dy: inset),
-                             cornerWidth: FavoriteTileMetrics.corner - inset,
-                             cornerHeight: FavoriteTileMetrics.corner - inset, transform: nil)
+        let corner = RoundedRectangle(cornerRadius: FavoriteTileMetrics.corner, style: .continuous)
+        rimMask.path = corner.inset(by: inset).path(in: bounds).cgPath
         let cells = cellFrames
         let side = FavoriteTileMetrics.favicon
-        for (f, r) in zip(favicons, cells) {
-            f.frame = NSRect(x: (r.midX - side / 2).rounded(.down), y: (r.midY - side / 2).rounded(.down), width: side, height: side)
+        for (index, cell) in cells.enumerated() where favicons.indices.contains(index) {
+            favicons[index].frame = NSRect(x: (cell.midX - side / 2).rounded(.down), y: (cell.midY - side / 2).rounded(.down), width: side, height: side)
+            paneGlows[index].place(in: cell, tileWidth: bounds.width)
         }
-        if cells.count > 1, layer?.mask != nil {
-            // The cuts are holes in the tile (even-odd), so fill, rim and focus ring all stop at them.
-            let path = CGMutablePath()
-            path.addRoundedRect(in: bounds, cornerWidth: FavoriteTileMetrics.corner, cornerHeight: FavoriteTileMetrics.corner)
-            let vertical = model?.vertical == true
-            for (a, b) in zip(cells, cells.dropFirst()) {
-                path.addRect(vertical ? CGRect(x: 0, y: a.maxY, width: bounds.width, height: b.minY - a.maxY)
-                                      : CGRect(x: a.maxX, y: 0, width: b.minX - a.maxX, height: bounds.height))
-            }
-            tileMask.frame = bounds
+        let outline = corner.path(in: bounds).cgPath
+        if background.mask != nil {
+            let panes = CGMutablePath()
+            panes.addRects(cells)
             cutMask.frame = bounds
-            cutMask.path = path
+            cutMask.path = panes
+            layer?.shadowPath = outline.intersection(panes)
+        } else {
+            layer?.shadowPath = outline
         }
-        if let b = peekBadge {
-            b.frame = FavoritePeekBadge.frame(inTile: bounds)
-            badgeRoom.frame = b.frame.insetBy(dx: -8, dy: -8)
-        }
-        badgeRoom.isHidden = peekBadge == nil
+        peekBadge?.frame = FavoritePeekBadge.frame(inTile: bounds)
         unreadDot.frame = CGRect(x: bounds.width - 5 - 6, y: 5, width: 6, height: 6)
         countdown.frame = CGRect(x: 4, y: 3, width: bounds.width - 9, height: 12)
         focusRing?.frame = bounds
@@ -1584,23 +1572,14 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
         guard let peek else {
             guard let b = peekBadge else { return }
             peekBadge = nil
-            badgeRoom.isHidden = true
-            b.leave { [weak self] in
-                guard let self, self.peekBadge == nil, let clips = self.clipsWithoutBadge else { return }
-                self.clipsToBounds = clips
-                self.clipsWithoutBadge = nil
-            }
+            b.leave {}
             return
         }
         let b = peekBadge ?? {
             let b = FavoritePeekBadge()
             peekBadge = b
-            if clipsWithoutBadge == nil { clipsWithoutBadge = clipsToBounds }
-            clipsToBounds = false
             addSubview(b)
             b.frame = FavoritePeekBadge.frame(inTile: bounds)
-            badgeRoom.frame = b.frame.insetBy(dx: -8, dy: -8)
-            badgeRoom.isHidden = false
             b.enter()
             return b
         }()
@@ -1618,13 +1597,16 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
     }
 
     private var cellFrames: [CGRect] {
-        FavoriteTileMetrics.cellFrames(in: bounds, count: model?.cells.count ?? 1, vertical: model?.vertical == true)
+        FavoritesLayout.paneFrames(in: bounds, count: model?.cells.count ?? 1, vertical: model?.vertical == true, scale: window?.backingScaleFactor ?? 1)
     }
 
     /// The cell under a point; a cut belongs to the cell before it.
     private func cellIndex(at p: NSPoint) -> Int {
-        let vertical = model?.vertical == true
-        return cellFrames.lastIndex { vertical ? $0.minY <= p.y : $0.minX <= p.x } ?? 0
+        // Treat the 2 pt gutters as part of their preceding pane.
+        let cells = cellFrames
+        let point = CGPoint(x: min(max(bounds.minX, p.x), bounds.maxX), y: min(max(bounds.minY, p.y), bounds.maxY))
+        return cells.firstIndex { $0.minX <= point.x && point.x <= $0.maxX + 2
+            && $0.minY <= point.y && point.y <= $0.maxY + 2 } ?? 0
     }
 
     private func trackPointer(_ event: NSEvent) {

@@ -58,14 +58,14 @@ enum PageCommands {
     static func savePageAs(_ host: PageCommandHost) {
         guard let b = host.commandBrowser, let window = host.commandWindow, let page = host.commandPage else { return }
         let panel = NSSavePanel()
-        let format = SavePageFormat(panel: panel)
+        let format = SaveFormatPicker(panel: panel, options: [("Web Page, Single File", "mhtml"), ("Web Page, HTML Only", "html")])
         panel.accessoryView = format.view
         let base = page.title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         panel.nameFieldStringValue = (base.isEmpty ? "Page" : base) + ".mhtml"
         panel.canCreateDirectories = true
         panel.beginSheetModal(for: window) { [weak host] response in
             guard response == .OK, let dest = panel.url else { return }
-            let single = format.singleFile
+            let single = format.fileExtension == "mhtml"
             let (method, params) = single
                 ? ("Page.captureSnapshot", #"{"format":"mhtml"}"#)
                 : ("Runtime.evaluate", #"{"expression":"'<!DOCTYPE html>\n'+document.documentElement.outerHTML","returnByValue":true}"#)
@@ -181,16 +181,18 @@ enum PageCommands {
 /// Save Page As's Format pop-up (Chrome's "Web Page, Single File" and "Web Page, HTML Only");
 /// switching it swaps the name's extension.
 @MainActor
-private final class SavePageFormat: NSObject {
+final class SaveFormatPicker: NSObject {
     let view: NSView
     private let popup = NSPopUpButton(frame: .zero, pullsDown: false)
     private weak var panel: NSSavePanel?
-    var singleFile: Bool { popup.indexOfSelectedItem == 0 }
+    private let options: [(title: String, ext: String)]
+    var fileExtension: String { options[popup.indexOfSelectedItem].ext }
 
-    init(panel: NSSavePanel) {
+    init(panel: NSSavePanel, options: [(title: String, ext: String)]) {
         self.panel = panel
+        self.options = options
         let label = NSTextField(labelWithString: "Format:")
-        popup.addItems(withTitles: ["Web Page, Single File", "Web Page, HTML Only"])
+        popup.addItems(withTitles: options.map(\.title))
         let row = NSStackView(views: [label, popup])
         row.edgeInsets = NSEdgeInsets(top: 10, left: 20, bottom: 10, right: 20)
         view = row
@@ -202,7 +204,7 @@ private final class SavePageFormat: NSObject {
     @objc private func changed() {
         guard let panel else { return }
         let name = (panel.nameFieldStringValue as NSString).deletingPathExtension
-        panel.nameFieldStringValue = name + (singleFile ? ".mhtml" : ".html")
+        panel.nameFieldStringValue = name + "." + fileExtension
     }
 }
 

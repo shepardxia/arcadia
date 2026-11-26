@@ -93,7 +93,8 @@ struct FavoritesSharingTests {
     }
 
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/154"))
-    func settingIsOffUntilTurnedOn() throws {
+    func newProfilesShareWhileOlderSettingsKeepTheirLists() throws {
+        #expect(AppSettings().sharedFavorites)
         let empty = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
         #expect(!empty.sharedFavorites)
         let on = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"sharedFavorites": true}"#.utf8))

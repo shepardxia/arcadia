@@ -367,7 +367,7 @@ enum AskOnPageServiceTests {
             let draft = try await AskOnPageLocalModel.stream(fitted) { _ in }
             let answer = AskOnPage.completeAnswer(draft, source: fitted.source)
             print("Extended case: \(name)\nInput tokens: \(fitted.inputTokens), estimated: \(fitted.estimatedTokenCount), fraction: \(String(describing: fitted.fractionRead))\nFields: \(draft)\nNative: \(String(describing: answer))\n")
-            #if canImport(FoundationModels)
+            #if canImport(FoundationModels) && compiler(>=6.3)
             if #available(macOS 26.4, *) {
                 print("Token measurements base/schema/typed/charged: \(try await AskOnPageLocalModel.measuredCounts(instructions: fitted.instructions, prompt: fitted.prompt))")
             }
@@ -398,7 +398,7 @@ enum AskOnPageServiceTests {
             let draft = try await AskOnPageLocalModel.stream(fitted) { _ in }
             let answer = AskOnPage.completeAnswer(draft, source: fitted.source)
             print("Question: \(question)\nInput tokens: \(fitted.inputTokens), estimated: \(fitted.estimatedTokenCount)\nFields: \(draft)\nNative: \(String(describing: answer))\n")
-            #if canImport(FoundationModels)
+            #if canImport(FoundationModels) && compiler(>=6.3)
             if #available(macOS 26.4, *) {
                 let counts = try await AskOnPageLocalModel.measuredCounts(instructions: fitted.instructions, prompt: fitted.prompt)
                 print("Token measurements base/schema/typed/charged: \(counts)\n")

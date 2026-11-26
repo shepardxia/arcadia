@@ -1822,8 +1822,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         // slid out at the edge: that one is the sidebar, whose rows stay in reach of a Peek (#242, #295).
         // The command bar ⌘T opened from a Peek stays above the Peek (#379).
         let bar: [NSWindow] = commandBar.isOpen && commandPanel.parent === window ? [commandPanel] : []
-        let wanted = panels.compactMap { $0 } + peeks.flatMap(\.peekWindows) + (floatingSidebar?.attachedPanels ?? [])
-            + AgentCursor.panels(over: window) + AgentPill.panels(over: window) + ChromiumDialogs.dialogs(over: window) + PermissionPopover.panels(over: window) + bar
+        var wanted: [NSWindow] = panels.compactMap { $0 }
+        wanted.append(contentsOf: peeks.flatMap(\.peekWindows))
+        wanted.append(contentsOf: floatingSidebar?.attachedPanels ?? [])
+        wanted.append(contentsOf: AgentCursor.panels(over: window))
+        wanted.append(contentsOf: AgentPill.panels(over: window))
+        wanted.append(contentsOf: ChromiumDialogs.dialogs(over: window))
+        wanted.append(contentsOf: PermissionPopover.panels(over: window))
+        wanted.append(contentsOf: bar)
         // Already the last children, in order, and showing: re-adding each one rebuilt the
         // window's ordering group, a window server round trip, on every tab switch.
         let children = window.childWindows ?? []

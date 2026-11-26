@@ -280,6 +280,7 @@ enum LinkSummaryModel {
         let model = SystemLanguageModel.default
         let session = LanguageModelSession(model: model, instructions: LinkSummaryPrompt.instructions)
         let prompt = input.prompt
+        #if compiler(>=6.3)
         if #available(macOS 26.4, *) {
             let size = contextSize ?? model.contextSize
             let count = count ?? tokenCount
@@ -291,12 +292,14 @@ enum LinkSummaryModel {
             }
             guard LinkSummaryPrompt.fitsContext(inputTokens: tokens, contextSize: size) else { throw overflow() }
         }
+        #endif
         // Earlier systems have no token API: the model's own exceededContextWindowSize starts the
         // compact retry instead.
         try Task.checkCancellation()
         return try await (stream ?? generate)(session, prompt, LinkSummaryPrompt.responseTokenLimit, partial)
     }
 
+    #if compiler(>=6.3)
     @available(macOS 26.4, *)
     private static func tokenCount(_ input: TokenInput) async throws -> Int {
         let model = SystemLanguageModel.default
@@ -307,6 +310,7 @@ enum LinkSummaryModel {
         }
     }
 
+    #endif
     private static func overflow() -> LanguageModelSession.GenerationError {
         .exceededContextWindowSize(.init(debugDescription: "Preview input exceeds local context budget"))
     }

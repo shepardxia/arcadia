@@ -31,6 +31,54 @@ let engineFrameworks = Context.environment["CRA_ENGINE_FRAMEWORKS"] ?? "\(Contex
 // scripts/build.sh copies Sparkle.framework into Cra.app/Contents/Frameworks.
 let sparkleRoot = "\(Context.packageDirectory)/vendor/sparkle"
 
+let engineTargets: [Target] = chromiumEngine ? [
+    // The bridge lives in Chrome's framework (engine/chromium/cra/bridge.mm); this target is its header.
+    .target(
+        name: "CraCEF",
+        path: "Sources/CraCEF",
+        exclude: ["CraCEF.mm", "CraContentBlocker.h"],
+        sources: ["ChromiumEngine.m"],
+        publicHeadersPath: "include",
+        linkerSettings: [
+            .unsafeFlags(["-F", engineFrameworks, "-Xlinker", "-needed_framework", "-Xlinker", "Cra Framework"]),
+            .linkedFramework("AppKit"),
+        ]
+    ),
+] : [
+    // Objective-C++ bridge between Swift and CEF.
+    .target(
+        name: "CraCEF",
+        path: "Sources/CraCEF",
+        exclude: ["ChromiumEngine.m"],
+        publicHeadersPath: "include",
+        cxxSettings: [.unsafeFlags(cefCXXFlags + ["-fobjc-arc"])],
+        linkerSettings: [
+            // Cra links the framework at launch, like the helpers (Sources/CraHelper/main.cc).
+            .unsafeFlags(cefLinkerFlags + ["-F", "\(cefRoot)/Release", "-Xlinker", "-needed_framework",
+                                           "-Xlinker", "Chromium Embedded Framework"]),
+            .linkedLibrary("cef_dll_wrapper"),
+            .linkedFramework("AppKit"),
+            .linkedFramework("IOSurface"),
+        ]
+    ),
+    // Subprocess executable (renderer, GPU, utility...). Bundled five
+    // times as "Cra Helper*.app" inside Cra.app/Contents/Frameworks.
+    .executableTarget(
+        name: "CraHelper",
+        path: "Sources/CraHelper",
+        exclude: ["ChromiumEmbeddedFramework.tbd"],
+        cxxSettings: [.unsafeFlags(cefCXXFlags)],
+        linkerSettings: [
+            // The framework is a launch-time dependency, not a dlopen (main.cc says why).
+            .unsafeFlags(cefLinkerFlags + ["-Xlinker", "-needed_library", "-Xlinker",
+                "\(Context.packageDirectory)/Sources/CraHelper/ChromiumEmbeddedFramework.tbd"]),
+            .linkedLibrary("cef_dll_wrapper"),
+            .linkedFramework("AppKit"),
+            .linkedFramework("IOSurface"),
+        ]
+    ),
+]
+
 let package = Package(
     name: "Cra",
     platforms: [.macOS(.v14)],
@@ -47,53 +95,7 @@ let package = Package(
     targets: [
         .executableTarget(name: "CraPluginHost", path: "Sources/CraPluginHost",
                           linkerSettings: [.linkedFramework("JavaScriptCore")]),
-    ] + (chromiumEngine ? [
-        // The bridge lives in Chrome's framework (engine/chromium/cra/bridge.mm); this target is its header.
-        .target(
-            name: "CraCEF",
-            path: "Sources/CraCEF",
-            exclude: ["CraCEF.mm", "CraContentBlocker.h"],
-            sources: ["ChromiumEngine.m"],
-            publicHeadersPath: "include",
-            linkerSettings: [
-                .unsafeFlags(["-F", engineFrameworks, "-Xlinker", "-needed_framework", "-Xlinker", "Cra Framework"]),
-                .linkedFramework("AppKit"),
-            ]
-        ),
-    ] : [
-        // Objective-C++ bridge between Swift and CEF.
-        .target(
-            name: "CraCEF",
-            path: "Sources/CraCEF",
-            exclude: ["ChromiumEngine.m"],
-            publicHeadersPath: "include",
-            cxxSettings: [.unsafeFlags(cefCXXFlags + ["-fobjc-arc"])],
-            linkerSettings: [
-                // Cra links the framework at launch, like the helpers (Sources/CraHelper/main.cc).
-                .unsafeFlags(cefLinkerFlags + ["-F", "\(cefRoot)/Release", "-Xlinker", "-needed_framework",
-                                               "-Xlinker", "Chromium Embedded Framework"]),
-                .linkedLibrary("cef_dll_wrapper"),
-                .linkedFramework("AppKit"),
-                .linkedFramework("IOSurface"),
-            ]
-        ),
-        // Subprocess executable (renderer, GPU, utility...). Bundled five
-        // times as "Cra Helper*.app" inside Cra.app/Contents/Frameworks.
-        .executableTarget(
-            name: "CraHelper",
-            path: "Sources/CraHelper",
-            exclude: ["ChromiumEmbeddedFramework.tbd"],
-            cxxSettings: [.unsafeFlags(cefCXXFlags)],
-            linkerSettings: [
-                // The framework is a launch-time dependency, not a dlopen (main.cc says why).
-                .unsafeFlags(cefLinkerFlags + ["-Xlinker", "-needed_library", "-Xlinker",
-                    "\(Context.packageDirectory)/Sources/CraHelper/ChromiumEmbeddedFramework.tbd"]),
-                .linkedLibrary("cef_dll_wrapper"),
-                .linkedFramework("AppKit"),
-                .linkedFramework("IOSurface"),
-            ]
-        ),
-    ]) + [
+    ] + engineTargets + [
         // Dock tile plug-in: keeps the icon picked in Settings after Cra quits.
         .target(
             name: "CraDockTile",
@@ -105,6 +107,7 @@ let package = Package(
             name: "Cra",
             dependencies: ["CraCEF", .product(name: "CraCore", package: "CraCore")],
             path: "Sources/Cra",
+            exclude: ["Services/SettingsSyncService.swift", "UI/Settings/SyncSection.swift"],
             swiftSettings: [.unsafeFlags(["-F", sparkleRoot]), .unsafeFlags(["-Onone"], .when(configuration: .debug))],
             linkerSettings: [.unsafeFlags(["-F", sparkleRoot, "-framework", "Sparkle",
                                            "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]

@@ -24,10 +24,11 @@ public enum MCPInputPlan {
                               y: (start.y + end.y) / 2 + (end.x - start.x) / length * bend)
         return (1...steps).map { index in
             let fraction = Double(index) / Double(steps)
-            let t = fraction * fraction * (3 - 2 * fraction)
+            let t = CGFloat(fraction * fraction * (3 - 2 * fraction))
             let u = 1 - t
-            return Move(point: CGPoint(x: u * u * start.x + 2 * u * t * control.x + t * t * end.x,
-                                       y: u * u * start.y + 2 * u * t * control.y + t * t * end.y),
+            let a = u * u, b = 2 * u * t, c = t * t
+            return Move(point: CGPoint(x: a * start.x + b * control.x + c * end.x,
+                                       y: a * start.y + b * control.y + c * end.y),
                         delay: duration / Double(steps))
         }
     }

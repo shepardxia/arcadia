@@ -2,9 +2,8 @@ import AppKit
 import SwiftUI
 
 /// Settings' first tab, laid out as Arc 1.172.2's Account tab (Victor, 12 Nov 2026): the default-browser banner over
-/// the window, the member card on the left with Share, Save and Copy under it, and on the right the cards: Sync where
-/// Arc has the account and Sync Sidebar, then "Share Cra with a Friend" where Arc has "Gift Arc to a Friend".
-struct SyncPane: View {
+/// the window, the member card on the left with Share, Save and Copy under it, and sharing on the right.
+struct MemberPane: View {
     private let system = SystemIntegration.shared
     @State private var sharing = false
 
@@ -20,11 +19,8 @@ struct SyncPane: View {
                 HStack(alignment: .top, spacing: 34) {
                     MemberCardColumn()
                         .frame(width: MemberCardFace.size.width)
-                    VStack(alignment: .leading, spacing: 0) {
-                        SyncSection()
-                        ShareCraCard { sharing = true }.padding(.top, 20)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    ShareCraCard { sharing = true }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.top, 28)
             }

@@ -17,7 +17,7 @@ enum TidyTabsModel {
     typealias Attempt = @MainActor (TidyTabs.Request) async throws -> Answer
 
     static var promptByteLimit: Int {
-        #if canImport(FoundationModels)
+        #if canImport(FoundationModels) && compiler(>=6.3)
         if #available(macOS 26.4, *) { return TidyTabs.maximumPromptBytes }
         #endif
         return TidyTabs.fallbackPromptBytes
@@ -43,6 +43,7 @@ enum TidyTabsModel {
             guard model.availability == .available else { throw Failure.unavailable }
             var request = initial
             do {
+                #if compiler(>=6.3)
                 if #available(macOS 26.4, *) {
                     // Exact SDK counts per component; 256 tokens reserve message/framing overhead.
                     let instructions = try await model.tokenCount(for: Instructions { TidyTabs.instructions })
@@ -58,6 +59,10 @@ enum TidyTabsModel {
                     }
                     request = fitted
                 }
+                #else
+                guard let fitted = request.fittingEstimatedContext(4096) else { throw Failure.contextLimit(request) }
+                request = fitted
+                #endif
                 try Task.checkCancellation()
                 let session = LanguageModelSession(model: model, instructions: TidyTabs.instructions)
                 let answer = try await session.respond(to: request.prompt, generating: TidyAnswer.self,

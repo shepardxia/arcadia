@@ -118,8 +118,8 @@ struct AdvancedPane: View {
                                    detail: importDetail,
                                    trailing: { Button("Import…") { actions.importData() } })
                 SettingsCardDivider()
-                SettingsPlainRow("Export spaces and pinned tabs",
-                                   detail: "Save every space’s favorites, pinned tabs and folders as a bookmarks file that Chrome, Safari, Firefox and other browsers can import.",
+                SettingsPlainRow("Export Data",
+                                   detail: "Save your Spaces, Favorites, and tabs as Markdown.",
                                    trailing: { Button("Export…") { SidebarExport.run(store, in: NSApp.keyWindow) } })
             }
 

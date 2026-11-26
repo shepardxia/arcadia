@@ -258,31 +258,6 @@ if [ -n "${CRA_PROVISIONING_PROFILE:-}" ] && [ "$IDENTITY" != "-" ]; then
   else
     echo "Note: the provisioning profile has no web-browser.public-key-credential; iCloud Keychain passkeys stay off" >&2
   fi
-  # iCloud sync (Settings ▸ General ▸ Sync) needs the container entitlements the profile grants
-  # once iCloud Documents is on for the App ID. The first container is also named in Info.plist,
-  # so the folder shows in iCloud Drive as "Cra".
-  if CONTAINER="$($PB -c "Print :Entitlements:com.apple.developer.ubiquity-container-identifiers:0" "$PROFILE" 2>/dev/null)"; then
-    for key in com.apple.developer.ubiquity-container-identifiers com.apple.developer.icloud-container-identifiers; do
-      $PB -c "Add :$key array" "$APP_ENTITLEMENTS"
-      i=0
-      while id="$($PB -c "Print :Entitlements:com.apple.developer.ubiquity-container-identifiers:$i" "$PROFILE" 2>/dev/null)"; do
-        $PB -c "Add :$key:$i string $id" "$APP_ENTITLEMENTS"
-        i=$((i + 1))
-      done
-    done
-    $PB -c "Add :com.apple.developer.icloud-services array" -c "Add :com.apple.developer.icloud-services:0 string CloudDocuments" "$APP_ENTITLEMENTS"
-    # A Developer ID profile grants Development and Production; a distributed build uses
-    # Production, as Xcode's Developer ID export claims it.
-    if $PB -c "Print :Entitlements:com.apple.developer.icloud-container-environment" "$PROFILE" >/dev/null 2>&1; then
-      $PB -c "Add :com.apple.developer.icloud-container-environment string Production" "$APP_ENTITLEMENTS"
-    fi
-    $PB -c "Add :NSUbiquitousContainers dict" -c "Add :NSUbiquitousContainers:$CONTAINER dict" \
-        -c "Add :NSUbiquitousContainers:$CONTAINER:NSUbiquitousContainerIsDocumentScopePublic bool true" \
-        -c "Add :NSUbiquitousContainers:$CONTAINER:NSUbiquitousContainerName string Cra" \
-        -c "Add :NSUbiquitousContainers:$CONTAINER:NSUbiquitousContainerSupportedFolderLevels string Any" "$APP/Contents/Info.plist"
-  else
-    echo "Note: the provisioning profile grants no iCloud container; iCloud sync stays off" >&2
-  fi
 fi
 sign "$APP" "$APP_ENTITLEMENTS"
 if [ "$IDENTITY" != "-" ]; then

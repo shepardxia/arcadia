@@ -4,6 +4,7 @@
 # press anywhere along the row finds a button, while the boxes and their hover fill stay where Arc draws them.
 # The sidebar is 328 pt wide: ← 222–254, → 256–288, ↻ 290–322 (SidebarHeaderLayout), on the 24 pt line.
 budget rss=900 stalls50=40
+seed windows.json {"sidebarWidth":328}
 seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false}
 cra://debug?windowSize=1200x800
 cra://open?url=${PAGE}?n=one

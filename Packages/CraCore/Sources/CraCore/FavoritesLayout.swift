@@ -58,4 +58,30 @@ public struct FavoritesLayout: Equatable {
         guard let open, index >= open else { return index }
         return index + 1
     }
+
+    /// Pane rectangles in a saved split Favorite, in top-left coordinates. Arc 1.174
+    /// wraps horizontal splits according to the tile aspect ratio and vertical ones into two rows.
+    public static func paneFrames(in bounds: CGRect, count: Int, vertical: Bool, scale: CGFloat) -> [CGRect] {
+        guard count > 0 else { return [] }
+        guard count > 1, bounds.width > 0, bounds.height > 0 else { return Array(repeating: bounds, count: count) }
+        let strips = vertical ? min(2, count) : max(1, Int(min(CGFloat(count), 2 * bounds.width / bounds.height)))
+        let capacity = (count + strips - 1) / strips
+        let pixels = max(1, scale)
+        func edge(_ value: CGFloat) -> CGFloat { (value * pixels).rounded() / pixels }
+        var frames: [CGRect] = []
+        for strip in 0..<strips {
+            let members = min(capacity, count - frames.count - (strips - strip - 1))
+            for member in 0..<members {
+                let (x, columns) = vertical ? (member, members) : (strip, strips)
+                let (y, rows) = vertical ? (strip, strips) : (member, members)
+                let w = bounds.width / CGFloat(columns), h = bounds.height / CGFloat(rows)
+                let left = edge(bounds.minX + CGFloat(x) * w + (x == 0 ? 0 : 1))
+                let top = edge(bounds.minY + CGFloat(y) * h + (y == 0 ? 0 : 1))
+                let right = edge(bounds.minX + CGFloat(x + 1) * w - (x + 1 == columns ? 0 : 1))
+                let bottom = edge(bounds.minY + CGFloat(y + 1) * h - (y + 1 == rows ? 0 : 1))
+                frames.append(CGRect(x: left, y: top, width: max(0, right - left), height: max(0, bottom - top)))
+            }
+        }
+        return frames
+    }
 }

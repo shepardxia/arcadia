@@ -31,7 +31,8 @@ public enum PictureInPictureLayout {
     /// (10 from 400 pt) around a 12 pt glyph: a button's centre is 26, 30 or 32 pt from the
     /// edges. The reporter measured 26 on a tiny window (#246).
     public static func buttonCentreInset(width: CGFloat) -> CGFloat {
-        width < 280 ? 12 + 8 + 6 : width < 400 ? 16 + 8 + 6 : 16 + 10 + 6
+        if width < 280 { return 26 }
+        return width < 400 ? 30 : 32
     }
 
     /// Play/pause in the middle with the ±15 s skips on either side, sized by Arc's size classes
@@ -65,8 +66,7 @@ public enum PictureInPictureLayout {
 
     /// Arc's Minimize (`minus`, "Minimize") sits left of Close and leaves Picture in Picture with
     /// the video playing on in its tab (#434). Arc leaves it out of its smallest windows (none at
-    /// 224 and 277 pt wide in the #246 reporter's captures, there at 396); Cra shows it at every
-    /// size, since a tiny window has room for it too (the maintainer's decision, #462).
+    /// 224 and 277 pt wide in the #246 captures, present at 396).
     /// Between Minimize and Close: the 6 pt next to the pair in Arc 1.173's binary (inferred to be
     /// the group's spacing).
     static let minimizeGap: CGFloat = 6
@@ -77,7 +77,7 @@ public enum PictureInPictureLayout {
     /// between them (truncated in the middle when it doesn't fit; nil when there's no room at all).
     public struct TopBar: Equatable, Sendable {
         public var back: CGRect
-        public var minimize: CGRect
+        public var minimize: CGRect?
         public var close: CGRect
         public var address: CGRect?
     }
@@ -87,8 +87,8 @@ public enum PictureInPictureLayout {
         let y = c - b / 2
         let back = CGRect(x: c - b / 2, y: y, width: backWidth ?? b, height: b)
         let close = CGRect(x: width - c - b / 2, y: y, width: b, height: b)
-        let minimize = CGRect(x: close.minX - minimizeGap - b, y: y, width: b, height: b)
-        let room = 2 * (min(width / 2 - back.maxX, minimize.minX - width / 2) - addressGap)
+        let minimize = width < 280 ? nil : CGRect(x: close.minX - minimizeGap - b, y: y, width: b, height: b)
+        let room = 2 * (min(width / 2 - back.maxX, (minimize ?? close).minX - width / 2) - addressGap)
         let w = min(addressWidth, room)
         let address = addressWidth > 0 && w >= addressMinWidth
             ? CGRect(x: width / 2 - w / 2, y: c - addressFontSize, width: w, height: 2 * addressFontSize) : nil
@@ -96,13 +96,13 @@ public enum PictureInPictureLayout {
     }
 
     /// The limits on the window's size: at least 224 × 126 pt for the video's shape, as in Arc
-    /// 1.172 (a 16:9 video can't be made smaller than that), at most the display's visible frame.
-    /// Arc stops at 61.7 % of the screen's width and the visible height less 20 pt; Cra goes to
-    /// the whole visible frame on purpose (the maintainer's decision, 12 Nov). The window keeps
+    /// 1.172 (a 16:9 video can't be made smaller than that), at most 61.7 % of the screen width
+    /// and the visible height less 20 pt. The window keeps
     /// the video's aspect ratio inside them. `screen` is the display's whole frame.
     public static func sizeLimits(aspect a: CGFloat, screen: CGRect, visible: CGRect) -> (min: CGSize, max: CGSize) {
         let minW = max(224, 126 * a)
-        let maxW = max(224, visible.width.rounded(.down)), maxH = max(126, visible.height.rounded(.down))
+        let maxW = max(224, min(visible.width, screen.width * 0.617).rounded(.down))
+        let maxH = max(126, (visible.height - 20).rounded(.down))
         return (CGSize(width: minW, height: (minW / a).rounded()), CGSize(width: maxW, height: maxH))
     }
 

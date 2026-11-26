@@ -618,9 +618,8 @@ public struct AppSettings: Codable, Equatable {
     public var littleWindowShortcutEverywhere: Bool = true
     /// Arc's "Open Little Arc when clicking on links with ⌥⌘ held" (optionCommandClickLittleArcEntryPointEnabled,
     /// on in the Arc 1.172.2 measured on 11 Nov 2026): a link clicked with both keys down opens in a Little Window
-    /// (LittleWindowTrigger). Off in Cra, unlike Arc: since 0.1.38 a ⌘⌥-click opens Split View (#298,
-    /// Chromium 156's own split view click), and this switch takes that click over.
-    public var littleWindowOnOptionCommandClick: Bool = false
+    /// (LittleWindowTrigger). Disabling it lets Chromium handle the split-view click.
+    public var littleWindowOnOptionCommandClick: Bool = true
     /// A page's "Open Link in New Tab" switches to the tab it opens (LinkMenu). Off as in Arc, whose
     /// item leaves the page in front and the tab loading behind it (GitHub #276). A new key: #183's
     /// openLinksInBackground was off (switch) in every settings.json that never turned it on.
@@ -779,8 +778,8 @@ public struct AppSettings: Codable, Equatable {
     /// dock's lone space icon) can be hidden, for people who don't use spaces.
     public var showSpaceHeaderOnSingleSpace: Bool = true
     /// GitHub #154: the spaces of one profile show one set of favorites, as Arc's do (a topApps
-    /// container per profile). Off by default: Cra keeps favorites per space (FavoritesSharing).
-    public var sharedFavorites: Bool = false
+    /// container per profile). Older Cra profiles can keep separate lists (FavoritesSharing).
+    public var sharedFavorites: Bool = true
     /// GitHub #24, not in Arc: the page fills the window with no margin and no rounded
     /// card, like a traditional browser. Off by default.
     public var edgeToEdgeContent: Bool = false
@@ -937,7 +936,7 @@ public struct WindowSession: Codable, Equatable, Identifiable {
 }
 
 public struct WindowPrefs: Codable, Equatable {
-    public var sidebarWidth: Double = 328
+    public var sidebarWidth: Double
     public var expandedFolders: Set<UUID> = []
     public var collapsedPinnedSpaces: Set<UUID> = []
     /// Arc's topAppsEmptyStateDismissedForProfiles: favorites containers whose empty-state card
@@ -965,7 +964,7 @@ public struct WindowPrefs: Codable, Equatable {
     /// The profile picked for each site in a Little Window (Arc's domainToProfilePreferences).
     public var siteProfiles = SiteProfiles()
 
-    public init(sidebarWidth: Double = 328, expandedFolders: Set<UUID> = [], collapsedPinnedSpaces: Set<UUID> = [],
+    public init(sidebarWidth: Double = SidebarResize.snapWidth, expandedFolders: Set<UUID> = [], collapsedPinnedSpaces: Set<UUID> = [],
                 favoritesEmptyStateDismissed: Set<UUID> = [], peekedFolders: [UUID: [UUID]] = [:],
                 windows: [WindowSession] = [WindowSession()], littleWindowSize: String? = nil, sidebarVisibleInNewWindows: Bool = true) {
         self.sidebarWidth = sidebarWidth
@@ -1157,7 +1156,7 @@ extension WindowPrefs {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        sidebarWidth = try c.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? 328
+        sidebarWidth = try c.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? SidebarResize.snapWidth
         expandedFolders = try c.decodeIfPresent(Set<UUID>.self, forKey: .expandedFolders) ?? []
         collapsedPinnedSpaces = try c.decodeIfPresent(Set<UUID>.self, forKey: .collapsedPinnedSpaces) ?? []
         favoritesEmptyStateDismissed = try c.decodeIfPresent(Set<UUID>.self, forKey: .favoritesEmptyStateDismissed) ?? []

@@ -16,7 +16,7 @@ cra://debug?cdp=Runtime.evaluate&params={"expression":"(resizeTo(500,400),moveTo
 expect-log "value":"resized 
 wait 1
 cra://debug?windowState=after
-expect-log window state after: main0 .*card=328,10,10,10
+expect-log window state after: main0 .*card=228,10,10,10
 cra://debug?chromeWindows=after
 expect-log chrome windows after: seen=0 of [0-9]+ \(BrowserNativeWidgetWindow on a0\.0 1200x1 parent=Cra\.CraWindow
 # A dialog still comes up over the page afterwards.

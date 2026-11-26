@@ -4,6 +4,7 @@
 # a wide one alike. The two presses go to the edge as AppKit sends them (clickCount 1, then 2), and the width is
 # kept for the next launch.
 budget rss=600 stalls50=10
+seed windows.json {"sidebarWidth":328}
 seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
 cra://debug?windowSize=1280x800
 cra://open?url=${PAGE}?n=edge

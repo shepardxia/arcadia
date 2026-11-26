@@ -120,7 +120,8 @@ final class PictureInPictureControlsView: NSView {
                                                 addressWidth: addressLabel.stringValue.isEmpty ? 0 : PictureInPictureButton.textWidth(addressLabel))
         backButton.frame = bar.back
         closeButton.frame = bar.close
-        minimizeButton.frame = bar.minimize
+        minimizeButton.isHidden = bar.minimize == nil
+        if let frame = bar.minimize { minimizeButton.frame = frame }
         addressLabel.isHidden = bar.address == nil
         if let a = bar.address {
             let h = ceil(addressLabel.intrinsicContentSize.height)

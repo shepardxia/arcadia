@@ -164,8 +164,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         handoff.start()
         MCPServer.shared.start(app: self)
         composition.startPeriodicWork(autoArchived: { [weak self] in self?.noteAutoArchived($0) }) { [weak self] in self?.sleepIdleTabs() }
-        composition.sync.keybindingsChanged = { [weak self] in self?.bindings.reloadOverrides() }
-        composition.sync.start()
         SharingService.shared.start(store: store, clock: composition.clock)
         observeSystemWake()
         logSidebarProblems()
@@ -3009,8 +3007,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 return
             }
             // What the Dock tile and the ⌘-Tab switcher show for Cra (#319).
-            // What the last look at the sync folder found, and whether a mix is being waited out (#378).
-            if let label = dict["sync"] { CraLog.note("sync \(label): \(composition.sync.readout())"); return }
             // handoff=<label>: the page Handoff offers the user's iPhone now (#745).
             if let label = dict["handoff"] { CraLog.note("handoff \(label): \(handoff.offered?.absoluteString ?? "none")"); return }
             if let label = dict["dockTile"] { CraLog.note("dock tile \(label): \(AppIconManager.shared.dockTileReadout())"); return }
@@ -4554,7 +4550,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 },
                 essentialShortcuts: { [weak self] in self?.perform("essentialShortcuts") },
                 copyVersion: { [weak self] in self?.copyVersion() })
-            let c = SettingsWindowController(store: store, bindings: bindings, sync: composition.sync, actions: actions)
+            let c = SettingsWindowController(store: store, bindings: bindings, actions: actions)
             settingsController = c
             settingsWindow = c.window
             // Settings opened from the menu bar item: closing it puts Cra back in the menu bar.

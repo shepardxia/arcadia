@@ -5,6 +5,16 @@ import Testing
 /// Arc's favorites grid as measured (docs/arc-reverse-engineering.md, "Favorites grid columns
 /// and Peek"). Arc's widths are the sidebar's; the grid is 16 pt narrower (8 pt each side).
 struct FavoritesLayoutTests {
+    @Test func squareSplitTileWrapsItsThirdPane() {
+        let tile = CGRect(x: 0, y: 0, width: 47, height: 47)
+        let horizontal = FavoritesLayout.paneFrames(in: tile, count: 3, vertical: false, scale: 2)
+        #expect(horizontal == [CGRect(x: 0, y: 0, width: 22.5, height: 22.5),
+                               CGRect(x: 0, y: 24.5, width: 22.5, height: 22.5),
+                               CGRect(x: 24.5, y: 0, width: 22.5, height: 47)])
+        let vertical = FavoritesLayout.paneFrames(in: tile, count: 3, vertical: true, scale: 2)
+        #expect(vertical == horizontal.map { CGRect(x: $0.minY, y: $0.minX, width: $0.height, height: $0.width) })
+    }
+
     /// Arc 1.170, 29 Oct: four favorites, sidebar width → columns and the tile width Arc's AX
     /// frames report (whole points; nil where it wasn't written down).
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/12"), arguments: [

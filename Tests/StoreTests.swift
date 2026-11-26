@@ -2917,6 +2917,7 @@ enum StoreTests {
     @MainActor
     private static func sharedFavorites() {
         let store = AppComposition(clock: ManualScheduler()).store
+        store.setFavoritesShared(false)
         let home = store.focusedSpaceID
         // Spaces earlier tests saved would share Default's list too.
         for s in store.orderedSpaces where s.id != home { store.deleteSpace(s.id) }

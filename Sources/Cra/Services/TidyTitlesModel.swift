@@ -12,6 +12,7 @@ enum TidyTitlesModel {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {
             try Task.checkCancellation()
+            #if compiler(>=6.3)
             if #available(macOS 26.4, *) {
                 let model = SystemLanguageModel.default
                 let instructionTokens = try await model.tokenCount(for: Instructions(instructions))
@@ -24,6 +25,7 @@ enum TidyTitlesModel {
                     throw LanguageModelSession.GenerationError.exceededContextWindowSize(.init(debugDescription: "Pinned title input exceeds local context budget"))
                 }
             }
+            #endif
             let session = LanguageModelSession(instructions: instructions)
             let result = try await session.respond(to: prompt, generating: TidyTitleAnswer.self,
                 options: GenerationOptions(sampling: .greedy, maximumResponseTokens: responseLimit))

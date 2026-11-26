@@ -59,11 +59,10 @@ struct LittleWindowTriggerTests {
         #expect(!Self.opens(""))
     }
 
-    /// Off by default, unlike Arc: since 0.1.38 a ⌘⌥-click opens Split View (#298, Chromium 156's split
-    /// view click), and the switch would take that click over.
+    /// New installs use Arc's gesture. Older Cra settings keep their split-view shortcut.
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/373"))
     func theSwitchIsKeptInSettingsAndOlderFilesGetTheDefault() throws {
-        #expect(!AppSettings().littleWindowOnOptionCommandClick)
+        #expect(AppSettings().littleWindowOnOptionCommandClick)
         var s = AppSettings()
         s.littleWindowOnOptionCommandClick = true
         let data = try JSONEncoder().encode(s)

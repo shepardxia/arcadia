@@ -86,7 +86,7 @@ final class SettingsWindowController: NSWindowController {
     /// Arc opens Settings on its first tab each time it is opened, not on the one used last.
     func showFirstTabIfClosed() { if window?.isVisible != true { nav.show(.first) } }
 
-    init(store: SidebarStore, bindings: KeyBindingRegistry, sync: SettingsSyncService, actions: SettingsActions) {
+    init(store: SidebarStore, bindings: KeyBindingRegistry, actions: SettingsActions) {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: SettingsMetrics.windowSize),
                               styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         super.init(window: window)
@@ -100,7 +100,7 @@ final class SettingsWindowController: NSWindowController {
         // do, instead of macOS swiping back to a Desktop to show it; one shown before follows to the active Space (#431).
         window.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
         let root = SettingsRoot(nav: nav, actions: actions) { [weak window] tab in window?.title = tab.title(fullName: NSFullUserName()) }
-            .environment(store).environment(bindings).environment(sync)
+            .environment(store).environment(bindings)
         let host = NSHostingController(rootView: root)
         host.sizingOptions = []
         window.contentViewController = host
@@ -152,7 +152,7 @@ struct SettingsRoot: View {
 
     @ViewBuilder private var pane: some View {
         switch nav.tab {
-        case .sync: SyncPane()
+        case .sync: MemberPane()
         case .general: GeneralPane(nav: nav)
         case .profiles: ProfilesPane(nav: nav, actions: actions)
         case .max: MaxPane()

@@ -19,9 +19,8 @@ struct PictureInPictureLayoutTests {
         #expect(bar.back == CGRect(x: 13, y: 13, width: 26, height: 26))
         #expect(bar.close == CGRect(x: 184, y: 13, width: 26, height: 26))
         let a = try! #require(bar.address)
-        // Minimize beside Close at every size (#462) leaves 65 pt of the 85 for the address here.
-        #expect(a.midX == 111.5 && a.midY == 26 && a.width == 65)
-        #expect(a.minX >= bar.back.maxX + 8 && a.maxX <= bar.minimize.minX - 8)
+        #expect(a.midX == 111.5 && a.midY == 26 && a.width == 85)
+        #expect(a.minX >= bar.back.maxX + 8 && a.maxX <= bar.close.minX - 8)
     }
 
     /// Chromium's view never hears the pointer over its PiP window (#535): the area it adds on a
@@ -39,7 +38,7 @@ struct PictureInPictureLayoutTests {
 
     @Test func longAddressIsCutToTheRoomAndDroppedWithoutRoom() {
         let bar = PictureInPictureLayout.topBar(width: 223, buttonSize: 26, addressWidth: 400)
-        #expect(bar.address?.width == 2 * (152 - 111.5 - 8))
+        #expect(bar.address?.width == 2 * (184 - 111.5 - 8))
         #expect(PictureInPictureLayout.topBar(width: 110, buttonSize: 26, addressWidth: 85).address == nil)
         #expect(PictureInPictureLayout.topBar(width: 223, buttonSize: 26, addressWidth: 0).address == nil)
     }
@@ -56,17 +55,15 @@ struct PictureInPictureLayoutTests {
     }
 
     /// Arc's Minimize sits left of Close, 6 pt from it, and the address keeps clear of it (#434).
-    /// Arc leaves it out below 280 pt wide; Cra shows it at every size, down to the smallest
-    /// window (224 pt), where the three buttons still have room and don't touch (#462).
+    /// Minimize leaves the top bar below 280 pt wide.
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/434"), .bug("https://github.com/VictorKildahl/cra/issues/462"))
-    func minimizeSitsBeforeCloseAtEverySize() {
+    func minimizeSitsBeforeCloseOutsideTheTinySizeClass() {
         let tiny = PictureInPictureLayout.topBar(width: 224, buttonSize: 26, addressWidth: 85)
         #expect(tiny.close == CGRect(x: 185, y: 13, width: 26, height: 26))
-        #expect(tiny.minimize == CGRect(x: 153, y: 13, width: 26, height: 26))
-        #expect(tiny.back.maxX < tiny.minimize.minX)
+        #expect(tiny.minimize == nil)
         let ta = try! #require(tiny.address)
-        #expect(ta.minX >= tiny.back.maxX + 8 && ta.maxX <= tiny.minimize.minX - 8)
-        #expect(PictureInPictureLayout.topBar(width: 277, buttonSize: 26, addressWidth: 85).minimize == CGRect(x: 206, y: 13, width: 26, height: 26))
+        #expect(ta.minX >= tiny.back.maxX + 8 && ta.maxX <= tiny.close.minX - 8)
+        #expect(PictureInPictureLayout.topBar(width: 277, buttonSize: 26, addressWidth: 85).minimize == nil)
         let bar = PictureInPictureLayout.topBar(width: 396, buttonSize: 26, addressWidth: 400)
         #expect(bar.close == CGRect(x: 353, y: 17, width: 26, height: 26))
         #expect(bar.minimize == CGRect(x: 321, y: 17, width: 26, height: 26))
@@ -78,24 +75,22 @@ struct PictureInPictureLayoutTests {
     let visible = CGRect(x: 0, y: 80, width: 1920, height: 975)
 
     /// The limits: never below 224 × 126 for 16:9 (the 223 × 125.5 window in #246 was Arc's
-    /// minimum), at most the display's visible frame. Arc stops at 61.7 % of the screen's width;
-    /// Cra goes to the whole visible frame (the maintainer's decision, 12 Nov).
+    /// minimum), at most 61.7 % of the screen width and the visible height less 20 pt.
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/246"))
     func sizeStaysInTheLimits() {
         let l = PictureInPictureLayout.sizeLimits(aspect: 16.0 / 9, screen: screen, visible: visible)
         #expect(l.min == CGSize(width: 224, height: 126))
-        #expect(l.max == CGSize(width: 1920, height: 975))
+        #expect(l.max == CGSize(width: 1184, height: 955))
         // Portrait: 224 wide at least, not 126 tall.
         #expect(PictureInPictureLayout.sizeLimits(aspect: 9.0 / 16, screen: screen, visible: visible).min == CGSize(width: 224, height: 398))
         // A remembered frame below the minimum (Cra allowed 160 × 90) opens at Arc's minimum.
         let small = PictureInPictureLayout.initialFrame(aspect: 16.0 / 9, screen: screen, visible: visible,
                                                         remembered: CGRect(x: 100, y: 500, width: 160, height: 90))
         #expect(small == CGRect(x: 100, y: 464, width: 224, height: 126))
-        // One wider than the display opens as wide as the display; a 16:9 video is then as tall as
-        // 1080 pt, which the 975 pt of visible height cuts to 1733 × 975.
+        // A remembered oversized frame opens at the width limit for this display.
         let wide = PictureInPictureLayout.initialFrame(aspect: 16.0 / 9, screen: screen, visible: visible,
                                                        remembered: CGRect(x: 0, y: 100, width: 2400, height: 1350))
-        #expect(wide.size == CGSize(width: 1733, height: 975))
+        #expect(wide.size == CGSize(width: 1184, height: 666))
     }
 
     // A built-in display at the origin and an external one to its right, AppKit coordinates.
@@ -234,17 +229,16 @@ struct PictureInPictureLayoutTests {
         #expect(moved == .init(frame: CGRect(x: 1976, y: 287, width: 480, height: 270), corner: nil))
         // Let go on the display it came from: no new size.
         #expect(PictureInPictureLayout.rest(afterDropping: CGRect(x: 600, y: 300, width: 432, height: 243), from: builtIn, displays: both) == nil)
-        // As wide as the built-in display, it is as wide as the external one allows: 1055 pt of
-        // visible height hold a 16:9 video 1876 pt wide.
+        // The external display caps a 16:9 window at 1184 × 666.
         let full = PictureInPictureLayout.rest(afterDropping: CGRect(x: 1800, y: 50, width: 1728, height: 972), from: builtIn, displays: both)
-        #expect(full?.frame.size == CGSize(width: 1876, height: 1055))
+        #expect(full?.frame.size == CGSize(width: 1184, height: 666))
         #expect(external.visible.contains(try #require(full).frame))
     }
 
     /// A window larger than its display allows (the displays changed) shrinks to fit it.
     @Test func aWindowLargerThanItsDisplayShrinksToFit() throws {
         let big = PictureInPictureLayout.rest(afterDropping: CGRect(x: 0, y: 0, width: 2400, height: 1350), from: nil, displays: [builtIn])
-        #expect(big?.frame.size == CGSize(width: 1728, height: 972))
+        #expect(big?.frame.size == CGSize(width: 1066, height: 600))
         #expect(builtIn.visible.contains(try #require(big).frame))
     }
 
@@ -274,13 +268,12 @@ struct PictureInPictureLayoutTests {
                                                   visible: CGRect(x: 0, y: 0, width: 1080, height: 1895))
         let wide = PictureInPictureLayout.Display(id: "WIDE", frame: CGRect(x: 1080, y: 0, width: 3440, height: 1440),
                                                   visible: CGRect(x: 1080, y: 0, width: 3440, height: 1415))
-        // The whole width of the portrait display, 1080 × 608: 3440 × 1935 on the wide one is too
-        // tall, so 1415 pt of height in its shape.
-        #expect(PictureInPictureLayout.size(CGSize(width: 1080, height: 608), movedFrom: tall, onto: wide) == CGSize(width: 2513, height: 1415))
+        // The wide display caps the scaled video at 61.7% of its width.
+        #expect(PictureInPictureLayout.size(CGSize(width: 1080, height: 608), movedFrom: tall, onto: wide) == CGSize(width: 2122, height: 1195))
         // Back the other way, a third of the wide display is a third of the portrait one.
         #expect(PictureInPictureLayout.size(CGSize(width: 1147, height: 645), movedFrom: wide, onto: tall) == CGSize(width: 360, height: 202))
         // Not moved: only the limits.
-        #expect(PictureInPictureLayout.size(CGSize(width: 1147, height: 645), movedFrom: nil, onto: tall) == CGSize(width: 1080, height: 607))
+        #expect(PictureInPictureLayout.size(CGSize(width: 1147, height: 645), movedFrom: nil, onto: tall) == CGSize(width: 666, height: 375))
         #expect(PictureInPictureLayout.size(CGSize(width: 1147, height: 645), movedFrom: wide, onto: wide) == CGSize(width: 1147, height: 645))
     }
 
@@ -293,8 +286,7 @@ struct PictureInPictureLayoutTests {
     }
 
     /// Chromium cuts its window down to 80 % of the work area when that cap changes (each side on
-    /// its own) or when the video's size changes (keeping the new shape). Cra's limits go past
-    /// it, so the size Cra gave is put back, in the video's shape, inside Cra's limits.
+    /// its own) or when the video's size changes. Restore the video aspect inside the Arc limits.
     @Test func chromiumsCapIsUndone() {
         let ext = external
         func undo(_ was: CGSize, _ now: CGSize, cap: CGSize, changed: Bool) -> CGSize? {
@@ -302,16 +294,16 @@ struct PictureInPictureLayoutTests {
         }
         let cap = CGSize(width: 1536, height: 844)   // 80 % of the external display's work area
         // Moved here at 1700 × 956: Chromium cut both sides to the cap, 1536 × 844 (not 16:9).
-        #expect(undo(CGSize(width: 1700, height: 956), CGSize(width: 1536, height: 844), cap: cap, changed: true) == CGSize(width: 1700, height: 956))
+        #expect(undo(CGSize(width: 1700, height: 956), CGSize(width: 1536, height: 844), cap: cap, changed: true) == CGSize(width: 1184, height: 666))
         // A 3:2 window only too tall for the cap: its height was cut, its shape comes back.
-        #expect(undo(CGSize(width: 1500, height: 1000), CGSize(width: 1500, height: 844), cap: cap, changed: true) == CGSize(width: 1500, height: 1000))
+        #expect(undo(CGSize(width: 1500, height: 1000), CGSize(width: 1500, height: 844), cap: cap, changed: true) == CGSize(width: 1184, height: 789))
         // Wider than the external display allows: back only as far as Cra's limits.
-        #expect(undo(CGSize(width: 2400, height: 1350), cap, cap: cap, changed: true) == CGSize(width: 1876, height: 1055))
+        #expect(undo(CGSize(width: 2400, height: 1350), cap, cap: cap, changed: true) == CGSize(width: 1184, height: 666))
         // The stream switched quality: Chromium fitted it into the cap in its shape; the width
         // comes back in that shape, here a 4:3 video now.
-        #expect(undo(CGSize(width: 1800, height: 1013), CGSize(width: 1125, height: 844), cap: cap, changed: false) == CGSize(width: 1406, height: 1055))
+        #expect(undo(CGSize(width: 1800, height: 1013), CGSize(width: 1125, height: 844), cap: cap, changed: false) == CGSize(width: 1184, height: 888))
         #expect(undo(CGSize(width: 1800, height: 1013), CGSize(width: 1536, height: 864), cap: CGSize(width: 1536, height: 864), changed: false)
-                == CGSize(width: 1800, height: 1013))
+                == CGSize(width: 1184, height: 666))
         // Chromium's own sizes under the cap stand: a new shape at the same width, or a window
         // that grew.
         #expect(undo(CGSize(width: 800, height: 450), CGSize(width: 800, height: 600), cap: cap, changed: false) == nil)

@@ -1,14 +1,11 @@
 import SwiftUI
 
-/// Arc's General tab, then what Cra adds. Arc's has four rows in two cards (Arc 1.172.2): "Automatically update my
-/// Arc", "Warn before quitting", "Previews" with Previews Settings…, and a line sending the search engine, Auto-Archive
-/// and downloads to Profile Settings…. After them come System integration (Dia asks for these in onboarding: default
-/// browser, Dock, login) and the Tabs cards, which Arc has no tab for. Sync is the first tab and App Icon the Icon tab.
+/// Arc's four General settings, in two cards.
 struct GeneralPane: View {
     let nav: SettingsNavigation
+    let actions: SettingsActions
     @Environment(SidebarStore.self) private var store
     @State private var showsPreviews = false
-    private let system = SystemIntegration.shared
 
     var body: some View {
         @Bindable var store = store
@@ -16,9 +13,16 @@ struct GeneralPane: View {
         SettingsCardPane {
             SettingsCard {
                 SettingsCardRow {
-                    Text("Automatically update Cra").font(.system(size: 13))
+                    HStack(spacing: 5) {
+                        Text("Automatically update my Arc")
+                        Button {
+                            actions.openURL("https://resources.arc.net/hc/en-us/articles/21489650267031-Update-Arc-for-Desktop")
+                        } label: { Image(systemName: "info.circle.fill").foregroundStyle(.secondary) }
+                        .buttonStyle(.plain).accessibilityLabel("Learn more about auto-updating")
+                    }
+                    .font(.system(size: 13))
                 } trailing: {
-                    Toggle("Automatically update Cra", isOn: $updater.automaticallyUpdates)
+                    Toggle("Automatically update my Arc", isOn: $updater.automaticallyUpdates)
                         .toggleStyle(.arcSwitch).labelsHidden()
                         .disabled(!updater.isAvailable).opacity(updater.isAvailable ? 1 : 0.5)
                 }
@@ -48,6 +52,18 @@ struct GeneralPane: View {
             }
             .padding(.top, 9)
 
+        }
+        .buttonStyle(SettingsActionButtonStyle())
+        .sheet(isPresented: $showsPreviews) { PreviewsSheet().environment(store) }
+    }
+}
+
+struct SystemIntegrationSettings: View {
+    private let system = SystemIntegration.shared
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
             SettingsHeader("System").padding(.top, 20)
             SettingsFeatureCard {
                 SettingsPlainRow("Default browser",
@@ -79,14 +95,11 @@ struct GeneralPane: View {
                                   detail: "Cra opens by itself when you log in to your Mac.",
                                   isOn: Binding(get: { system.launchesAtLogin }, set: { error = system.setLaunchAtLogin($0) }))
             }
+
             if let error { SettingsFootnote(error).foregroundStyle(.red) }
-            TabsPane().settingsNested().padding(.top, 20)
         }
         .onAppear { system.refresh() }
-        .sheet(isPresented: $showsPreviews) { PreviewsSheet().environment(store) }
     }
-
-    @State private var error: String?
 }
 
 /// Arc's "Show Arc Previews:" sheet (422 wide, Arc 1.172.2): what shows when you hover a folder, a pinned tab or a
@@ -99,7 +112,7 @@ private struct PreviewsSheet: View {
     var body: some View {
         @Bindable var store = store
         VStack(alignment: .leading, spacing: 10) {
-            Text("Show Previews:").font(.system(size: 13, weight: .semibold))
+            Text("Show Arc Previews:").font(.system(size: 13, weight: .semibold))
             Text("Save a click! Hover your mouse over a Folder, Pinned, or Favorited tab to quickly preview what you need from that site!")
                 .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 12) {

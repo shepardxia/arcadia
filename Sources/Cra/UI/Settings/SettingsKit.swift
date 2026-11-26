@@ -35,6 +35,7 @@ enum SettingsPalette {
     static let tabLine = dynamic(dark: p3(35, 35, 35), light: p3(230, 230, 230))
     static let card = dynamic(dark: p3(34, 33, 56), light: p3(251, 251, 251))
     static let hairline = dynamic(dark: p3(56, 55, 76), light: p3(226, 226, 226))
+    static let button = dynamic(dark: p3(45, 44, 66), light: p3(239, 239, 239))
     static let selectedTab = dynamic(dark: p3(38, 37, 65), light: .white)
     static let selectedTabBorder = dynamic(dark: hairline, light: .white)
     static let selectedRow = dynamic(dark: p3(32, 38, 67), light: p3(237, 244, 255))
@@ -49,6 +50,29 @@ extension Color {
     static let settingsBlue = Color(nsColor: .systemBlue)
     static let settingsWindow = Color(nsColor: SettingsPalette.window)
     static let settingsHairline = Color(nsColor: SettingsPalette.hairline)
+}
+
+/// The 24-point rectangular action buttons used inside Arc's Settings panes.
+struct SettingsActionButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13))
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background {
+                RoundedRectangle(cornerRadius: 5.75, style: .continuous)
+                    .fill(Color(nsColor: SettingsPalette.button))
+                    .overlay {
+                        if configuration.isPressed {
+                            RoundedRectangle(cornerRadius: 5.75, style: .continuous)
+                                .fill(Color.primary.opacity(0.10))
+                        }
+                    }
+            }
+            .opacity(enabled ? 1 : 0.5)
+    }
 }
 
 /// Arc's switch: 36 × 16 pt, a round knob 3 pt inside the track.

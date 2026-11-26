@@ -1,29 +1,23 @@
 import CraCEF
 import SwiftUI
 
-/// Settings ▸ Advanced: Dia's Advanced pane (Automatically update, Address Bar routing, When
-/// quitting) plus Arc's Advanced switches (sound effects, theme data, window dragging, Boosts)
-/// and Cra's own (page engine, import and export, local agents). None of them changes how Cra
-/// looks, so each is a plain row (name, what it does, control); About closes the pane.
 struct AdvancedPane: View {
     let actions: SettingsActions
-    private static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+    let nav: SettingsNavigation
     @Environment(SidebarStore.self) private var store
 
     var body: some View {
         @Bindable var store = store
-        @Bindable var updater = SoftwareUpdater.shared
-        let newLittleWindow = KeyBindingRegistry.shared.action("newLittleWindow")?.primary?.display ?? "⌥⌘N"
         SettingsCardPane {
             // Arc's Advanced (Arc 1.172.2, GitHub #372): three cards of switches on coloured tiles, then buttons.
             // Its Shared Quotes switch isn't in Cra (the links it makes are arc.net's).
             SettingsCard {
-                SettingsTileRow("Play Cra sound effects", symbol: "speaker.wave.2.fill", tile: .blue, isOn: $store.settings.soundEffects)
+                SettingsTileRow("Play Arc sound effects", symbol: "speaker.wave.2.fill", tile: .blue, isOn: $store.settings.soundEffects)
                 SettingsCardDivider()
                 SettingsTileRow("Haptic feedback when reordering tabs", symbol: "hand.tap.fill", tile: .blue, isOn: $store.settings.hapticFeedbackOnReorder)
             }
             SettingsCard {
-                SettingsTileRow("When opening Cra, restore windows from previous session", symbol: "macwindow", tile: .green, isOn: $store.settings.restoreWindows)
+                SettingsTileRow("When opening Arc, restore windows from previous session", symbol: "macwindow", tile: .green, isOn: $store.settings.restoreWindows)
                 SettingsCardDivider()
                 SettingsTileRow("Allow window dragging from the top of webpages", symbol: "rectangle.topthird.inset.filled", tile: .green, isOn: $store.settings.pageTopWindowDrag)
                 SettingsCardDivider()
@@ -45,6 +39,27 @@ struct AdvancedPane: View {
             }
             .padding(.top, 14)
 
+            HStack {
+                Button("Export Data") { SidebarExport.run(store, in: NSApp.keyWindow) }
+                Spacer()
+                Button("Additional Settings…") { nav.show(.additional) }
+            }
+            .padding(.top, 9)
+        }
+        .buttonStyle(SettingsActionButtonStyle())
+    }
+}
+
+struct AdditionalBrowserSettings: View {
+    let actions: SettingsActions
+    private static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+    @Environment(SidebarStore.self) private var store
+
+    var body: some View {
+        @Bindable var store = store
+        @Bindable var updater = SoftwareUpdater.shared
+        let newLittleWindow = KeyBindingRegistry.shared.action("newLittleWindow")?.primary?.display ?? "⌥⌘N"
+        VStack(alignment: .leading, spacing: 0) {
             SettingsHeader("Cra").padding(.top, 20)
             SettingsFeatureCard {
                 // The switch is Arc's General ▸ "Automatically update my Arc".
@@ -117,10 +132,7 @@ struct AdvancedPane: View {
                 SettingsPlainRow("Import from another browser",
                                    detail: importDetail,
                                    trailing: { Button("Import…") { actions.importData() } })
-                SettingsCardDivider()
-                SettingsPlainRow("Export Data",
-                                   detail: "Save your Spaces, Favorites, and tabs as Markdown.",
-                                   trailing: { Button("Export…") { SidebarExport.run(store, in: NSApp.keyWindow) } })
+
             }
 
             SettingsHeader("Agents").padding(.top, 20)

@@ -67,6 +67,7 @@ struct LinksPane: View {
                 .padding(.bottom, SettingsMetrics.paneBottom)
             }
         }
+        .buttonStyle(SettingsActionButtonStyle())
         .scrollIndicators(.automatic)
         .sheet(isPresented: $showsAirTrafficControl) {
             AirTrafficControlView().environment(store)

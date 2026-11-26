@@ -19,7 +19,7 @@ expect-log window state profiles: settings visible=1 front=1 tab=profiles size=6
 cra://debug?settingsPane=tabs
 wait 1
 cra://debug?windowState=tabs
-expect-log window state tabs: settings visible=1 front=1 tab=general size=684x650
+expect-log window state tabs: settings visible=1 front=1 tab=additional size=684x650
 cra://debug?settingsPane=plugins
 wait 1
 cra://debug?windowState=plugins
@@ -27,12 +27,12 @@ expect-log window state plugins: settings visible=1 front=1 tab=extensions size=
 cra://debug?settingsPane=performance
 wait 1
 cra://debug?windowState=performance
-expect-log window state performance: settings visible=1 front=1 tab=advanced size=684x650
+expect-log window state performance: settings visible=1 front=1 tab=additional size=684x650
 # A name that is no tab leaves the tab where it is.
 cra://debug?settingsPane=nonsense
 wait 1
 cra://debug?windowState=nonsense
-expect-log window state nonsense: settings visible=1 front=1 tab=advanced size=684x650
+expect-log window state nonsense: settings visible=1 front=1 tab=additional size=684x650
 # Closed and opened again: the first tab, as Arc's.
 cra://action/closeTab
 wait 1

@@ -13,7 +13,7 @@ struct SettingsTabTests {
     }
 
     @Test func craOwnPanesAreTheTabsAfterAdvanced() {
-        #expect(Array(SettingsTab.allCases.dropFirst(8)) == [.privacy, .extensions])
+        #expect(Array(SettingsTab.allCases.dropFirst(8)) == [.privacy, .extensions, .additional])
     }
 
     @Test func everyTabHasATitleAndTheOldPaneNamesStillOpenSomething() {
@@ -22,9 +22,9 @@ struct SettingsTabTests {
         // `cra://debug?settingsPane=` and the command bar's "Search Settings…" named the eleven panes of the
         // sidebar window; Tabs, Plugins and Performance now live inside other tabs.
         #expect(SettingsTab(pane: "general") == .general)
-        #expect(SettingsTab(pane: "tabs") == .general)
+        #expect(SettingsTab(pane: "tabs") == .additional)
         #expect(SettingsTab(pane: "plugins") == .extensions)
-        #expect(SettingsTab(pane: "performance") == .advanced)
+        #expect(SettingsTab(pane: "performance") == .additional)
         #expect(SettingsTab(pane: "sync") == .sync)
         #expect(SettingsTab(pane: "icon") == .icon)
         #expect(SettingsTab(pane: "advanced") == .advanced)

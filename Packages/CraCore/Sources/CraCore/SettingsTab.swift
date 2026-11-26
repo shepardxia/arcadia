@@ -4,15 +4,15 @@ import Foundation
 /// Max, Links, Shortcuts, Icon, Advanced, in a toolbar over a 684 × 650 pt window). Cra has no account;
 /// its first tab (the local member card) takes Account's place and, like Arc's, carries the
 /// user's first name. Its raw value stays `sync`, the name `settingsPane=` and scenarios use. Privacy and Extensions open from Advanced. Tabs, Plugins and Performance are no tabs of their own:
-/// their rows sit in General, Extensions and Advanced.
+/// their rows sit in Additional Settings and Extensions.
 public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
-    case sync, general, profiles, max, links, shortcuts, icon, advanced, privacy, extensions
+    case sync, general, profiles, max, links, shortcuts, icon, advanced, privacy, extensions, additional
 
     public static let toolbar: [SettingsTab] = [.sync, .general, .profiles, .max, .links, .shortcuts, .icon, .advanced]
 
     public var toolbarTab: SettingsTab {
         switch self {
-        case .privacy, .extensions: .advanced
+        case .privacy, .extensions, .additional: .advanced
         default: self
         }
     }
@@ -39,6 +39,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
         case .advanced: return "Advanced"
         case .privacy: return "Privacy"
         case .extensions: return "Extensions"
+        case .additional: return "Additional Settings"
         }
     }
 
@@ -47,9 +48,8 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
     /// extensions, plugins, shortcuts, performance, advanced) and the tabs' own names.
     public init?(pane: String) {
         switch pane {
-        case "tabs": self = .general
         case "plugins": self = .extensions
-        case "performance": self = .advanced
+        case "tabs", "performance": self = .additional
         default:
             guard let tab = SettingsTab(rawValue: pane) else { return nil }
             self = tab

@@ -36,6 +36,7 @@ extension SettingsTab {
         case .advanced: return "slider.horizontal.3"
         case .privacy: return "hand.raised"
         case .extensions: return "puzzlepiece.extension"
+        case .additional: return "gearshape"
         }
     }
 }
@@ -183,22 +184,24 @@ struct SettingsRoot: View {
     @ViewBuilder private var pane: some View {
         switch nav.tab {
         case .sync: MemberPane()
-        case .general: GeneralPane(nav: nav)
+        case .general: GeneralPane(nav: nav, actions: actions)
         case .profiles: ProfilesPane(nav: nav, actions: actions)
         case .max: MaxPane(nav: nav)
         case .links: LinksPane()
         case .shortcuts: ShortcutsPane(nav: nav, actions: actions)
         case .icon: IconPane()
-        case .advanced:
-            // Performance is Cra's own, in no Arc tab: what the recorder saw, at the foot of Advanced.
+        case .advanced: AdvancedPane(actions: actions, nav: nav)
+        case .additional:
             SettingsCardPane {
-                AdvancedPane(actions: actions).settingsNested()
                 SettingsCard {
                     SettingsCardRow { Text("Privacy") } trailing: { Button("Privacy Settings…") { nav.show(.privacy) } }
                     SettingsCardDivider()
                     SettingsCardRow { Text("Extensions") } trailing: { Button("Extension Settings…") { nav.show(.extensions) } }
                 }
+                SystemIntegrationSettings()
+                TabsPane().settingsNested().padding(.top, 20)
                 AdditionalLinkSettings()
+                AdditionalBrowserSettings(actions: actions)
                 SettingsHeader("Performance").padding(.top, 20)
                 PerformancePane(nav: nav, actions: actions).settingsNested()
             }

@@ -623,8 +623,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         sidebarActions.performAction = { [weak self] id in
             if id.hasPrefix("openInSplit:"), let uuid = UUID(uuidString: String(id.dropFirst(12))) {
                 self?.openTabInSplit(uuid)
-            } else if id.hasPrefix("castTab:"), let uuid = UUID(uuidString: String(id.dropFirst(8))) {
-                self?.castTab(uuid)
             } else if id.hasPrefix("muteTab:"), let uuid = UUID(uuidString: String(id.dropFirst(8))) {
                 let muted = self?.store.item(uuid)?.tab?.muted ?? false
                 self?.app.runtime(for: uuid)?.browser.setAudioMuted(muted)
@@ -967,6 +965,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         }
         let all = menu.items + menu.items.flatMap { $0.submenu?.items ?? [] }
         guard let run, let item = all.first(where: { $0.title == run }), let owner = item.menu else { return }
+        if folder && (run == "Copy All Links" || run == "Copy All Links as Markdown") {
+            let value = Self.probeClipboard { owner.performActionForItem(at: owner.index(of: item)) }
+            CraLog.note("folder menu \(label) clipboard: \(value)")
+            return
+        }
         owner.performActionForItem(at: owner.index(of: item))
         guard let space = store.space(focusedSpaceID) else { return }
         let query = { (id: UUID) in self.store.item(id)?.tab.flatMap { URL(string: $0.url)?.query } ?? "-" }
@@ -1005,10 +1008,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             CraLog.note("favorite menu \(label): no tile \(n)"); return
         }
         CraLog.note("favorite menu \(label): \(Self.menuReadout(menu))")
+        let editMenu = menu.items.first { $0.title == "Edit Pinned Page" }?.submenu
+        if let editMenu {
+            CraLog.note("favorite menu \(label) Edit Pinned Page: \(Self.menuReadout(editMenu))")
+        }
         guard let run else { return }
-        // A row the menu doesn't have (run=-) runs nothing: the lists below are read as they are (#806).
-        if let index = menu.items.firstIndex(where: { $0.title == run }) {
-            menu.performActionForItem(at: index)
+        // A missing row (run=-) leaves the lists below as they are.
+        if let item = (menu.items + (editMenu?.items ?? [])).first(where: { $0.title == run && $0.isEnabled }),
+           let owner = item.menu {
+            owner.performActionForItem(at: owner.index(of: item))
             let id = tiles[n - 1].itemID
             let page = app.runtime(for: id).map { $0.browser.isAudioMuted() ? "muted" : "unmuted" } ?? "not loaded"
             CraLog.note("favorite menu \(label) ran \(run): saved=\(store.item(id)?.tab?.muted == true ? "muted" : "unmuted") page=\(page)")
@@ -1302,20 +1310,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         guard store.addEmptyPane(nextTo: current) != nil else { return }
         refresh()
         openCommandBar(.editURL)
-    }
-
-    /// A sidebar tab's Cast… (Cra's row, not Arc's): the tab shows, then Chrome's Cast dialog opens for its
-    /// page, as View ▸ Cast… does for the tab in front. A sleeping tab's page is made by the refresh.
-    func castTab(_ id: UUID) {
-        if selectedTabID != id {
-            store.selectTab(id, window: windowID)
-            refresh()
-        }
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            let browser = app.runtime(for: id)?.browser ?? currentBrowser
-            if browser?.runChromeCommand("IDC_ROUTE_MEDIA") != true { showToast("Nothing to Cast") }
-        }
     }
 
     /// Arc's "Open in Split View" on a sidebar tab: that tab joins the open one in a split, as the

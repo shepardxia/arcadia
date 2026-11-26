@@ -238,6 +238,13 @@ final class SidebarStore {
         items[it.id] = it
         items[parent]?.children.append(it.id)
         for k in kids { copySubtree(k, into: it.id, copies: &copies) }
+        if var split = it.split {
+            split.focusTabID = split.focusTabID.flatMap { copies[$0] }
+            split.widthFactors = Dictionary(uniqueKeysWithValues: split.widthFactors.compactMap { id, factor in
+                copies[id].map { ($0, factor) }
+            })
+            items[it.id]?.data = .split(split)
+        }
     }
 
     func save() {
@@ -1819,6 +1826,67 @@ final class SidebarStore {
     // MARK: Folders
 
     @discardableResult
+    func duplicateFolder(_ id: UUID) -> SidebarItem? {
+        guard let original = items[id], original.isFolder, !original.isLiveFolder, !original.isTabGroup,
+              let parent = original.parentID, let index = items[parent]?.children.firstIndex(of: id) else { return nil }
+        var copies: [UUID: UUID] = [:]
+        copySubtree(id, into: parent, copies: &copies)
+        guard let duplicate = copies[id] else { return nil }
+        detach(duplicate)
+        items[parent]?.children.insert(duplicate, at: index + 1)
+        for copy in copies.values {
+            guard var tab = items[copy]?.tab else { continue }
+            if let previous = tab.activeTabBeforeCreationID { tab.activeTabBeforeCreationID = copies[previous] ?? previous }
+            if let referrer = tab.referrerID { tab.referrerID = copies[referrer] ?? referrer }
+            tab.timeLastActiveAt = nil
+            items[copy]?.isUnread = false
+            items[copy]?.data = .tab(tab)
+        }
+        let expanded = copies.compactMap { prefs.expandedFolders.contains($0.key) ? $0.value : nil }
+        prefs.expandedFolders.formUnion(expanded)
+        touch()
+        return items[duplicate]
+    }
+
+    /// Move the original children, including open split panes, without changing a pin's home URL.
+    @discardableResult
+    func turnFolderIntoSpace(_ id: UUID, at index: Int, window: UUID) -> Space? {
+        guard let folder = items[id], folder.isFolder, !folder.isLiveFolder, !folder.isTabGroup,
+              case .pinned(let sourceID)? = rootContainer(of: id), let source = spaces[sourceID],
+              !isStandalone(space: sourceID), !isStandalone(window: window),
+              prefs.windows.contains(where: { $0.id == window }) else { return nil }
+        let movedTabs = Set(tabs(under: id).map(\.id))
+        let formerAncestors = folderChain(of: id)
+        let space = createSpace(title: folder.title ?? "", emoji: "", symbol: folder.folderSymbol?.spaceSymbol,
+                                profileID: source.profileID, focus: false)
+        moveSpace(space.id, to: index)
+        for child in folder.children { reparent(child, to: space.pinnedContainerID) }
+        detach(id)
+        items[id] = nil
+        prefs.expandedFolders.remove(id)
+        prefs.peekedFolders.removeValue(forKey: id)
+        for ancestor in formerAncestors {
+            guard let old = prefs.peekedFolders[ancestor] else { continue }
+            let kept = old.filter { !movedTabs.contains($0) }
+            prefs.peekedFolders[ancestor] = kept.isEmpty ? nil : kept
+        }
+        for session in prefs.windows {
+            if let selected = session.selectedTabPerSpace[sourceID], movedTabs.contains(selected) {
+                let next = session.id == window ? nil : closeSuccessor(of: selected, in: sourceID, window: session.id, list: [])
+                updateWindow(session.id) { state in
+                    state.selectedTabPerSpace[sourceID] = next
+                    state.selectedTabPerSpace[space.id] = selected
+                }
+                if session.id == window { noteShown(selected) }
+                if let next, session.focusedSpaceID == sourceID { noteShown(next) }
+            }
+        }
+        focusSpace(space.id, window: window)
+        touch()
+        return space
+    }
+
+    @discardableResult
     func createFolder(named name: String, in parent: UUID, index: Int? = nil) -> SidebarItem {
         var folder = SidebarItem.folder(name, parent: parent)
         folder.parentID = parent
@@ -2850,7 +2918,7 @@ final class SidebarStore {
 
     @discardableResult
     func createSpace(title: String, emoji: String, symbol: String? = nil, iconImage: Data? = nil, theme: SpaceTheme? = nil,
-                     focus: Bool = true) -> Space {
+                     profileID: UUID? = nil, focus: Bool = true) -> Space {
         let id = UUID()
         let favorites = SidebarItem.container(.favorites(spaceID: id))
         let pinned = SidebarItem.container(.pinned(spaceID: id))
@@ -2860,7 +2928,8 @@ final class SidebarStore {
         items[today.id] = today
         let t = theme ?? SpaceTheme.presets[spaceOrder.count % SpaceTheme.presets.count]
         let space = Space(id: id, title: title, emoji: emoji, theme: t, favoritesContainerID: favorites.id,
-                          pinnedContainerID: pinned.id, todayContainerID: today.id, createdAt: clock.now, symbol: symbol, iconImage: iconImage)
+                          pinnedContainerID: pinned.id, todayContainerID: today.id, createdAt: clock.now, profileID: profileID,
+                          symbol: symbol, iconImage: iconImage)
         spaces[id] = space
         spaceOrder.append(id)
         if settings.sharedFavorites { shareFavorites() }

@@ -996,10 +996,6 @@ final class FavoritesGridView: NSView {
     /// The dragged favorite's session ended: dropped elsewhere, or let go outside the sidebar.
     func favoriteDragEnded() { drop = nil }
 
-    func spaceFavoriteIDs() -> [UUID] {
-        guard let space = store.space(spaceID) else { return [] }
-        return store.favoriteTabs(in: space).map(\.id)
-    }
 }
 
 /// Takes a sidebar item dropped on it into the favorites: the strip under the grid, or the
@@ -1788,7 +1784,7 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
     /// The tile's right-click menu, also read by `cra://debug?favoriteMenu=` (#387).
     func contextMenu() -> NSMenu? {
         guard let grid, let item = grid.store.item(itemID) else { return nil }
-        let store = grid.store, ui = grid.ui, actions = grid.actions, favicons = grid.favicons
+        let store = grid.store, ui = grid.ui, actions = grid.actions
         let id = itemID
         if item.isSplit, let m = model {
             return SidebarMenus.split(id, panes: m.cells.map { ($0.id, $0.title) }, open: m.selected, store: store, ui: ui, actions: actions,
@@ -1801,7 +1797,6 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
                 $0.addItem(.separator())
             }
         }
-        let tileColor = item.tab?.tileColor
         let m = NSMenu()
         m.autoenablesItems = false
         if let url = item.tab?.url, CalendarPreview.isCalendar(url) {
@@ -1810,8 +1805,7 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
         }
         // Arc 1.173.1's favorite menu, read live 19 Nov 2026 (#600): Copy Link, Share ▸ | Change Icon…,
         // Rename…, Mute, Customize Page… (open), Edit Pinned Page ▸ | Add/Open in Split View, Duplicate,
-        // Move to ▸ | Close Tab (open), Remove Favorite. Cra keeps Use Site Icon and Tile Color ▸, which
-        // have no other way in, by Change Icon…, and lists Edit Pinned Page ▸ flat after Rename… (#76).
+        // Move to ▸ | Close Tab (open), Remove Favorite.
         guard let t = item.tab else { return m }
         let open = store.isSelected(id, window: ui.windowID)
         MenuItems.add(m, action: "copyURL", title: "Copy Link") {
@@ -1822,35 +1816,12 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
         if let web { SharePicker.addMenu(to: m, url: web) }
         m.addItem(.separator())
         MenuItems.add(m, "Change Icon…") { [weak self] in self?.pickIcon() }
-        if let key = t.customIconKey {
-            MenuItems.add(m, "Use Site Icon") {
-                store.setCustomIcon(nil, for: id)
-                favicons.removeCustomIcon(key)
-            }
-        }
-        let colors = MenuItems.submenu(m, "Tile Color")
-        MenuItems.add(colors, "Default", on: tileColor == nil, image: TileColor.swatch(nil)) { store.setTileColor(nil, for: [id]) }
-        for p in TileColor.presets {
-            MenuItems.add(colors, p.name, on: tileColor == p.hex, image: TileColor.swatch(p.hex)) { store.setTileColor(p.hex, for: [id]) }
-        }
-        if let tileColor, !TileColor.presets.contains(where: { $0.hex == tileColor }) {
-            MenuItems.add(colors, "Custom", on: true, image: TileColor.swatch(tileColor)) { store.setTileColor(tileColor, for: [id]) }
-        }
-        MenuItems.add(colors, "Other Color…") {
-            TileColorPanel.shared.show(tileColor) { hex in store.setTileColor(hex, for: [id]) }
-        }
-        colors.addItem(.separator())
-        MenuItems.add(colors, "Use This Color for All Favorites") { [weak grid] in
-            guard let grid else { return }
-            store.setTileColor(tileColor, for: grid.spaceFavoriteIDs())
-        }
         MenuItems.add(m, action: "renameTab", title: "Rename…") { ui.renamingID = id }
-        // Edit Pinned URL… and Replace Pinned URL with Current beside Rename…, flat (#76).
+        SidebarMenus.muteItem(m, id, t, ui: ui, store: store, actions: actions)
+        if open, web?.host != nil { MenuItems.add(m, "Customize Page…") { actions.performAction("newBoost") } }
         if t.liveItemURL == nil {
             SidebarMenus.pinnedURLItems(m, id, navigatedAway: t.url != t.savedURL, store: store, actions: actions)
         }
-        SidebarMenus.muteItem(m, id, t, ui: ui, store: store, actions: actions)
-        if open, web?.host != nil { MenuItems.add(m, "Customize Page…") { actions.performAction("newBoost") } }
         m.addItem(.separator())
         if open {
             MenuItems.add(m, action: "addSplitView", title: "Add Split View") { actions.performAction("addSplitView") }

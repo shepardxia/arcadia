@@ -81,9 +81,6 @@ enum SidebarMenus {
     /// Copy Link, Share ▸ | Change Icon…, Rename…, Mute, Customize Page… (the open tab), Edit Pinned
     /// Page ▸ (pinned) | Add/Open in Split View, Duplicate, Move to ▸ | Archive Tab (⌥ Archive Other
     /// Tabs), Archive Tabs Below (⌥ Archive Tabs Above) on Today, Remove Pin on a pinned tab.
-    /// Cra lists Arc's Edit Pinned Page ▸ flat, right after Rename… (#76, pinnedURLItems).
-    /// Cra keeps Use Site Icon and Use Page Title, which have no other way in, beside their rows, and
-    /// adds Cast… after Mute on a web page (tab-menu-cast).
     static func tab(_ m: TabRowModel, list: SpaceListView) -> NSMenu {
         let store = list.store, ui = list.ui, actions = list.actions
         let id = m.id
@@ -100,14 +97,13 @@ enum SidebarMenus {
             add(menu, "Share Easel…") { EaselShare.share(easel, over: list.window, toast: toast) }
         }
         menu.addItem(.separator())
-        changeIconItems(menu, id, custom: tab.customIconKey, list: list)
+        add(menu, "Change Icon…") { [weak list] in list?.showTabIconPicker(id) }
         add(menu, action: "renameTab", "Rename…") { ui.renamingID = id }
-        if item.title != nil { add(menu, "Use Page Title") { store.rename(id, to: nil) } }
-        if m.pinned, tab.liveItemURL == nil { pinnedURLItems(menu, id, navigatedAway: m.navigatedAway, store: store, actions: actions) }
         muteItem(menu, id, tab, ui: ui, store: store, actions: actions)
-        // Not in Arc's tab menu (View ▸ Cast there): Cra's, on Victor's call after an X DM (22 Nov 2026).
-        if web != nil { add(menu, action: "cast", "Cast…") { actions.performAction("castTab:\(id.uuidString)") } }
         if open, web?.host != nil { add(menu, "Customize Page…") { actions.performAction("newBoost") } }
+        if m.pinned, tab.liveItemURL == nil {
+            pinnedURLItems(menu, id, navigatedAway: m.navigatedAway, store: store, actions: actions)
+        }
         menu.addItem(.separator())
         // Arc: "Add Split View" on the open tab, "Open in Split View" on any other.
         if open {
@@ -130,19 +126,6 @@ enum SidebarMenus {
             alternate(add(menu, "Archive Tabs Above", enabled: store.hasTodayTabs(above: id)) { store.archiveTabsAbove(id) }, of: below)
         }
         return menu
-    }
-
-    /// Change Icon… (Arc's Emoji | Icon picker, with a picture too; #640), and Use Site Icon while it has
-    /// one: Cra's way back from it beside the picker's Remove.
-    static func changeIconItems(_ menu: NSMenu, _ id: UUID, custom: String?, list: SpaceListView) {
-        add(menu, "Change Icon…") { [weak list] in list?.showTabIconPicker(id) }
-        if let custom {
-            let store = list.store, favicons = list.favicons
-            add(menu, "Use Site Icon") {
-                store.setCustomIcon(nil, for: id)
-                favicons.removeCustomIcon(custom)
-            }
-        }
     }
 
     /// Mute / Unmute. Arc dims Mute while the tab makes no sound (#600): it is on while the page
@@ -262,14 +245,10 @@ enum SidebarMenus {
         return menu
     }
 
-    /// The pinned URL's rows on pinned tabs and favorites (#54), right after Rename… since they edit
-    /// the same item. Arc has them in an Edit Pinned Page ▸ submenu; Cra lists them flat to save a
-    /// click, as Anoninz asked on PR #55 (#76, and again on #600 after the Arc row-for-row menus put
-    /// the submenu back; Victor's call, 22 Nov 2026). Replace is dimmed while the tab is on its
-    /// pinned page, as in Arc. Locked by the pinned-url-rows scenario.
     static func pinnedURLItems(_ menu: NSMenu, _ id: UUID, navigatedAway: Bool, store: SidebarStore, actions: SidebarActions) {
-        add(menu, "Edit Pinned URL…") { actions.editPinnedURL(id) }
-        add(menu, "Replace Pinned URL with Current", enabled: navigatedAway) { store.setPinnedHomeToCurrent(id) }
+        let sub = submenu(menu, "Edit Pinned Page")
+        add(sub, "Replace Pinned URL with Current", enabled: navigatedAway) { store.setPinnedHomeToCurrent(id) }
+        add(sub, "Edit…") { actions.editPinnedURL(id) }
     }
 
     // MARK: Folders
@@ -286,15 +265,6 @@ enum SidebarMenus {
         let store = list.store, ui = list.ui
         let id = item.id
         let menu = menu()
-        add(menu, "Change Icon…") { list.showFolderIconPicker(id) }
-        add(menu, "Rename…") { ui.renamingID = id }
-        add(menu, "New Folder Inside") {
-            let f = store.createFolder(named: "New Folder", in: id, index: 0)
-            store.setExpanded(id, true)
-            ui.renamingID = f.id
-        }
-        iconColor(menu, item, list: list)
-        menu.addItem(.separator())
         // Arc's Share Folder… copied an arc.net link ("Copied Folder URL"); Cra's link carries the
         // folder after its #, so nothing is stored anywhere (FolderShareLink, #357).
         let link = FolderShareLink.url(for: FolderShareLink.folder(item) { store.children(of: $0) })
@@ -306,9 +276,44 @@ enum SidebarMenus {
                 toast("Copied Folder URL")
             }
         }
+        menu.addItem(.separator())
+        if let pasted = SpaceListView.link(on: .general) {
+            add(menu, "Paste as New Tab") {
+                guard let sid = store.spaceID(ofItem: id), store.item(id)?.isFolder == true else { return }
+                store.createTab(url: pasted.url, title: pasted.title, in: sid, select: false, parent: id, index: 0, window: ui.windowID)
+                store.setExpanded(id, true)
+            }
+        }
+        add(menu, "New Nested Folder…") {
+            guard store.item(id)?.isFolder == true else { return }
+            let f = store.createFolder(named: "New Folder", in: id, index: 0)
+            store.setExpanded(id, true)
+            ui.renamingID = f.id
+        }
+        if let sid = store.spaceID(ofItem: id), !store.isStandalone(space: sid) {
+            add(menu, "Turn “\(item.displayTitle)” into Space") {
+                guard let owner = store.spaceOrder.firstIndex(of: sid) else { return }
+                store.turnFolderIntoSpace(id, at: owner + 1, window: ui.windowID)
+            }
+        }
+        let links = store.tabs(under: id).compactMap { child -> (title: String, url: String)? in
+            guard let tab = child.tab else { return nil }
+            let url = store.hasPage(child.id) || tab.savedURL.isEmpty ? tab.url : tab.savedURL
+            guard !url.isEmpty else { return nil }
+            return (child.title ?? tab.savedTitle, url)
+        }
+        add(menu, "Copy All Links", enabled: !links.isEmpty) { copy(links.map(\.url).joined(separator: "\n")) }
+        add(menu, "Copy All Links as Markdown", enabled: !links.isEmpty) {
+            copy(links.map { "- [\($0.title)](\($0.url))" }.joined(separator: "\n"))
+        }
+        menu.addItem(.separator())
+        add(menu, "Change Icon…") { list.showFolderIconPicker(id) }
+        add(menu, "Rename…") { ui.renamingID = id }
+        menu.addItem(.separator())
+        add(menu, "Duplicate") { store.duplicateFolder(id) }
         moveToItems(menu, [id], list: list)
         menu.addItem(.separator())
-        add(menu, "Delete Folder (archives tabs)") { store.deleteFolder(id) }
+        add(menu, "Delete") { store.deleteFolder(id) }
         return menu
     }
 

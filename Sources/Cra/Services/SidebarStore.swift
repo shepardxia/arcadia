@@ -1610,6 +1610,13 @@ final class SidebarStore {
         touch()
     }
 
+    /// A duplicate, an archived tab, or an undoable Favorite can still reference the same image.
+    func usesCustomIcon(_ key: String) -> Bool {
+        items.values.contains { $0.tab?.customIconKey == key } ||
+            archive.contains { $0.item.tab?.customIconKey == key } ||
+            undoableRemovedFavorite?.items.contains { $0.tab?.customIconKey == key } == true
+    }
+
     func setCustomIcon(_ key: String?, for id: UUID) {
         guard var it = items[id], var t = it.tab else { return }
         t.customIconKey = key

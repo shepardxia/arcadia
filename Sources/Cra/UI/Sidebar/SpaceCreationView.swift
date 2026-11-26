@@ -275,9 +275,9 @@ final class SpaceCreationView: NSView, NSTextFieldDelegate, NSPopoverDelegate {
             popover?.performClose(nil)
             self?.focusName()
         }
-        let picker = SpaceIconPicker(current: draft.icon.emoji, currentSymbol: draft.icon.symbol, currentImage: draft.icon.image,
+        let picker = SpaceIconPicker(current: draft.icon.emoji, currentSymbol: draft.icon.symbol,
                                      onPick: { set(.emoji($0)) }, onPickSymbol: { set(.symbol($0)) },
-                                     onPickImage: { set(.image($0)) }, onRemove: { set(.none) })
+                                     onRemove: { set(.none) })
         let host = NSHostingController(rootView: picker)
         host.sizingOptions = []
         host.preferredContentSize = NSSize(width: 272, height: 272)
@@ -403,8 +403,7 @@ final class SpaceCreationView: NSView, NSTextFieldDelegate, NSPopoverDelegate {
         switch icon {
         case .emoji(let e): cardIcon.stringValue = e
         case .symbol(let s):
-            image = NSImage(systemSymbolName: s, accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: side * 0.8, weight: .medium).applying(.init(hierarchicalColor: .black)))
+            image = SpaceIconImage.symbol(s, points: side * 0.8)
         case .image(let d): image = NSImage(data: d)
         case .none: break
         }
@@ -540,7 +539,7 @@ final class SpaceCreationIconButton: NSView {
             emoji.stringValue = e
             emoji.isHidden = false
         case .symbol(let s):
-            symbol.image = NSImage(systemSymbolName: s, accessibilityDescription: nil)
+            symbol.image = SpaceIconImage.symbol(s, points: 14)
             symbol.isHidden = false
         case .image(let d):
             symbol.image = NSImage(data: d)

@@ -31,53 +31,34 @@ extension FolderSymbol {
         }
     }
 
-    var image: NSImage { Self.images[self]! }
+    var image: NSImage { IoniconImage.image(for: spaceSymbol!, points: 16)! }
+}
 
-    private var character: String {
-        switch self {
-        case .star: return "\u{f53b}"
-        case .bookmark: return "\u{f193}"
-        case .heart: return "\u{f33d}"
-        case .bolt: return "\u{f2e3}"
-        case .triangle: return "\u{f598}"
-        case .asterisk: return "\u{f3f7}"
-        case .bell: return "\u{f42d}"
-        case .lightbulb: return "\u{f1a8}"
-        case .chat: return "\u{f1f3}"
-        case .people: return "\u{f451}"
-        case .tools: return "\u{f262}"
-        case .egg: return "\u{f29b}"
-        case .circle: return "\u{f29e}"
-        case .moon: return "\u{f40f}"
-        case .planet: return "\u{f472}"
-        case .leaf: return "\u{f373}"
-        case .cloud: return "\u{f23b}"
-        case .paw: return "\u{f448}"
-        case .cutlery: return "\u{f4e1}"
-        case .airplane: return "\u{f109}"
-        case .music: return "\u{f415}"
-        case .video: return "\u{f5a4}"
-        case .code: return "\u{f24d}"
-        case .skull: return "\u{f52c}"
-        }
-    }
-
-    private static let font: NSFont = {
+/// The folder emblem and the Space picker both draw Arc's bundled Ionicons.
+enum IoniconImage {
+    private static let characters = Dictionary(uniqueKeysWithValues: ArcSpaceIcon.picker.map { ($0.symbol, $0.glyph) })
+    private static let cache = NSCache<NSString, NSImage>()
+    private static let font: CGFont = {
         guard let url = Bundle.main.url(forResource: "Ionicons", withExtension: "ttf", subdirectory: "fonts"),
               let provider = CGDataProvider(url: url as CFURL), let font = CGFont(provider) else {
             preconditionFailure("Missing or invalid Ionicons font")
         }
-        return CTFontCreateWithGraphicsFont(font, 16, nil, nil) as NSFont
+        return font
     }()
 
-    private static let images: [FolderSymbol: NSImage] = Dictionary(uniqueKeysWithValues: allCases.map { symbol in
-        let text = NSAttributedString(string: symbol.character, attributes: [.font: font, .foregroundColor: NSColor.black])
-        let image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
+    static func image(for symbol: String, points: CGFloat) -> NSImage? {
+        guard let character = characters[symbol] else { return nil }
+        let key = "\(symbol)@\(points)" as NSString
+        if let image = cache.object(forKey: key) { return image }
+        let face = CTFontCreateWithGraphicsFont(font, points, nil, nil) as NSFont
+        let text = NSAttributedString(string: character, attributes: [.font: face, .foregroundColor: NSColor.black])
+        let image = NSImage(size: NSSize(width: points, height: points), flipped: false) { bounds in
             let size = text.size()
-            text.draw(at: NSPoint(x: (rect.width - size.width) / 2, y: (rect.height - size.height) / 2))
+            text.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
             return true
         }
         image.isTemplate = true
-        return (symbol, image)
-    })
+        cache.setObject(image, forKey: key)
+        return image
+    }
 }

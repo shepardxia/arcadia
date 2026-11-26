@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Change Icon… on a favorite or a tab's row (GitHub #640): Arc's Emoji | Icon picker, the one a space's
-/// icon uses, with Cra's picture choice kept in it. What is picked becomes the tab's custom icon
+/// Change Icon… on a favorite or a tab's row (GitHub #640): Arc's Emoji | Icon picker, shared with Spaces.
+/// What is picked becomes the tab's custom icon
 /// (TabCustomIcon); Remove goes back to the site's icon.
 @MainActor
 enum TabIconPicker {
@@ -19,7 +19,7 @@ enum TabIconPicker {
         }
         let picker = SpaceIconPicker(current: "", currentSymbol: nil,
                                      onPick: { set(.emoji($0)) }, onPickSymbol: { set(.symbol($0)) },
-                                     onPickImage: { set(.image($0)) }, onRemove: { set(.none) })
+                                     onRemove: { set(.none) })
         let host = NSHostingController(rootView: picker)
         host.sizingOptions = []
         host.preferredContentSize = NSSize(width: 272, height: 272)
@@ -39,7 +39,7 @@ enum TabIconPicker {
             guard let key = favicons.importCustomIcon(icon) else { NSSound.beep(); return }
             store.setCustomIcon(key, for: id)
         }
-        if let old { favicons.removeCustomIcon(old) }
+        if let old, !store.usesCustomIcon(old) { favicons.removeCustomIcon(old) }
     }
 }
 
@@ -59,8 +59,7 @@ extension FaviconCache {
                 return true
             }
         case .symbol(let name):
-            image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 96, weight: .medium).applying(.init(paletteColors: [.black])))
+            image = SpaceIconImage.symbol(name, points: 96)
         case .image(let data):
             image = NSImage(data: data)
         case .none:

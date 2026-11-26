@@ -8,13 +8,8 @@ import SwiftUI
 struct SpaceIconPicker: View {
     let current: String
     let currentSymbol: String?
-    /// The user's own picture (Space.iconImage), if that is the space's icon (not in Arc).
-    var currentImage: Data? = nil
-    /// The Image tab (a space's own picture, not in Arc). A split's picker has Arc's two tabs (#600).
-    var showsImage: Bool = true
     let onPick: (String) -> Void
     let onPickSymbol: (String) -> Void
-    var onPickImage: (Data) -> Void = { _ in }
     let onRemove: () -> Void
 
     @State private var tab = 0
@@ -30,11 +25,10 @@ struct SpaceIconPicker: View {
                 Picker("", selection: $tab) {
                     Text("Emoji").tag(0)
                     Text("Icon").tag(1)
-                    if showsImage { Text("Image").tag(2) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: showsImage ? 160 : 108)
+                .frame(width: 108)
                 Button(action: onRemove) {
                     Image(systemName: "trash").font(.system(size: 14, weight: .regular))
                 }
@@ -56,15 +50,13 @@ struct SpaceIconPicker: View {
                 .padding(.horizontal, 8)
                 .padding(.top, 9.5)
                 emojiGrid
-            } else if tab == 1 {
-                SpaceSymbolGrid(current: currentSymbol, onPick: onPickSymbol)
             } else {
-                SpaceImageTab(current: currentImage, onPick: onPickImage)
+                SpaceSymbolGrid(current: currentSymbol, onPick: onPickSymbol)
             }
         }
         .frame(width: 272, height: 272)
         .onAppear {
-            tab = currentImage != nil ? 2 : (currentSymbol == nil ? 0 : 1)
+            tab = currentSymbol == nil ? 0 : 1
             searchFocused = true
         }
     }
@@ -126,22 +118,19 @@ struct SpaceIconPicker: View {
     }
 }
 
-/// The Icon tab: Arc's 56 glyphs first, then Cra's extras, as SF Symbols (scrolls past the first
-/// seven rows). No search, matching Arc's Icon tab.
+/// Arc's seven rows of eight icons, on the same 31 pt pitch as the emoji grid.
 struct SpaceSymbolGrid: View {
     let current: String?
     let onPick: (String) -> Void
     @State private var hovered: String?
 
-    /// Arc's order, then Cra's extras (`SpaceIcon.pickerSymbols`).
     static let symbols = SpaceIcon.pickerSymbols
 
     var body: some View {
         ScrollView {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(31), spacing: 0), count: 8), spacing: 0) {
                 ForEach(Self.symbols, id: \.self) { name in
-                    Image(systemName: name)
-                        .font(.system(size: 13, weight: .medium))
+                    Image(nsImage: IoniconImage.image(for: name, points: 14)!)
                         .foregroundStyle(.primary)
                         .frame(width: 31, height: 31)
                         .background(
@@ -151,6 +140,7 @@ struct SpaceSymbolGrid: View {
                         )
                         .contentShape(Rectangle())
                         .onHover { hovered = $0 ? name : (hovered == name ? nil : hovered) }
+                        .accessibilityLabel(Text(name))
                         .onTapGesture { onPick(name) }
                 }
             }
@@ -158,60 +148,6 @@ struct SpaceSymbolGrid: View {
             .padding(.top, 11)
             .padding(.bottom, 8)
         }
-        // The popover fits Arc's seven rows exactly, so nothing shows that Cra's extras are below:
-        // the scroller flashes once as the tab opens (Victor, 20 Nov 2026, PR #638).
-        .scrollIndicatorsFlash(onAppear: true)
         .frame(maxHeight: .infinity, alignment: .top)
-    }
-}
-
-/// The Image tab (not in Arc): a PNG or SVG, or any picture, from a file chooser or dropped on the
-/// tile. It is scaled down once and kept in the space, so the original file can go.
-struct SpaceImageTab: View {
-    let current: Data?
-    let onPick: (Data) -> Void
-    @State private var targeted = false
-    @State private var failed = false
-
-    var body: some View {
-        VStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(targeted ? Color.accentColor : Color.primary.opacity(0.25),
-                                  style: StrokeStyle(lineWidth: targeted ? 2 : 1, dash: current == nil ? [5, 4] : []))
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
-                if let current, let image = SpaceIconImage.image(current, points: 64) {
-                    Image(nsImage: image)
-                } else {
-                    VStack(spacing: 6) {
-                        Image(systemName: "photo.badge.plus").font(.system(size: 22, weight: .regular)).foregroundStyle(.secondary)
-                        Text("Drop a PNG or SVG here").font(.system(size: 12)).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .frame(width: 120, height: 120)
-            .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
-                guard let provider = providers.first else { return false }
-                _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    DispatchQueue.main.async {
-                        guard let url, let data = SpaceIconImage.normalized(from: url) else { failed = true; return }
-                        failed = false
-                        onPick(data)
-                    }
-                }
-                return true
-            }
-            Button(current == nil ? "Choose Image…" : "Choose Another…") {
-                failed = false
-                SpaceIconImage.choose(completion: onPick)
-            }
-            Text(failed ? "That file isn't a picture Cra can read." : "Shown in full colour when the space is open, faded when it isn't.")
-                .font(.system(size: 11))
-                .foregroundStyle(failed ? Color.red : Color.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        .padding(.top, 6)
     }
 }

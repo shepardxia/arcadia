@@ -142,10 +142,9 @@ struct SpaceEditorView: View {
         .help("Change Icon")
         .accessibilityLabel("Change Icon")
         .popover(isPresented: $pickingIcon, arrowEdge: .bottom) {
-            SpaceIconPicker(current: icon.emoji, currentSymbol: icon.symbol, currentImage: icon.image,
+            SpaceIconPicker(current: icon.emoji, currentSymbol: icon.symbol,
                             onPick: { icon = .emoji($0); pickingIcon = false },
                             onPickSymbol: { icon = .symbol($0); pickingIcon = false },
-                            onPickImage: { icon = .image($0); pickingIcon = false },
                             onRemove: { icon = .none; pickingIcon = false })
         }
     }
@@ -155,7 +154,7 @@ struct SpaceEditorView: View {
     private func glyph(size: CGFloat, color: Color) -> some View {
         switch icon {
         case .emoji(let e): Text(e).font(.system(size: size))
-        case .symbol(let name): Image(systemName: name).font(.system(size: size - 2, weight: .medium)).foregroundStyle(color)
+        case .symbol(let name): Image(nsImage: SpaceIconImage.symbol(name, points: size - 2) ?? NSImage()).foregroundStyle(color)
         case .image(let data):
             if let image = SpaceIconImage.image(data, points: size + 2) { Image(nsImage: image) }
         case .none: EmptyView()

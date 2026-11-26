@@ -919,7 +919,7 @@ final class SpaceListView: NSView, NSDraggingSource {
             store.setSplitIcon(id, icon)
             popover?.performClose(nil)
         }
-        let picker = SpaceIconPicker(current: split.emoji ?? "", currentSymbol: split.symbol, showsImage: false,
+        let picker = SpaceIconPicker(current: split.emoji ?? "", currentSymbol: split.symbol,
                                      onPick: { set(.emoji($0)) }, onPickSymbol: { set(.symbol($0)) }, onRemove: { set(.none) })
         let host = NSHostingController(rootView: picker)
         host.sizingOptions = []

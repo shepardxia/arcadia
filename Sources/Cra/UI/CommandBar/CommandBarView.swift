@@ -1,6 +1,22 @@
 import AppKit
 import SwiftUI
 
+/// Semantic colors in Arc 1.174's ARC_CommandBar asset catalog. Alpha is applied
+/// over the current panel material so rows respond to the content behind the bar.
+private struct CommandBarInk {
+    let foreground: NSColor
+    let accessoryForeground: NSColor
+    var primary: NSColor { foreground.withAlphaComponent(0.80) }
+    var secondary: NSColor { foreground.withAlphaComponent(0.33) }
+    var accessoryBackground: NSColor { foreground.withAlphaComponent(0.05) }
+    var divider: NSColor { foreground.withAlphaComponent(0.10) }
+
+    init(dark: Bool) {
+        foreground = dark ? .white : .black
+        accessoryForeground = foreground.withAlphaComponent(dark ? 0.66 : 0.50)
+    }
+}
+
 /// Arc's command bar: a wide translucent panel, input row with the top match's favicon,
 /// single-line rows "Title — url", the selected row tinted with the space color, "Switch to
 /// Tab" + arrow for open tabs. AppKit: the rows are reused views that change only what changed,
@@ -184,6 +200,7 @@ final class CommandBarView: NSView {
         let c = controller
         let items = c.result.items
         let dark = self.dark
+        let inks = CommandBarInk(dark: dark)
         text.update()
         attached = c.attached
         compact = c.compact && card == nil
@@ -198,7 +215,7 @@ final class CommandBarView: NSView {
         info.layer?.backgroundColor = Self.ink(tones.badge).cgColor
         info.contentTintColor = dark ? NSColor.white.withAlphaComponent(0.55) : NSColor.labelColor.withAlphaComponent(0.55)
         border.strokeColor = NSColor.labelColor.withAlphaComponent(dark ? 0.12 : 0.08).cgColor
-        divider.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.08).cgColor
+        divider.layer?.backgroundColor = inks.divider.cgColor
         // The card's bar is Little Arc's own: opaque, a light hairline round it, a ✕ tile (Arc 1.172.1, #337).
         material.isHidden = card != nil
         closeTile.isHidden = card == nil
@@ -247,9 +264,9 @@ final class CommandBarView: NSView {
         keycap.isHidden = offered == nil
         if let offered {
             hint.stringValue = "Search \(offered.name)"
-            hint.textColor = NSColor.labelColor.withAlphaComponent(0.33)
-            keycapLabel.textColor = NSColor.labelColor.withAlphaComponent(0.67)
-            keycap.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.04).cgColor
+            hint.textColor = inks.secondary
+            keycapLabel.textColor = inks.accessoryForeground
+            keycap.layer?.backgroundColor = inks.accessoryBackground.cgColor
         }
 
         // Follows the row the arrows moved to; otherwise the top one.
@@ -671,8 +688,9 @@ final class CommandBarRowView: NSView {
         layer?.backgroundColor = (selected ? highlight : .clear).cgColor
         // Selection changes all foregrounds too, including when reusable rows keep their content.
         // Arc 1.172.1 live (dark): titles (214,214,214), "Switch to Tab" and URLs (117,117,117), white when selected.
-        let ink: NSColor = selected ? .white : (dark ? NSColor(white: 0.84, alpha: 1) : NSColor.black.withAlphaComponent(0.85))
-        let secondaryInk = selected ? NSColor.white.withAlphaComponent(0.85) : (dark ? NSColor(white: 0.46, alpha: 1) : NSColor.black.withAlphaComponent(0.40))
+        let inks = CommandBarInk(dark: dark)
+        let ink: NSColor = selected ? .white : inks.primary
+        let secondaryInk = selected ? NSColor.white.withAlphaComponent(0.85) : inks.secondary
         if let image {
             icon.isHidden = false
             emoji.isHidden = true
@@ -692,7 +710,7 @@ final class CommandBarRowView: NSView {
         } else {
             if case .command = s.kind {
                 iconBox.isHidden = false
-                iconBox.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.05).cgColor
+                iconBox.layer?.backgroundColor = inks.accessoryBackground.cgColor
             } else {
                 iconBox.isHidden = true
             }
@@ -720,8 +738,8 @@ final class CommandBarRowView: NSView {
         arrow.isHidden = !isTab
         trailing.textColor = selected ? .white : secondaryInk
         // Arc: the arrow (189,189,189) on a white-5 % tile; selected, the row's colour on a white tile.
-        arrow.contentTintColor = selected ? highlight.withAlphaComponent(1) : (dark ? NSColor.white.withAlphaComponent(0.72) : NSColor.labelColor.withAlphaComponent(0.65))
-        arrowBox.layer?.backgroundColor = (selected ? NSColor.white : NSColor.labelColor.withAlphaComponent(0.05)).cgColor
+        arrow.contentTintColor = selected ? highlight.withAlphaComponent(1) : inks.accessoryForeground
+        arrowBox.layer?.backgroundColor = (selected ? NSColor.white : inks.accessoryBackground).cgColor
         deleteTile.isHidden = !(deletable && selected && !isTab)
         // Arc's ✕ is the arrow's tile (the reporter's Arc 1.172 capture: same 24 pt tile, same place, the arrow's
         // unselected look on a hovered row), so on the selected row it takes the arrow's selected look.

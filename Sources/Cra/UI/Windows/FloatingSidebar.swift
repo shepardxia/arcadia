@@ -627,7 +627,14 @@ final class FloatingSidebarController {
             resize(translation, speed)
             reposition()
         }
-        resizeHandle.onEnd = { [weak self] in self?.shell.resizeHandle.onEnd?() }
+        resizeHandle.onEnd = { [weak self] translation in
+            self?.shell.resizeHandle.onEnd?(translation)
+            self?.reposition()
+        }
+        resizeHandle.onCancel = { [weak self] in
+            self?.shell.resizeHandle.onCancel?()
+            self?.reposition()
+        }
         resizeHandle.onDoubleClick = { [weak self] in
             guard let self else { return }
             shell.resizeHandle.onDoubleClick?()

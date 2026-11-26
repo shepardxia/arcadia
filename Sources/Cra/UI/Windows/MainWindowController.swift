@@ -288,49 +288,53 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         shell.resizeHandle.onBegin = { [weak self] in
             guard let self else { return }
             sidebarResize = SidebarResize(startWidth: Double(shell.sidebarWidth))
-            hiddenByResize = false
         }
         shell.resizeHandle.onResize = { [weak self] translation, speed in
             guard let self, var resize = sidebarResize else { return }
-            let wasSnapped = resize.isSnapped
             let outcome = resize.update(translation: Double(translation), speed: Double(speed))
             sidebarResize = resize
             switch outcome {
-            case .hidden where !shell.floatingSidebar:
-                // Hidden this way, it keeps the width the drag started from (Arc: ⌘S brings back
-                // a 200 pt sidebar dragged shut from 200).
+            case .hidden:
+                if sidebarDocked {
+                    shell.sidebarVisible = false
+                } else {
+                    shell.sidebarWidth = CGFloat(SidebarWidth.minimum)
+                }
+            case .width(let width):
+                shell.sidebarWidth = CGFloat(width)
+                if sidebarDocked { shell.sidebarVisible = true }
+            }
+            shell.layoutSubtreeIfNeeded()
+            if resize.haptic { NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now) }
+        }
+        shell.resizeHandle.onCancel = { [weak self] in
+            guard let self, let resize = sidebarResize else { return }
+            sidebarResize = nil
+            shell.sidebarWidth = CGFloat(resize.startWidth)
+            if sidebarDocked { shell.sidebarVisible = true }
+            shell.layoutSubtreeIfNeeded()
+        }
+        shell.resizeHandle.onEnd = { [weak self] translation in
+            guard let self, let resize = sidebarResize else { return }
+            sidebarResize = nil
+            if resize.collapsesOnRelease(translation: Double(translation)) {
                 shell.sidebarWidth = CGFloat(resize.startWidth)
                 if sidebarVisible {
                     store.chooseSidebar(visible: false, window: windowID)
-                    hiddenByResize = true
+                    if !UserDefaults.standard.bool(forKey: Self.hiddenSidebarByDragKey) {
+                        UserDefaults.standard.set(true, forKey: Self.hiddenSidebarByDragKey)
+                        let keys = KeyBindingRegistry.shared.action("toggleSidebar")?.primary?.display ?? "⌘S"
+                        showToast("You can use", keyCap: (keys, "to easily show and hide your Sidebar!"))
+                    }
+                } else {
+                    floatingSidebar?.hide(animated: true)
                 }
-            case .hidden:
-                shell.sidebarWidth = CGFloat(SidebarWidth.minimum)
-            case .width(let w):
-                shell.sidebarWidth = CGFloat(w)
-                if hiddenByResize {
-                    hiddenByResize = false
-                    store.chooseSidebar(visible: true, window: windowID)
-                }
+            } else {
+                if sidebarDocked { shell.sidebarVisible = true }
+                store.prefs.sidebarWidth = Double(shell.sidebarWidth)
+                lastSidebarWidth = shell.sidebarWidth
             }
             shell.layoutSubtreeIfNeeded()
-            if resize.isSnapped, !wasSnapped {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-            }
-        }
-        shell.resizeHandle.onEnd = { [weak self] in
-            guard let self else { return }
-            sidebarResize = nil
-            // The first time a drag hides the sidebar, Arc's tip says how to get it back
-            // (hasHiddenSidebarWithGesture: once, never again).
-            if hiddenByResize, !UserDefaults.standard.bool(forKey: Self.hiddenSidebarByDragKey) {
-                UserDefaults.standard.set(true, forKey: Self.hiddenSidebarByDragKey)
-                let keys = KeyBindingRegistry.shared.action("toggleSidebar")?.primary?.display ?? "⌘S"
-                showToast("You can use", keyCap: (keys, "to easily show and hide your Sidebar!"))
-            }
-            hiddenByResize = false
-            store.prefs.sidebarWidth = Double(shell.sidebarWidth)
-            lastSidebarWidth = shell.sidebarWidth
         }
         // Arc: a double click on the edge gives the sidebar its default width, 228 pt (#819).
         shell.resizeHandle.onDoubleClick = { [weak self] in
@@ -3492,7 +3496,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     private var libraryShowedSidebar = false
     /// The drag of the sidebar's edge in progress (#287), and whether it has hidden the sidebar.
     private var sidebarResize: SidebarResize?
-    private var hiddenByResize = false
     static let hiddenSidebarByDragKey = "hasHiddenSidebarWithGesture"
 
     /// Arc's Library button and ⇧⌘L: open the Library on the page last shown, or leave it. It slides in and out
@@ -5793,13 +5796,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     private var offeredProtectedMedia: Set<String> = []
 
     /// Arc's toast at the top right of the page (ShinyToast): Cra's confirmations.
-    func showToast(_ text: String, keyCap: (keys: String, after: String)? = nil, action: ShinyToast.Action? = nil,
+    func showToast(_ text: String, subtitle: String? = nil, keyCap: (keys: String, after: String)? = nil, action: ShinyToast.Action? = nil,
                    onTap: (() -> Void)? = nil) {
         guard let window else { return }
         let page = shell.webContainer.convert(shell.webContainer.bounds, to: nil)
         slowResponseToastTab = nil
         protectedVideoPromptUp = false
-        toast.show(text, keyCap: keyCap, action: action, page: page, in: window, theme: focusedSpace.theme, onTap: onTap)
+        toast.show(text, subtitle: subtitle, keyCap: keyCap, action: action, page: page, in: window, theme: focusedSpace.theme, onTap: onTap)
     }
 
     /// An MCP agent's pill at the bottom of the page (AgentPill): its face, what it does, Take Over (⌘.).

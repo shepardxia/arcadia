@@ -61,6 +61,8 @@ final class ShinyToast {
     private let view = ToastView()
     private let pill = CAGradientLayer()
     private let label = CATextLayer()
+    private let subtitleLabel = CATextLayer()
+    private static let subtitleFont = NSFont.systemFont(ofSize: 11)
     /// A key cap inside the text and the words after it (Arc's tip after hiding the sidebar by
     /// dragging: "You can use [⌘S] to easily show and hide your Sidebar!", #287; 1x capture, cap
     /// about 36 × 25 pt, radius 6, 8 pt either side, a wash of the text colour).
@@ -117,6 +119,10 @@ final class ShinyToast {
         label.alignmentMode = .center
         label.foregroundColor = NSColor.black.cgColor
         pill.addSublayer(label)
+        subtitleLabel.font = Self.subtitleFont
+        subtitleLabel.fontSize = Self.subtitleFont.pointSize
+        subtitleLabel.alignmentMode = .center
+        pill.addSublayer(subtitleLabel)
         for l in [labelAfter, capLabel] {
             l.alignmentMode = .left
             pill.addSublayer(l)
@@ -181,14 +187,14 @@ final class ShinyToast {
     /// `onClose`: the toast stays until its ✕ is pressed (or its action runs), and this is told
     /// then; something Cra has to be sure the user saw. Without it, the toast goes on its time.
     /// `second`: another text button after `action`'s (neither with a glyph).
-    func show(_ text: String, keyCap: (keys: String, after: String)? = nil, action: Action? = nil, second: Action? = nil, page: NSRect,
+    func show(_ text: String, subtitle: String? = nil, keyCap: (keys: String, after: String)? = nil, action: Action? = nil, second: Action? = nil, page: NSRect,
               in window: NSWindow, theme: SpaceTheme, onClose: (() -> Void)? = nil, onTap: (() -> Void)? = nil) {
-        show(text, keyCap: keyCap, action: action, second: second, page: page, in: window, colors: Self.colors(theme), onClose: onClose, onTap: onTap)
+        show(text, subtitle: subtitle, keyCap: keyCap, action: action, second: second, page: page, in: window, colors: Self.colors(theme), onClose: onClose, onTap: onTap)
     }
 
     /// `keyCap`: `text`, then the keys in a cap, then `after` (no button with it). `onTap`: the whole
     /// toast is a button that runs it.
-    func show(_ text: String, keyCap: (keys: String, after: String)? = nil, action: Action? = nil, second: Action? = nil, page: NSRect,
+    func show(_ text: String, subtitle: String? = nil, keyCap: (keys: String, after: String)? = nil, action: Action? = nil, second: Action? = nil, page: NSRect,
               in window: NSWindow, colors: Colors, onClose: (() -> Void)? = nil, onTap: (() -> Void)? = nil) {
         self.action = action
         self.second = action?.symbol == nil ? action.flatMap { _ in second } : nil
@@ -200,7 +206,7 @@ final class ShinyToast {
         let measure = { (t: String, f: NSFont) in ceil((t as NSString).size(withAttributes: [.font: f]).width) }
         let capWidth = keyCap.map { measure($0.keys, Self.capFont) + 2 * Self.capPadding }
         let afterWidth = keyCap.map { measure($0.after, Self.font) } ?? 0
-        let lead = measure(text, Self.font)
+        let lead = max(measure(text, Self.font), subtitle.map { measure($0, Self.subtitleFont) } ?? 0)
         // A cap that starts the toast (Arc's "[⎋] again to exit fullscreen") sits as far in from the pill's left edge as
         // from its top and bottom, with no gap before it.
         // capLead: from the text's start (`padding` in) to the cap.
@@ -233,6 +239,16 @@ final class ShinyToast {
         let lineHeight = ceil(Self.font.ascender - Self.font.descender)
         label.frame = CGRect(x: buttonWidth == nil ? 0 : glyph != nil ? Self.glyphPadding : Self.padding, y: (height - lineHeight) / 2,
                              width: buttonWidth == nil ? width : textWidth, height: lineHeight)
+        subtitleLabel.isHidden = subtitle == nil
+        if let subtitle {
+            let subtitleHeight = ceil(Self.subtitleFont.ascender - Self.subtitleFont.descender)
+            label.frame.origin.y += subtitleHeight / 2
+            subtitleLabel.string = subtitle
+            subtitleLabel.foregroundColor = colors.text.withAlphaComponent(0.7).cgColor
+            subtitleLabel.contentsScale = scale
+            subtitleLabel.frame = CGRect(x: label.frame.minX, y: label.frame.minY - subtitleHeight,
+                                         width: label.frame.width, height: subtitleHeight)
+        }
         cap.isHidden = keyCap == nil
         capLabel.isHidden = keyCap == nil
         labelAfter.isHidden = keyCap == nil

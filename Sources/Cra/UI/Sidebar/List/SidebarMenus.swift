@@ -88,7 +88,11 @@ enum SidebarMenus {
         if list.closeGroup(for: id).count > 1 { return picked(ui.group(for: id, in: store), clicked: id, list: list) }
         guard let item = store.item(id), let tab = item.tab else { return menu }
         let open = store.isSelected(id, window: ui.windowID)
-        add(menu, action: "copyURL", "Copy Link") { copy(CleanURL.withoutTrackers(tab.url)) }
+        add(menu, action: "copyURL", "Copy Link") {
+            let result = CleanURL.Copy([tab.url])
+            copy(result.text)
+            actions.showToast(result.confirmation)
+        }
         let web = URL(string: CleanURL.withoutTrackers(tab.url)).flatMap { $0.scheme?.hasPrefix("http") == true ? $0 : nil }
         if let web { SharePicker.addMenu(to: menu, url: web) }
         // Arc's Share on an easel copied an arc.net link; Cra's carries the easel after its # (EaselShare).
@@ -179,8 +183,9 @@ enum SidebarMenus {
                 case "copyLinks":
                     // What ⇧⌘C copies with tabs picked (#322): each link without trackers, one per line.
                     add(menu, title) {
-                        copy(CleanURL.links(tabs.map { $0.1.url }))
-                        actions.showToast("Copied item links")
+                        let result = CleanURL.Copy(tabs.map { $0.1.url })
+                        copy(result.text)
+                        actions.showToast(result.confirmation)
                     }
                 case "share":
                     // Arc's Share N Items… copied an arc.net folder link ("Copied Folder URL"); Cra's link

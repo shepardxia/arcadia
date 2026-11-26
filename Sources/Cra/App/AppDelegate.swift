@@ -4333,12 +4333,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             let ids = CleanURL.tabsToCopy(picked: main.sidebarUI.multiSelection,
                                           listed: store.listedTabIDs(in: main.focusedSpaceID), open: current)
             let urls = ids.compactMap { store.item($0)?.tab?.url }
-            if urls.count > 1 {
-                copy(CleanURL.links(urls))
-                main.showToast("Copied item links")  // Arc's wording, lower case as in Arc
-            } else if let url = urls.first.map(CleanURL.withoutTrackers) {
-                copy(url)
-                main.showToast("Copied Current URL", action: .share(url))
+            if !urls.isEmpty {
+                let result = CleanURL.Copy(urls)
+                copy(result.text)
+                main.showToast(result.confirmation, action: urls.count == 1 ? .share(result.text) : nil)
             }
         case "copyURLMarkdown":
             if let c = current, let it = store.item(c), let url = it.tab?.url {

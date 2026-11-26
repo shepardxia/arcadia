@@ -1873,15 +1873,16 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
 
     /// ⇧⌘C and the link button: Arc's toast over the window's top-right corner, as in a browser window.
     func copyURL() {
-        copy(currentURL)
-        showToast("Copied Current URL", action: .share(currentURL))
+        let result = CleanURL.Copy([currentURL])
+        copy(result.text)
+        showToast(result.confirmation, action: .share(result.text))
     }
 
     /// The toast sits 8 pt under the window's top, over the toolbar (Arc's Little Arc).
-    func showToast(_ text: String, keyCap: (keys: String, after: String)? = nil, action: ShinyToast.Action? = nil) {
+    func showToast(_ text: String, subtitle: String? = nil, keyCap: (keys: String, after: String)? = nil, action: ShinyToast.Action? = nil) {
         guard let window, let content = window.contentView else { return }
         slowResponseShown = false
-        toast.show(text, keyCap: keyCap, action: action, page: content.convert(content.bounds, to: nil), in: window,
+        toast.show(text, subtitle: subtitle, keyCap: keyCap, action: action, page: content.convert(content.bounds, to: nil), in: window,
                    colors: LittlePalette.toast)
     }
 

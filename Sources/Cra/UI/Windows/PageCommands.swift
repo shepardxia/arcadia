@@ -12,7 +12,13 @@ protocol PageCommandHost: AnyObject {
     var commandWindow: NSWindow? { get }
     /// Where the page sits on screen: Share's list hangs from its top centre.
     var commandPageScreenRect: NSRect? { get }
-    func showCommandToast(_ text: String, action: ShinyToast.Action?)
+    func showCommandToast(_ text: String, subtitle: String?, action: ShinyToast.Action?)
+}
+
+extension PageCommandHost {
+    func showCommandToast(_ text: String, action: ShinyToast.Action?) {
+        showCommandToast(text, subtitle: nil, action: action)
+    }
 }
 
 /// Share…, Copy URL as Quote, Save Page As, the two page captures and Jump to Selection, on the
@@ -48,7 +54,7 @@ enum PageCommands {
                 guard let quote = CleanURL.quote(text, url: url) else { host?.showCommandToast("Select Text to Copy as a Quote", action: nil); return }
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(quote, forType: .string)
-                host?.showCommandToast("Copied URL as Quote", action: nil)
+                host?.showCommandToast("Copied Link", subtitle: "With Quote", action: nil)
             }
         }
     }
@@ -216,7 +222,7 @@ extension MainWindowController: PageCommandHost {
     }
     var commandWindow: NSWindow? { window }
     var commandPageScreenRect: NSRect? { browsers.visibleRuntime.flatMap(pageScreenRect) }
-    func showCommandToast(_ text: String, action: ShinyToast.Action?) { showToast(text, action: action) }
+    func showCommandToast(_ text: String, subtitle: String?, action: ShinyToast.Action?) { showToast(text, subtitle: subtitle, action: action) }
 }
 
 extension LittleWindowController: PageCommandHost {
@@ -229,5 +235,5 @@ extension LittleWindowController: PageCommandHost {
         guard let view = browser?.containerView, let w = view.window, w === window, !view.isHiddenOrHasHiddenAncestor else { return nil }
         return w.convertToScreen(view.convert(view.bounds, to: nil))
     }
-    func showCommandToast(_ text: String, action: ShinyToast.Action?) { showToast(text, action: action) }
+    func showCommandToast(_ text: String, subtitle: String?, action: ShinyToast.Action?) { showToast(text, subtitle: subtitle, action: action) }
 }

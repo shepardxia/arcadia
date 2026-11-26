@@ -12,6 +12,19 @@ struct CleanURLTests {
             == "https://shop.example/p")
     }
 
+    @Test func cleansSiteSpecificTrackersAndReportsActualRemoval() {
+        let addresses = [
+            "https://x.com/post?%75tm_a=1&s=2&keep=one&fbclid_extra=3&keep=two#note",
+            "https://www.amazon.com/a%20b/ref=copy",
+            "https://example.com/?utm_source=x&data=a%3Bb",
+        ]
+        let copy = CleanURL.Copy(addresses)
+        #expect(copy.text == "https://x.com/post?keep=one&fbclid_extra=3&keep=two#note\nhttps://www.amazon.com/a%20b\n" + addresses[2])
+        #expect(copy.confirmation == "Copied clean links without trackers")
+        #expect(CleanURL.Copy(["https://youtube.com.example/watch?feature=share"]).confirmation == "Copied Current URL")
+        #expect(CleanURL.Copy(["https://example.com/?k=%31"]).confirmation == "Copied Current URL")
+    }
+
     @Test func keepsTheFragmentAndOrder() {
         #expect(CleanURL.withoutTrackers("https://example.com/?b=2&utm_campaign=z&a=1#top")
             == "https://example.com/?b=2&a=1#top")

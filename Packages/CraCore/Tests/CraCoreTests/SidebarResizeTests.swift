@@ -8,12 +8,12 @@ struct SidebarResizeTests {
         return widths.map { r.update(translation: $0 - start, speed: speed) }
     }
 
-    /// Slowly down from 260 in 2 pt steps: free to 242, 228 from 240 to 216, free again at 214.
+    /// A slow negative velocity captures the snap on reaching or passing 228.
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/287"))
     func snapsTo228OnTheWayDown() {
         let widths: [Double] = [258, 244, 242, 240, 230, 228, 220, 216, 214, 200]
-        #expect(trace(from: 260, through: widths) ==
-                [258, 244, 242, 228, 228, 228, 228, 228, 214, 200].map { .width($0) })
+        #expect(trace(from: 260, through: widths, speed: -10) ==
+                [258, 244, 242, 240, 230, 228, 228, 228, 214, 200].map { .width($0) })
     }
 
     /// Slowly up from 200 in 1 pt steps: no early pull, then 228 from 228 to 241, free at 242.
@@ -22,6 +22,21 @@ struct SidebarResizeTests {
         let widths: [Double] = [201, 214, 215, 227, 228, 229, 241, 242, 250]
         #expect(trace(from: 200, through: widths) ==
                 [201, 214, 215, 227, 228, 228, 228, 242, 250].map { .width($0) })
+    }
+
+    @Test func startsDisarmedAndTicksOnALateDeparture() {
+        var resize = SidebarResize(startWidth: 225)
+        func move(_ width: Double, _ speed: Double, _ time: Double) -> SidebarResize.Outcome {
+            resize.update(translation: width - 225, speed: speed, now: time)
+        }
+        #expect(move(230, 10, 0) == .width(230) && !resize.haptic)
+        #expect(move(242, 10, 0.1) == .width(242))
+        #expect(move(230, -10, 0.2) == .width(230))
+        #expect(move(227, -10, 0.3) == .width(228) && resize.haptic)
+        #expect(move(216, -100, 0.7) == .width(228) && !resize.haptic)
+        #expect(move(214, -100, 0.9) == .width(214) && resize.haptic)
+        #expect(resize.collapsesOnRelease(translation: 82 - 225))
+        #expect(!resize.collapsesOnRelease(translation: 83 - 225))
     }
 
     /// A quick drag to 220 stays 220.

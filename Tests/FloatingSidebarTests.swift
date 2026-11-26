@@ -37,13 +37,13 @@ enum FloatingSidebarTests {
         // The floating sidebar's edge drags the width through the shell's handle.
         var saved: CGFloat?
         shell.resizeHandle.onDrag = { shell.sidebarWidth += $0 }
-        shell.resizeHandle.onEnd = { saved = shell.sidebarWidth }
+        shell.resizeHandle.onEnd = { _ in saved = shell.sidebarWidth }
         let edge = shell.sidebarHost.superview?.subviews.compactMap { $0 as? ResizeHandleView }.first
         expect(edge.map { !$0.isHidden && abs($0.frame.maxX - shell.sidebarHost.frame.maxX) < 0.5 } == true,
                "the floating sidebar has a resize strip on its right edge")
         let panelWidth = panel.frame.width
         edge?.onDrag?(40)
-        edge?.onEnd?()
+        edge?.onEnd?(0)
         expect(shell.sidebarWidth == 368 && saved == 368, "dragging the floating edge resizes and saves the width")
         expect(panel.frame.width == panelWidth + 40 && shell.sidebarHost.frame.width == 368
                && abs(edge!.frame.maxX - shell.sidebarHost.frame.maxX) < 0.5,
@@ -824,7 +824,8 @@ final class ResizeHandleView: NSView {
     var onDrag: ((CGFloat) -> Void)?
     var onBegin: (() -> Void)?
     var onResize: ((_ translation: CGFloat, _ speed: CGFloat) -> Void)?
-    var onEnd: (() -> Void)?
+    var onEnd: ((CGFloat) -> Void)?
+    var onCancel: (() -> Void)?
     var onDoubleClick: (() -> Void)?
     var side: SidebarSide = .left
 }

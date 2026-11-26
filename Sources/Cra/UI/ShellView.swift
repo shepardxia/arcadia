@@ -1508,25 +1508,30 @@ extension NSWindow {
 /// Thin vertical strip between sidebar and content that drags the width.
 final class ResizeHandleView: NSView {
     var onDrag: ((CGFloat) -> Void)?
-    /// A press on the strip; `onResize` then gets the whole drag.
     var onBegin: (() -> Void)?
-    /// Points from where the press began (+ wider) and the pointer's speed in points a second;
-    /// called instead of `onDrag` when set (the sidebar, #287: Arc keeps the edge under the
-    /// pointer, snaps at slow speeds and hides the sidebar when dragged far enough).
+    /// Translation and signed native pan velocity, positive toward a wider sidebar.
     var onResize: ((_ translation: CGFloat, _ speed: CGFloat) -> Void)?
-    var onEnd: (() -> Void)?
-    /// A double click on the strip (the sidebar's: Arc's default width, #819). Its press starts no drag.
+    var onEnd: ((_ translation: CGFloat) -> Void)?
+    var onCancel: (() -> Void)?
     var onDoubleClick: (() -> Void)?
-    /// The sidebar's side: on the right a drag toward the window's left makes it wider (#464).
     var side: SidebarSide = .left
-    private var lastX: CGFloat = 0
-    private var startX: CGFloat = 0
-    private var lastTime: TimeInterval = 0
-    private var speed: CGFloat = 0
-    /// A press on the strip is in progress. The shell keeps the strip in place meanwhile, even
-    /// when the drag hides the sidebar: a hidden view gets no more of the drag (#287).
+    private var lastTranslation: CGFloat = 0
     private(set) var dragging = false
     private var tracking: NSTrackingArea?
+    private var escapeMonitor: Any?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        let pan = NSPanGestureRecognizer(target: self, action: #selector(resize(_:)))
+        addGestureRecognizer(pan)
+        let reset = NSClickGestureRecognizer(target: self, action: #selector(resetWidth))
+        reset.numberOfClicksRequired = 2
+        addGestureRecognizer(reset)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func resetWidth() { onDoubleClick?() }
 
     /// The window is movable by its background; this strip must own its drags.
     override var mouseDownCanMoveWindow: Bool { false }
@@ -1547,39 +1552,48 @@ final class ResizeHandleView: NSView {
     override func mouseEntered(with event: NSEvent) { NSCursor.resizeLeftRight.set() }
     override func mouseExited(with event: NSEvent) { if !dragging { NSCursor.arrow.set() } }
 
-    /// The pointer's x as a left-hand sidebar's drag sees it: + is wider.
-    private func x(_ event: NSEvent) -> CGFloat { side.place(dx: event.locationInWindow.x) }
-
-    override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2, let onDoubleClick {
-            onDoubleClick()
-            return
+    @objc private func resize(_ pan: NSPanGestureRecognizer) {
+        let reference = window?.contentView
+        let translation = side.place(dx: pan.translation(in: reference).x)
+        switch pan.state {
+        case .began:
+            dragging = true
+            lastTranslation = 0
+            onBegin?()
+            escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak pan] event in
+                guard event.keyCode == 53, let self, dragging else { return event }
+                finish(translation: nil)
+                pan?.isEnabled = false
+                pan?.isEnabled = true
+                return nil
+            }
+            fallthrough
+        case .changed:
+            guard dragging else { return }
+            if let onResize { onResize(translation, side.place(dx: pan.velocity(in: reference).x)) }
+            else { onDrag?(translation - lastTranslation) }
+            lastTranslation = translation
+            NSCursor.resizeLeftRight.set()
+        case .ended: finish(translation: translation)
+        case .cancelled, .failed: finish(translation: nil)
+        default: break
         }
-        lastX = x(event)
-        startX = lastX
-        lastTime = event.timestamp
-        speed = 0
-        dragging = true
-        onBegin?()
     }
-    override func mouseDragged(with event: NSEvent) {
-        guard dragging else { return }
-        let x = x(event)
-        let dt = event.timestamp - lastTime
-        // Smoothed like a pan recognizer's velocity, so one quick event doesn't read as a fling.
-        if dt > 0 { speed = speed * 0.5 + (x - lastX) / CGFloat(dt) * 0.5 }
-        if let onResize { onResize(x - startX, speed) } else { onDrag?(x - lastX) }
-        lastX = x
-        lastTime = event.timestamp
-        NSCursor.resizeLeftRight.set()
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow !== window { finish(translation: nil) }
+        super.viewWillMove(toWindow: newWindow)
     }
-    override func mouseUp(with event: NSEvent) {
+
+    private func finish(translation: CGFloat?) {
         guard dragging else { return }
         dragging = false
-        onEnd?()
+        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor); self.escapeMonitor = nil }
+        if let translation { onEnd?(translation) } else { onCancel?() }
         superview?.needsLayout = true
-        if !bounds.contains(convert(event.locationInWindow, from: nil)) { NSCursor.arrow.set() }
+        if let window, !bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) { NSCursor.arrow.set() }
     }
+
 }
 
 

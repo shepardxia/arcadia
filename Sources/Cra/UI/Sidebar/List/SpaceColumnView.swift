@@ -1810,7 +1810,9 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
         let open = store.isSelected(id, window: ui.windowID)
         MenuItems.add(m, action: "copyURL", title: "Copy Link") {
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(CleanURL.withoutTrackers(t.url), forType: .string)
+            let result = CleanURL.Copy([t.url])
+            NSPasteboard.general.setString(result.text, forType: .string)
+            grid.actions.showToast(result.confirmation)
         }
         let web = URL(string: CleanURL.withoutTrackers(t.url)).flatMap { $0.scheme?.hasPrefix("http") == true ? $0 : nil }
         if let web { SharePicker.addMenu(to: m, url: web) }

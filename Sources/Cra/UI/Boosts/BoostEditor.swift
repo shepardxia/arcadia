@@ -187,6 +187,7 @@ final class BoostEditorController {
 final class BoostEditorModel {
     var boost: Boost { didSet { if boost != oldValue { BoostStore.shared.update(boost) } } }
     var history: [Boost] = []
+    @ObservationIgnored private var interactionStart: Boost?
     var showingCode = false
     var codeIsJS = false
     var zapping = false
@@ -204,13 +205,26 @@ final class BoostEditorModel {
 
     /// One step of the editor, undoable.
     func change(_ edit: (inout Boost) -> Void) {
-        history.append(boost)
         var b = boost
         edit(&b)
+        guard b != boost else { return }
+        if interactionStart == nil { history.append(boost) }
         boost = b
     }
 
-    func undo() { if let last = history.popLast() { boost = last } }
+    func interacting(_ active: Bool) {
+        if active {
+            if interactionStart == nil { interactionStart = boost }
+        } else if let start = interactionStart {
+            if boost != start { history.append(start) }
+            interactionStart = nil
+        }
+    }
+
+    func undo() {
+        interacting(false)
+        if let last = history.popLast() { boost = last }
+    }
 
     func shuffle() {
         change {
@@ -293,11 +307,26 @@ private struct BoostEditorView: View {
     @ViewBuilder private var header: some View {
         if model.showingCode {
             ZStack {
-                Picker("", selection: $model.codeIsJS) {
-                    Text("CSS").tag(false)
-                    Text("JS").tag(true)
+                HStack(spacing: 0) {
+                    ForEach([false, true], id: \.self) { js in
+                        let selected = model.codeIsJS == js
+                        Button { model.codeIsJS = js } label: {
+                            Text(js ? "JS" : "CSS")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(Color(white: 0.12))
+                                .frame(width: 46, height: 24)
+                                .background {
+                                    if selected { RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.12)) }
+                                }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
                 }
-                .pickerStyle(.segmented).labelsHidden().frame(width: 92)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.07)))
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Code language")
                 HStack {
                     Button { model.setCode(false) } label: {
                         Label("Back", systemImage: "arrow.left").font(.system(size: 13, weight: .semibold))
@@ -349,8 +378,13 @@ private struct BoostEditorView: View {
 
     private var controls: some View {
         VStack(spacing: 15) {
-            ColorWheel(hue: model.boost.hue, strength: model.boost.strength) { h, s in
-                model.change { $0.hue = h; $0.strength = s }
+            ColorWheel(hue: model.boost.hue, strength: model.boost.strength, offset: model.boost.accentOffset,
+                       interacting: model.interacting) { hue, strength, offset in
+                model.change {
+                    $0.hue = hue
+                    $0.strength = strength
+                    $0.secondaryHueOffset = offset == BoostWheel.accentOffset ? nil : offset
+                }
             }
             .frame(width: 147, height: 147)
             .shadow(color: .black.opacity(0.20), radius: 5, y: 1.5)
@@ -360,7 +394,7 @@ private struct BoostEditorView: View {
                 square("slider.horizontal.3", on: model.showingColors, help: "Advanced color controls") { model.showingColors.toggle() }
                     .popover(isPresented: $model.showingColors, arrowEdge: .bottom) { advanced }
                 square("nosign", on: false, help: "Reset to original colors", dim: model.boost.colorsUntouched) {
-                    model.change { $0.hue = 0; $0.strength = 0; $0.invert = false; $0.contrast = 50; $0.brightness = 50; $0.saturation = 50 }
+                    model.change { $0.hue = 0; $0.strength = 0; $0.secondaryHueOffset = nil; $0.invert = false; $0.contrast = 50; $0.brightness = 50; $0.saturation = 50 }
                 }
                 .allowsHitTesting(!model.boost.colorsUntouched)
             }
@@ -393,12 +427,12 @@ private struct BoostEditorView: View {
     /// Arc's popover hangs under the button and is light like the editor, in Dark Mode too: the
     /// system's dark popover left the editor's light controls on a dark grey (#478).
     private var advanced: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 26) {
             slider("Contrast", \.contrast)
             slider("Brightness", \.brightness)
             slider("Original Saturation", \.saturation)
         }
-        .padding(.horizontal, 19).padding(.vertical, 20)
+        .padding(.horizontal, 19).padding(.top, 28).padding(.bottom, 18)
         .frame(width: 224)
         .environment(\.colorScheme, .light)
         .preferredColorScheme(.light)
@@ -406,9 +440,13 @@ private struct BoostEditorView: View {
     }
 
     private func slider(_ title: String, _ key: WritableKeyPath<Boost, Double>) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.system(size: 13, weight: .medium))
-            Slider(value: Binding(get: { model.boost[keyPath: key] }, set: { v in model.change { $0[keyPath: key] = v } }), in: 0...100)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title).font(.system(size: 12, weight: .medium))
+                .foregroundStyle(BoostStyle.ink).frame(height: 16, alignment: .leading)
+            BoostAdjustmentSlider(title: title, value: model.boost[keyPath: key],
+                                  change: { v in model.change { $0[keyPath: key] = v } },
+                                  interacting: model.interacting)
+                .frame(height: 20)
         }
     }
 
@@ -577,7 +615,10 @@ struct BoostFontCell: View {
 private struct ColorWheel: View {
     let hue: Double
     let strength: Double
-    let set: (Double, Double) -> Void
+    let offset: Double
+    let interacting: (Bool) -> Void
+    let set: (Double, Double, Double) -> Void
+    @State private var drag: BoostWheel.Drag?
 
     // Grays sampled clockwise around the neutral frame in Arc's editor.
     private static let metal: [Color] = [110, 125, 141, 158, 192, 228, 235, 226, 224, 223, 224, 226,
@@ -593,9 +634,9 @@ private struct ColorWheel: View {
     var body: some View {
         GeometryReader { geo in
             let c = geo.size.width / 2
-            let h = BoostWheel.handles(hue: hue, strength: strength)
+            let h = BoostWheel.handles(hue: hue, strength: strength, offset: offset)
             let big = CGPoint(x: c + h.big.x, y: c + h.big.y), small = CGPoint(x: c + h.small.x, y: c + h.small.y)
-            let accent = color(BoostWheel.accent(hue: hue, strength: strength))
+            let accent = color(BoostWheel.accent(hue: hue, strength: strength, offset: offset))
             ZStack {
                 if strength > 0 {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -630,10 +671,84 @@ private struct ColorWheel: View {
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { g in
-                let picked = BoostWheel.pick(CGPoint(x: g.location.x - c, y: g.location.y - c))
-                set(picked.hue, picked.strength)
+                if drag == nil {
+                    drag = BoostWheel.Drag(start: CGPoint(x: g.startLocation.x - c, y: g.startLocation.y - c),
+                                           hue: hue, strength: strength, offset: offset)
+                    interacting(true)
+                }
+                if let value = drag?.value(at: CGPoint(x: g.location.x - c, y: g.location.y - c)) {
+                    set(value.hue, value.strength, value.offset)
+                }
+            }.onEnded { _ in
+                drag = nil
+                interacting(false)
             })
+            .onDisappear { if drag != nil { drag = nil; interacting(false) } }
         }
+    }
+}
+
+/// Native slider tracking and keyboard increments with the neutral track and white thumb
+/// from Arc's Advanced controls. The whole pointer drag is one Undo step.
+private struct BoostAdjustmentSlider: NSViewRepresentable {
+    let title: String
+    let value: Double
+    let change: (Double) -> Void
+    let interacting: (Bool) -> Void
+
+    final class Control: NSSlider {
+        var change: ((Double) -> Void)?
+        var interacting: ((Bool) -> Void)?
+
+        override func mouseDown(with event: NSEvent) {
+            interacting?(true)
+            defer { interacting?(false) }
+            super.mouseDown(with: event)
+        }
+
+        @objc func changed() { change?(doubleValue) }
+
+        override func draw(_ dirtyRect: NSRect) {
+            let track = CGRect(x: 0, y: bounds.midY - 3, width: bounds.width, height: 6)
+            let position = 10 + max(0, bounds.width - 20) * doubleValue / 100
+            let path = NSBezierPath(roundedRect: track, xRadius: 3, yRadius: 3)
+            NSColor.black.withAlphaComponent(0.09).setFill()
+            path.fill()
+            NSGraphicsContext.saveGraphicsState()
+            path.addClip()
+            NSColor.black.withAlphaComponent(0.16).setFill()
+            CGRect(x: 0, y: track.minY, width: position, height: track.height).fill()
+            NSGraphicsContext.restoreGraphicsState()
+
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowOffset = CGSize(width: 0, height: -1)
+            shadow.shadowBlurRadius = 3
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.18)
+            shadow.set()
+            NSColor.white.setFill()
+            NSBezierPath(roundedRect: CGRect(x: position - 10, y: bounds.midY - 8, width: 20, height: 16),
+                         xRadius: 8, yRadius: 8).fill()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+    }
+
+    func makeNSView(context: Context) -> Control {
+        let slider = Control()
+        slider.minValue = 0
+        slider.maxValue = 100
+        slider.isContinuous = true
+        slider.target = slider
+        slider.action = #selector(Control.changed)
+        slider.setAccessibilityLabel(title)
+        return slider
+    }
+
+    func updateNSView(_ control: Control, context: Context) {
+        control.change = change
+        control.interacting = interacting
+        if control.doubleValue != value { control.doubleValue = value }
+        control.needsDisplay = true
     }
 }
 
@@ -644,7 +759,11 @@ private struct CodeEditor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
-        scroll.drawsBackground = false
+        scroll.scrollerStyle = .overlay
+        scroll.autohidesScrollers = true
+        let background = NSColor(srgbRed: 32 / 255, green: 33 / 255, blue: 36 / 255, alpha: 1)
+        scroll.drawsBackground = true
+        scroll.backgroundColor = background
         let tv = FirstClickTextView(frame: .zero)
         tv.minSize = .zero
         tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
@@ -656,7 +775,9 @@ private struct CodeEditor: NSViewRepresentable {
         tv.isAutomaticQuoteSubstitutionEnabled = false
         tv.isAutomaticDashSubstitutionEnabled = false
         tv.isAutomaticSpellingCorrectionEnabled = false
-        tv.backgroundColor = NSColor(srgbRed: 32 / 255, green: 33 / 255, blue: 36 / 255, alpha: 1)
+        tv.backgroundColor = background
+        tv.isRichText = false
+        tv.importsGraphics = false
         tv.textColor = NSColor(white: 0.92, alpha: 1)
         tv.insertionPointColor = .white
         tv.textContainerInset = NSSize(width: 10, height: 10)

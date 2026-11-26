@@ -32,11 +32,45 @@ public enum BoostWheel {
         }
     }
 
-    public static func handles(hue: Double, strength: Double) -> Handles {
+    public static func handles(hue: Double, strength: Double, offset: Double = accentOffset) -> Handles {
         let tinted = strength > 0
         let r = tinted ? min(1, strength) * maxRadius : restRadius
         let a = tinted ? hue : 0
-        return Handles(big: point(turns: a, radius: r), small: point(turns: a + accentOffset, radius: r))
+        return Handles(big: point(turns: a, radius: r), small: point(turns: a + (tinted ? offset : accentOffset), radius: r))
+    }
+
+    /// Lock the handle under the initial press for the entire drag. Grabbing its edge keeps
+    /// the distance to its centre; clicking the empty wheel moves the primary handle there.
+    public struct Drag {
+        private let secondary: Bool
+        private let grip: CGPoint
+        private let heldStart: CGPoint?
+        private let hue, strength, offset: Double
+
+        public init(start: CGPoint, hue: Double, strength: Double, offset: Double) {
+            self.hue = hue
+            self.strength = strength
+            self.offset = offset
+            let h = BoostWheel.handles(hue: hue, strength: strength, offset: offset)
+            let small = hypot(start.x - h.small.x, start.y - h.small.y)
+            let big = hypot(start.x - h.big.x, start.y - h.big.y)
+            secondary = small <= 12.5 && small < big
+            heldStart = secondary || big <= 17.5 ? start : nil
+            let handle = secondary ? h.small : big <= 17.5 ? h.big : start
+            grip = CGPoint(x: start.x - handle.x, y: start.y - handle.y)
+        }
+
+        public func value(at location: CGPoint) -> (hue: Double, strength: Double, offset: Double) {
+            if location == heldStart { return (hue, strength, offset) }
+            let point = CGPoint(x: location.x - grip.x, y: location.y - grip.y)
+            let picked = BoostWheel.pick(point)
+            guard secondary else { return (picked.hue, picked.strength, offset) }
+            let primary = strength > 0 ? hue : 0
+            guard hypot(point.x, point.y) > 0.5 else { return (hue, strength, offset) }
+            let difference = picked.hue - primary
+            return (primary, strength > 0 ? strength : restRadius / maxRadius,
+                    difference - (difference + 0.5).rounded(.down))
+        }
     }
 
     /// What a drag to `offset` picks.
@@ -57,10 +91,10 @@ public enum BoostWheel {
 
     /// The small handle's colour: the hue an eighth of a turn on, dark (Arc: 71/88/46 against the
     /// tint above). Grey 68 untinted.
-    public static func accent(hue: Double, strength: Double) -> HSB {
+    public static func accent(hue: Double, strength: Double, offset: Double = accentOffset) -> HSB {
         guard strength > 0 else { return HSB(0, 0, 0.27) }
         let t = min(1, strength)
-        return HSB(wrap(hue + accentOffset), 0.48 * pow(t, 1.2), 0.27 + 0.08 * pow(t, 4))
+        return HSB(wrap(hue + offset), 0.48 * pow(t, 1.2), 0.27 + 0.08 * pow(t, 4))
     }
 
     /// The tinted frame's colour at a hue. Arc's ring isn't one saturation all round: read off it

@@ -14,6 +14,9 @@ public struct Boost: Codable, Equatable, Identifiable, Sendable {
     /// The tint: hue 0–1 round the wheel, strength 0–1 out from the middle (0: no tint).
     public var hue: Double
     public var strength: Double
+    /// Signed turns from the primary hue to the small handle. Older Boosts use the 45° default.
+    public var secondaryHueOffset: Double?
+    public var accentOffset: Double { secondaryHueOffset ?? BoostWheel.accentOffset }
     public var invert: Bool
     public var contrast: Double
     public var brightness: Double
@@ -102,7 +105,7 @@ public struct Boost: Codable, Equatable, Identifiable, Sendable {
     public var tint: Colorize? {
         guard strength > 0 else { return nil }
         let added = 0.5 * pow(min(1, strength), 1.2)
-        return Colorize(hue: hue, darkHue: BoostWheel.accentOffset, saturationAdded: added, saturationKept: 0.5,
+        return Colorize(hue: hue, darkHue: accentOffset, saturationAdded: added, saturationKept: 0.5,
                         lightnessAtBlack: 0.4 * added, lightnessScale: 1 - 0.6 * added)
     }
 

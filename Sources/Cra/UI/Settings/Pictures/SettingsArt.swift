@@ -1,5 +1,18 @@
 import SwiftUI
 
+enum SettingsArtwork {
+    static let general = image("PrefsGeneral")
+    static let links = image("LinksPrefPaneIcon")
+    static let linksHeader = image("LittleArcHeroImage")
+    static let max = image("MaxBanner")
+
+    private static func image(_ name: String) -> NSImage {
+        guard let url = Bundle.main.url(forResource: name + "@2x", withExtension: "png", subdirectory: "brand/settings"),
+              let image = NSImage(contentsOf: url) else { return NSImage() }
+        return image
+    }
+}
+
 // The parts Settings pictures are drawn from. A setting that changes how Cra looks carries a
 // picture the way Arc's Max pane does (an 88×56 drawing on a pastel, in a white frame): a few
 // parts of a browser window put together to show the change. Pictures keep their colours in dark mode,

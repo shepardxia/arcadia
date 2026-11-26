@@ -303,8 +303,7 @@ private struct Squiggle: Shape {
     }
 }
 
-/// Arc's Max picture band (684 × ≈125, blue, some flowers, ending in a wavy edge) with Cra's mark and "Max" in the
-/// middle (Victor, 12 Nov 2026), in the system's rounded face.
+/// Arc's Max wordmark on its blue, scalloped banner.
 private struct MaxBanner: View {
     private static let blue = Color(.sRGB, red: 0.2, green: 0.235, blue: 1)
     private static let pink = Color(.sRGB, red: 1, green: 0.62, blue: 0.62)
@@ -316,12 +315,9 @@ private struct MaxBanner: View {
             ForEach(Array([(-300, -8, 30.0), (-240, -38, 14.0), (-200, 28, 44.0), (-160, -30, 22.0), (165, 8, 20.0), (210, -30, 30.0), (275, 22, 24.0), (340, -26, 36.0)].enumerated()), id: \.offset) { _, f in
                 Flower().fill(Self.pink).frame(width: f.2, height: f.2).offset(x: CGFloat(f.0), y: CGFloat(f.1))
             }
-            HStack(spacing: 10) {
-                BrandMark(size: 64)
-                Text("Max").font(.system(size: 52, weight: .black, design: .rounded)).foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.18), radius: 0, x: 2, y: 2)
-            }
-            .offset(y: -3)
+            Image(nsImage: SettingsArtwork.max)
+                .resizable().scaledToFit().frame(width: 108, height: 48)
+                .offset(y: -3)
         }
         .frame(height: 125)
         .clipShape(SettingsScallopedBand())

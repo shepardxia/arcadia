@@ -101,7 +101,7 @@ final class SettingsWindowController: NSWindowController {
         window.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
         let root = SettingsRoot(nav: nav, actions: actions) { [weak window] tab in window?.title = tab.title(fullName: NSFullUserName()) }
             .environment(store).environment(bindings)
-        let host = NSHostingController(rootView: root)
+        let host = SettingsHostingController(rootView: root)
         host.sizingOptions = []
         window.contentViewController = host
         window.setContentSize(SettingsMetrics.windowSize)
@@ -119,6 +119,21 @@ final class SettingsWindowController: NSWindowController {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+}
+
+private final class SettingsHostingController<Content: View>: NSHostingController<Content> {
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        // The 684 pt illustrations and 556 pt cards use the whole pane, including on
+        // a Mac configured to show scrollbars all the time.
+        func overlayScrollers(in view: NSView) {
+            if let scroll = view as? NSScrollView, scroll.scrollerStyle != .overlay {
+                scroll.scrollerStyle = .overlay
+            }
+            for child in view.subviews { overlayScrollers(in: child) }
+        }
+        overlayScrollers(in: view)
+    }
 }
 
 /// The tabs over the pane of the chosen one.
@@ -163,6 +178,12 @@ struct SettingsRoot: View {
             // Performance is Cra's own, in no Arc tab: what the recorder saw, at the foot of Advanced.
             SettingsCardPane {
                 AdvancedPane(actions: actions).settingsNested()
+                SettingsCard {
+                    SettingsCardRow { Text("Privacy") } trailing: { Button("Privacy Settings…") { nav.show(.privacy) } }
+                    SettingsCardDivider()
+                    SettingsCardRow { Text("Extensions") } trailing: { Button("Extension Settings…") { nav.show(.extensions) } }
+                }
+                AdditionalLinkSettings()
                 SettingsHeader("Performance").padding(.top, 20)
                 PerformancePane(nav: nav, actions: actions).settingsNested()
             }
@@ -179,8 +200,8 @@ struct SettingsTabBar: View {
 
     var body: some View {
         HStack(spacing: 1) {
-            ForEach(SettingsTab.allCases) { tab in
-                SettingsTabButton(tab: tab, selected: nav.tab == tab) { nav.show(tab) }
+            ForEach(SettingsTab.toolbar) { tab in
+                SettingsTabButton(tab: tab, selected: nav.tab.toolbarTab == tab) { nav.show(tab) }
             }
         }
         .frame(maxWidth: .infinity)
@@ -196,9 +217,15 @@ private struct SettingsTabButton: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: 3) {
-                Image(systemName: tab.symbol)
-                    .font(.system(size: 19))
-                    .frame(height: 24)
+                Group {
+                    switch tab {
+                    case .general, .links:
+                        Image(nsImage: tab == .general ? SettingsArtwork.general : SettingsArtwork.links)
+                            .renderingMode(.template).resizable().frame(width: 24, height: 24)
+                    default:
+                        Image(systemName: tab.symbol).font(.system(size: 18, weight: .medium))
+                    }
+                }.frame(height: 24)
                 Text(tab.title(fullName: NSFullUserName())).font(.system(size: 12))
             }
             .foregroundStyle(selected ? Color.settingsBlue : Color.secondary)

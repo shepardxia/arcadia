@@ -91,7 +91,10 @@ let package = Package(
         .library(name: "CraDockTile", type: .dynamic, targets: ["CraDockTile"]),
     ],
     // Models and decisions that need no AppKit or CEF, with tests that run without vendor/cef.
-    dependencies: [.package(path: "Packages/CraCore")],
+    dependencies: [
+        .package(path: "Packages/CraCore"),
+        .package(url: "https://github.com/airbnb/lottie-spm.git", exact: "4.6.1"),
+    ],
     targets: [
         .executableTarget(name: "CraPluginHost", path: "Sources/CraPluginHost",
                           linkerSettings: [.linkedFramework("JavaScriptCore")]),
@@ -105,7 +108,8 @@ let package = Package(
         // The browser itself: AppKit window, SwiftUI sidebar and command bar.
         .executableTarget(
             name: "Cra",
-            dependencies: ["CraCEF", .product(name: "CraCore", package: "CraCore")],
+            dependencies: ["CraCEF", .product(name: "CraCore", package: "CraCore"),
+                           .product(name: "Lottie", package: "lottie-spm")],
             path: "Sources/Cra",
             exclude: ["Services/SettingsSyncService.swift", "UI/Settings/SyncSection.swift"],
             swiftSettings: [.unsafeFlags(["-F", sparkleRoot]), .unsafeFlags(["-Onone"], .when(configuration: .debug))],

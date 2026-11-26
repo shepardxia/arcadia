@@ -1,17 +1,16 @@
 import AppKit
+import Lottie
 
-/// One of the Library rail's icons: two colours, playing once when its page is picked (Arc's
-/// `AnimatedPageSidebarItemView`). The drawings, the timeline and which frame shows when are
-/// `LibraryRailIcons` in CraCore; this view draws that frame, on the display's refresh while it plays
-/// and not at all otherwise.
+/// Arc's six 128-unit Library animations, drawn in the rail's 28 pt icon square.
 @MainActor
 final class LibraryRailIconView: NSView {
     let icon: LibraryRailIcon
     private var player: LibraryRailIcons.Player
     private var link: CADisplayLink?
+    private let artwork: LottieAnimationView?
     /// The lines' colour, and what fills them (nil: nothing).
-    var primary = NSColor.white { didSet { if primary != oldValue { needsDisplay = true } } }
-    var secondary: NSColor? { didSet { if secondary != oldValue { needsDisplay = true } } }
+    var primary = NSColor.white { didSet { if primary != oldValue { tint(primary, layer: "primaryColor") } } }
+    var secondary: NSColor? { didSet { if secondary != oldValue { tint(secondary ?? .clear, layer: "secondaryColor") } } }
     /// The frame drawn last, and how many were drawn since the last change, for cra://debug.
     private(set) var drawnFrame = LibraryRailIcons.hoverStart
     private(set) var framesSinceChange = 0
@@ -19,8 +18,29 @@ final class LibraryRailIconView: NSView {
     init(icon: LibraryRailIcon) {
         self.icon = icon
         player = LibraryRailIcons.Player(icon)
+        let name = icon == .media ? "screenshots" : icon.rawValue
+        let animation = LottieAnimation.named(name, subdirectory: "library-animations")
+        artwork = animation.map { LottieAnimationView(animation: $0, configuration: .init(renderingEngine: .mainThread)) }
         super.init(frame: .zero)
         wantsLayer = true
+        if let artwork {
+            addSubview(artwork)
+            tint(primary, layer: "primaryColor")
+            tint(.clear, layer: "secondaryColor")
+            artwork.currentFrame = drawnFrame
+        }
+    }
+
+    private func tint(_ color: NSColor, layer: String) {
+        guard let artwork, let c = color.usingColorSpace(.sRGB) else { needsDisplay = true; return }
+        let value = LottieColor(r: c.redComponent, g: c.greenComponent, b: c.blueComponent, a: c.alphaComponent)
+        artwork.setValueProvider(ColorValueProvider(value), keypath: AnimationKeypath(keypath: layer + ".**.Color"))
+    }
+
+    override func layout() {
+        super.layout()
+        let size = min(bounds.width, bounds.height) * LibraryRailTile.arcIconSize / LibraryRailIcons.canvas
+        artwork?.frame = CGRect(x: bounds.midX - size / 2, y: bounds.midY - size / 2, width: size, height: size)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -34,7 +54,7 @@ final class LibraryRailIconView: NSView {
         framesSinceChange = 0
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, window != nil else {
             player.settle()
-            needsDisplay = true
+            showFrame(at: CACurrentMediaTime())
             return
         }
         player.selected(at: CACurrentMediaTime())
@@ -43,13 +63,13 @@ final class LibraryRailIconView: NSView {
             l.add(to: .main, forMode: .common)
             link = l
         }
-        needsDisplay = true
+        showFrame(at: CACurrentMediaTime())
     }
 
     var isPlaying: Bool { link != nil }
 
     @objc private func step(_ link: CADisplayLink) {
-        needsDisplay = true
+        showFrame(at: link.targetTimestamp)
         if player.isSettled(at: link.targetTimestamp) {
             link.invalidate()
             self.link = nil
@@ -62,21 +82,26 @@ final class LibraryRailIconView: NSView {
             link?.invalidate()
             link = nil
             player.settle()
+            showFrame(at: CACurrentMediaTime())
         }
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let frame = player.frame(at: link?.targetTimestamp ?? CACurrentMediaTime())
+    private func showFrame(at time: CFTimeInterval) {
+        let frame = player.frame(at: time)
         if frame != drawnFrame || framesSinceChange == 0 { framesSinceChange += 1 }
         drawnFrame = frame
+        if let artwork { artwork.currentFrame = frame } else { needsDisplay = true }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard artwork == nil, let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.saveGState()
         let scale = min(bounds.width, bounds.height) / LibraryRailIcons.canvas
         ctx.translateBy(x: (bounds.width - LibraryRailIcons.canvas * scale) / 2, y: (bounds.height - LibraryRailIcons.canvas * scale) / 2)
         ctx.scaleBy(x: scale, y: scale)
         let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         func cg(_ c: NSColor) -> CGColor { c.cgColor.converted(to: space, intent: .defaultIntent, options: nil) ?? c.cgColor }
-        LibraryRailIcons.draw(icon, frame: frame, in: ctx, primary: cg(primary), secondary: secondary.map(cg))
+        LibraryRailIcons.draw(icon, frame: drawnFrame, in: ctx, primary: cg(primary), secondary: secondary.map(cg))
         ctx.restoreGState()
     }
 

@@ -108,10 +108,10 @@ struct ToolbarCompositionTests {
     /// Extensions Menu before the pinned extensions and Split View (Arc 1.171, AX read 8 Nov 2026).
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/88"))
     func theDeveloperBar() {
-        // Copy · divider · Console, Network, Inspect before the right end (Arc 1.170, #88).
+        // Copy, captures, then Console, Network, Inspect before the right end (Arc 1.170, #88).
         let dev = bar(.developer, pinned: ["a", "b"])
         #expect(dev.left == [.toggleSidebar])
-        #expect(dev.right == [.copyURL, .divider, .console, .network, .inspect, .extensions, .pinnedExtension("a"),
+        #expect(dev.right == [.copyURL, .divider, .portraitCapture, .capture, .captureDivider, .console, .network, .inspect, .extensions, .pinnedExtension("a"),
                               .pinnedExtension("b"), .addSplit])
     }
 }

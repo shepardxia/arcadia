@@ -4,9 +4,7 @@ import Foundation
 /// Which buttons Arc's toolbar carries, in order, for a pane's state; PaneToolbarView makes
 /// and places the views. Measured against Arc 1.170: the full bar is sidebar toggle ← → ↻ on
 /// the left and pinned extensions, Extensions, Split View on the right; the developer bar swaps
-/// the navigation for copy · divider · Console, Network, Inspect (Arc's Toggle Console, Toggle
-/// Network Panel and Inspect Element, GitHub #88; Arc's Capture Window and Capture between them
-/// are not in Cra). The toggle is there only while the sidebar is hidden or floating: otherwise
+/// the navigation for copy, capture and debugging groups (GitHub #88). The toggle is there only while the sidebar is hidden or floating: otherwise
 /// the sidebar's header carries it (Arc 1.171, GitHub #50). With the sidebar on the right (#464)
 /// the toggle ends the bar instead, on the side the sidebar comes from.
 ///
@@ -30,6 +28,7 @@ public struct ToolbarComposition: Equatable, Sendable {
         case reload(loading: Bool, enabled: Bool)
         case copyURL
         case divider
+        case portraitCapture, capture, captureDivider
         case console
         case network
         case inspect
@@ -73,7 +72,7 @@ public struct ToolbarComposition: Equatable, Sendable {
             left += [.back(enabled: canGoBack), .forward(enabled: canGoForward)]
             if !essentialOnly { left.append(.reload(loading: isLoading, enabled: true)) }
         case .developer:
-            right += [.copyURL, .divider, .console, .network, .inspect]
+            right += [.copyURL, .divider, .portraitCapture, .capture, .captureDivider, .console, .network, .inspect]
         }
         // Arc's right end: pinned extensions, the Extensions button, then Split View (not in a
         // split); also on the no-tab bar. The developer bar has the Extensions button first.

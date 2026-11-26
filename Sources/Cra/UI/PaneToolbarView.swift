@@ -84,6 +84,7 @@ final class PaneToolbarView: NSView {
     private let placeholderLabel = NSTextField.sidebarLabel(size: 13)
     private let hairline = NSView()
     private let devDivider = NSView()
+    private let captureDivider = NSView()
     /// Arc's rule between the developer buttons and the extensions.
     private let devTrailingDivider = NSView()
     private let stripes = DeveloperStripesView()
@@ -105,6 +106,7 @@ final class PaneToolbarView: NSView {
         wantsLayer = true
         hairline.wantsLayer = true
         devDivider.wantsLayer = true
+        captureDivider.wantsLayer = true
         devTrailingDivider.wantsLayer = true
         stripes.isHidden = true
         addSubview(stripes)
@@ -124,7 +126,7 @@ final class PaneToolbarView: NSView {
         }
         editVeil.wantsLayer = true
         editVeil.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.09).cgColor
-        for v in [hairline, editVeil, devDivider, devTrailingDivider, urlButton, placeholderLabel] as [NSView] {
+        for v in [hairline, editVeil, devDivider, captureDivider, devTrailingDivider, urlButton, placeholderLabel] as [NSView] {
             v.isHidden = true
             addSubview(v)
         }
@@ -414,6 +416,23 @@ final class PaneToolbarView: NSView {
                 return glyph("copy", "link", help: "Copy URL (⇧⌘C)", width: 28) { $0.actions.performAction("copyURL") }
             case .divider:
                 return devDivider
+            case .portraitCapture:
+                let button = button("portraitCapture") { ToolbarGlyphButton() }
+                button.configure(symbol: nil, image: PortraitCapture.toolbarIcon, help: "Capture Window", enabled: true,
+                                 width: 28, iconSize: 18, tint: m.fgDim, hover: m.hover)
+                button.action = { [weak self, weak button] in
+                    guard let self, let button else { return }
+                    if let id = paneTabID { actions.focusPane(id) }
+                    actions.capturePortrait(button, NSEvent.modifierFlags.contains(.option))
+                }
+                return button
+            case .capture:
+                return glyph("capture", "camera", help: "Capture", width: 28) { bar in
+                    if let id = bar.paneTabID { bar.actions.focusPane(id) }
+                    bar.actions.performAction("capturePage")
+                }
+            case .captureDivider:
+                return captureDivider
             case .console:
                 return glyph("console", "terminal", help: "Toggle Console (⌥⌘J)", width: 28) { $0.actions.performAction("jsConsole") }
             case .network:
@@ -474,6 +493,7 @@ final class PaneToolbarView: NSView {
         let l = bar.left.compactMap { view($0) as? ToolbarGlyphButton }
         let r = bar.right.map(view)
         devDivider.layer?.backgroundColor = m.dividerColor.cgColor
+        captureDivider.layer?.backgroundColor = m.dividerColor.cgColor
         devTrailingDivider.layer?.backgroundColor = m.dividerColor.cgColor
         let used = Set((l as [NSView] + r).map(ObjectIdentifier.init))
         for (k, b) in buttons where !used.contains(ObjectIdentifier(b)) {
@@ -481,6 +501,7 @@ final class PaneToolbarView: NSView {
             buttons[k] = nil
         }
         devDivider.isHidden = !r.contains { $0 === devDivider }
+        captureDivider.isHidden = devDivider.isHidden
         devTrailingDivider.isHidden = devDivider.isHidden || r.last === buttons["inspect"]
         left = l
         right = r
@@ -591,17 +612,17 @@ final class PaneToolbarView: NSView {
         }
         if !devGroup.isEmpty {
             // Arc: Inspect, 7 pt, a rule, 8 pt, Extensions; copy, 14 pt, a rule, 13 pt, then the
-            // next group (Arc's Capture buttons, which Cra doesn't have).
+            // Capture Window. The rule before Console has 8 pt on both sides.
             if !trailing.isEmpty {
                 rx -= 8 + 1
                 devTrailingDivider.frame = NSRect(x: rx, y: (h - 14) / 2, width: 1, height: 14)
                 rx -= 7
             }
             for v in devGroup.reversed() {
-                if v === devDivider {
-                    rx -= 13 + 1
+                if v === devDivider || v === captureDivider {
+                    rx -= (v === devDivider ? 13 : 8) + 1
                     v.frame = NSRect(x: rx, y: (h - 14) / 2, width: 1, height: 14)
-                    rx -= 14
+                    rx -= v === devDivider ? 14 : 8
                 } else {
                     let bw = (v as? ToolbarGlyphButton)?.width ?? 26
                     rx -= bw

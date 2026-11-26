@@ -624,6 +624,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                 browsers.performNowPlaying(id, action)
             }
         }
+        sidebarActions.capturePortrait = { [weak self] button, quick in self?.capturePortrait(anchor: button, quick: quick) }
         sidebarActions.performAction = { [weak self] id in
             if id.hasPrefix("openInSplit:"), let uuid = UUID(uuidString: String(id.dropFirst(12))) {
                 self?.openTabInSplit(uuid)
@@ -4859,7 +4860,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         actions.share = { [weak self] anchor in self?.shareCurrentPage(from: anchor) }
         actions.copyURL = { [weak self] in self?.app.perform("copyURL") }
         actions.capture = { [weak self] in self?.capturePage() }
-        actions.captureFullPage = { [weak self] in self?.captureFullPage() }
+        actions.captureFullPage = { [weak self] in
+            if NSEvent.modifierFlags.contains(.option) { self?.capturePortrait() } else { self?.captureFullPage() }
+        }
         // Opened from the sidebar's URL field (toolbar hidden): the popup hangs under that field from the
         // sliders, as a pin in the sidebar's grid hangs it from its own button. It hung at the page's top
         // right, away from a floating sidebar, which then slid away under it (#531).
@@ -5354,9 +5357,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         PageCommands.captureFullPage(self)
     }
 
-    func capturePortrait() {
+    func capturePortrait(anchor: NSView? = nil, quick: Bool = false) {
         captureOverlay?.close()
-        PageCommands.capturePortrait(self)
+        PageCommands.capturePortrait(self, anchor: anchor, quick: quick)
     }
 
     /// The toast's Save: Arc's "Save Capture Image" panel, in Downloads.

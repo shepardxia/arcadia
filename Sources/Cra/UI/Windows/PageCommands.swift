@@ -109,21 +109,20 @@ enum PageCommands {
         }
     }
 
-    /// Arc's File ▸ Capture in Portrait Mode: the page laid out at a phone's width (390 × 844 pt,
-    /// the layout a site gives an iPhone 15) and captured at 3x, then put back as it was.
-    static func capturePortrait(_ host: PageCommandHost) {
-        guard let b = host.commandBrowser else { return }
-        host.showCommandToast("Capture in Progress", action: nil)
-        let metrics = #"{"width":390,"height":844,"deviceScaleFactor":3,"mobile":true}"#
-        b.sendDevToolsMethod("Emulation.setDeviceMetricsOverride", params: metrics) { [weak host] _, error in
+    /// Decorate the visible tab at its current viewport and scroll position.
+    static func capturePortrait(_ host: PageCommandHost, anchor: NSView? = nil, quick: Bool = false) {
+        guard let browser = host.commandBrowser, let window = host.commandWindow else { return }
+        let url = host.commandPage?.url
+        browser.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"png","captureBeyondViewport":false}"#) { [weak browser, weak host, weak window, weak anchor] shot, _ in
             MainActor.assumeIsolated {
-                guard error == nil else { host.map { finishCapture($0, nil, error: error) }; return }
-                // A layout pass and a paint at the new width before the shot.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                    b.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"png"}"#) { shot, error in
-                        b.sendDevToolsMethod("Emulation.clearDeviceMetricsOverride", params: "{}") { _, _ in }
-                        MainActor.assumeIsolated { host.map { finishCapture($0, shot, error: error) } }
-                    }
+                guard let host, let window, window.isVisible, let browser, browser === host.commandBrowser, host.commandPage?.url == url else { return }
+                guard let image = MainWindowController.screenshotImage(shot) else {
+                    host.showCommandToast("Capture Failed", action: nil)
+                    return
+                }
+                PortraitCapture.show(image, in: window, anchor: anchor, page: host.commandPageScreenRect, quick: quick) { [weak host] png in
+                    guard let host else { return }
+                    deliverCapture(png, to: host)
                 }
             }
         }
@@ -144,6 +143,10 @@ enum PageCommands {
             host.showCommandToast("Capture Failed", action: nil)
             return
         }
+        deliverCapture(png, to: host)
+    }
+
+    private static func deliverCapture(_ png: Data, to host: PageCommandHost) {
         copyCapture(png)
         CaptureSound.play()
         host.showCommandToast("Screenshot Copied to Clipboard", action: ShinyToast.Action(title: "Save") { [weak host] in

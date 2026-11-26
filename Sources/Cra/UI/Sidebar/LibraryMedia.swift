@@ -242,21 +242,25 @@ struct MediaOptInCard: View {
     let dark: Bool
     let show: () -> Void
 
+    private func color(_ name: String, _ fallback: NSColor) -> Color {
+        Color(nsColor: LibraryArtwork.color(name, fallback: fallback))
+    }
+
     var body: some View {
         VStack(spacing: 8) {
             Image(systemName: "photo.on.rectangle.angled")
                 .font(.system(size: 28, weight: .medium))
-                .foregroundStyle(Color(red: 0.55, green: 0.47, blue: 0.93))
+                .foregroundStyle(LinearGradient(colors: [color("WelcomeGradientPink", .systemPink), color("WelcomeGradientBlue", .systemBlue)], startPoint: .topLeading, endPoint: .bottomTrailing))
                 .padding(.top, 4)
             Text("Your Media in the Library").font(.system(size: 13, weight: .semibold))
-            Text("Quickly grab screenshots, images, and videos from your computer by showing them in the Cra Library!")
-                .font(.system(size: 11.5)).multilineTextAlignment(.center).foregroundStyle(.primary.opacity(0.8))
+            Text("Quickly grab screenshots, images, and videos from your computer by showing them in the Arc Library!")
+                .font(.system(size: 11.5)).multilineTextAlignment(.center).foregroundStyle(color("WelcomeScreenText", .labelColor).opacity(0.8))
                 .fixedSize(horizontal: false, vertical: true)
             Button(action: show) {
-                Text("Show Media").font(.system(size: 13, weight: .medium)).foregroundStyle(.white)
+                Text("Show Media").font(.system(size: 13, weight: .medium)).foregroundStyle(color("WelcomeScreenButtonText", .white))
                     .frame(maxWidth: .infinity).frame(height: 32)
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(LinearGradient(colors: [Color(red: 0.85, green: 0.55, blue: 0.80), Color(red: 0.40, green: 0.42, blue: 0.95)],
+                        .fill(LinearGradient(colors: [color("WelcomeGradientPink", .systemPink), color("WelcomeGradientBlue", .systemBlue)],
                                              startPoint: .leading, endPoint: .trailing)))
             }
             .buttonStyle(.plain)
@@ -267,9 +271,10 @@ struct MediaOptInCard: View {
             }
             .foregroundStyle(.secondary)
         }
+        .foregroundStyle(color("WelcomeScreenText", .labelColor))
         .padding(16)
         .frame(width: 222)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(dark ? Color(white: 0.18) : .white)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(color("WelcomeScreenCardBackground", .windowBackgroundColor))
             .shadow(color: .black.opacity(0.15), radius: 10, y: 3))
         .environment(\.colorScheme, dark ? .dark : .light)
     }

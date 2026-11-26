@@ -2,6 +2,13 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum LibraryArtwork {
+    static let bundle = Bundle.main.url(forResource: "LibraryArtwork", withExtension: "bundle").flatMap(Bundle.init(url:))
+    static func color(_ name: String, fallback: NSColor) -> NSColor {
+        bundle.flatMap { NSColor(named: name, bundle: $0) } ?? fallback
+    }
+}
+
 /// The Library's pages Cra has, in the order of Arc's rail (which also lists Easels and Boosts).
 enum LibraryPage: String, CaseIterable {
     case media, downloads, easels, spaces, boosts, archive
@@ -26,7 +33,7 @@ enum LibraryPage: String, CaseIterable {
         case .archive: "archivebox"
         }
     }
-    /// Its icon on the rail (Cra's own drawing, moving as Arc's does).
+    /// The animation used for this page in the Library rail.
     var railIcon: LibraryRailIcon {
         switch self {
         case .media: .media
@@ -93,7 +100,10 @@ final class LibraryView: NSView {
         rail.onPick = { actions.showLibrary($0) }
         rail.onBack = { actions.closeLibrary() }
         rail.pageMenu = { [store, weak self] p in LibraryListView.pageMenu(p, store: store, profile: (self?.window?.windowController as? MainWindowController)?.profileDirectoryName) }
-        list.onEscape = { actions.closeLibrary() }
+        list.exportEasels = { [weak self] id in
+            guard let self, let window else { return }
+            EaselExportPanel.show(over: window, document: id, theme: store.focusedSpace(window: ui.windowID).theme)
+        }
         addSubview(rail)
         addSubview(list)
         apply()
@@ -160,6 +170,7 @@ final class LibraryView: NSView {
 
     func focusSearch() { list.focusSearch() }
 
+    override var acceptsFirstResponder: Bool { true }
     override func cancelOperation(_ sender: Any?) { actions.closeLibrary() }
 
     override func layout() {
@@ -406,6 +417,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         case header(String)
         case media([MediaLibrary.File])
         case easels([EaselEntry])
+        case exportCard
         case boost(Boost)
         case download(DownloadHistory.Listed)
         case archived(ArchivedItem)
@@ -414,7 +426,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
     private let store: SidebarStore
     private let actions: SidebarActions
     private let favicons: FaviconCache
-    var onEscape: () -> Void = {}
+    var exportEasels: (UUID?) -> Void = { _ in }
     var page: LibraryPage { didSet { if page != oldValue { field.stringValue = ""; query = ""; field.placeholderString = page.searchPrompt; if filtering { filtering = false }; reload(); needsLayout = true } } }
     var colors = SidebarColors() { didSet { if colors != oldValue { refresh(); table.reloadData() } } }
     /// A boost's switch (Arc: the theme's dark shade, a light knob).
@@ -564,7 +576,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             let shown = MediaLibrary.shown(all, query: query, hidden: Set(store.settings.mediaHidden))
             out = MediaLibrary.rows(shown).map { .media($0) }
             empty.show(symbol: "photo.on.rectangle", title: all.isEmpty ? "Nothing here yet!" : "No matches",
-                       detail: all.isEmpty ? "Screenshots, pictures and videos in the folders you show appear here." : nil)
+                       detail: all.isEmpty ? "Save media to your Documents, Desktop, and Download Folders to see them here, alongside your Captures in Arc." : nil)
         case .downloads:
             // Running, failed and cancelled downloads too, as in the tray (#245).
             let all = DownloadHistory.shared.library(query: "")
@@ -578,13 +590,14 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             }
             // Arc's words.
             empty.show(symbol: "arrow.down.circle", title: all.isEmpty ? "Nothing here yet!" : "No matches",
-                       detail: all.isEmpty ? "Come back after you’ve found some cool stuff to save." : nil)
+                       detail: all.isEmpty ? "Come back after you’ve found some\ncool stuff to save." : nil)
         case .easels:
             let all = EaselFiles.all()
             let shown = needle.isEmpty ? all : all.filter { $0.title.lowercased().contains(needle) }
             // Arc: one grid, newest edit first, two to a row, no day headers.
             let entries = shown.map { EaselEntry(id: $0.id, title: $0.title, edited: $0.edited) }
             out = stride(from: 0, to: entries.count, by: 2).map { .easels(Array(entries[$0..<min($0 + 2, entries.count)])) }
+            if !all.isEmpty, needle.isEmpty { out.insert(.exportCard, at: 0) }
             // Arc's empty Easels page: "Out of ideas!"
             empty.show(symbol: "pencil.and.scribble", title: all.isEmpty ? "Out of ideas!" : "No matches",
                        detail: all.isEmpty ? "Choose File ▸ New Easel to create a new Easel." : nil)
@@ -594,7 +607,14 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             out = shown.sorted { $0.host < $1.host }.map { .boost($0) }
             // Arc's empty Boosts page.
             empty.show(symbol: "paintbrush.pointed", title: all.isEmpty ? "Nothing Boosted Yet!" : "No matches",
-                       detail: all.isEmpty ? "Type “New Boost” in the command bar on any site to make your own." : nil)
+                       detail: all.isEmpty ? "Type “New Boost” in URL bar to make your own, or grab one from the Boost Gallery." : nil)
+            if all.isEmpty {
+                empty.link("Boost Gallery", to: URL(string: "https://arc.net/boosts?ref=arc-app")!) { [weak self] url in
+                    guard let self else { return }
+                    store.createTab(url: url.absoluteString, window: (window?.windowController as? MainWindowController)?.windowID)
+                    actions.closeLibrary()
+                }
+            }
         case .spaces:
             break
         case .archive:
@@ -607,7 +627,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
                 out += entries.map { .archived($0) }
             }
             empty.show(symbol: "archivebox", title: store.archive.isEmpty ? "Nothing here yet!" : "No matches",
-                       detail: store.archive.isEmpty ? "Tabs you close end up here." : nil)
+                       detail: store.archive.isEmpty ? "Hover your mouse over a tab and press the × to archive it." : nil)
         }
         rows = out
         needsLayout = true
@@ -722,7 +742,17 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        if selector == #selector(NSResponder.cancelOperation(_:)) { onEscape(); return true }
+        if selector == #selector(NSResponder.cancelOperation(_:)) {
+            if !query.isEmpty {
+                field.stringValue = ""
+                textView.string = ""
+                query = ""
+                reload()
+            } else {
+                window?.makeFirstResponder(superview)
+            }
+            return true
+        }
         return false
     }
 
@@ -853,6 +883,10 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
     }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        if case .exportCard = rows[row] {
+            let host = NSHostingView(rootView: EaselExportCard(action: {}).frame(width: max(1, bounds.width)))
+            return ceil(host.fittingSize.height)
+        }
         if case .header = rows[row] { return 40 }
         // The list's own width: the table may not have its width yet when this is first asked.
         if case .media = rows[row] { return MediaGridMetrics.rowHeight(width: bounds.width) }
@@ -862,6 +896,8 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         switch rows[row] {
+        case .exportCard:
+            return NSHostingView(rootView: EaselExportCard { [weak self] in self?.exportEasels(nil) })
         case .header(let label):
             let v = tableView.makeView(withIdentifier: .init("header"), owner: nil) as? LibraryHeaderCell ?? LibraryHeaderCell()
             v.identifier = .init("header")
@@ -880,6 +916,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             return v
         case .easels(let entries):
             let v = tableView.makeView(withIdentifier: .init("easels"), owner: nil) as? EaselRowCell ?? EaselRowCell()
+            v.export = { [weak self] entry in self?.exportEasels(entry.id) }
             v.identifier = .init("easels")
             v.open = { [weak self] e in
                 // Arc opens an easel picked here in Peek (its ⤢ makes it a tab); the Library stays.
@@ -957,7 +994,7 @@ extension LibraryListView: NSMenuDelegate {
         let row = table.menuRow
         guard rows.indices.contains(row) else { return }
         switch rows[row] {
-        case .header, .media, .easels: break
+        case .header, .media, .easels, .exportCard: break
         case .boost(let b):
             // Arc 1.172.1: Rename (in place) and Delete.
             let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? BoostRowCell
@@ -1253,11 +1290,12 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
     }
 }
 
-private final class LibraryEmptyView: NSView {
+private final class LibraryEmptyView: NSView, NSTextViewDelegate {
     var ink = NSColor.white { didSet { refresh() } }
     private let glyph = NSImageView()
     private let title = NSTextField.sidebarLabel(size: 17, weight: .semibold)
-    private let detail = NSTextField(wrappingLabelWithString: "")
+    private let detail = NSTextView()
+    private var openLink: ((URL) -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -1265,6 +1303,13 @@ private final class LibraryEmptyView: NSView {
         addSubview(glyph)
         title.alignment = .center
         addSubview(title)
+        detail.isEditable = false
+        detail.isSelectable = false
+        detail.drawsBackground = false
+        detail.textContainerInset = .zero
+        detail.textContainer?.lineFragmentPadding = 0
+        detail.isVerticallyResizable = false
+        detail.delegate = self
         detail.font = .systemFont(ofSize: 14)
         detail.alignment = .center
         addSubview(detail)
@@ -1277,15 +1322,34 @@ private final class LibraryEmptyView: NSView {
     func show(symbol: String, title text: String, detail d: String?) {
         glyph.image = SidebarSymbols.image(symbol, size: 30, weight: .light)
         title.stringValue = text
-        detail.stringValue = d ?? ""
+        openLink = nil
+        detail.isSelectable = false
+        detail.string = d ?? ""
+        detail.textStorage?.removeAttribute(.link, range: NSRange(location: 0, length: (detail.string as NSString).length))
+        detail.alignment = .center
         detail.isHidden = d == nil
         refresh()
+    }
+
+    func link(_ label: String, to url: URL, open: @escaping (URL) -> Void) {
+        let range = (detail.string as NSString).range(of: label)
+        guard range.location != NSNotFound else { return }
+        detail.isSelectable = true
+        detail.textStorage?.addAttribute(.link, value: url, range: range)
+        openLink = open
+    }
+
+    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        guard let url = link as? URL, let openLink else { return false }
+        openLink(url)
+        return true
     }
 
     private func refresh() {
         glyph.contentTintColor = ink.withAlphaComponent(0.45)
         title.textColor = ink.withAlphaComponent(0.9)
         detail.textColor = ink.withAlphaComponent(0.7)
+        detail.linkTextAttributes = [.foregroundColor: ink, .underlineStyle: NSUnderlineStyle.single.rawValue]
         needsLayout = true
     }
 
@@ -1299,7 +1363,26 @@ private final class LibraryEmptyView: NSView {
         y += gh + 4 + 8
         title.frame = NSRect(x: 16, y: y, width: w, height: 21)
         y += 21 + 8
-        let dh = detail.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: w, height: 200)).height ?? 17
-        detail.frame = NSRect(x: 16, y: y, width: w, height: ceil(dh))
+        guard let container = detail.textContainer, let manager = detail.layoutManager else { return }
+        container.containerSize = NSSize(width: w, height: .greatestFiniteMagnitude)
+        manager.ensureLayout(for: container)
+        detail.frame = NSRect(x: 16, y: y, width: w, height: ceil(manager.usedRect(for: container).height))
+    }
+}
+
+
+private struct EaselExportCard: View {
+    let action: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Your Easels are yours to keep").font(.headline)
+            Text("Winding down Arc doesn’t mean losing your work. Save all your Easels as web pages you can open anywhere, share, or host yourself.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Button("Export All Easels", action: action)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .padding(8)
     }
 }

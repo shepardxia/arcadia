@@ -217,6 +217,10 @@ enum EaselFiles {
         return Easel.Item(kind: .capture(capture), frame: frame)
     }
 
+    static func exportSource(_ selected: UUID?) -> EaselWebExport.Source {
+        .init(directory: folder, open: open.compactMapValues { $0.canvas?.document }, deleted: deleted, selected: selected)
+    }
+
     /// Every easel on disk, newest edit first, for Library ▸ Easels.
     static func all() -> [(id: UUID, title: String, edited: Date)] {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []

@@ -13,6 +13,7 @@ struct EaselEntry: Equatable {
 final class EaselRowCell: NSView {
     private var tiles: [EaselTile] = []
     var open: (EaselEntry) -> Void = { _ in }
+    var export: (EaselEntry) -> Void = { _ in }
     var share: (EaselEntry) -> Void = { _ in }
     var delete: (EaselEntry) -> Void = { _ in }
 
@@ -22,6 +23,7 @@ final class EaselRowCell: NSView {
         while tiles.count < 2 {
             let t = EaselTile()
             t.open = { [weak self] in self?.open($0) }
+            t.export = { [weak self] in self?.export($0) }
             t.share = { [weak self] in self?.share($0) }
             t.delete = { [weak self] in self?.delete($0) }
             tiles.append(t)
@@ -44,6 +46,7 @@ final class EaselRowCell: NSView {
 
 final class EaselTile: NSView {
     var open: (EaselEntry) -> Void = { _ in }
+    var export: (EaselEntry) -> Void = { _ in }
     var share: (EaselEntry) -> Void = { _ in }
     var delete: (EaselEntry) -> Void = { _ in }
     private var entry: EaselEntry?
@@ -71,12 +74,14 @@ final class EaselTile: NSView {
         picture.contentsGravity = .resizeAspect
         card.addSublayer(picture)
         // Arc's squiggle (its Easel mark), pink.
-        mark.image = NSImage(systemSymbolName: "scribble", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 14, weight: .bold))
-        mark.contentTintColor = NSColor(srgbRed: 0.88, green: 0.40, blue: 0.45, alpha: 1)
+        mark.image = LibraryArtwork.bundle?.image(forResource: "easel")
+            ?? NSImage(systemSymbolName: "scribble", accessibilityDescription: nil)
+        mark.imageScaling = .scaleProportionallyUpOrDown
         addSubview(mark)
         title.font = .systemFont(ofSize: 13, weight: .bold)
-        title.textColor = NSColor(white: 0.12, alpha: 1)
+        title.appearance = NSAppearance(named: .aqua)
+        mark.appearance = title.appearance
+        title.textColor = LibraryArtwork.color("EaselTitleText", fallback: .labelColor)
         title.lineBreakMode = .byTruncatingTail
         addSubview(title)
         setAccessibilityElement(true)
@@ -180,6 +185,7 @@ final class EaselTile: NSView {
         let m = NSMenu()
         m.autoenablesItems = false
         MenuItems.add(m, "Share Easel…") { [weak self] in self?.share(entry) }
+        MenuItems.add(m, "Export Easel…") { [weak self] in self?.export(entry) }
         m.addItem(.separator())
         MenuItems.add(m, "Delete") { [weak self] in self?.delete(entry) }
         return m

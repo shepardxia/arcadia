@@ -1,0 +1,384 @@
+/* 1rem is one Easel point: the document is 1000 points wide and fills the viewport width. */
+html {
+  height: 100%;
+  font-size: 0.1vw;
+}
+
+body {
+  margin: 0;
+  min-height: 100%;
+  font-size: 16px;
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  color: black;
+  background-color: #fefdfe;
+  -webkit-font-smoothing: antialiased;
+}
+
+@font-face { font-family: "Space Mono"; font-weight: normal; src: url("fonts/SpaceMono-Regular.ttf"); }
+@font-face { font-family: "Space Mono"; font-weight: bold; src: url("fonts/SpaceMono-Bold.ttf"); }
+@font-face { font-family: "EB Garamond"; font-weight: 400 800; src: url("fonts/EBGaramond-VariableFont_wght.ttf"); }
+@font-face { font-family: "Inter"; font-weight: normal; src: url("fonts/Inter-Regular.ttf"); }
+@font-face { font-family: "Inter"; font-weight: bold; src: url("fonts/Inter-Bold.ttf"); }
+
+.easel {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  isolation: isolate;
+
+  --easel-black: black;
+  --easel-white: white;
+  --easel-gray: #bbbbbb;
+  --easel-white-stroke: rgba(0, 0, 0, 0.1);
+  --card-background: white;
+  --card-border: rgba(0, 0, 0, 0.1);
+  --filler: rgba(0, 0, 0, 0.1);
+  --overlay-background: white;
+  --overlay-hover: #f0f1f3;
+  --text-secondary: rgba(0, 0, 0, 0.5);
+}
+
+.easel[data-palette="chill"] {
+  --easel-pink: #f2c2ac;
+  --easel-red: #d74807;
+  --easel-yellow: #c2a12a;
+  --easel-lightGreen: #d0d87f;
+  --easel-darkGreen: #1d5914;
+  --easel-lightBlue: #55a2bd;
+  --easel-darkBlue: #3139fb;
+  --easel-purple: #a6729d;
+}
+
+.easel[data-palette="vibrant"] {
+  --easel-pink: #ff994e;
+  --easel-red: #f53714;
+  --easel-yellow: #ffd335;
+  --easel-lightGreen: #34e895;
+  --easel-darkGreen: #107a00;
+  --easel-lightBlue: #00c7f3;
+  --easel-darkBlue: #3139fb;
+  --easel-purple: #c0009f;
+}
+
+@media (prefers-color-scheme: dark) {
+  body {
+    color: white;
+    background-color: #201f2e;
+  }
+
+  .easel {
+    --easel-black: white;
+    --easel-white: black;
+    --easel-white-stroke: rgba(255, 255, 255, 0.1);
+    --card-background: black;
+    --card-border: #686a6b;
+    --filler: #686a6b;
+    --overlay-background: #252832;
+    --overlay-hover: #373c4b;
+    --text-secondary: rgba(255, 255, 255, 0.5);
+  }
+}
+
+.object {
+  position: absolute;
+}
+
+/* Text */
+
+.text {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 0 5rem;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  overflow: hidden;
+  color: var(--easel-black);
+}
+
+/* Rich text */
+
+.richtext {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 8rem 10rem;
+  overflow: hidden;
+  font-size: 14rem;
+  line-height: 1.4;
+  color: var(--easel-black);
+}
+
+.richtext p,
+.richtext h1,
+.richtext h2,
+.richtext h3 {
+  margin: 0;
+  min-height: 1.4em;
+  overflow-wrap: break-word;
+}
+
+.richtext h1 { font-size: 1.7em; font-weight: 700; line-height: 1.25; margin-top: 0.4em; }
+.richtext h2 { font-size: 1.4em; font-weight: 700; line-height: 1.3; margin-top: 0.4em; }
+.richtext h3 { font-size: 1.15em; font-weight: 600; line-height: 1.35; margin-top: 0.3em; }
+.richtext ul,
+.richtext ol { margin: 0; padding-left: 1.6em; }
+.richtext a { color: var(--easel-darkBlue, #3139fb); }
+.richtext .strikethrough { text-decoration: line-through; }
+.richtext .underline { text-decoration: underline; }
+.richtext .underline.strikethrough { text-decoration: underline line-through; }
+
+/* Shapes */
+
+/* Shapes often overlap cards, and their bounding box would otherwise swallow hover and clicks. */
+.shape {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  display: block;
+  pointer-events: none;
+}
+
+/* Images */
+
+.image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.placeholder {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10rem;
+  font-size: 12rem;
+  text-align: center;
+  color: var(--text-secondary);
+  background: var(--filler);
+  border-radius: 8rem;
+}
+
+/* Cards shared by web cards and links */
+
+.card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: var(--card-background);
+  border: 1rem solid var(--card-border);
+  color: inherit;
+  text-decoration: none;
+}
+
+/* Web cards */
+
+.webcard {
+  border-radius: 10rem;
+}
+
+.webcard-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.webcard-image {
+  object-fit: contain;
+}
+
+.webcard-link {
+  position: absolute;
+  inset: 0;
+}
+
+/* The overlay keeps Arc's fixed point sizes (WebCardConstants) instead of scaling with the canvas. */
+.webcard-overlay {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0 6px 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 8px;
+  background: var(--overlay-background);
+  box-shadow: 0 1px 1.5px rgba(0, 0, 0, 0.17);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.webcard:hover .webcard-overlay,
+.webcard-overlay:focus-within {
+  opacity: 1;
+}
+
+.webcard-favicon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  object-fit: contain;
+}
+
+.webcard-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: inherit;
+  text-decoration: none;
+}
+
+.chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 23px;
+  height: 23px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: rgba(9, 9, 9, 0.11);
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+}
+
+.chip svg {
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
+}
+
+.chip:hover {
+  opacity: 1;
+}
+
+@media (prefers-color-scheme: dark) {
+  .chip {
+    background: rgba(246, 246, 246, 0.11);
+  }
+}
+
+/* Browser objects */
+
+.browser {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10rem;
+}
+
+.browser-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8rem;
+  height: 28rem;
+  padding: 0 10rem;
+  font-size: 12rem;
+  color: var(--text-secondary);
+  border-bottom: 1rem solid var(--card-border);
+}
+
+.browser-bar a {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: inherit;
+  text-decoration: none;
+}
+
+.browser-frame {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  background: white;
+}
+
+/* Link cards */
+
+.link {
+  display: flex;
+  border-radius: 8rem;
+}
+
+.link-image {
+  flex: none;
+  height: 100%;
+  aspect-ratio: 1;
+  background: var(--filler) center / cover no-repeat;
+}
+
+.link-labels {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 10rem;
+  gap: 4rem;
+}
+
+.link-title,
+.link-description,
+.link-host {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.2;
+}
+
+.link-title { font-size: 14rem; font-weight: 500; -webkit-line-clamp: 1; }
+.link-description { font-size: 12rem; -webkit-line-clamp: 3; opacity: 0.9; }
+.link-host { font-size: 11rem; font-weight: 500; color: var(--text-secondary); -webkit-line-clamp: 1; }
+
+/* Video cards */
+
+.video {
+  display: grid;
+  grid-template-rows: min-content 1fr;
+  border-radius: 6rem;
+}
+
+.video-frame {
+  width: 100%;
+  border: 0;
+  display: block;
+}
+
+.video-details {
+  display: grid;
+  align-content: center;
+  padding: 8rem 16rem;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.video-title {
+  font-weight: 600;
+  font-size: clamp(14px, 1.5vw, 20px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.video-host {
+  font-weight: 600;
+  font-size: clamp(10px, 1.5vw, 16px);
+  color: var(--text-secondary);
+}

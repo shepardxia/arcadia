@@ -99,6 +99,10 @@ enum SidebarMenus {
         if let easel = Easel.id(fromURL: tab.url) {
             let toast = list.actions.showToast
             add(menu, "Share Easel…") { EaselShare.share(easel, over: list.window, toast: toast) }
+            add(menu, "Export Easel…") { [weak list] in
+                guard let window = list?.window else { return }
+                EaselExportPanel.show(over: window, document: easel, theme: store.focusedSpace(window: ui.windowID).theme)
+            }
         }
         menu.addItem(.separator())
         add(menu, "Change Icon…") { [weak list] in list?.showTabIconPicker(id) }

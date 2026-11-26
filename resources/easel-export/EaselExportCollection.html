@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{{TITLE}}</title>
+  <style>
+    :root {
+      --page: {{PAGE_LIGHT}};
+      --accent: {{ACCENT_LIGHT}};
+      --ink: #1d1a1c;
+      --muted: rgba(29, 26, 28, 0.6);
+      --row: #ffffff;
+      --row-hover: #fff8f6;
+      --edge: rgba(0, 0, 0, 0.06);
+      --note: rgba(255, 255, 255, 0.55);
+      --badge: rgba(242, 94, 107, 0.14);
+      --pink: #f25e6b;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --page: {{PAGE_DARK}};
+        --accent: {{ACCENT_DARK}};
+        --ink: #ffffff;
+        --muted: rgba(255, 255, 255, 0.6);
+        --row: #332b31;
+        --row-hover: #3d343a;
+        --edge: rgba(255, 255, 255, 0.08);
+        --note: rgba(255, 255, 255, 0.06);
+        --badge: rgba(242, 94, 107, 0.25);
+      }
+    }
+    body {
+      margin: 0;
+      padding: 56px 24px 80px;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color: var(--ink);
+      background: var(--page);
+      -webkit-font-smoothing: antialiased;
+    }
+    main { max-width: 760px; margin: 0 auto; }
+    header { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }
+    header img { width: 36px; height: 36px; }
+    h1 { font-size: 32px; font-weight: 800; letter-spacing: -0.02em; margin: 0; }
+    .count { margin: 0 0 24px; color: var(--muted); font-size: 15px; }
+    .note, details {
+      padding: 22px 24px;
+      border-radius: 16px;
+      background: var(--accent);
+      font-size: 15px;
+      line-height: 1.55;
+    }
+    .note { margin-bottom: 0; }
+    .note p { margin: 0 0 10px; }
+    .note p:last-child { margin: 0; }
+    .note .signature { color: var(--muted); }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      margin: 36px 0 14px;
+      padding: 0 4px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .toolbar label { display: flex; align-items: center; gap: 8px; }
+    .toolbar select {
+      font: inherit;
+      font-weight: 600;
+      color: var(--ink);
+      background: var(--row);
+      border: 1px solid var(--edge);
+      border-radius: 8px;
+      height: 30px;
+      padding: 0 10px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    }
+    .empty { padding: 24px; text-align: center; color: var(--muted); display: none; }
+    .list { list-style: none; padding: 0; margin: 0 0 40px; display: flex; flex-direction: column; gap: 8px; }
+    .row {
+      display: grid;
+      grid-template-columns: 22px 1fr auto;
+      align-items: center;
+      gap: 14px;
+      padding: 14px 18px;
+      border-radius: 12px;
+      background: var(--row);
+      box-shadow: 0 0 0 1px var(--edge);
+      color: inherit;
+      text-decoration: none;
+    }
+    .row:hover { background: var(--row-hover); }
+    .row img { width: 22px; height: 22px; }
+    .row h2 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      line-height: 1.3;
+      overflow-wrap: anywhere;
+    }
+    .badge {
+      display: inline-block;
+      margin-left: 8px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--badge);
+      color: var(--pink);
+      font-size: 11px;
+      font-weight: 600;
+      vertical-align: 2px;
+    }
+    .dates { text-align: right; font-size: 12px; color: var(--muted); line-height: 1.5; white-space: nowrap; }
+    @media (max-width: 560px) {
+      .row { grid-template-columns: 22px 1fr; }
+      .dates { grid-column: 2; text-align: left; white-space: normal; }
+    }
+    summary { cursor: pointer; font-weight: 600; }
+    details ul { padding-left: 20px; margin: 12px 0 0; }
+    details li { margin-bottom: 8px; }
+    details a { color: inherit; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="EaselExportSquiggle.svg" alt="">
+      <h1>{{TITLE}}</h1>
+    </header>
+    <p class="count">{{COUNT}} Easels, saved from Arc on {{DATE}}</p>
+
+    <section class="note">
+      <p>Thanks for painting with the internet with us. Every Easel here was made in Arc, and it’s yours for good. Open any of them, share the folder, or put it online so the links keep working for the people you made them with.</p>
+      <p class="signature">Thank you, and see you on the internet. The Browser Company</p>
+    </section>
+
+    <div class="toolbar">
+      <label>Show
+        <select id="filter">
+          <option value="all">All Easels</option>
+          <option value="shared">Shared</option>
+          <option value="private">Private</option>
+        </select>
+      </label>
+      <label>Sort by
+        <select id="sort">
+          <option value="edited">Last edited</option>
+          <option value="created">Created</option>
+          <option value="title">Title</option>
+        </select>
+      </label>
+    </div>
+
+    <ul class="list" id="easels">
+{{ITEMS}}
+    </ul>
+    <p class="empty" id="empty">No Easels match this filter.</p>
+
+    <details>
+      <summary>Using your archive</summary>
+      <p>Open any Easel from the list above, or open the <code>index.html</code> inside its folder. To share your Easels online, upload this whole folder, including <code>fonts</code> and the two <code>EaselExportViewer</code> files, to any place that hosts plain web pages:</p>
+      <ul>
+        <li><strong>Netlify Drop</strong>: drag the folder onto <a href="https://app.netlify.com/drop">app.netlify.com/drop</a>. No account needed, live in seconds.</li>
+        <li><strong>GitHub Pages</strong>: upload the folder to a repository and turn on Pages in its settings.</li>
+        <li><strong>Vercel or Cloudflare Pages</strong>: import the folder as a static project with no build step.</li>
+      </ul>
+      <p>Prefer to keep it private? Zip the folder and send it, or AirDrop it. It opens the same way on any computer. The <code>README.md</code> next to this page has the same notes and a log of the export.</p>
+    </details>
+  </main>
+  <script>
+    (function () {
+      var list = document.getElementById("easels");
+      var empty = document.getElementById("empty");
+      var sortSelect = document.getElementById("sort");
+      var filterSelect = document.getElementById("filter");
+      function refresh() {
+        var key = sortSelect.value;
+        var filter = filterSelect.value;
+        var rows = Array.prototype.slice.call(list.children);
+        rows.sort(function (a, b) {
+          if (key === "title") return a.dataset.title.localeCompare(b.dataset.title, undefined, { sensitivity: "base" });
+          return (Number(b.dataset[key]) || 0) - (Number(a.dataset[key]) || 0);
+        });
+        var visible = 0;
+        rows.forEach(function (row) {
+          var shown = filter === "all" || (filter === "shared") === (row.dataset.shared === "true");
+          row.style.display = shown ? "" : "none";
+          if (shown) visible += 1;
+          list.appendChild(row);
+        });
+        empty.style.display = visible === 0 ? "block" : "none";
+      }
+      sortSelect.addEventListener("change", refresh);
+      filterSelect.addEventListener("change", refresh);
+    })();
+  </script>
+</body>
+</html>

@@ -5,6 +5,26 @@ import CraCEF
 /// dragged sidebar tab becomes its address, captures show their site's icon and go live.
 extension EaselBrowser {
     static func registerServices(_ app: AppDelegate) {
+        EaselHooks.toolbarInk = { [weak app] window in
+            guard let app else { return nil }
+            let owner = window.windowController ?? window.parent?.windowController
+            let little = owner as? LittleWindowController
+            let space = (owner as? MainWindowController)?.focusedSpace ?? little?.peekParent?.focusedSpace
+                ?? little?.openInSpace ?? app.store.focusedSpace
+            let palette = Dictionary(uniqueKeysWithValues: ArcThemeData.palette(theme: space.theme.shown, dark: true))
+            func color(_ key: String) -> NSColor {
+                let c = palette[key]!
+                return NSColor(srgbRed: c.rgb.r, green: c.rgb.g, blue: c.rgb.b, alpha: c.alpha)
+            }
+            return EaselToolbar.Ink(bar: color("backgroundExtra"), picked: color("focus"),
+                                    glyph: color("foregroundPrimary"), hover: color("hover"))
+        }
+        EaselHooks.share = { id, window in
+            EaselShare.share(id, over: window) { [weak window] text in
+                if let owner = window?.windowController as? MainWindowController { owner.showToast(text) }
+                else if let owner = window?.windowController as? LittleWindowController { owner.showToast(text) }
+            }
+        }
         EaselHooks.openURL = { [weak app] url in
             guard let app else { return }
             _ = app.useNormalWindow()

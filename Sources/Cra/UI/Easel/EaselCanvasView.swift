@@ -1,10 +1,13 @@
 import AppKit
+import Observation
 import UniformTypeIdentifiers
 
 /// What the canvas asks of the rest of the app (EaselServices.swift fills these in at launch; the
 /// canvas tests leave them empty, and the canvas does without).
 @MainActor
 enum EaselHooks {
+    static var toolbarInk: ((NSWindow) -> EaselToolbar.Ink?)?
+    static var share: ((UUID, NSWindow) -> Void)?
     /// Opens an address in a new tab, as a link card's click does.
     static var openURL: ((String) -> Void)?
     /// Reads a page's og: tags, its picture and its icon for a link card.
@@ -54,6 +57,7 @@ final class EaselCanvasView: NSView {
     private let scroll = NSScrollView()
     private let sheet: EaselSheetView
     private let toolbar = EaselToolbar()
+    private let shareButton = NSButton()
 
     init(document: Easel) {
         self.document = document
@@ -83,9 +87,30 @@ final class EaselCanvasView: NSView {
         center.addObserver(self, selector: #selector(settleNow), name: NSScrollView.didEndLiveMagnifyNotification, object: scroll)
         addSubview(scroll)
         addSubview(toolbar)
+        shareButton.isBordered = false
+        shareButton.title = ""
+        shareButton.image = NSImage(systemSymbolName: "person.badge.plus", accessibilityDescription: "Share Easel")?
+            .withSymbolConfiguration(.init(pointSize: 16, weight: .semibold))
+        shareButton.imagePosition = .imageOnly
+        shareButton.toolTip = "Share Easel"
+        shareButton.setAccessibilityLabel("Share Easel")
+        shareButton.wantsLayer = true
+        shareButton.layer?.cornerCurve = .continuous
+        shareButton.layer?.cornerRadius = 10
+        shareButton.target = self
+        shareButton.action = #selector(share)
+        addSubview(shareButton)
+        toolbar.onInk = { [weak shareButton] ink in
+            shareButton?.layer?.backgroundColor = ink.bar.cgColor
+            shareButton?.contentTintColor = ink.glyph
+        }
         sheet.onChange = { [weak self] doc in self?.changed(doc) }
         sheet.onDragged = { [weak self] in self?.updateExtent(shrink: false) }
         toolbar.bind(to: sheet)
+    }
+
+    @objc private func share() {
+        if let window { EaselHooks.share?(document.id, window) }
     }
 
     var toolbarView: EaselToolbar { toolbar }
@@ -127,8 +152,11 @@ final class EaselCanvasView: NSView {
         super.layout()
         scroll.frame = bounds
         updateExtent(shrink: true)
-        toolbar.frame = NSRect(x: 16, y: bounds.height - 16 - EaselToolbarLayout.height,
-                               width: EaselToolbarLayout.width, height: EaselToolbarLayout.height)
+        shareButton.frame = NSRect(x: bounds.maxX - 52, y: bounds.maxY - 52, width: 36, height: 36)
+        let width = max(1, min(EaselToolbarLayout.width, shareButton.frame.minX - 24))
+        let height = EaselToolbarLayout.height * width / EaselToolbarLayout.width
+        toolbar.frame = NSRect(x: 16, y: bounds.maxY - 16 - height, width: width, height: height)
+        toolbar.bounds = NSRect(x: 0, y: 0, width: EaselToolbarLayout.width, height: EaselToolbarLayout.height)
     }
 
     // MARK: The endless canvas (#580)
@@ -1498,14 +1526,34 @@ final class EaselToolbar: NSView {
     private static let names: [Easel.Tool: String] = [
         .pointer: "Select", .image: "Image", .text: "Text", .ellipse: "Ellipse", .rectangle: "Rectangle", .arrow: "Arrow", .freehand: "Draw",
     ]
-    // Measured on a gold space: bar #100D00 (backgroundExtra), picked #716328, glyphs #FAEEC2.
-    private static let bar = NSColor(srgbRed: 0.06, green: 0.05, blue: 0.0, alpha: 0.96)
-    private static let picked = NSColor(white: 1, alpha: 0.22)
-    private static let glyph = NSColor(white: 1, alpha: 0.92)
-    // Arc 1.173.1 on a purple space (17 Nov 2026): bar #080913, picked #4E4F7F, under the
-    // pointer #393A58, the line before Duplicate #20212A. Here as the same steps over Cra's bar.
-    private static let hover = NSColor(white: 1, alpha: 0.145)
-    private static let line = NSColor(white: 1, alpha: 0.1)
+    struct Ink {
+        var bar: NSColor
+        var picked: NSColor
+        var glyph: NSColor
+        var hover: NSColor
+    }
+
+    private var ink = Ink(bar: NSColor(srgbRed: 8 / 255, green: 9 / 255, blue: 19 / 255, alpha: 1),
+                          picked: NSColor(srgbRed: 78 / 255, green: 79 / 255, blue: 127 / 255, alpha: 1),
+                          glyph: .white, hover: NSColor(srgbRed: 57 / 255, green: 58 / 255, blue: 88 / 255, alpha: 1))
+    var onInk: ((Ink) -> Void)? { didSet { onInk?(ink) } }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window { followTheme(in: window) }
+    }
+
+    private func followTheme(in window: NSWindow) {
+        let current = withObservationTracking {
+            EaselHooks.toolbarInk?(window)
+        } onChange: { [weak self, weak window] in
+            Task { @MainActor in
+                guard let self, let window, self.window === window else { return }
+                self.followTheme(in: window)
+            }
+        }
+        if let current { ink = current; onInk?(current); needsDisplay = true }
+    }
 
     /// The button under the pointer (Arc: a darker fill than the picked tool's, and the tool's key).
     private(set) var hovered: EaselToolbarLayout.Item? { didSet { if hovered != oldValue { needsDisplay = true } } }
@@ -1527,16 +1575,16 @@ final class EaselToolbar: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func draw(_ dirtyRect: NSRect) {
-        Self.bar.setFill()
+        ink.bar.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
-        Self.line.setFill()
+        NSColor.white.withAlphaComponent(0.1).setFill()
         EaselToolbarLayout.divider.fill()
-        let config = NSImage.SymbolConfiguration(pointSize: 17, weight: .semibold).applying(.init(paletteColors: [Self.glyph]))
+        let config = NSImage.SymbolConfiguration(pointSize: 17, weight: .semibold).applying(.init(paletteColors: [ink.glyph]))
         for item in EaselToolbarLayout.items {
             let r = EaselToolbarLayout.rect(of: item)
             let look = EaselToolbarLayout.look(of: item, picked: tool, hovered: hovered)
             if look.fill != .none {
-                (look.fill == .picked ? Self.picked : Self.hover).setFill()
+                (look.fill == .picked ? ink.picked : ink.hover).setFill()
                 NSBezierPath(roundedRect: r, xRadius: 8, yRadius: 8).fill()
             }
             let symbol: String, name: String?
@@ -1549,7 +1597,7 @@ final class EaselToolbar: NSView {
             }
             if let hint = look.hint {
                 let font = NSFont.systemFont(ofSize: EaselToolbarLayout.hintSize, weight: .bold)
-                let text = NSAttributedString(string: hint, attributes: [.font: font, .foregroundColor: Self.glyph])
+                let text = NSAttributedString(string: hint, attributes: [.font: font, .foregroundColor: ink.glyph])
                 let baseline = r.maxY - EaselToolbarLayout.hintBaseline
                 text.draw(at: NSPoint(x: r.maxX - EaselToolbarLayout.hintTrailing - text.size().width, y: baseline - font.ascender))
             }

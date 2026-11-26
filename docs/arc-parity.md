@@ -121,6 +121,8 @@ Privacy and Extensions follow Advanced. Tabs, Plugins and Performance have no ta
 
 ## 5. Animations and styling
 
+- Space textures use the grain, sand, denim and tweed tiles from the installed Arc 1.174.0 (91305) window theme catalog. The private checkout includes the 1× and 2× AppKit renditions in `resources/theme-textures`. The catalog SHA-256 is `65d6c8ff217dc3920cab1b54eff2f4f6d84013574cd5509871ff6e99820e399b`. The inactive-window strength is one quarter of the active strength. A full-window pixel comparison is pending.
+
 - Command bar (⌘T / File ▸ New Tab…), 7 Nov 2026, 57 fps region recordings of both apps: Arc's bar is
   there complete from one frame to the next, no fade or scale; Cra's too. Matches.
 

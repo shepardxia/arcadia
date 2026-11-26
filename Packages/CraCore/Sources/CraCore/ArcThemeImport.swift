@@ -31,13 +31,16 @@ public enum ArcThemeImport {
             String(format: "#%02X%02X%02X", Int((comp(c, "red") * 255).rounded()),
                    Int((comp(c, "green") * 255).rounded()), Int((comp(c, "blue") * 255).rounded()))
         }
+        func texture(_ modifiers: [String: Any]?) -> SpaceThemeTexture {
+            (modifiers?["overlay"] as? String).flatMap(SpaceThemeTexture.init(rawValue:)) ?? .grain
+        }
         let c0 = ((v["style"] as? [String: Any])?["color"] as? [String: Any])?["_0"] as? [String: Any]
         // A solid colour (Arc's colour picker with one dot) is `blendedSingleColor`. Themes
         // Cra can't read still carry Arc's derived palette, whose mid tone keeps the hue.
         if let s = (c0?["blendedSingleColor"] as? [String: Any])?["_0"] as? [String: Any], let c = s["color"] as? [String: Any] {
             let mods = s["modifiers"] as? [String: Any]
             return solidTheme(hexOf(c), intensity: mods?["intensityFactor"] as? Double ?? 1,
-                              noise: mods?["noiseFactor"] as? Double ?? 0, appearance: appearance)
+                              noise: mods?["noiseFactor"] as? Double ?? 0, appearance: appearance, texture: texture(mods))
         }
         guard let bg2 = c0?["blendedGradient"] as? [String: Any], let g = bg2["_0"] as? [String: Any],
               let base = g["baseColors"] as? [[String: Any]], !base.isEmpty else {
@@ -96,12 +99,12 @@ public enum ArcThemeImport {
             intensity = 1
         }
         return SpaceTheme(colors: colors, intensity: intensity,
-                          noise: mods?["noiseFactor"] as? Double ?? 0.15, appearance: appearance, vibrant: vibrant, accent: accent)
+                          noise: mods?["noiseFactor"] as? Double ?? 0.15, appearance: appearance, vibrant: vibrant, accent: accent, texture: texture(mods))
     }
 
     /// One flat colour (SpaceTheme.solid). Arc draws it the same whether or not it is
     /// marked vibrant, so only the colour, intensity and text appearance carry over.
-    private static func solidTheme(_ hex: String, intensity: Double, noise: Double, appearance: String) -> SpaceTheme {
-        SpaceTheme(colors: [hex, hex], intensity: intensity, noise: noise, appearance: appearance, accent: hex, solid: true)
+    private static func solidTheme(_ hex: String, intensity: Double, noise: Double, appearance: String, texture: SpaceThemeTexture = .grain) -> SpaceTheme {
+        SpaceTheme(colors: [hex, hex], intensity: intensity, noise: noise, appearance: appearance, accent: hex, solid: true, texture: texture)
     }
 }

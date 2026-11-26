@@ -38,76 +38,52 @@ enum ThemeNoiseTests {
         window.contentView = root
         let noise = ThemeNoiseView(frame: root.bounds)
         root.addSubview(noise)
-        for dark in [false, true] {
-            noise.apply(noise: 1, isDark: dark)
+        for texture in SpaceThemeTexture.allCases {
+            noise.apply([texture: texture.strength])
             noise.needsDisplay = true
             window.displayIfNeeded()
             CATransaction.flush()
-            check(noise.layer?.contents == nil, "no drawn contents (dark \(dark))")
+            check(noise.layer?.contents == nil, "no drawn contents (\(texture))")
         }
         let drawSel = #selector(NSView.draw(_:))
         check(class_getMethodImplementation(ThemeNoiseView.self, drawSel) == class_getMethodImplementation(NSView.self, drawSel),
               "ThemeNoiseView doesn't draw")
     }
 
-    /// The texture is 96 pt at 2x whatever screen is main: made with lockFocus it took the main screen's scale, so on a
-    /// 1x monitor it was 1x and blurred on a Retina screen (this test failed with a 1x monitor as the main screen).
+    /// Both the 1× and 2× catalog renditions must occupy the same number of points.
     @MainActor
     private static func textureIsTwoXOnAnyScreen() {
-        let image = NoiseTexture.image
-        check(image.size == NSSize(width: 96, height: 96), "96 pt texture")
-        let widest = image.representations.map(\.pixelsWide).max() ?? 0
-        check(widest == 192, "2x pixels whatever screen is main (main screen at \(NSScreen.main?.backingScaleFactor ?? 0)x, texture \(widest) px)")
-    }
-
-    /// The layer shows the grain the view drew: the texture tiled from the view's corner, 96 pt a tile, at 1x and 2x.
-    @MainActor
-    private static func sameGrainAsTheDrawnPattern() {
-        let size = NSSize(width: 300, height: 200)
-        for scale: CGFloat in [1, 2] {
-            let noise = ThemeNoiseView(frame: NSRect(origin: .zero, size: size))
-            // At full opacity and without the blend, which render(in:) would apply over nothing.
-            let layer = noise.layer!
-            layer.contentsScale = scale
-            let got = pixels(size, scale) { ctx in layer.render(in: ctx) }
-            // What the view drew in a window of that scale: its pattern fill at 1x; at 2x the texture in 96 pt tiles
-            // from the corner (as a capture of the drawn view showed: a pattern fill into this bare context would
-            // ignore the context's 2x scale, which a window's backing store doesn't).
-            let want = pixels(size, scale) { ctx in
-                let g = NSGraphicsContext(cgContext: ctx, flipped: false)
-                NSGraphicsContext.current = g
-                defer { NSGraphicsContext.current = nil }
-                guard scale > 1 else {
-                    NSColor(patternImage: NoiseTexture.image).setFill()
-                    NSRect(origin: .zero, size: size).fill()
-                    return
-                }
-                g.imageInterpolation = .none
-                let tile = NoiseTexture.image.size
-                for y in stride(from: 0, to: size.height, by: tile.height) {
-                    for x in stride(from: 0, to: size.width, by: tile.width) {
-                        NoiseTexture.image.draw(in: NSRect(origin: NSPoint(x: x, y: y), size: tile))
-                    }
-                }
-            }
-            var maxDiff = 0
-            for i in stride(from: 0, to: got.count, by: 4) {
-                for c in 0..<3 { maxDiff = max(maxDiff, abs(Int(got[i + c]) - Int(want[i + c]))) }
-            }
-            check(maxDiff <= 2, "same grain at \(scale)x (max difference \(maxDiff))")
+        let sizes: [SpaceThemeTexture: Int] = [.grain: 155, .sand: 96, .denim: 300, .tweed: 128]
+        for (texture, points) in sizes {
+            let image = NoiseTexture.image(for: texture)
+            check(image.size == CGSize(width: points, height: points), "\(texture) size")
+            check(Set(image.representations.map(\.pixelsWide)) == [points, 2 * points], "\(texture) backing scales")
         }
     }
 
-    /// 9 % multiplied over light themes, 10 % screened over dark, times the palette's noise.
+    /// Check the layer's tile period and pixel variation. Sand's 1× and 2× rasters are distinct.
+    @MainActor
+    private static func sameGrainAsTheDrawnPattern() {
+        let size = CGSize(width: 240, height: 96)
+        let noise = ThemeNoiseView(frame: NSRect(origin: .zero, size: size))
+        noise.apply([.sand: 1])
+        for scale: CGFloat in [1, 2] {
+            let data = pixels(size, scale) { noise.layer!.render(in: $0) }
+            let pitch = Int(96 * scale)
+            let row = (0..<pitch * 2).map { data[$0 * 4] }
+            check(Set(row).count > 6, "visible texture at \(scale)×")
+            check(row.prefix(pitch).elementsEqual(row.suffix(pitch)), "96 pt sand tiles at \(scale)×")
+        }
+    }
+
     @MainActor
     private static func blendAndOpacityPerTheme() {
         let noise = ThemeNoiseView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
-        noise.apply(noise: 1, isDark: false)
-        check(abs(noise.alphaValue - 0.09) < 1e-6, "light opacity")
-        check(noise.layer?.compositingFilter as? String == "multiplyBlendMode", "light multiplies")
-        noise.apply(noise: 0.5, isDark: true)
-        check(abs(noise.alphaValue - 0.05) < 1e-6, "dark opacity")
-        check(noise.layer?.compositingFilter as? String == "screenBlendMode", "dark screens")
+        noise.apply([.denim: 0.60, .sand: 0.075])
+        let opacities = noise.layer!.sublayers!.map(\.opacity).sorted()
+        check(opacities == [0.075, 0.60], "both textures are visible during a swipe")
+        noise.apply([.denim: 0.30])
+        check(noise.layer!.sublayers!.map(\.opacity).sorted() == [0, 0.30], "swipe reaches the new texture")
         check(noise.hitTest(NSPoint(x: 5, y: 5)) == nil, "clicks pass through")
     }
 

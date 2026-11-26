@@ -171,7 +171,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         let statusBubble = StatusBubbleView(overlay: overlay)
         self.statusBubble = statusBubble
         shell = ShellView(frame: window.contentView!.bounds,
-                          background: SpaceBackgroundView(store: store, ui: sidebarUI),
+                          background: PagedGradientView(store: store, ui: sidebarUI),
                           sidebar: SidebarView(store: store, ui: sidebarUI, actions: sidebarActions, favicons: app.favicons),
                           toolbar: PaneToolbarView(paneTabID: nil, store: store, ui: sidebarUI, actions: sidebarActions),
                           status: statusBubble,

@@ -29,6 +29,7 @@ struct SpacePalette {
     /// colour at ~60% on a dark theme; a light theme takes tintedLight, as the folder front does.
     let countBadgeFill: Color
     let noise: Double
+    let texture: SpaceThemeTexture
     /// Opacity of the gradient over the blurred desktop at the top and bottom
     /// stops (1 when not vibrant). Arc's light themes get more opaque downwards.
     let gradientAlpha: Double
@@ -160,7 +161,7 @@ extension SpaceTheme {
             folderFill: dark ? darkFill : Color(folder.front),
             folderBack: dark ? darkFill : Color(folder.back),
             countBadgeFill: dark ? Color(hex: self.accent ?? base[0]).opacity(0.6) : Color(folder.front),
-            noise: noise,
+            noise: noise, texture: texture,
             // Calibrated against Arc's rendering of a 0.25-intensity vibrant theme.
             // Fitted to Arc's Victor theme (intensity 0.25) over white and black
             // backdrops: light vibrant themes run 0.45 → 0.59 over a HUD blur
@@ -236,12 +237,13 @@ extension Color {
 
 struct NoiseOverlay: View {
     let amount: Double
-    let isDark: Bool
+    let texture: SpaceThemeTexture
+    @Environment(\.controlActiveState) private var activeState
+
     var body: some View {
-        Image(nsImage: NoiseTexture.image)
+        Image(nsImage: NoiseTexture.image(for: texture))
             .resizable(resizingMode: .tile)
-            .opacity(amount * (isDark ? 0.1 : 0.09))
-            .blendMode(isDark ? .screen : .multiply)
+            .opacity(amount * texture.strength * (activeState == .inactive ? 0.25 : 1))
             .allowsHitTesting(false)
     }
 }
@@ -264,7 +266,7 @@ struct SpaceBackground: View {
                 let e = SpaceGradient.unitEnd(width: g.size.width, height: g.size.height)
                 LinearGradient(stops: stops, startPoint: .topLeading, endPoint: UnitPoint(x: e.x, y: e.y))
             }
-            NoiseOverlay(amount: palette.noise, isDark: palette.isDark)
+            NoiseOverlay(amount: palette.noise, texture: palette.texture)
         }
         .ignoresSafeArea()
     }
@@ -305,50 +307,6 @@ struct SpaceBackground: View {
     }
 }
 
-/// The main window's background in AppKit: the paged space gradient (Core Animation) under the
-/// theme's noise. It follows the window's focused space itself; a space switch used to rebuild a
-/// SwiftUI background whenever the theme changed.
-@MainActor
-final class SpaceBackgroundView: NSView {
-    private let store: SidebarStore
-    private let ui: SidebarUIState
-    private let gradient: PagedGradientView
-    private let noise = ThemeNoiseView()
-
-    init(store: SidebarStore, ui: SidebarUIState) {
-        self.store = store
-        self.ui = ui
-        gradient = PagedGradientView(store: store, ui: ui)
-        super.init(frame: .zero)
-        wantsLayer = true
-        addSubview(gradient)
-        addSubview(noise)
-        observe()
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    private func observe() {
-        let palette = withObservationTracking { store.focusedSpace(window: ui.windowID).theme.palette } onChange: { [weak self] in
-            Task { @MainActor in self?.observe() }
-        }
-        noise.apply(palette)
-    }
-
-    override func layout() {
-        super.layout()
-        gradient.frame = bounds
-        noise.frame = bounds
-    }
-
-}
-
-extension ThemeNoiseView {
-    func apply(_ palette: SpacePalette) { apply(noise: palette.noise, isDark: palette.isDark) }
-}
-
 /// SpaceBackground(palette:) in AppKit, for a view that shows one palette (the floating sidebar).
 final class PaletteBackgroundView: NSView {
     var palette: SpacePalette { didSet { apply() } }
@@ -375,7 +333,7 @@ final class PaletteBackgroundView: NSView {
         gradient.colors = colors.map(\.cgColor)
         gradient.locations = colors.indices.map { NSNumber(value: Double($0) / Double(max(1, colors.count - 1))) }
         CATransaction.commit()
-        noise.apply(palette)
+        noise.apply([palette.texture: palette.noise * palette.texture.strength])
     }
 
     override func layout() {
@@ -400,6 +358,7 @@ final class PagedGradientView: NSView {
     private let store: SidebarStore
     private let ui: SidebarUIState
     private let gradient = CAGradientLayer()
+    private let noise = ThemeNoiseView()
     private var placed: (index: Int, ids: [UUID], swipe: CGFloat)?
     private var pendingVelocity = 0.0
     private static let samples = SpaceBackground.sampleCount
@@ -412,6 +371,7 @@ final class PagedGradientView: NSView {
         wantsLayer = true
         gradient.locations = (0..<Self.samples).map { NSNumber(value: Double($0) / Double(Self.samples - 1)) }
         layer?.addSublayer(gradient)
+        addSubview(noise)
         ui.observeSpaceSwipe { [weak self] in self?.swipeChanged() }
         observe()
     }
@@ -446,6 +406,7 @@ final class PagedGradientView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         gradient.frame = bounds
+        noise.frame = bounds
         // Arc's axis across the whole window (#669).
         let axis = SpaceBackground.layerAxis(bounds.size)
         gradient.startPoint = axis.start
@@ -461,7 +422,14 @@ final class PagedGradientView: NSView {
         let index = ids.firstIndex(of: store.focusedSpaceID(window: ui.windowID)) ?? 0
         let palettes = spaces.map(\.theme.palette)
         let swipe = ui.spaceSwipe
-        let target = Self.colors(palettes, at: Double(index) + Double(swipe))
+        let position = min(max(Double(index) + Double(swipe), 0), Double(palettes.count - 1))
+        let target = Self.colors(palettes, at: position)
+        let left = Int(position), right = min(left + 1, palettes.count - 1)
+        let fraction = position - Double(left)
+        var textureAmounts: [SpaceThemeTexture: Double] = [:]
+        for (palette, weight) in [(palettes[left], 1 - fraction), (palettes[right], fraction)] {
+            textureAmounts[palette.texture, default: 0] += palette.noise * palette.texture.strength * weight
+        }
         let moved = placed.map { $0.index != index || $0.swipe != 0 } ?? false
         let sameSpaces = placed?.ids == ids
         placed = (index, ids, swipe)
@@ -476,8 +444,10 @@ final class PagedGradientView: NSView {
             pendingVelocity = 0
             setColors(target)
             gradient.add(spring, forKey: Self.settleKey)
+            noise.apply(textureAmounts, spring: spring)
         } else {
             if swipe != 0 { gradient.removeAnimation(forKey: Self.settleKey) }
+            noise.apply(textureAmounts)
             setColors(target)
         }
     }

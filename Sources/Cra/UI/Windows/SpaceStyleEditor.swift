@@ -22,7 +22,7 @@ struct SpaceStyleEditor: View {
         // A one-colour theme stores its colour twice (a flat fill): one handle on the pad.
         let key = theme.key ?? (theme.solid || Set(theme.colors).count == 1 ? Array(theme.colors.prefix(1)) : theme.colors)
         _pad = State(initialValue: PadState(key: key, wheel: theme.wheel ?? SpaceColorPresets.wheel(of: key),
-                                            intensity: theme.intensity, noise: theme.noise, appearance: theme.appearance))
+                                            intensity: theme.intensity, noise: theme.noise, texture: theme.texture, appearance: theme.appearance))
         // The page with the space's colour, else the one shown last (Arc: currentThemeEditorPresetPage).
         let last = UserDefaults.standard.integer(forKey: Self.pageKey)
         _swatchPage = State(initialValue: SpaceColorPresets.page(of: key)
@@ -65,7 +65,7 @@ struct SpaceStyleEditor: View {
             HStack(spacing: 0) {
                 WaveSlider(value: $pad.intensity).frame(width: 224, height: 50)
                 Spacer(minLength: 0)
-                GrainDial(value: $pad.noise).frame(width: 70, height: 70)
+                GrainDial(value: $pad.noise, texture: $pad.texture).frame(width: 70, height: 70)
             }
             .frame(height: 70)
             .padding(.leading, 17)
@@ -88,8 +88,12 @@ struct SpaceStyleEditor: View {
         .environment(\.editorInk, lightCard ? .black : .white)
         // Opening the editor leaves the theme as it is; the first change rebuilds it from the pad.
         .onChange(of: pad) { _, p in
-            theme = SpaceThemeVariants.theme(key: p.key, intensity: p.intensity, noise: p.noise, appearance: p.appearance, wheel: p.wheel)
-            onChange(theme)
+            let previousDark = theme.dark?.texture
+            var updated = SpaceThemeVariants.theme(key: p.key, intensity: p.intensity, noise: p.noise, appearance: p.appearance, wheel: p.wheel)
+            updated.texture = p.texture
+            updated.dark?.texture = theme.texture == p.texture ? previousDark ?? p.texture : p.texture
+            theme = updated
+            onChange(updated)
         }
         // A scenario moves the slider or the dial as a drag would (cra://debug?themeEditor=intensity:0.5).
         .onReceive(NotificationCenter.default.publisher(for: SpaceStyleTick.debugSet)) { note in
@@ -163,6 +167,7 @@ struct PadState: Equatable {
     var wheel: SpaceColorWheel.Wheel
     var intensity: Double
     var noise: Double
+    var texture: SpaceThemeTexture = .grain
     /// "auto", "light" or "dark".
     var appearance: String
 }
@@ -380,6 +385,7 @@ enum SpaceStyleTick {
 private struct GrainDial: View {
     @Environment(\.editorInk) private var ink
     @Binding var value: Double
+    @Binding var texture: SpaceThemeTexture
     private let count = 24
 
     var body: some View {
@@ -394,7 +400,7 @@ private struct GrainDial: View {
                         .frame(width: 3.5, height: 3.5)
                         .position(x: c.x + 34 * cos(a), y: c.y + 34 * sin(a))
                 }
-                Circle().fill(.black.opacity(0.12)).overlay(NoiseDisc(amount: value)).clipShape(Circle())
+                Circle().fill(.black.opacity(0.12)).overlay(NoiseDisc(amount: value, texture: texture)).clipShape(Circle())
                     .overlay(Circle().strokeBorder(ink.opacity(0.12), lineWidth: 1))
                     .frame(width: 41, height: 41)
                 Capsule().fill(.white).frame(width: 4.5, height: 12)
@@ -403,9 +409,15 @@ private struct GrainDial: View {
             }
             .contentShape(Circle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { g in
+                guard hypot(g.location.x - c.x, g.location.y - c.y) > 20 else { return }
                 var a = atan2(g.location.y - c.y, g.location.x - c.x) + .pi / 2
                 if a < 0 { a += 2 * .pi }
                 value = a / (2 * .pi)
+            }.onEnded { g in
+                guard hypot(g.startLocation.x - c.x, g.startLocation.y - c.y) <= 20,
+                      hypot(g.translation.width, g.translation.height) < 3 else { return }
+                let choices = SpaceThemeTexture.allCases
+                if let current = choices.firstIndex(of: texture) { texture = choices[(current + 1) % choices.count] }
             })
         }
         // Arc's dial ticks as the grain crosses each fifth.
@@ -418,8 +430,9 @@ private struct GrainDial: View {
 /// The dial's face: the theme's grain texture at the chosen strength.
 private struct NoiseDisc: View {
     let amount: Double
+    let texture: SpaceThemeTexture
     var body: some View {
-        Rectangle().fill(ImagePaint(image: Image(nsImage: NoiseTexture.image), scale: 0.5)).opacity(0.15 + 0.6 * amount)
+        Rectangle().fill(ImagePaint(image: Image(nsImage: NoiseTexture.image(for: texture)), scale: 0.5)).opacity(0.15 + 0.6 * amount)
     }
 }
 

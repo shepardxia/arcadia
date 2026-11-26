@@ -37,6 +37,20 @@ struct ArcThemeImportTests {
         #expect(!theme.vibrant, "Arc draws a solid colour the same with or without vibrancy")
     }
 
+    @Test func textureSurvivesImportAndReloadInEachAppearance() throws {
+        func variant(_ name: String) -> [String: Any] {
+            let value: [String: Any] = ["color": ["red": 0.4, "green": 0.5, "blue": 0.6],
+                                        "modifiers": ["overlay": name, "noiseFactor": 0.5]]
+            return ["style": ["color": ["_0": ["blendedSingleColor": ["_0": value]]]]]
+        }
+        let variants = ["light": variant("sand"), "dark": variant("tweed")]
+        let space = ["customInfo": ["windowTheme": ["background": ["appearanceBased": variants]]]]
+        let theme = try #require(ArcThemeImport.theme(from: space))
+        let saved = try JSONDecoder().decode(SpaceTheme.self, from: JSONEncoder().encode(theme))
+        #expect(saved.resolved(systemDark: false).texture == .sand)
+        #expect(saved.resolved(systemDark: true).texture == .tweed)
+    }
+
     /// Fitted to Arc's rendering in 0.1.23; a change here changes how imported spaces look.
     @Test func vibrantLightGradient() throws {
         let theme = try #require(Self.theme("gradientVibrantLight"))

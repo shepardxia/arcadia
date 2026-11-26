@@ -60,8 +60,38 @@ final class SearchEngines {
         return ChromiumSearchEngine(templateURLData: d)
     }
 
-    /// Every row of the profile's keywords table, as the settings page lists them.
+    /// WebUI changes take effect before Chromium's batched database write. Make its acknowledged
+    /// addition or removal visible to bars opened during that interval.
+    private enum KeywordChange {
+        case added(ChromiumSearchEngine), removed(ChromiumSearchEngine)
+    }
+    private var changes: [String: KeywordChange] = [:]
+
+    func added(_ engine: ChromiumSearchEngine, profilePath: String?) {
+        changes[profilePath ?? "Default"] = .added(engine)
+    }
+
+    func removed(_ engine: ChromiumSearchEngine, profilePath: String?) {
+        changes[profilePath ?? "Default"] = .removed(engine)
+    }
+
     func keywords(profilePath: String?) -> [ChromiumSearchEngine] {
+        let rows = persistedKeywords(profilePath: profilePath)
+        let key = profilePath ?? "Default"
+        switch changes[key] {
+        case .added(let engine):
+            if !rows.contains(where: { $0.id == engine.id }) { return rows + [engine] }
+        case .removed(let engine):
+            if rows.contains(where: { $0.syncGUID == engine.syncGUID }) {
+                return rows.filter { $0.syncGUID != engine.syncGUID }
+            }
+        case nil: return rows
+        }
+        changes[key] = nil
+        return rows
+    }
+
+    func persistedKeywords(profilePath: String?) -> [ChromiumSearchEngine] {
         let file = keywordsFile(profilePath: profilePath)
         guard let modified = Self.modificationDate(file) else { return [] }
         let cached = keywordCache[file.path]

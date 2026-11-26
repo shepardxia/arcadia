@@ -1,107 +1,128 @@
 import AppKit
 import SwiftUI
 
-/// Arc's Max pane (Arc 1.171, Settings ▸ Max): one card, a row per feature with a picture in a
-/// white frame, its name, what it does and a switch, and a line under the card about where the
-/// data goes. Cra's features run on the Mac's own Apple Intelligence model, so that line says
-/// the model sends nothing (and, with Instant Links on, that its searches go to the search engine),
-/// or, while Apple Intelligence can't run, why and how to turn it on.
 struct MaxPane: View {
+    let nav: SettingsNavigation
     @Environment(SidebarStore.self) private var store
+    @State private var enabledChat = false
+    @State private var watcher: DispatchSourceFileSystemObject?
     private var service: TidyTabsService { TidyTabsService.shared }
-    /// Max's mark in Arc's tile: Apple's, or sparkles before macOS 15.1.
+    private var search: ChatGPTCommandSearch { .shared }
     static var glyph: String { SettingsTab.max.symbol }
 
     var body: some View {
         @Bindable var store = store
+        @Bindable var nav = nav
         let available = service.status == .available
-        let features = [store.settings.tidyTabs, store.settings.tidyTabTitles, store.settings.tidyDownloads, store.settings.fiveSecondPreviews, store.settings.askOnPage, store.settings.instantLinks]
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 0) {
-                MaxBanner()
+        let profile = store.profile(nav.maxProfile)?.id
+        let key = DownloadLocation.key(profileID: profile)
+        let local = [store.settings.tidyTabs, store.settings.instantLinks, store.settings.fiveSecondPreviews,
+                     store.settings.tidyTabTitles, store.settings.tidyDownloads]
+        let features = (available ? local : []) + [enabledChat]
+        let ready = !search.pending.contains(key)
+        ScrollViewReader { reader in
+            ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
-                    SettingsBlurb("Let Cra do more for you with Max, so you can do less. Power up your browsing with Apple Intelligence on this Mac and spend time on the things that matter — on or off screen.")
-                        .padding(.top, 20)
-                    // Arc's "Enable Max" with its button: Turn On All / Turn On Max / Turn Off Max, by how many are on.
-                    SettingsCard {
-                        SettingsCardRow {
-                            HStack(spacing: 10) {
-                                Image(systemName: MaxPane.glyph).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
-                                    .frame(width: 24, height: 24)
-                                    .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(Color(.sRGB, red: 0.22, green: 0.24, blue: 1)))
-                                Text("Enable Max").font(.system(size: 13))
+                    MaxBanner()
+                    VStack(alignment: .leading, spacing: 0) {
+                        SettingsBlurb("Let Arc do more for you with Max, so you can do less. Power up your browsing with AI and spend time on the things that matter — on or off screen.")
+                            .padding(.top, 20)
+                        SettingsCard {
+                            SettingsCardRow {
+                                HStack(spacing: 10) {
+                                    Image(systemName: MaxPane.glyph).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                                        .frame(width: 24, height: 24)
+                                        .background(RoundedRectangle(cornerRadius: 5.5).fill(Color.blue))
+                                    Text("Enable Max").font(.system(size: 13))
+                                }
+                            } trailing: {
+                                Button(MaxMasterSwitch.title(features)) {
+                                    let on = MaxMasterSwitch.pressTurnsOn(features)
+                                    if available {
+                                        store.settings.tidyTabs = on
+                                        store.settings.instantLinks = on
+                                        store.settings.fiveSecondPreviews = on
+                                        store.settings.tidyTabTitles = on
+                                        store.settings.tidyDownloads = on
+                                    }
+                                    setChat(on, profile: profile)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(MaxMasterSwitch.isEmphasised(features) ? Color.blue : .gray)
+                                .disabled(!ready)
                             }
-                        } trailing: {
-                            let on = MaxMasterSwitch.pressTurnsOn(features)
-                            Button(MaxMasterSwitch.title(features)) {
-                                store.settings.tidyTabs = on
-                                store.settings.tidyTabTitles = on
-                                store.settings.tidyDownloads = on
-                                store.settings.fiveSecondPreviews = on
-                                store.settings.askOnPage = on
-                                store.settings.instantLinks = on
+                            SettingsCardDivider()
+                            SettingsCardRow { Text("Automatically enable future Arc Max features") } trailing: {
+                                Toggle("Automatically enable future Arc Max features", isOn: $store.settings.enableFutureMaxFeatures)
+                                    .toggleStyle(.arcSwitch).labelsHidden()
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(MaxMasterSwitch.isEmphasised(features) ? Color(.sRGB, red: 0.2, green: 0.22, blue: 0.98) : .gray)
-                            .disabled(!available)
                         }
+                        .padding(.top, 20)
+                        SettingsFeatureCard {
+                            SettingsSwitchRow("Tidy Tabs",
+                                              detail: Text("Press the \(Image(nsImage: BroomGlyph.image).renderingMode(.template)) icon to let your Sidebar organize itself whenever you have six or more Today Tabs."),
+                                              isOn: $store.settings.tidyTabs, enabled: available) { TidyTabsPicture() }
+                            SettingsCardDivider()
+                            SettingsSwitchRow(InstantLinks.settingsTitle, detail: InstantLinks.settingsDetail,
+                                              isOn: $store.settings.instantLinks, enabled: available) { InstantLinksPicture() }
+                            SettingsCardDivider()
+                            SettingsSwitchRow("5-Second Previews",
+                                              detail: "Instant summaries appear when you hover over links on certain websites (Google results, X and Hacker News). Or hold Shift while hovering to preview any link.",
+                                              isOn: $store.settings.fiveSecondPreviews, enabled: available) { FiveSecondPreviewsPicture() }
+                            SettingsCardDivider()
+                            SettingsSwitchRow("Tidy Tab Titles",
+                                              detail: "Have your tabs automatically renamed with tidier, shorter titles when you Pin them.",
+                                              isOn: $store.settings.tidyTabTitles, enabled: available) { TidyTabTitlesPicture() }
+                            SettingsCardDivider()
+                            SettingsSwitchRow("Tidy Downloads",
+                                              detail: "Keep your many files more organized with smartly renamed downloads — and make them a little easier to find later.",
+                                              isOn: $store.settings.tidyDownloads, enabled: available) { TidyDownloadsPicture() }
+                            SettingsCardDivider()
+                            SettingsSwitchRow(ChatGPTCommandSearch.title,
+                                              detail: "Add ChatGPT to your Search suggestions, or start typing “ChatGPT”, hit Tab, to ask any question instantly.",
+                                              isOn: Binding(get: { enabledChat }, set: { setChat($0, profile: profile) })) {
+                                ChatGPTPreviewPicture()
+                            } below: {
+                                if !store.profiles.isEmpty {
+                                    SettingsInlinePicker(label: "Profile", selection: $nav.maxProfile) {
+                                        Text(store.profileName(nil)).tag(nil as UUID?)
+                                        ForEach(store.profiles) { p in Text(p.name).tag(Optional(p.id)) }
+                                    }
+                                }
+                                if let error = search.errors[key] { Text(error).font(.caption).foregroundStyle(.secondary) }
+                            }
+                            .disabled(!ready)
+                            .id("chatgpt")
+                        }
+                        .padding(.top, 9)
+                        MaxFooter(status: service.status, instantLinks: store.settings.instantLinks, chatGPT: enabledChat) { service.openSystemSettings() }
+                            .padding(.top, 14)
                     }
-                    .padding(.top, 20)
-                    SettingsFeatureCard {
-                        // Arc's first Max row (MaxSettingsUnit.askOnPage), with its text.
-                        SettingsSwitchRow("Ask on Page",
-                                  detail: "Press Command + F on any page to ask a question and let Max answer it for you in seconds.",
-                                  isOn: $store.settings.askOnPage, enabled: available) {
-                    AskOnPagePicture()
+                    .padding(.horizontal, SettingsMetrics.paneInset)
+                    .padding(.bottom, SettingsMetrics.paneBottom)
                 }
-                SettingsCardDivider()
-                        SettingsSwitchRow("Tidy Tabs",
-                                  detail: Text("Press the \(Image(nsImage: BroomGlyph.image).renderingMode(.template)) icon to let your Sidebar organize itself whenever you have six or more Today Tabs."),
-                                  isOn: $store.settings.tidyTabs, enabled: available) {
-                    TidyTabsPicture()
-                }
-                SettingsCardDivider()
-                // Arc 1.172's order: Instant Links comes right after Tidy Tabs.
-                SettingsSwitchRow(InstantLinks.settingsTitle, detail: InstantLinks.settingsDetail,
-                                  isOn: $store.settings.instantLinks, enabled: available) {
-                    InstantLinksPicture()
-                }
-                SettingsCardDivider()
-                SettingsSwitchRow("Tidy Tab Titles",
-                                  detail: "Have your tabs automatically renamed with tidier, shorter titles when you Pin them.",
-                                  isOn: $store.settings.tidyTabTitles, enabled: available) {
-                    TidyTabTitlesPicture()
-                }
-                SettingsCardDivider()
-                SettingsSwitchRow("Tidy Downloads",
-                                  detail: "Keep your many files more organized with smartly renamed downloads — and make them a little easier to find later.",
-                                  isOn: $store.settings.tidyDownloads, enabled: available) {
-                    TidyDownloadsPicture()
-                }
-                SettingsCardDivider()
-                SettingsSwitchRow("5-Second Previews",
-                                  detail: "Instant summaries appear when you hover over links on certain websites (Google results, X and Hacker News). Or hold Shift while hovering to preview any link.",
-                                  isOn: $store.settings.fiveSecondPreviews, enabled: available) {
-                    FiveSecondPreviewsPicture()
-                }
-                    }
-                    .padding(.top, 9)
-            MaxFooter(status: service.status, instantLinks: store.settings.instantLinks) { service.openSystemSettings() }
-                .padding(.top, 14)
-                }
-                .padding(.horizontal, SettingsMetrics.paneInset)
-                .padding(.bottom, SettingsMetrics.paneBottom)
             }
+            .onAppear { if nav.showChatGPT > 0 { reader.scrollTo("chatgpt", anchor: .center) } }
+            .onChange(of: nav.showChatGPT) { _, _ in reader.scrollTo("chatgpt", anchor: .center) }
         }
-        .scrollIndicators(.automatic)
-        // Coming back from System Settings brings Cra to the front, which reads the status again;
-        // a model still downloading gets there without that.
-        .task {
+        .task(id: profile) {
+            watcher?.cancel()
+            @MainActor func refresh() { enabledChat = search.engine(profile: profile, store: store) != nil }
+            refresh()
+            watcher = SearchEngines.shared.watchKeywords(profilePath: store.profilePath(profile: profile), onChange: refresh)
             while !Task.isCancelled {
                 service.refresh()
                 try? await Task.sleep(for: .seconds(3))
             }
         }
+        .onDisappear { watcher?.cancel(); watcher = nil }
+        .onChange(of: store.settings.chatGPTSearches) { _, _ in
+            enabledChat = search.engine(profile: profile, store: store) != nil
+        }
+    }
+
+    private func setChat(_ on: Bool, profile: UUID?) {
+        Task { await search.set(on, profile: profile, store: store) }
     }
 }
 
@@ -110,6 +131,7 @@ struct MaxPane: View {
 private struct MaxFooter: View {
     let status: TidyTabsService.Status
     let instantLinks: Bool
+    let chatGPT: Bool
     let openSettings: () -> Void
 
     var body: some View {
@@ -118,7 +140,11 @@ private struct MaxFooter: View {
                 .font(.system(size: 12)).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            // The searches Instant Links makes are the one thing that leaves the Mac.
+            if chatGPT {
+                Text("Messages you submit in the Command Bar open on chatgpt.com in this profile.")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
             if status == .available, instantLinks {
                 Text("Instant Links sends what it searches for to your search engine, as a search would.")
                     .font(.system(size: 12)).foregroundStyle(.secondary)
@@ -136,28 +162,19 @@ private struct MaxFooter: View {
     }
 }
 
-/// Arc's Ask on Page picture (AskOnPagePreview): a find card with its Ask button on pink.
-private struct AskOnPagePicture: View {
+private struct ChatGPTPreviewPicture: View {
     var body: some View {
         ZStack {
-            Color(red: 0.96, green: 0.62, blue: 0.62)
-            VStack(alignment: .trailing, spacing: 0) {
-                RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Color.white.opacity(0.9))
-                    .frame(width: 48, height: 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 3) {
-                    RoundedRectangle(cornerRadius: 1).fill(Color(white: 0.85)).frame(width: 30, height: 2)
-                    Spacer(minLength: 0)
-                    Text("Ask").font(.system(size: 4.5, weight: .semibold)).foregroundStyle(.white)
-                        .padding(.horizontal, 4).padding(.vertical, 1.5)
-                        .background(RoundedRectangle(cornerRadius: 2, style: .continuous).fill(Color(red: 0.22, green: 0.24, blue: 1)))
-                }
-                .padding(.horizontal, 4).padding(.vertical, 3)
-                .frame(width: 70)
-                .background(RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Color.white))
-                .padding(.top, 5)
+            Color(red: 0.7, green: 0.8, blue: 0.73)
+            HStack(spacing: 3) {
+                Text("ChatGPT").font(.system(size: 5, weight: .semibold))
+                    .padding(.horizontal, 3).padding(.vertical, 1)
+                    .background(Capsule().fill(Color(white: 0.9)))
+                Text("Ask a question…").font(.system(size: 4.5))
             }
-            .frame(width: 70)
+            .foregroundStyle(.black)
+            .padding(.horizontal, 4).frame(height: 15)
+            .background(RoundedRectangle(cornerRadius: 4).fill(Color.white))
         }
     }
 }

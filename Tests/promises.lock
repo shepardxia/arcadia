@@ -780,7 +780,7 @@
 #393   Tests/AskOnPageSelectionTests.swift::selectionFindsOnceThroughEveryPanelPath  1cab26ba4550
 #393   Tests/AskOnPageSelectionTests.swift::staleSelectionCannotChangeTheNewOwner  2b4dbec3c27c
 #393   Tests/BrowserManagerLifecycleTests.swift::askOnPageQuoteCase  89183fa8a8fa
-#393   Tests/Scenarios/ask-on-page.scenario  715a3bae0368
+#393   Tests/Scenarios/ask-on-page.scenario  639995842cb2
 #399   Tests/EmojiLabelTests.swift::wholeEmojiWhenCellCutsAtBaseline  5dcb32192d00
 #399   Tests/EmojiLabelTests.swift::wholeEmojiWhenClipped  bec18dc87181
 #400   Tests/ChromiumWindowCornersTests.swift::squareWhenAppKitRoundsTheWindow  a137d1f29319
@@ -794,7 +794,6 @@
 #407   Tests/Scenarios/instant-links.scenario  6cf20ad42d70
 #408   Packages/CraCore/Tests/CraCoreTests/AskOnPageTests.swift::everyQuestionReadsOnItsCard  4700f64b8bc7
 #408   Packages/CraCore/Tests/CraCoreTests/AskOnPageTests.swift::lightSpaceOnDarkMacGetsALightQuestion  462fb908f263
-#408   Tests/Scenarios/ask-on-page-dark-card.scenario  b4f7984975ed
 #411   Packages/CraCore/Tests/CraCoreTests/PlayerCardSessionTests.swift::aDingAfterAPauseLeavesThePausedCard  9f3902ec65dc
 #411   Packages/CraCore/Tests/CraCoreTests/PlayerCardSessionTests.swift::aDingAfterAnEndLeavesTheCardGoing  425a9d81d374
 #411   Packages/CraCore/Tests/CraCoreTests/PlayerCardSessionTests.swift::aDingOrWebAudioAloneMakesNoCard  de4f74a1dc75
@@ -832,8 +831,6 @@
 #417   Tests/AskOnPageServiceTests.swift::aFollowUpKeepsItsOwnCurrentQuestionAndAnswer  6f2dab44d9e2
 #417   Tests/AskOnPageServiceTests.swift::aStreamedAnswerReachesTheCardTenTimesASecond  575d2b3f9d9a
 #417   Tests/AskOnPageServiceTests.swift::anEchoedRequestIsAskedAgain  d1f194e424f7
-#417   Tests/Scenarios/ask-on-page-echo.scenario  9bc8e75be466
-#417   Tests/Scenarios/ask-on-page-long-answer.scenario  8f6bf5ed7f48
 #419   Packages/CraCore/Tests/CraCoreTests/SidebarLinkDropTests.swift::whichLinkBecomesTheTab  74f055957ef6
 #419   Packages/CraCore/Tests/CraCoreTests/SplitDropProposalTests.swift::regionTakesAnEvenShare  38941c92125d
 #419   Packages/CraCore/Tests/CraCoreTests/SplitDropProposalTests.swift::whereADropGoes  8386b61546f2

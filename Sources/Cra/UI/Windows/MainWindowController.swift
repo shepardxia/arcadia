@@ -139,7 +139,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         self.app = app
         windowID = session.id
         isIncognito = session.isIncognito
-        commandBar = CommandBarController(engine: app.engine, store: app.store)
+        commandBar = CommandBarController(engine: SuggestionEngine(store: app.store, bindings: app.bindings), store: app.store)
         let frame = session.frame.map { NSRectFromString($0) } ?? NSRect(origin: .zero, size: Self.defaultSize)
         let window = CraWindow(contentRect: frame,
                                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -5457,6 +5457,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         } : nil
         commandBar.theme = focusedSpace.theme.shown
         commandBar.focusedSpaceID = focusedSpaceID
+        commandBar.engine.context = (focusedSpaceID, store.profileID(space: focusedSpaceID), isIncognito)
         commandBar.open(mode: effectiveMode, prefill: prefill)
         // Arc draws the New Tab row as the active one while the bar makes a new tab; the
         // sidebar scrolls to it (SpaceListView.revealActiveRow).
@@ -5606,7 +5607,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                 && PinnedNavigation.typedURLOpensNewTab(url, from: selectedTab?.tab?.url ?? "")
             if mode == .editURL || fillsEmptyPane, selectedTabID != nil, !leavesPinned {
                 loadInSelectedTab(url)
-            } else if !isStandalone, let space = store.settings.space(forTypedURL: url), space != focusedSpaceID,
+            } else if !isStandalone, s?.keepsSearchProfile != true, let space = store.settings.space(forTypedURL: url), space != focusedSpaceID,
                       store.orderedSpaces.contains(where: { $0.id == space }) {
                 // Air Traffic Control routes a typed URL too (#421): the tab opens in the route's
                 // space and the window goes there, as in Arc.

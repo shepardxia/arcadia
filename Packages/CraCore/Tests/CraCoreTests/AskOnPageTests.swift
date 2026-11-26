@@ -249,12 +249,12 @@ struct AskOnPagePolicyTests {
         #expect(AskOnPagePolicy.placeholder(canAsk: true, inConversation: true) == "Ask a question…")
     }
 
-    @Test func askOnPageIsOffByDefaultAndRoundTrips() throws {
+    @Test func retiredAskOnPageStaysOffWhenAnOlderProfileReopens() throws {
         #expect(AppSettings().askOnPage == false)
         #expect(try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8)).askOnPage == false)
         var on = AppSettings()
         on.askOnPage = true
-        #expect(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(on)).askOnPage)
+        #expect(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(on)).askOnPage == false)
         #expect(UsageStats.reportedSettings.contains("askOnPage"))
     }
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/393"))

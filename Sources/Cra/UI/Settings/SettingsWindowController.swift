@@ -52,10 +52,15 @@ final class SettingsNavigation {
     private(set) var shown = 0
     func didShow() { shown += 1 }
 
-    func show(_ t: SettingsTab) { if t != tab { tab = t } }
+    func show(_ t: SettingsTab) {
+        if t != .max { showChatGPT = 0 }
+        tab = t
+    }
 
     /// The action Shortcuts opens on: Use Both's toast's "Edit the shortcut" (#374).
     var shortcut: String?
+    var maxProfile: UUID?
+    var showChatGPT = 0
 }
 
 /// Arc's Settings window: 684 × 650, fixed, close button only, the tab's name as its title and a toolbar of tabs
@@ -76,6 +81,11 @@ final class SettingsWindowController: NSWindowController {
     }
 
     func show(_ tab: SettingsTab) { nav.show(tab) }
+    func showChatGPT(profile: UUID?) {
+        nav.maxProfile = profile
+        nav.showChatGPT += 1
+        nav.show(.max)
+    }
     /// Shortcuts with `action` chosen.
     func showShortcut(_ action: String) {
         nav.shortcut = action
@@ -84,7 +94,12 @@ final class SettingsWindowController: NSWindowController {
     var debugPane: String { nav.tab.rawValue }
     func didShow() { nav.didShow() }
     /// Arc opens Settings on its first tab each time it is opened, not on the one used last.
-    func showFirstTabIfClosed() { if window?.isVisible != true { nav.show(.first) } }
+    func showFirstTabIfClosed(profile: UUID?) {
+        if window?.isVisible != true {
+            nav.maxProfile = profile
+            nav.show(.first)
+        }
+    }
 
     init(store: SidebarStore, bindings: KeyBindingRegistry, actions: SettingsActions) {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: SettingsMetrics.windowSize),
@@ -170,7 +185,7 @@ struct SettingsRoot: View {
         case .sync: MemberPane()
         case .general: GeneralPane(nav: nav)
         case .profiles: ProfilesPane(nav: nav, actions: actions)
-        case .max: MaxPane()
+        case .max: MaxPane(nav: nav)
         case .links: LinksPane()
         case .shortcuts: ShortcutsPane(nav: nav, actions: actions)
         case .icon: IconPane()

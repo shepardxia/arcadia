@@ -31,6 +31,8 @@ struct Suggestion: Identifiable, Equatable {
     var loose = false
     /// A search engine's suggestion that is an address (a `.history` row the user may never have visited).
     var fromSearchEngine = false
+    /// A Max prompt belongs to the authenticated web session of the profile that submitted it.
+    var keepsSearchProfile = false
     /// A site the user may never have been to, whose icon is not asked for (SiteIconQueue): anything but
     /// one of the user's tabs, archived tabs or visited pages.
     var isPresetSite: Bool {
@@ -166,7 +168,8 @@ final class SuggestionEngine {
         var result = SuggestionResult(query: query)
         guard !query.isEmpty else { return result }
         result.items = [Suggestion(id: "typed", kind: .search, title: query, subtitle: "Search \(site.name)", url: site.searchURL(query),
-                                   faviconKey: nil, symbol: "magnifyingglass", trailing: nil, score: 1000)]
+                                   faviconKey: nil, symbol: "magnifyingglass", trailing: nil, score: 1000,
+                                   keepsSearchProfile: site.url == ChatGPTCommandSearch.template)]
         return result
     }
 
@@ -250,9 +253,16 @@ final class SuggestionEngine {
 
     private var index: SearchIndex?
     /// The profile of the space the bar is in: its archive and history rows are that profile's (#609).
+    /// A Little Window keeps its own profile when its destination Space changes.
+    var context: (space: UUID, profile: UUID?, incognito: Bool)? {
+        didSet { enginesRead = nil }
+    }
     private var barProfile: UUID?
 
-    private func profile(spaceShown: UUID?) -> UUID? { store.profileID(space: spaceShown ?? store.focusedSpaceID) }
+    private func profile(spaceShown: UUID?) -> UUID? {
+        if let context { return context.profile }
+        return store.profileID(space: spaceShown ?? store.focusedSpaceID)
+    }
 
     /// What the index is made of, read on the main thread: the rows and the text their keys come from.
     private struct IndexRows {
@@ -376,7 +386,7 @@ final class SuggestionEngine {
     private var enginesRead: (default: ChromiumSearchEngine, keywords: [ChromiumSearchEngine])?
 
     func watchSearchEngines(onChange: @escaping @MainActor () -> Void) -> DispatchSourceFileSystemObject? {
-        SearchEngines.shared.watchKeywords(profilePath: store.profilePath(space: store.focusedSpaceID)) { [weak self] in
+        SearchEngines.shared.watchKeywords(profilePath: store.profilePath(profile: profile(spaceShown: nil))) { [weak self] in
             guard let self, let previous = self.enginesRead else { return }
             self.enginesRead = nil
             if self.engines != previous { onChange() }
@@ -387,8 +397,8 @@ final class SuggestionEngine {
     /// cached while the bar is open. The default is the space's own engine where it has one (#306).
     private var engines: (default: ChromiumSearchEngine, keywords: [ChromiumSearchEngine]) {
         if let enginesRead { return enginesRead }
-        let space = store.focusedSpaceID
-        let profile = store.profilePath(space: space)
+        let space = context?.space ?? store.focusedSpaceID
+        let profile = store.profilePath(profile: profile(spaceShown: space))
         let keywords = SearchEngines.shared.keywords(profilePath: profile)
         let fallback = SearchEngines.shared.defaultEngine(profilePath: profile, legacy: store.settings.searchEngine)
         let read = (ChromiumSearchEngine.forSpace(keyword: store.space(space)?.searchEngine, default: fallback, among: keywords), keywords)
@@ -458,7 +468,7 @@ final class SuggestionEngine {
     // MARK: Sources
 
     /// The command bar is open in an incognito window (it acts on the window in use).
-    private var incognito: Bool { store.window().isIncognito }
+    private var incognito: Bool { context?.incognito ?? store.window().isIncognito }
 
     /// The "New …" command the bar offers: the focused space's profile's choice (#375).
     var newDocumentApp: NewDocumentApp? {

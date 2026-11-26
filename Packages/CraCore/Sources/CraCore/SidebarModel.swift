@@ -548,6 +548,18 @@ public enum SearchEngine: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+public struct ChatGPTSearchRecord: Codable, Equatable {
+    public var id: Int64
+    public var keyword: String
+    public var guid: String
+
+    public init(id: Int64, keyword: String, guid: String) {
+        self.id = id
+        self.keyword = keyword
+        self.guid = guid
+    }
+}
+
 public struct AppSettings: Codable, Equatable {
     public var autoArchive: AutoArchiveThreshold = .twelveHours {
         didSet { autoArchiveDays = autoArchive.longerThanArc ? autoArchive.days : nil }
@@ -804,8 +816,8 @@ public struct AppSettings: Codable, Equatable {
     /// Settings ▸ Performance ▸ "Hide site names": every site in the diagnostics zip becomes site-N.
     public var perfHidesSiteNames: Bool = false
     /// Arc Max's Tidy Tabs (tidyTabsEnabled), done by the Mac's Apple Intelligence model: the Today
-    /// divider's Tidy button. On by default; the button only shows while Apple Intelligence is on.
-    public var tidyTabs: Bool = true
+    /// divider's Tidy button. The user enables it in Settings while Apple Intelligence is available.
+    public var tidyTabs: Bool = false
     /// Arc Max's Tidy Tab Titles (renamePinnedTabsEnabled): a tab you pin gets a shorter name from the
     /// Mac's Apple Intelligence model. Off by default: it renames, where Tidy waits for a click.
     public var tidyTabTitles: Bool = false
@@ -819,6 +831,8 @@ public struct AppSettings: Codable, Equatable {
     /// Arc Max's Ask on Page (askOnPageEnabled): ⌘F's bar finds or asks the Mac's Apple Intelligence
     /// model a question about the page. Off by default, like Arc Max.
     public var askOnPage: Bool = false
+    public var enableFutureMaxFeatures = false
+    public var chatGPTSearches: [String: ChatGPTSearchRecord] = [:]
     /// Arc Max's Instant Links (instantLinksEnabled): Shift-Return on a search in ⌘T has the Mac's
     /// Apple Intelligence model turn it into searches, and opens the top results. Off by default, like Arc Max.
     public var instantLinks: Bool = false
@@ -1135,11 +1149,14 @@ extension AppSettings {
         sidebarSide = (try? c.decodeIfPresent(SidebarSide.self, forKey: .sidebarSide)) ?? .left
         perfRecording = try c.decodeIfPresent(Bool.self, forKey: .perfRecording) ?? Self.perfRecordingDefault
         perfHidesSiteNames = try c.decodeIfPresent(Bool.self, forKey: .perfHidesSiteNames) ?? false
-        tidyTabs = try c.decodeIfPresent(Bool.self, forKey: .tidyTabs) ?? true
+        tidyTabs = try c.decodeIfPresent(Bool.self, forKey: .tidyTabs) ?? false
         tidyTabTitles = try c.decodeIfPresent(Bool.self, forKey: .tidyTabTitles) ?? false
         tidyDownloads = try c.decodeIfPresent(Bool.self, forKey: .tidyDownloads) ?? false
         fiveSecondPreviews = try c.decodeIfPresent(Bool.self, forKey: .fiveSecondPreviews) ?? false
-        askOnPage = try c.decodeIfPresent(Bool.self, forKey: .askOnPage) ?? false
+        // Ask on Page was retired. Older profiles reopen with the regular Find bar.
+        askOnPage = false
+        enableFutureMaxFeatures = try c.decodeIfPresent(Bool.self, forKey: .enableFutureMaxFeatures) ?? false
+        chatGPTSearches = (try? c.decodeIfPresent([String: ChatGPTSearchRecord].self, forKey: .chatGPTSearches)) ?? [:]
         instantLinks = try c.decodeIfPresent(Bool.self, forKey: .instantLinks) ?? false
         downloadLocations = (try? c.decodeIfPresent([String: DownloadLocation].self, forKey: .downloadLocations)) ?? [:]
         newDocumentApps = NewDocumentApp.decodeMap(try? c.decodeIfPresent([String: String].self, forKey: .newDocumentApps))

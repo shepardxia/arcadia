@@ -269,7 +269,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             ? url.flatMap { app.store.prefs.siteProfiles.space(for: $0, lastUsed: lastUsed, in: app.store.orderedSpaces) } : nil
         target = LittleWindowTarget(requested: parent == nil ? space ?? siteSpace : nil)
         state = LittleWindowState(targetSpaceID: parent?.focusedSpaceID ?? target.space(lastUsed: lastUsed))
-        commandBar = CommandBarController(engine: app.engine, store: app.store)
+        commandBar = CommandBarController(engine: SuggestionEngine(store: app.store, bindings: app.bindings), store: app.store)
         let size = app.store.prefs.littleWindowSize.map { NSSizeFromString($0) }
             .flatMap { $0 == LittleMetrics.legacyDefaultSize ? nil : $0 }
             .map { NSSize(width: max(LittleMetrics.minSize.width, $0.width), height: max(LittleMetrics.minSize.height, $0.height)) }
@@ -1288,6 +1288,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         commandBar.theme = store.focusedSpace.theme.shown
         commandBar.focusedSpaceID = store.focusedSpaceID
         commandBar.spaceShown = isPeek ? nil : state.targetSpaceID
+        commandBar.engine.context = (state.targetSpaceID, state.profileID, false)
         commandBar.window = isPeek ? .peek : .littleWindow
         commandBar.open(mode: hasPage ? .editURL : .newTab, prefill: prefill)
         commandBar.attached = false

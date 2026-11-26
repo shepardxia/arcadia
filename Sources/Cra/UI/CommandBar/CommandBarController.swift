@@ -55,7 +55,7 @@ final class CommandBarController {
     @ObservationIgnored private var hoverGate = HoverGate()
     @ObservationIgnored private var searchEngineWatcher: DispatchSourceFileSystemObject?
 
-    unowned let engine: SuggestionEngine
+    let engine: SuggestionEngine
     unowned let store: SidebarStore
     var onCommit: (Suggestion?, String, CommandBarMode) -> Void = { _, _, _ in }
     /// Opens the row in a background tab; false when it has no page to open there.
@@ -111,8 +111,16 @@ final class CommandBarController {
     /// The window's space changed under the open bar: its tab list follows, as Arc's does (#721).
     /// "Only this space's tabs" and the other-space labels both read the space when the bar lists.
     func follow(space: UUID) {
-        guard isOpen, focusedSpaceID != space else { return }
+        let profile = store.profileID(space: space)
+        let changedProfile = window == .browser && engine.context?.profile != profile
+        guard isOpen, focusedSpaceID != space || changedProfile else { return }
         focusedSpaceID = space
+        if window == .browser {
+            engine.context = (space, profile, store.isIncognito(space: space))
+            searchEngineWatcher?.cancel()
+            searchEngineWatcher = engine.watchSearchEngines { [weak self] in self?.relist() }
+            if changedProfile, case .site = scope { cancelScope(); return }
+        }
         engine.spaceChanged()
         if scope == .tabs { update(query: query, allowCompletion: allowCompletion) } else { relist() }
     }
@@ -202,10 +210,14 @@ final class CommandBarController {
     /// Tab on text that starts a site search's host, on "%", or on the empty field: scope the bar to it.
     func enterScope() -> Bool {
         guard scope == nil, previewText == nil, let offered = result.scope else { return false }
-        scopeTyped = query
+        enter(offered, typed: query)
+        return true
+    }
+
+    func enter(_ offered: CommandBarScope, typed: String) {
+        scopeTyped = typed
         scope = offered
         pushFieldText("")
-        return true
     }
 
     /// Backspace on the empty scoped field: back to what was typed, the hint showing again.

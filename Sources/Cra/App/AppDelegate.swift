@@ -10,7 +10,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     var store: SidebarStore { composition.store }
     let bindings = KeyBindingRegistry.shared
     let favicons = FaviconCache()
-    lazy var engine = SuggestionEngine(store: store, bindings: bindings)
 
     /// Browser windows, one per WindowSession. Closing the last one only hides it.
     private(set) var mainWindows: [MainWindowController] = []
@@ -4184,6 +4183,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// The Edit menu normally sends Undo and Redo through the first responder. A sidebar edit
     /// owns the row only while the browser has focus and that edit is available.
     func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === tabsMenu {
+            let profile = commandSearchProfile
+            menu.items.first { $0.representedObject as? String == "newChatGPTMessage" }?.isHidden =
+                ChatGPTCommandSearch.shared.engine(profile: profile, store: store) == nil
+            return
+        }
         for (row, redo) in zip(menu.items.prefix(2), [false, true]) {
             let available = folderHistoryAvailable(in: NSApp.keyWindow, redo: redo)
             let title = redo ? "Redo" : "Undo"
@@ -4282,6 +4287,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         case "closeLittleWindows": closeLittleWindows()
         case "promoteLittleWindow", "littleWindowOpenInMenu": break  // only meaningful while a little window is key
         case "newTab": main.openCommandBar(.newTab)
+        case "newChatGPTMessage":
+            let little = keyLittleWindow
+            let profile = commandSearchProfile
+            guard let engine = ChatGPTCommandSearch.shared.engine(profile: profile, store: store) else {
+                showSettingsWindow()
+                settingsController?.showChatGPT(profile: profile)
+                break
+            }
+            let bar: CommandBarController
+            if let little {
+                little.openCommandBar()
+                bar = little.commandBar
+            } else {
+                main.openCommandBar(.newTab)
+                bar = main.commandBar
+            }
+            bar.enter(.site(SiteSearch(engine)), typed: engine.keyword)
         case "newWindow": openNewWindow()
         case "newIncognitoWindow": openNewWindow(incognito: true)
         case "newBlankWindow": openNewWindow(blank: true)
@@ -4524,6 +4546,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     // MARK: Windows
 
+    private var commandSearchProfile: UUID? {
+        if let little = keyLittleWindow { return little.state.profileID }
+        guard let main else { return nil }
+        return store.profileID(space: main.focusedSpaceID)
+    }
+
     /// Settings opened on `tab` (the command bar's Search Settings… opens Profiles, where the engine and the
     /// suggestions switch are since #372; it opened Advanced before, #314).
     func showSettingsWindow(on tab: SettingsTab) {
@@ -4601,7 +4629,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             }
         }
         leaveMenuBarForWindow()
-        settingsController?.showFirstTabIfClosed()
+        settingsController?.showFirstTabIfClosed(profile: commandSearchProfile)
         settingsController?.didShow()
         settingsWindow?.makeKeyAndOrderFront(nil)
     }
@@ -4722,6 +4750,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
         let tabs = NSMenu(title: "Tabs")
         tabsMenu = tabs
+        tabs.delegate = self
         // Arc's three groups (#622); Open in <space> shows only while a Little Window or Peek is in front (#279).
         for (i, section) in TabsMenu.sections.enumerated() {
             if i > 0 { tabs.addItem(.separator()) }
@@ -4733,7 +4762,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         // The rows Cra had and Arc keeps out of its menu; hidden, they still take their shortcuts (⌃⇥, ⌘1–⌘9,
         // any set in Settings ▸ Shortcuts) through the menu bar.
-        for id in TabsMenu.hidden {
+        for id in ["newChatGPTMessage"] + TabsMenu.hidden {
             let row = item(id)
             row.isHidden = true
             row.allowsKeyEquivalentWhenHidden = true

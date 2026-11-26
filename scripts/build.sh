@@ -111,7 +111,10 @@ ARC_REFERENCE="${CRA_ARC_REFERENCE:-/Applications/Arc.app}"
 if [ "${CRA_RELEASE:-}" != 1 ] && [ "${CRA_SIGN_IDENTITY:--}" = - ] && [ -d "$ARC_REFERENCE/Contents/Resources/ARCClients_BaseAssets.bundle" ]; then
   swift scripts/stage-arc-icons.swift "$ARC_REFERENCE" "$APP/Contents/Resources" "$STAGE/Arc.iconset"
   iconutil -c icns "$STAGE/Arc.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
-  /usr/libexec/PlistBuddy -c "Add :CraBundledIconID string original" "$APP/Contents/Info.plist"
+  # AppKit can use the 128pt Retina image for the 256pt standard image of an icns.
+  # Arc's catalog keeps both designs distinct at their native scale.
+  cp "$ARC_REFERENCE/Contents/Resources/Assets.car" "$APP/Contents/Resources/Assets.car"
+  /usr/libexec/PlistBuddy -c "Add :CraBundledIconID string original" -c "Add :CFBundleIconName string AppIcon" "$APP/Contents/Info.plist"
 fi
 [ -d resources/licenses ] && cp -R resources/licenses "$APP/Contents/Resources/licenses"
 cp -R resources/theme-textures "$APP/Contents/Resources/theme-textures"
@@ -203,6 +206,10 @@ fi
 # notification showed Chromium's icon (0.1.44, a user's screenshot).
 for plist in $(find "$APP" -path '*.app/Contents/Info.plist' | tr ' ' '\001'); do
   plist="$(tr '\001' ' ' <<<"$plist")"
+  if [ "$plist" = "$APP/Contents/Info.plist" ] &&
+     [ "$(/usr/libexec/PlistBuddy -c 'Print :CraBundledIconID' "$plist" 2>/dev/null || true)" = original ]; then
+    continue
+  fi
   if /usr/libexec/PlistBuddy -c "Print :CFBundleIconName" "$plist" >/dev/null 2>&1 ||
      [ -e "$(dirname "$plist")/Resources/Assets.car" ]; then
     echo "An app in the bundle takes its icon from an asset catalog, not Cra's .icns: ${plist#"$APP"/}" >&2

@@ -236,7 +236,7 @@ final class AppIconManager {
     /// Apple's macOS icon grid: the tile is 824 of 1024 px, centred. The Dock fits the bundled
     /// AppIcon.icns (drawn edge to edge) into it by itself, but draws applicationIconImage and
     /// the plug-in's image as they are, so every alternate and custom icon is made on the grid.
-    static let gridBody: CGFloat = 824.0 / 1024
+    nonisolated static let gridBody: CGFloat = 824.0 / 1024
 
     /// 512 px on Apple's grid, like the alternates. An opaque image (a photo, a logo on a
     /// background) fills Cra's rounded tile. One with transparent corners (a finished app

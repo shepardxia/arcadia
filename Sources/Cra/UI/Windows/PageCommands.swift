@@ -1,5 +1,6 @@
 import AppKit
 import CraCEF
+import ImageIO
 
 /// What a window hands the page commands that both kinds of window run (#333): the page in front
 /// (a browser window's open tab, or a Little Window's or Peek's own page), the window that holds it
@@ -90,23 +91,71 @@ enum PageCommands {
         }
     }
 
-    /// Arc's "Capture the full page": the whole document, beyond the viewport, as a PNG.
+    // Each window owns its current request. A later capture supersedes a slow renderer reply.
+    private static let fullPageRequests = NSMapTable<AnyObject, NSUUID>.weakToStrongObjects()
+
     static func captureFullPage(_ host: PageCommandHost) {
-        guard let b = host.commandBrowser else { return }
-        host.showCommandToast("Capture in Progress", action: nil)
-        // Both completions come on the main queue.
-        b.sendDevToolsMethod("Page.getLayoutMetrics", params: "{}") { [weak host] result, error in
-            guard let result, let m = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any],
-                  let size = (m["cssContentSize"] ?? m["contentSize"]) as? [String: Any],
-                  let w = size["width"] as? Double, let h = size["height"] as? Double else {
-                MainActor.assumeIsolated { host.map { finishCapture($0, nil, error: error) } }
+        guard let browser = host.commandBrowser else { return }
+        let url = host.commandPage?.url
+        let request = NSUUID()
+        fullPageRequests.setObject(request, forKey: host)
+        @MainActor func current() -> Bool {
+            fullPageRequests.object(forKey: host) === request && host.commandWindow?.isVisible == true
+                && host.commandBrowser === browser && host.commandPage?.url == url
+        }
+        // Arc's FullPageCaptureDelay is half a second. Fast screenshots go straight to the result.
+        let progress = Task { @MainActor in
+            try await Task.sleep(for: .milliseconds(500))
+            if current() { host.showCommandToast("Capture in Progress", action: nil) }
+        }
+        Task { @MainActor in
+            defer {
+                progress.cancel()
+                if fullPageRequests.object(forKey: host) === request { fullPageRequests.removeObject(forKey: host) }
+            }
+            let metrics = await captureReply(browser, "Page.getLayoutMetrics", params: "{}")
+            guard current() else { return }
+            guard let metrics, let layout = try? JSONSerialization.jsonObject(with: Data(metrics.utf8)) as? [String: Any],
+                  let size = (layout["cssContentSize"] ?? layout["contentSize"]) as? [String: Any],
+                  let width = size["width"] as? Double, let height = size["height"] as? Double,
+                  width > 0, height > 0 else {
+                host.showCommandToast("Capture Failed", action: nil)
                 return
             }
-            let params = #"{"format":"png","captureBeyondViewport":true,"clip":{"x":0,"y":0,"width":\#(w),"height":\#(min(h, 16384)),"scale":1}}"#
-            b.sendDevToolsMethod("Page.captureScreenshot", params: params) { shot, error in
-                MainActor.assumeIsolated { host.map { finishCapture($0, shot, error: error) } }
+            guard max(width, height) <= 16384 else {
+                host.showCommandToast("This page is too large to capture in full", action: nil)
+                return
             }
+            let params = #"{"format":"png","captureBeyondViewport":true,"clip":{"x":0,"y":0,"width":\#(width),"height":\#(height),"scale":1}}"#
+            let result = await captureReply(browser, "Page.captureScreenshot", params: params)
+            guard current() else { return }
+            guard let result,
+                  let png = await Task.detached(priority: .userInitiated, operation: {
+                      completeCapture(result, width: width, height: height)
+                  }).value else {
+                if current() { host.showCommandToast("Capture Failed", action: nil) }
+                return
+            }
+            if current() { deliverCapture(png, to: host) }
         }
+    }
+
+    private static func captureReply(_ browser: CraBrowser, _ method: String, params: String) async -> String? {
+        await withCheckedContinuation { done in
+            browser.sendDevToolsMethod(method, params: params) { result, _ in done.resume(returning: result) }
+        }
+    }
+
+    /// Verify the bounds in the PNG header before publishing it. Both engines can capture at
+    /// display scale, so allow one pixel of rounding in each dimension.
+    nonisolated private static func completeCapture(_ json: String, width: Double, height: Double) -> Data? {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+              let base64 = object["data"] as? String, let png = Data(base64Encoded: base64),
+              let source = CGImageSourceCreateWithData(png as CFData, nil),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = info[kCGImagePropertyPixelWidth] as? Double, let h = info[kCGImagePropertyPixelHeight] as? Double,
+              w > 0, h > 0, abs(w * height - h * width) <= width + height else { return nil }
+        return png
     }
 
     /// Decorate the visible tab at its current viewport and scroll position.
@@ -134,18 +183,6 @@ enum PageCommands {
             + "(n.nodeType===1?n:n.parentElement)?.scrollIntoView({block:'center'});})()")
     }
 
-    /// As Arc does with a capture: the image goes on the clipboard with the shutter sound, and
-    /// the toast's Save puts it in a file. Finder stays where it is (GitHub #90).
-    private static func finishCapture(_ host: PageCommandHost, _ shot: String?, error: String?) {
-        guard let shot, let o = try? JSONSerialization.jsonObject(with: Data(shot.utf8)) as? [String: Any],
-              let b64 = o["data"] as? String, let png = Data(base64Encoded: b64), NSImage(data: png) != nil else {
-            NSLog("Cra: capture failed: %@", error ?? "no data")
-            host.showCommandToast("Capture Failed", action: nil)
-            return
-        }
-        deliverCapture(png, to: host)
-    }
-
     private static func deliverCapture(_ png: Data, to host: PageCommandHost) {
         copyCapture(png)
         CaptureSound.play()
@@ -155,11 +192,22 @@ enum PageCommands {
         })
     }
 
+    // Full-page captures can be many screens tall. Preserve TIFF for apps that request it
+    // without decoding and re-encoding the whole image during every copy.
+    private final class CaptureTIFF: NSObject, NSPasteboardItemDataProvider {
+        func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+            guard type == .tiff, let png = item.data(forType: .png), let tiff = NSImage(data: png)?.tiffRepresentation else { return }
+            item.setData(tiff, forType: .tiff)
+        }
+    }
+    private static let captureTIFF = CaptureTIFF()
+
     static func copyCapture(_ png: Data) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.declareTypes([.png, .tiff], owner: nil)
-        pasteboard.setData(png, forType: .png)
-        if let tiff = NSImage(data: png)?.tiffRepresentation { pasteboard.setData(tiff, forType: .tiff) }
+        let item = NSPasteboardItem()
+        item.setData(png, forType: .png)
+        item.setDataProvider(captureTIFF, forTypes: [.tiff])
+        AppDelegate.pasteboard.clearContents()
+        AppDelegate.pasteboard.writeObjects([item])
     }
 
     /// The toast's Save: Arc's "Save Capture Image" panel, in Downloads.

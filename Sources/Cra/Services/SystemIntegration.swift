@@ -32,8 +32,8 @@ final class SystemIntegration {
     }
 
     func refresh() {
-        let handler = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!)
-        let isCra = handler.flatMap { Bundle(url: $0)?.bundleIdentifier } == Bundle.main.bundleIdentifier
+        let handler = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "http://")!)
+        let isCra = handler?.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL
         if isDefaultBrowser != isCra { isDefaultBrowser = isCra }
         let other = isCra ? nil : handler
         if defaultBrowserURL != other { defaultBrowserURL = other }
@@ -53,12 +53,8 @@ final class SystemIntegration {
         defer { isPromptingDefault = false }
         let app = Bundle.main.bundleURL
         do {
-            // One confirmation covers http, https and HTML files; https is asked
-            // for separately only if LaunchServices left it behind.
             try await NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "http")
-            if NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!)?.standardizedFileURL != app.standardizedFileURL {
-                try await NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "https")
-            }
+            try await NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "https")
         } catch {
             NSLog("Cra: default browser not changed: \(error.localizedDescription)")
         }

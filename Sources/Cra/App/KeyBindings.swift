@@ -335,6 +335,8 @@ final class KeyBindingRegistry {
                       triggers: ["language", "languages", "preferred language", "accept language"], symbol: "globe"),
             KeyAction(id: "checkForUpdates", name: "Check for Updates…", section: .app, shortcuts: [],
                       triggers: ["update", "upgrade", "new version"], symbol: "arrow.down.circle"),
+            KeyAction(id: "gettingStarted", name: "Getting Started", section: .help, shortcuts: [],
+                      triggers: ["tour", "arc basics", "getting started"], symbol: "book"),
             // Arc: Help ▸ Essential Keyboard Shortcuts.
             KeyAction(id: "essentialShortcuts", name: "Essential Keyboard Shortcuts", section: .help, shortcuts: [],
                       triggers: ["shortcuts", "keyboard shortcuts", "hotkeys"], symbol: "keyboard"),

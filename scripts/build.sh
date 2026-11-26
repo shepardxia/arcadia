@@ -112,6 +112,13 @@ if [ "${CRA_RELEASE:-}" != 1 ] && [ "${CRA_SIGN_IDENTITY:--}" = - ] && [ -d "$AR
   if [ -d "$ARC_REFERENCE/Contents/Resources/ARC_MembershipCard.bundle" ]; then
     cp -R "$ARC_REFERENCE/Contents/Resources/ARC_MembershipCard.bundle" "$APP/Contents/Resources/"
   fi
+  ARC_TOUR="$ARC_REFERENCE/Contents/Resources/ARC_WelcomeToArcFeature.bundle/Contents/Resources"
+  if [ -d "$ARC_TOUR" ]; then
+    mkdir -p "$APP/Contents/Resources/arc-basics"
+    for lesson in new_tab pinning space_swiping split_view; do
+      [ ! -f "$ARC_TOUR/$lesson.mp4" ] || cp "$ARC_TOUR/$lesson.mp4" "$APP/Contents/Resources/arc-basics/"
+    done
+  fi
   swift scripts/stage-arc-icons.swift "$ARC_REFERENCE" "$APP/Contents/Resources" "$STAGE/Arc.iconset"
   iconutil -c icns "$STAGE/Arc.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
   # AppKit can use the 128pt Retina image for the 256pt standard image of an icns.

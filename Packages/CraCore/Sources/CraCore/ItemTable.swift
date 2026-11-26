@@ -23,6 +23,8 @@ public final class ItemTable {
     /// Bumped on every change too, read without observing: the same count means the same items, so
     /// sync encodes the sidebar again only after a change (#615).
     @ObservationIgnored public private(set) var changeCount = 0
+    /// Advances on tree edits. Visiting a page or updating its favicon keeps redo available.
+    @ObservationIgnored public private(set) var treeChangeCount = 0
     @ObservationIgnored private var tabs = 0
 
     public init() {}
@@ -35,6 +37,9 @@ public final class ItemTable {
         set {
             let old = storage[id]
             guard old != newValue else { return }
+            if old?.children != newValue?.children || old?.parentID != newValue?.parentID || old?.title != newValue?.title {
+                treeChangeCount &+= 1
+            }
             storage[id] = newValue
             tabs += (newValue?.isTab == true ? 1 : 0) - (old?.isTab == true ? 1 : 0)
             notify(id)

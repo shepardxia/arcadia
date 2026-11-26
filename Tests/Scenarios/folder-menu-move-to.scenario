@@ -20,3 +20,16 @@ cra://debug?folderMenu=1&label=copy&run=Duplicate
 expect-log folder menu copy ran Duplicate: pinned: n=work - - today:
 cra://debug?folderMenu=1&label=convert&run=Turn%20%E2%80%9CReading%E2%80%9D%20into%20Space
 expect-log folder menu convert ran Turn “Reading” into Space: pinned: n=read-1 - today:
+cra://debug?menuRows=Edit&label=before-undo
+expect-log menu rows before-undo: Undo Turn Folder into Space\|Redo\|
+cra://debug?key=z,6,1048576
+wait 0.5
+cra://debug?folderMenu=1&label=undone
+expect-log folder menu undone: .*Turn “Reading” into Space
+cra://debug?menuRows=Edit&label=before-redo
+expect-log menu rows before-redo: Undo\|Redo Turn Folder into Space\|
+cra://debug?menuPress=Edit/Redo%20Turn%20Folder%20into%20Space
+wait 0.5
+cra://debug?folderMenu=1&label=redone
+expect-log folder menu redone: .*Turn “Nested” into Space
+cra://debug?checkStore=1

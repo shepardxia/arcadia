@@ -4,7 +4,7 @@ import CraCEF
 import SwiftUI
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
     /// The store, clock and flags; built the same way by the test hosts.
     let composition = AppComposition()
     var store: SidebarStore { composition.store }
@@ -4160,12 +4160,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return false
     }
 
+    private func folderHistoryWindow(_ window: NSWindow) -> MainWindowController? {
+        mainWindows.first { $0.window === window || $0.currentBrowser?.hostWindow === window }
+    }
+
+    private func folderHistoryAvailable(in window: NSWindow?, redo: Bool) -> Bool {
+        guard let window = window ?? main?.window, let browser = folderHistoryWindow(window),
+              !textFieldHasKey(in: window), !easelHasKey(in: window) else { return false }
+        if redo { return store.canRedoFolderConversion(window: browser.windowID) }
+        return store.canUndoFolderConversion(window: browser.windowID, closedPeekAt: browser.closedPeek?.at)
+    }
+
+    private func applyFolderHistory(in window: NSWindow?, redo: Bool) {
+        guard let window = window ?? main?.window, let browser = folderHistoryWindow(window) else { return }
+        if redo { store.redoFolderConversion(window: browser.windowID) }
+        else { store.undoFolderConversion(window: browser.windowID, closedPeekAt: browser.closedPeek?.at) }
+    }
+
+    @objc private func undoFolderConversion(_ sender: Any?) { applyFolderHistory(in: NSApp.keyWindow, redo: false) }
+    @objc private func redoFolderConversion(_ sender: Any?) { applyFolderHistory(in: NSApp.keyWindow, redo: true) }
+
+    /// The Edit menu normally sends Undo and Redo through the first responder. A sidebar edit
+    /// owns the row only while the browser has focus and that edit is available.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        for (row, redo) in zip(menu.items.prefix(2), [false, true]) {
+            let available = folderHistoryAvailable(in: NSApp.keyWindow, redo: redo)
+            let title = redo ? "Redo" : "Undo"
+            row.title = available ? "\(title) Turn Folder into Space" : title
+            row.target = available ? self : nil
+            if available { row.action = redo ? #selector(redoFolderConversion(_:)) : #selector(undoFolderConversion(_:)) }
+            else { row.action = NSSelectorFromString(redo ? "redo:" : "undo:") }
+        }
+    }
+
     /// Arc: ⌘Z brings back the tab you closed last (closing registers an undo, GitHub #21), undoes
     /// the last Tidy, or puts back a favorite taken off with Remove Favorite (#806), unless the keyboard
     /// is in something with text to undo: a text field, or an editable element in a page (Chromium's
     /// page view reports its ui::TextInputType, 0 = none). On an Easel, ⌘Z undoes canvas edits instead.
     private func undoClosedTab(_ event: NSEvent) -> Bool {
-        guard Shortcut("z", .command).matches(event), !textFieldHasKey(event), !easelHasKey(event) else { return false }
+        let redo = Shortcut("z", [.shift, .command]).matches(event)
+        guard redo || Shortcut("z", .command).matches(event) else { return false }
+        let window = event.window ?? NSApp.keyWindow
+        if folderHistoryAvailable(in: window, redo: redo) {
+            applyFolderHistory(in: window, redo: redo)
+            return true
+        }
+        guard !redo, !textFieldHasKey(event), !easelHasKey(event) else { return false }
         // The last thing to undo may be a tidy (Arc's "Undo Tidy Tabs"); a tab closed since comes first.
         if store.undoTidy() || undoRemoveFavorite() { return true }
         perform("reopenClosedTab")
@@ -4627,6 +4667,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         menubar.addItem(submenu: file, title: "File")
 
         let edit = NSMenu(title: "Edit")
+        edit.delegate = self
         edit.addItem(std("Undo", Selector(("undo:")), "z"))
         edit.addItem(std("Redo", Selector(("redo:")), "z", [.command, .shift]))
         edit.addItem(.separator())

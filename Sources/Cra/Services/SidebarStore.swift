@@ -1855,18 +1855,51 @@ final class SidebarStore {
         return items[duplicate]
     }
 
+    private struct FolderConversion {
+        var folder: SidebarItem
+        var parent: UUID
+        var folderIndex: Int
+        var source: UUID
+        var space: Space
+        var spaceIndex: Int
+        var expanded: Bool
+        var peeked: [UUID]
+        var selected: [UUID: UUID]
+        var date: Date
+    }
+
+    @ObservationIgnored private var convertedFolders: [FolderConversion] = []
+    @ObservationIgnored private var restoredFolders: [FolderConversion] = []
+    @ObservationIgnored private var folderRedoTreeVersion = 0
+
     /// Move the original children, including open split panes, without changing a pin's home URL.
     @discardableResult
     func turnFolderIntoSpace(_ id: UUID, at index: Int, window: UUID) -> Space? {
         guard let folder = items[id], folder.isFolder, !folder.isLiveFolder, !folder.isTabGroup,
+              let parent = folder.parentID, let folderIndex = items[parent]?.children.firstIndex(of: id),
               case .pinned(let sourceID)? = rootContainer(of: id), let source = spaces[sourceID],
               !isStandalone(space: sourceID), !isStandalone(window: window),
               prefs.windows.contains(where: { $0.id == window }) else { return nil }
+        let space = Space(id: UUID(), title: folder.title ?? "", emoji: "", theme: SpaceTheme.presets[spaceOrder.count % SpaceTheme.presets.count],
+                          favoritesContainerID: UUID(), pinnedContainerID: UUID(), todayContainerID: UUID(),
+                          createdAt: clock.now, profileID: source.profileID, symbol: folder.folderSymbol?.spaceSymbol)
+        let conversion = FolderConversion(folder: folder, parent: parent, folderIndex: folderIndex, source: sourceID,
+                                          space: space, spaceIndex: index, expanded: false, peeked: [], selected: [:], date: clock.now)
+        restoredFolders.removeAll()
+        applyFolderConversion(conversion, window: window)
+        return spaces[space.id]
+    }
+
+    private func applyFolderConversion(_ conversion: FolderConversion, window: UUID) {
+        var edit = conversion
+        let folder = edit.folder, space = edit.space, sourceID = edit.source, id = folder.id
         let movedTabs = Set(tabs(under: id).map(\.id))
         let formerAncestors = folderChain(of: id)
-        let space = createSpace(title: folder.title ?? "", emoji: "", symbol: folder.folderSymbol?.spaceSymbol,
-                                profileID: source.profileID, focus: false)
-        moveSpace(space.id, to: index)
+        edit.expanded = prefs.expandedFolders.contains(id)
+        edit.peeked = (formerAncestors + [id]).flatMap { prefs.peekedFolders[$0] ?? [] }.filter(movedTabs.contains)
+        edit.selected = [:]
+        edit.date = clock.now
+        insertEmptySpace(space, at: edit.spaceIndex)
         for child in folder.children { reparent(child, to: space.pinnedContainerID) }
         detach(id)
         items[id] = nil
@@ -1879,6 +1912,7 @@ final class SidebarStore {
         }
         for session in prefs.windows {
             if let selected = session.selectedTabPerSpace[sourceID], movedTabs.contains(selected) {
+                edit.selected[session.id] = selected
                 let next = session.id == window ? nil : closeSuccessor(of: selected, in: sourceID, window: session.id, list: [])
                 updateWindow(session.id) { state in
                     state.selectedTabPerSpace[sourceID] = next
@@ -1889,8 +1923,83 @@ final class SidebarStore {
             }
         }
         focusSpace(space.id, window: window)
+        convertedFolders.append(edit)
         touch()
-        return space
+    }
+
+    func canUndoFolderConversion(window: UUID, closedPeekAt: Date?) -> Bool {
+        guard !isStandalone(window: window), let edit = convertedFolders.last,
+              let space = spaces[edit.space.id], let source = spaces[edit.source],
+              source.profileID == space.profileID, rootContainer(of: edit.parent) == .pinned(spaceID: source.id),
+              items[edit.folder.id] == nil, items[space.todayContainerID]?.children.isEmpty == true,
+              isProfileList(space.favoritesContainerID) || items[space.favoritesContainerID]?.children.isEmpty == true else { return false }
+        // A newer close or tidy is a separate edit. Let the existing undo handler take it first.
+        let inSpace = closedInSpace(focusedSpaceID(window: window)) ?? { _ in true }
+        if let date = closedPeekAt, date > edit.date { return false }
+        if let tidy = lastTidy, tidy.date > edit.date { return false }
+        if let favorite = undoableRemovedFavorite, favorite.removedAt > edit.date,
+           !settings.reopenClosedTabCurrentSpaceOnly || source.favoritesContainerID == favorite.container { return false }
+        if let first = archive.first(where: { inSpace($0.id) }), first.archivedAt > edit.date { return false }
+        return !closedPinnedTabs.contains { tab in
+            tab.closedAt > edit.date && inSpace(tab.id) && isPinned(tab.id) && selectedTabID(window: window) != tab.id
+        }
+    }
+
+    func undoFolderConversion(window: UUID, closedPeekAt: Date?) {
+        guard canUndoFolderConversion(window: window, closedPeekAt: closedPeekAt), var edit = convertedFolders.popLast(),
+              var parent = items[edit.parent], let space = spaces[edit.space.id] else { return }
+        if items.treeChangeCount != folderRedoTreeVersion { restoredFolders.removeAll() }
+        // Bring current pins back as they stand. Navigation, split resizing and reordering since
+        // conversion must survive. The preflight keeps unrelated Today tabs and Favorites safe.
+        var folder = edit.folder
+        folder.children = []
+        parent.children.insert(folder.id, at: min(edit.folderIndex, parent.children.count))
+        items[parent.id] = parent
+        items[folder.id] = folder
+        for child in items[space.pinnedContainerID]?.children ?? [] { reparent(child, to: folder.id) }
+        if edit.expanded { prefs.expandedFolders.insert(folder.id) }
+        let inside = Set(tabs(under: folder.id).map(\.id))
+        var peeks = prefs.peekedFolders
+        for tab in edit.peeked where inside.contains(tab) {
+            peeks = FolderPeek.opening(tab, folders: folderChain(of: tab), isExpanded: prefs.expandedFolders.contains, peeks: peeks)
+        }
+        prefs.peekedFolders = peeks
+        for session in prefs.windows {
+            let inConverted = session.focusedSpaceID == space.id
+            let selection = inConverted ? session.selectedTabPerSpace[space.id] : edit.selected[session.id]
+            updateWindow(session.id) { state in
+                state.selectedTabPerSpace[space.id] = nil
+                if inConverted { state.focusedSpaceID = edit.source }
+                if let selection, inside.contains(selection),
+                   inConverted || state.selectedTabPerSpace[edit.source] == nil {
+                    state.selectedTabPerSpace[edit.source] = selection
+                }
+            }
+            if inConverted, let selection, inside.contains(selection) { noteShown(selection) }
+        }
+        edit.spaceIndex = spaceOrder.firstIndex(of: space.id) ?? edit.spaceIndex
+        edit.folder = items[folder.id]!
+        // Keep the private container ID for redo, even if this Space now uses shared Favorites.
+        let privateFavorites = edit.space.favoritesContainerID
+        edit.space = space
+        edit.space.favoritesContainerID = privateFavorites
+        deleteSpace(space.id)
+        restoredFolders.append(edit)
+        folderRedoTreeVersion = items.treeChangeCount
+    }
+
+    func canRedoFolderConversion(window: UUID) -> Bool {
+        guard !isStandalone(window: window), folderRedoTreeVersion == items.treeChangeCount,
+              let edit = restoredFolders.last, let source = spaces[edit.source],
+              source.profileID == edit.space.profileID, spaces[edit.space.id] == nil, items[edit.folder.id] == edit.folder,
+              rootContainer(of: edit.folder.id) == .pinned(spaceID: source.id) else { return false }
+        return true
+    }
+
+    func redoFolderConversion(window: UUID) {
+        guard canRedoFolderConversion(window: window), let edit = restoredFolders.popLast() else { return }
+        applyFolderConversion(edit, window: window)
+        folderRedoTreeVersion = items.treeChangeCount
     }
 
     @discardableResult
@@ -2655,7 +2764,7 @@ final class SidebarStore {
     /// Not saved, like Arc's.
     private(set) var tidiedTabs: [UUID: Set<UUID>] = [:]
     /// What ⌘Z puts back: the last tidy, until a tab closes or a group's header is used.
-    @ObservationIgnored private var lastTidy: (spaceID: UUID, todayBefore: [UUID], moved: [UUID])?
+    @ObservationIgnored private var lastTidy: (spaceID: UUID, todayBefore: [UUID], moved: [UUID], date: Date)?
 
     /// Today's top-level tabs, outside any group: what Tidy sorts.
     func looseTodayTabs(_ sid: UUID) -> [SidebarItem] {
@@ -2746,7 +2855,7 @@ final class SidebarStore {
             t.children = TidyTabs.order(today: rest, isGroup: { self.items[$0]?.isTabGroup == true }, grouped: [], newGroups: newGroups)
             items[today] = t
         }
-        lastTidy = moved.isEmpty ? nil : (sid, before, moved)
+        lastTidy = moved.isEmpty ? nil : (sid, before, moved, clock.now)
         markTidied(sid, tabIDs: tabIDs)
         touch()
     }
@@ -2926,23 +3035,25 @@ final class SidebarStore {
     @discardableResult
     func createSpace(title: String, emoji: String, symbol: String? = nil, iconImage: Data? = nil, theme: SpaceTheme? = nil,
                      profileID: UUID? = nil, focus: Bool = true) -> Space {
-        let id = UUID()
-        let favorites = SidebarItem.container(.favorites(spaceID: id))
-        let pinned = SidebarItem.container(.pinned(spaceID: id))
-        let today = SidebarItem.container(.today(spaceID: id))
-        items[favorites.id] = favorites
-        items[pinned.id] = pinned
-        items[today.id] = today
         let t = theme ?? SpaceTheme.presets[spaceOrder.count % SpaceTheme.presets.count]
-        let space = Space(id: id, title: title, emoji: emoji, theme: t, favoritesContainerID: favorites.id,
-                          pinnedContainerID: pinned.id, todayContainerID: today.id, createdAt: clock.now, profileID: profileID,
-                          symbol: symbol, iconImage: iconImage)
-        spaces[id] = space
-        spaceOrder.append(id)
-        if settings.sharedFavorites { shareFavorites() }
+        let id = UUID()
+        let space = Space(id: id, title: title, emoji: emoji, theme: t, favoritesContainerID: UUID(),
+                          pinnedContainerID: UUID(), todayContainerID: UUID(), createdAt: clock.now,
+                          profileID: profileID, symbol: symbol, iconImage: iconImage)
+        insertEmptySpace(space, at: spaceOrder.count)
         if focus, !isStandalone(window: nil) { updateWindow(nil) { $0.focusedSpaceID = id } }
         touch()
         return spaces[id] ?? space
+    }
+
+    private func insertEmptySpace(_ space: Space, at index: Int) {
+        let id = space.id
+        items[space.favoritesContainerID] = .container(.favorites(spaceID: id), id: space.favoritesContainerID)
+        items[space.pinnedContainerID] = .container(.pinned(spaceID: id), id: space.pinnedContainerID)
+        items[space.todayContainerID] = .container(.today(spaceID: id), id: space.todayContainerID)
+        spaces[id] = space
+        spaceOrder.insert(id, at: max(0, min(index, spaceOrder.count)))
+        if settings.sharedFavorites { shareFavorites() }
     }
 
     func updateSpace(_ space: Space) {

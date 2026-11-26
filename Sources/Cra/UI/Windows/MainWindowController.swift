@@ -938,6 +938,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     func testTabMenu(_ n: Int, label: String, run: String?, split: Bool = false, folder: Bool = false) {
         let kind = folder ? "folder menu" : split ? "split menu" : "tab menu"
         func rows(in v: NSView) -> [SidebarRowView] {
+            if let column = v as? SpaceColumnView, column.spaceID != focusedSpaceID { return [] }
             if let r = v as? TabRowView, !split, !folder { return [r] }
             if let r = v as? FolderRowView, folder, !r.isHiddenOrHasHiddenAncestor { return [r] }
             if let r = v as? SplitRowView, split, !r.isHiddenOrHasHiddenAncestor { return [r] }

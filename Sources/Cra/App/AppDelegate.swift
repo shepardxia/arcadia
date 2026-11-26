@@ -3439,8 +3439,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             }
             // Settings ▸ Advanced's search engine picker, by keyword.
             if let keyword = dict["searchEngine"] {
-                if let e = SearchEngines.shared.keywords(profilePath: nil).first(where: { $0.keyword == keyword }) {
-                    SearchEngines.shared.setDefault(e, store: store)
+                let path = store.profilePath(profile: commandSearchProfile)
+                if let e = SearchEngines.shared.keywords(profilePath: path).first(where: { $0.keyword == keyword }) {
+                    SearchEngines.shared.setDefault(e, profilePath: path)
                 }
                 return
             }
@@ -4555,8 +4556,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// Settings opened on `tab` (the command bar's Search Settings… opens Profiles, where the engine and the
     /// suggestions switch are since #372; it opened Advanced before, #314).
     func showSettingsWindow(on tab: SettingsTab) {
+        let profile = commandSearchProfile
         showSettingsWindow()
-        settingsController?.show(tab)
+        if tab == .profiles { settingsController?.showProfiles(profile) }
+        else { settingsController?.show(tab) }
     }
 
     /// Settings ▸ Shortcuts with `action` chosen (Use Both's "Edit the shortcut", #374).

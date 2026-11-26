@@ -147,7 +147,7 @@ final class SuggestionEngine {
             items.insert(contentsOf: ranked, at: exact ? 0 : min(items.count, 2))
             if exact { completion = nil }
         }
-        if store.settings.searchSuggestions {
+        if suggestionsEnabled {
             let at = items.firstIndex(where: \.loose) ?? items.count
             if at < Self.maxRows {
                 items.insert(contentsOf: searchSuggestions(query, after: items).prefix(Self.maxRows - at), at: at)
@@ -255,7 +255,10 @@ final class SuggestionEngine {
     /// The profile of the space the bar is in: its archive and history rows are that profile's (#609).
     /// A Little Window keeps its own profile when its destination Space changes.
     var context: (space: UUID, profile: UUID?, incognito: Bool)? {
-        didSet { enginesRead = nil }
+        didSet {
+            if oldValue?.profile != context?.profile { remote.reset() }
+            enginesRead = nil
+        }
     }
     private var barProfile: UUID?
 
@@ -385,6 +388,8 @@ final class SuggestionEngine {
 
     private var enginesRead: (default: ChromiumSearchEngine, keywords: [ChromiumSearchEngine])?
 
+    func refreshSearchEngines() { enginesRead = nil }
+
     func watchSearchEngines(onChange: @escaping @MainActor () -> Void) -> DispatchSourceFileSystemObject? {
         SearchEngines.shared.watchKeywords(profilePath: store.profilePath(profile: profile(spaceShown: nil))) { [weak self] in
             guard let self, let previous = self.enginesRead else { return }
@@ -406,6 +411,10 @@ final class SuggestionEngine {
         return read
     }
 
+    var suggestionsEnabled: Bool {
+        SearchEngines.shared.suggestionsEnabled(profile: profile(spaceShown: nil), store: store)
+    }
+
     /// Where typed text that isn't an address is searched.
     var searchEngine: ChromiumSearchEngine { engines.default }
 
@@ -414,7 +423,7 @@ final class SuggestionEngine {
     /// Asks the search engine about `rawQuery`; `done` runs when its answer is in, to list again.
     func fetchSearchSuggestions(for rawQuery: String, done: @escaping @MainActor () -> Void) {
         let query = rawQuery.trimmingCharacters(in: .whitespaces)
-        guard store.settings.searchSuggestions, !query.isEmpty, !query.contains("://") else { return }
+        guard suggestionsEnabled, !query.isEmpty, !query.contains("://") else { return }
         remote.fetch(query, engine: searchEngine, done: done)
     }
 

@@ -60,6 +60,7 @@ final class SettingsNavigation {
 
     /// The action Shortcuts opens on: Use Both's toast's "Edit the shortcut" (#374).
     var shortcut: String?
+    var profileSelection: UUID?
     var maxProfile: UUID?
     var showChatGPT = 0
 }
@@ -82,6 +83,10 @@ final class SettingsWindowController: NSWindowController {
     }
 
     func show(_ tab: SettingsTab) { nav.show(tab) }
+    func showProfiles(_ profile: UUID?) {
+        nav.profileSelection = profile
+        nav.show(.profiles)
+    }
     func showChatGPT(profile: UUID?) {
         nav.maxProfile = profile
         nav.showChatGPT += 1
@@ -98,6 +103,7 @@ final class SettingsWindowController: NSWindowController {
     func showFirstTabIfClosed(profile: UUID?) {
         if window?.isVisible != true {
             nav.maxProfile = profile
+            nav.profileSelection = profile
             nav.show(.first)
         }
     }

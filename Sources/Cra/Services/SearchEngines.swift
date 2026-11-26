@@ -33,17 +33,40 @@ final class SearchEngines {
         return engine(pref: Self.currentPref, profilePath: profilePath) ?? ChromiumSearchEngine(legacy)
     }
 
-    /// Settings' picker: `engine` becomes the default of every profile that has loaded, as their own
-    /// row for it where they have one, and Cra's setting follows so the others take it when they load.
-    func setDefault(_ engine: ChromiumSearchEngine, store: SidebarStore) {
-        let paths = [nil] + store.profiles.map { AppPaths.chromiumCache.appendingPathComponent($0.directoryName, isDirectory: true).path }
-        for path in paths {
-            let own = keywords(profilePath: path).first { ($0.isBuiltIn && $0.prepopulateID == engine.prepopulateID) || $0.keyword == engine.keyword }
-            setDefault(own ?? engine, profilePath: path)
+    private static let suggestionsPref = "search.suggest_enabled"
+
+    /// Load a cold profile through the engine without opening a tab or contacting a site.
+    func loadProfile(_ path: String?, completion: @escaping @MainActor () -> Void) {
+        if CraCEFRuntime.loadState(ofProfile: path) == 2 { completion(); return }
+        CraCEFRuntime.fetchURL("data:,", headers: nil, profilePath: path) { _, _, _, _ in
+            DispatchQueue.main.async { completion() }
         }
-        if let legacy = SearchEngine.allCases.first(where: { ChromiumSearchEngine($0).keyword == engine.keyword }) {
-            store.settings.searchEngine = legacy
+    }
+
+    func applyLegacySuggestionOptOut(profile: UUID?, store: SidebarStore) {
+        let key = DownloadLocation.key(profileID: profile)
+        guard store.settings.pendingSuggestionOptOuts?.contains(key) == true else { return }
+        _ = setSuggestions(false, profile: profile, store: store)
+    }
+
+    @discardableResult
+    func setSuggestions(_ enabled: Bool, profile: UUID?, store: SidebarStore) -> Bool {
+        guard profile == nil || store.profile(profile) != nil else { return false }
+        guard CraCEFRuntime.setPreference(Self.suggestionsPref, json: enabled ? "true" : "false",
+                                          forProfile: store.profilePath(profile: profile)) else { return false }
+        let key = DownloadLocation.key(profileID: profile)
+        if store.settings.pendingSuggestionOptOuts?.contains(key) == true {
+            store.settings.pendingSuggestionOptOuts?.remove(key)
         }
+        return true
+    }
+
+    func suggestionsEnabled(profile: UUID?, store: SidebarStore) -> Bool {
+        let key = DownloadLocation.key(profileID: profile)
+        if store.settings.pendingSuggestionOptOuts?.contains(key) == true { return false }
+        let path = store.profilePath(profile: profile)
+        // Wait for the live preference, including managed policies, before sending any typed text.
+        return CraCEFRuntime.preference(Self.suggestionsPref, forProfile: path) == "true"
     }
 
     /// Makes `engine` the profile's default, as picking it on the settings page does.

@@ -53,6 +53,7 @@ final class CommandBarController {
     private(set) var openedPrefill: String?
     /// Rows that open or change under a still pointer don't take the selection from the top row (#382).
     @ObservationIgnored private var hoverGate = HoverGate()
+    @ObservationIgnored private var searchProfileGeneration = 0
     @ObservationIgnored private var searchEngineWatcher: DispatchSourceFileSystemObject?
 
     let engine: SuggestionEngine
@@ -90,8 +91,6 @@ final class CommandBarController {
         engine.resetIndex()
         // Its keys are built off the main thread while the bar comes up (#617).
         engine.prepareIndex()
-        searchEngineWatcher?.cancel()
-        searchEngineWatcher = engine.watchSearchEngines { [weak self] in self?.relist() }
         self.mode = mode
         scope = nil
         openedPrefill = prefill
@@ -103,6 +102,7 @@ final class CommandBarController {
         selectedIndex = 0
         previewText = nil
         noticePressed = false
+        observeSearchProfile()
         result = listed(engine.suggestions(for: query, mode: mode, currentTabID: store.selectedTabID, spaceShown: spaceShown, folderSpace: window == .browser ? focusedSpaceID : nil))
         isOpen = true
         if onInstantLinks != nil { InstantLinksService.shared.prewarm(store) }
@@ -117,12 +117,28 @@ final class CommandBarController {
         focusedSpaceID = space
         if window == .browser {
             engine.context = (space, profile, store.isIncognito(space: space))
-            searchEngineWatcher?.cancel()
-            searchEngineWatcher = engine.watchSearchEngines { [weak self] in self?.relist() }
+            observeSearchProfile()
             if changedProfile, case .site = scope { cancelScope(); return }
         }
         engine.spaceChanged()
         if scope == .tabs { update(query: query, allowCompletion: allowCompletion) } else { relist() }
+    }
+
+    private func observeSearchProfile() {
+        searchEngineWatcher?.cancel()
+        searchEngineWatcher = nil
+        searchProfileGeneration &+= 1
+        let generation = searchProfileGeneration
+        guard let context = engine.context else { return }
+        let path = store.profilePath(profile: context.profile)
+        SearchEngines.shared.loadProfile(path) { [weak self] in
+            guard let self, self.searchProfileGeneration == generation else { return }
+            SearchEngines.shared.applyLegacySuggestionOptOut(profile: context.profile, store: self.store)
+            self.searchEngineWatcher?.cancel()
+            self.searchEngineWatcher = self.engine.watchSearchEngines { [weak self] in self?.relist() }
+            self.engine.refreshSearchEngines()
+            if self.isOpen { self.relist() }
+        }
     }
 
     /// Replace the typed text (scripting / tests).
@@ -319,7 +335,7 @@ final class CommandBarController {
         onCommit(suggestion, query, mode)
     }
 
-    private var suggestionsOn: Bool { store.settings.searchSuggestions }
+    private var suggestionsOn: Bool { engine.suggestionsEnabled }
     private var noticeDismissed: Bool { store.prefs.searchSuggestionsNoticeDismissed }
 
     var showsNoticeBadge: Bool {
@@ -426,6 +442,7 @@ final class CommandBarController {
         guard isOpen else { return }
         isOpen = false
         scope = nil
+        searchProfileGeneration &+= 1
         searchEngineWatcher?.cancel()
         searchEngineWatcher = nil
         engine.resetIndex()

@@ -11,14 +11,12 @@ struct ProfilesPane: View {
     let nav: SettingsNavigation
     let actions: SettingsActions
     @Environment(SidebarStore.self) private var store
-    /// The profile on the right; nil is Default.
-    @State private var selected: UUID?
     /// Bumped when the spell check switch writes Chromium's pref, so the row reads it again (#715).
     @State private var spellCheckChanges = 0
 
     var body: some View {
         @Bindable var store = store
-        let current = store.profiles.contains { $0.id == selected } ? selected : nil
+        let current = store.profile(nav.profileSelection)?.id
         VStack(alignment: .leading, spacing: 20) {
             Text("Profiles help keep your data separate across Spaces — like history, logins, cookies, and extensions. You can use any Profile across one or more Spaces.")
                 .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
@@ -74,7 +72,7 @@ struct ProfilesPane: View {
     private func profileRow(_ name: String, id: UUID?, current: UUID?) -> some View {
         let count = store.spaces(usingProfile: id).count
         let isCurrent = id == current
-        return Button { selected = id } label: {
+        return Button { nav.profileSelection = id } label: {
             HStack {
                 Text(name).font(.system(size: 13)).lineLimit(1)
                 Spacer(minLength: 8)
@@ -111,18 +109,7 @@ struct ProfilesPane: View {
             get: { store.settings.autoArchive(profileID: profileID) },
             set: { store.settings.setAutoArchive($0, profileID: profileID, otherProfiles: store.profiles.map(\.id)) })
         VStack(alignment: .leading, spacing: 0) {
-            SettingsCard {
-                SettingsCardRow { Text("Search engine").font(.system(size: 13)) } trailing: { SearchEnginePicker(store: store) }
-                SettingsCardDivider()
-                SettingsCardRow { Text("Manage search").font(.system(size: 13)) } trailing: {
-                    Button("Search Settings…") { actions.openProfilePage(SearchEngines.settingsPage, profileID) }
-                }
-                SettingsCardDivider()
-                SettingsCardRow { Text("Include search engine suggestions").font(.system(size: 13)) } trailing: {
-                    Toggle("Include search engine suggestions", isOn: $store.settings.searchSuggestions)
-                        .toggleStyle(.arcSwitch).labelsHidden()
-                }
-            }
+            ProfileSearchCard(profile: profileID, actions: actions)
             SettingsCard {
                 SettingsCardRow { Text("Archive tabs after").font(.system(size: 13)) } trailing: {
                     Picker("Archive tabs after", selection: archive) {
@@ -310,5 +297,84 @@ struct ProfilesPane: View {
         dialog.present(over: window) { response in
             if response == .alertFirstButtonReturn { store.deleteProfile(profile.id) }
         }
+    }
+}
+
+/// Search Settings edits the same loaded Chromium profile as this card.
+private struct ProfileSearchCard: View {
+    let profile: UUID?
+    let actions: SettingsActions
+    @Environment(SidebarStore.self) private var store
+    @State private var choices: [ChromiumSearchEngine] = []
+    @State private var selected = ""
+    @State private var suggestions = false
+    @State private var ready = false
+    @State private var error: String?
+
+    private var path: String? { store.profilePath(profile: profile) }
+    private var engines: SearchEngines { .shared }
+
+    var body: some View {
+        SettingsCard {
+            SettingsCardRow { Text("Search engine") } trailing: {
+                Picker("Search engine", selection: Binding(get: { selected }, set: pick)) {
+                    if choices.isEmpty { Text("Loading…").tag("") }
+                    ForEach(choices, id: \.keyword) { Text($0.name).tag($0.keyword) }
+                }
+                .labelsHidden().disabled(!ready).fixedSize()
+            }
+            SettingsCardDivider()
+            SettingsCardRow { Text("Manage search") } trailing: {
+                Button("Search Settings…") { actions.openProfilePage(SearchEngines.settingsPage, profile) }
+                    .buttonStyle(SettingsActionButtonStyle())
+            }
+            SettingsCardDivider()
+            SettingsCardRow { Text("Include search engine suggestions") } trailing: {
+                Toggle("Include search engine suggestions", isOn: Binding(get: { suggestions }, set: changeSuggestions))
+                    .toggleStyle(.arcSwitch).labelsHidden().disabled(!ready)
+            }
+            if let error { SettingsFootnote(error).foregroundStyle(.secondary).padding(8) }
+        }
+        .font(.system(size: 13))
+        .onAppear { engines.loadProfile(path, completion: reload) }
+        .task(id: ready) {
+            guard ready, choices.count <= 1 else { return }
+            // A newly created profile writes its built-in keywords after its preferences load.
+            for delay in [250, 1000, 4000, 4000] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                reload()
+                if choices.count > 1 { return }
+            }
+        }
+    }
+
+    private func reload() {
+        guard profile == nil || store.profile(profile) != nil else { return }
+        ready = CraCEFRuntime.loadState(ofProfile: path) == 2
+        guard ready else { error = "Chromium couldn’t load this profile."; return }
+        engines.applyLegacySuggestionOptOut(profile: profile, store: store)
+        let current = engines.defaultEngine(profilePath: path, legacy: store.settings.searchEngine)
+        var list = engines.keywords(profilePath: path).filter(\.isBuiltIn)
+        if !list.contains(where: { $0.keyword == current.keyword }) { list.insert(current, at: 0) }
+        choices = list
+        selected = current.keyword
+        suggestions = engines.suggestionsEnabled(profile: profile, store: store)
+    }
+
+    private func pick(_ keyword: String) {
+        guard let engine = choices.first(where: { $0.keyword == keyword }) else { return }
+        if engines.setDefault(engine, profilePath: path) {
+            // Chromium publishes its updated template asynchronously after accepting the preference.
+            selected = keyword
+            error = nil
+        } else {
+            error = "Chromium couldn’t change the default search engine."
+            reload()
+        }
+    }
+
+    private func changeSuggestions(_ on: Bool) {
+        error = engines.setSuggestions(on, profile: profile, store: store) ? nil : "Chromium couldn’t change search suggestions."
+        suggestions = engines.suggestionsEnabled(profile: profile, store: store)
     }
 }

@@ -126,6 +126,11 @@ final class SidebarStore {
         prefs = prefsStore.load(or: { WindowPrefs() })
         var loaded = settingsStore.load(or: { AppSettings() })
         loaded.migrateToolbarDefault(arcShowsToolbar: ArcImporter.showsToolbar)
+        if loaded.pendingSuggestionOptOuts == nil {
+            let keys = ["Default"] + profiles.map { $0.id.uuidString }
+            loaded.pendingSuggestionOptOuts = loaded.searchSuggestions ? [] : Set(keys)
+            settingsStore.save(loaded)
+        }
         settings = loaded
         for h in historyFile.load(or: { [] }) { history[h.url] = h }
         ranking = rankingFile.load(or: { RankingData() })
@@ -3294,6 +3299,7 @@ final class SidebarStore {
             drop(l.containerID)
         }
         profileFavorites.removeAll { $0.profileID == id }
+        settings.pendingSuggestionOptOuts?.remove(id.uuidString)
         settings.chatGPTSearches[DownloadLocation.key(profileID: id)] = nil
         settings.downloadLocations[DownloadLocation.key(profileID: id)] = nil
         settings.setNewDocumentApp(nil, profileID: id)

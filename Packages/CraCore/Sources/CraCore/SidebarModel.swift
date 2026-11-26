@@ -767,6 +767,8 @@ public struct AppSettings: Codable, Equatable {
     /// Arc's searchSuggestEnabled: the command bar asks the search engine for suggestions
     /// as you type and fills its rows with them.
     public var searchSuggestions: Bool = true
+    /// Profiles that inherited the old browser-wide opt-out and have yet to load their Chromium preferences.
+    public var pendingSuggestionOptOuts: Set<String>?
     /// ⌘T searches and lists only the open tabs of the window's space (`TabSearchScope.commandBarTabs`),
     /// as Arc's bar does: checked live in Arc 1.174 (23 Nov 2026, #716), a pinned tab of another space on
     /// the same profile never came up as Switch to Tab, only as a history row. Off (#307's switch) finds a
@@ -1133,6 +1135,7 @@ extension AppSettings {
         calendarTimeToNextMeeting = try c.decodeIfPresent(Bool.self, forKey: .calendarTimeToNextMeeting) ?? true
         calendarMeetingLink = (try? c.decodeIfPresent(CalendarPreview.LinkTiming.self, forKey: .calendarMeetingLink)) ?? .twoMinutes
         searchSuggestions = try c.decodeIfPresent(Bool.self, forKey: .searchSuggestions) ?? true
+        pendingSuggestionOptOuts = try c.decodeIfPresent(Set<String>.self, forKey: .pendingSuggestionOptOuts)
         if try c.decodeIfPresent(Bool.self, forKey: .commandBarScopeMigrated) == true {
             commandBarCurrentSpaceOnly = try c.decodeIfPresent(Bool.self, forKey: .commandBarCurrentSpaceOnly) ?? true
         }

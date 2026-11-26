@@ -216,38 +216,6 @@ struct AdditionalBrowserSettings: View {
     }
 }
 
-/// Chromium's default search engine, the one chrome://settings/searchEngines sets (Arc: Settings ▸
-/// Profiles ▸ Default Search Engine, beside "Search Settings"): its built-in engines and whichever is
-/// the default. The page adds, edits and removes the rest.
-struct SearchEnginePicker: View {
-    let store: SidebarStore
-    @State private var engines: [ChromiumSearchEngine] = []
-    @State private var selected = ""
-
-    var body: some View {
-        Picker("Search engine", selection: Binding(get: { selected }, set: pick)) {
-            ForEach(engines, id: \.keyword) { Text($0.name).tag($0.keyword) }
-        }
-        .labelsHidden()
-        .fixedSize()
-        .onAppear(perform: reload)
-    }
-
-    private func reload() {
-        let current = SearchEngines.shared.defaultEngine(profilePath: nil, legacy: store.settings.searchEngine)
-        var list = SearchEngines.shared.keywords(profilePath: nil).filter(\.isBuiltIn)
-        if !list.contains(where: { $0.keyword == current.keyword }) { list.insert(current, at: 0) }
-        engines = list
-        selected = current.keyword
-    }
-
-    private func pick(_ keyword: String) {
-        guard let engine = engines.first(where: { $0.keyword == keyword }) else { return }
-        SearchEngines.shared.setDefault(engine, store: store)
-        selected = keyword
-    }
-}
-
 /// Arc's "Reset Translated-site Prompts", which says nothing when it is done: the label turns to "Done"
 /// for two seconds instead.
 private struct ResetTranslatedSitesButton: View {

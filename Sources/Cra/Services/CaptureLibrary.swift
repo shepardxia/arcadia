@@ -14,6 +14,13 @@ final class CaptureLibrary {
         return "Cra Capture \(date.string(from: Date())).png"
     }
 
+    func replace(_ file: URL, with png: Data) async throws {
+        try await Task.detached(priority: .userInitiated) {
+            try png.write(to: file, options: .atomic)
+        }.value
+        revision += 1
+    }
+
     /// A second click removes just the file created for this selection.
     func toggle(_ png: Data, fileName: String, saved: URL?) async throws -> URL? {
         let directory = Self.directory

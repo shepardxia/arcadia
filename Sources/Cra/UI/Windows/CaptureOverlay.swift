@@ -31,6 +31,8 @@ final class CaptureOverlay {
 
     /// The easels a capture can go to, the latest edited first: the menu's rows after New Easel.
     /// The app sets it at launch (the overlay knows nothing of where easels are kept).
+    typealias PresentEditor = @MainActor (NSView, @escaping @MainActor (Data?) -> Void) -> Void
+    static var makeEditor: ((Data, CGSize) -> PresentEditor?)?
     static var easels: () -> [CaptureMenuLayout.Destination] = { [] }
 
     /// Set by cra://debug?captureMenu=: a test copy runs behind other windows, where its panel
@@ -53,7 +55,7 @@ final class CaptureOverlay {
         view.finish = { [weak self] action, png in self?.finish(action, png) }
         panel.onResignKey = { [weak self] in
             // Another window took the keys (the sidebar, another app): the mode ends, as in Arc.
-            guard let self, !self.closed, self.view.isSettled, !self.staysWithoutKeys else { return }
+            guard let self, !self.closed, self.view.isSettled, !self.view.isEditing, !self.staysWithoutKeys else { return }
             CraLog.note("capture: another window took the keys, the mode ends")
             self.finish(nil, nil)
         }
@@ -170,6 +172,7 @@ final class CaptureView: NSView {
     private var lifted = false
     private let bubble = CaptureBubble()
     private var actionsMenu: CaptureMenu?
+    var isEditing: Bool { actionsMenu?.editing == true }
 
     // The lens: where it is, where it is going, and how much of it shows.
     private var lens: CGRect?
@@ -437,6 +440,7 @@ final class CaptureView: NSView {
     // MARK: Keys
 
     override func keyDown(with event: NSEvent) {
+        if isEditing { super.keyDown(with: event); return }
         if let actionsMenu, actionsMenu.handleKey(event) { return }
         if event.keyCode == 53 { finish?(nil, nil); return }
         super.keyDown(with: event)
@@ -447,6 +451,7 @@ final class CaptureView: NSView {
     /// Any other shortcut (a new tab, another space) ends the mode before the menu bar runs it; the
     /// capture shortcut is left to the menu bar, which closes the mode itself.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if isEditing { return super.performKeyEquivalent(with: event) }
         // With a capture taken, ⌘C and ⌘S copy and save it.
         if case .captured = mode, let menu = actionsMenu,
            event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
@@ -551,7 +556,7 @@ final class CaptureView: NSView {
     func lift(_ rect: CGRect) {
         let px = ContentCapture.pixelRect(for: rect, pageSize: bounds.size, imageSize: CGSize(width: shot.width, height: shot.height))
         guard let cropped = shot.cropping(to: px), let png = Self.png(cropped) else { finish?(nil, nil); return }
-        let menu = makeMenu(png: png)
+        let menu = makeMenu(png: png, size: rect.size)
         let layout = ContentCapture.liftedLayout(image: rect.size, menu: menu.intrinsicContentSize, in: bounds)
         mode = .captured(layout.image)
         takenRect = rect
@@ -584,17 +589,28 @@ final class CaptureView: NSView {
         return CGImageDestinationFinalize(dest) ? data as Data : nil
     }
 
-    private func makeMenu(png: Data) -> CaptureMenu {
+    private func makeMenu(png: Data, size: CGSize) -> CaptureMenu {
         // Only the easels that fit the page inside its margins (a Peek or a Little Window is short).
         let room = bounds.height - 2 * ContentCapture.menuMargin
-        let menu = CaptureMenu(png: png, easels: CaptureOverlay.easels(), maxHeight: room) { [weak self] action in
+        let menu = CaptureMenu(png: png, easels: CaptureOverlay.easels(), maxHeight: room) { [weak self] action, bytes in
             guard let self else { return }
             self.isSettled = false
             if action == .retake {
                 self.finish?(.retake, nil)
             } else {
-                self.finish?(action, png)
+                self.finish?(action, bytes)
             }
+        }
+        menu.editor = CaptureOverlay.makeEditor?(png, size)
+        menu.didEdit = { [weak self] data in
+            guard let self, let image = NSBitmapImageRep(data: data)?.cgImage, let r = self.lens else { return }
+            self.lifted = true
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            self.liftLayer.contents = image
+            self.liftLayer.frame = r
+            self.liftLayer.isHidden = false
+            CATransaction.commit()
         }
         menu.onCancel = { [weak self] in self?.finish?(nil, nil) }
         return menu
@@ -610,7 +626,7 @@ final class CaptureView: NSView {
 
     private func showMenu(png: Data) {
         dropMenu()
-        let m = makeMenu(png: png)
+        let m = makeMenu(png: png, size: takenRect?.size ?? bounds.size)
         let lensFrame = ContentCapture.lensFrame(around: lens ?? .zero)
         m.frame = ContentCapture.menuFrame(size: m.intrinsicContentSize, besideLens: lensFrame, in: bounds)
         addSubview(m)
@@ -869,7 +885,10 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
     static let cornerRadius: CGFloat = 10
 
     private let fileName: String
-    private let png: Data
+    private var png: Data
+    var editor: CaptureOverlay.PresentEditor?
+    var didEdit: ((Data) -> Void)?
+    private(set) var editing = false
     private var saved: URL?
     private var saving = false
     private let easels: [CaptureMenuLayout.Destination]
@@ -882,11 +901,11 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
     private let fieldBox = NSView()
     private let field = NSTextField()
     private var selected: Int? { didSet { for (i, r) in rowViews.enumerated() { r.highlighted = i == selected } } }
-    private let choose: (CaptureOverlay.Action) -> Void
+    private let choose: (CaptureOverlay.Action, Data) -> Void
     /// Escape in the field.
     var onCancel: () -> Void = {}
 
-    init(png: Data, easels: [CaptureMenuLayout.Destination], maxHeight: CGFloat = .infinity, choose: @escaping (CaptureOverlay.Action) -> Void) {
+    init(png: Data, easels: [CaptureMenuLayout.Destination], maxHeight: CGFloat = .infinity, choose: @escaping (CaptureOverlay.Action, Data) -> Void) {
         fileName = CaptureLibrary.fileName()
         self.png = png
         self.easels = easels
@@ -939,6 +958,7 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
         case .copy: "doc.on.doc.fill"
         case .save: "square.and.arrow.down.fill"
         case .message: "message.fill"
+        case .edit: "pencil"
         case .retake: "arrow.counterclockwise"
         case .newEasel: "plus"
         case .easel: "scribble"
@@ -958,17 +978,34 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
                         rowViews[index].showLibraryState(saved: saved != nil)
                     }
                 } catch {
-                    CraLog.note("Capture library: \(error.localizedDescription)")
-                    let alert = NSAlert(error: error)
-                    if let window { alert.beginSheetModal(for: window, completionHandler: nil) }
+                    showError(error)
                 }
             }
-        case .copy: choose(.copy)
-        case .save: choose(.save)
-        case .message: choose(.message)
-        case .retake: choose(.retake)
-        case .newEasel: choose(.newEasel)
-        case .easel(let id): choose(.sendToEasel(id))
+        case .edit:
+            guard !saving, !editing, let editor, let host = superview else { return }
+            editing = true
+            editor(host) { [weak self] data in
+                guard let self else { return }
+                editing = false
+                focus()
+                guard let data else { return }
+                png = data
+                didEdit?(data)
+                if let saved {
+                    saving = true
+                    Task { @MainActor in
+                        defer { self.saving = false }
+                        do { try await CaptureLibrary.shared.replace(saved, with: data) }
+                        catch { self.showError(error) }
+                    }
+                }
+            }
+        case .copy: run(.copy)
+        case .save: run(.save)
+        case .message: run(.message)
+        case .retake: run(.retake)
+        case .newEasel: run(.newEasel)
+        case .easel(let id): run(.sendToEasel(id))
         }
     }
 
@@ -1030,7 +1067,12 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
     }
     var hasKeyboard: Bool { field.currentEditor() != nil }
 
-    func run(_ action: CaptureOverlay.Action) { choose(action) }
+    func run(_ action: CaptureOverlay.Action) { choose(action, png) }
+
+    private func showError(_ error: Error) {
+        CraLog.note("Capture library: \(error.localizedDescription)")
+        if let window { NSAlert(error: error).beginSheetModal(for: window, completionHandler: nil) }
+    }
 
     // MARK: Typing
 

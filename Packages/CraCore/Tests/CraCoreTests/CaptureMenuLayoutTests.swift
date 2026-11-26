@@ -12,7 +12,7 @@ struct CaptureMenuLayoutTests {
 
     @Test func theEaselsAreRowsOfTheMenuAfterNewEasel() {
         let s = CaptureMenuLayout.sections(easels: [test, movies])
-        let expected: [[String]] = [["Save to Library", "Copy", "Save...", "Send via iMessage..."], ["Retake"], ["New Easel", "Test", "Movies"]]
+        let expected: [[String]] = [["Save to Library", "Copy", "Save...", "Send via iMessage..."], ["Edit", "Retake"], ["New Easel", "Test", "Movies"]]
         #expect(titles(s) == expected)
         #expect(s[2][1].item == .easel(test.id) && s[2][2].item == .easel(movies.id))
     }
@@ -33,7 +33,7 @@ struct CaptureMenuLayoutTests {
         let onlyMovies: [[String]] = [["Movies"]]
         #expect(narrowed == onlyMovies)
         let withE: [[String]] = titles(CaptureMenuLayout.sections(easels: [test, movies], filter: "E"))
-        let expected: [[String]] = [["Save to Library", "Save...", "Send via iMessage..."], ["Retake"], ["New Easel", "Test", "Movies"]]
+        let expected: [[String]] = [["Save to Library", "Save...", "Send via iMessage..."], ["Edit", "Retake"], ["New Easel", "Test", "Movies"]]
         #expect(withE == expected)
         #expect(CaptureMenuLayout.sections(easels: [test], filter: "zzz").isEmpty)
     }
@@ -73,10 +73,10 @@ struct CaptureMenuLayoutTests {
 
     @Test func itsHeightFollowsItsRows() {
         // Arc's menu with two easels is 433 pt (866 px at 2x): the field, nine rows, two lines and
-        // the bottom. Cra's has eight rows there, including the Library toggle.
+        // the bottom.
         let s = CaptureMenuLayout.sections(easels: [test, movies])
-        let eight: CGFloat = 49.5 + 320 + 18 + 5.5
-        #expect(CaptureMenuLayout.height(s) == eight)
+        let nine: CGFloat = 49.5 + 360 + 18 + 5.5
+        #expect(CaptureMenuLayout.height(s) == nine)
         let none: CGFloat = 55
         #expect(CaptureMenuLayout.height([]) == none)
     }

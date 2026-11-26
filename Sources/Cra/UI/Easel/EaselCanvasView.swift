@@ -38,6 +38,7 @@ extension NSPasteboard.PasteboardType {
 struct EaselClip: Codable {
     var easel: UUID
     var items: [Easel.Item]
+    var pictures: [String: Data]?
 }
 
 /// Arc's Easel canvas (Arc 1.172.1, `easelCanvasView`): as wide as the page area and 2436 pt
@@ -84,17 +85,7 @@ final class EaselCanvasView: NSView {
         addSubview(toolbar)
         sheet.onChange = { [weak self] doc in self?.changed(doc) }
         sheet.onDragged = { [weak self] in self?.updateExtent(shrink: false) }
-        sheet.onToolDone = { [weak self] in self?.toolbar.tool = .pointer; self?.sheet.tool = .pointer }
-        toolbar.onDuplicate = { [weak self] in self?.sheet.duplicateSelected() }
-        let pick: (Easel.Tool) -> Void = { [weak self] tool in
-            guard let self else { return }
-            if tool == .image { self.sheet.addPictureFromFile(); return }
-            self.sheet.tool = tool
-            self.toolbar.tool = tool
-        }
-        toolbar.onPick = pick
-        // A tool's key, pressed on the canvas, picks it as a click on its button does.
-        sheet.onToolKey = pick
+        toolbar.bind(to: sheet)
     }
 
     var toolbarView: EaselToolbar { toolbar }
@@ -274,7 +265,12 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     static let selection = NSColor(srgbRed: 0.47, green: 0.71, blue: 0.95, alpha: 1)
     static let arcSelection = NSColor(srgbRed: 127 / 255, green: 184 / 255, blue: 214 / 255, alpha: 1)
 
-    init(document: Easel) {
+    private let backdrop: NSImage?
+    private(set) var transientPictures: [String: Data]?
+
+    init(document: Easel, backdrop: NSImage? = nil, transientPictures: [String: Data]? = nil) {
+        self.backdrop = backdrop
+        self.transientPictures = transientPictures
         self.document = document
         super.init(frame: .zero)
         title.stringValue = document.title
@@ -287,6 +283,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         title.placeholderString = "Untitled Easel"
         title.delegate = self
         title.onFocus = { [weak self] in self?.selected = nil; self?.titlePicked = true }
+        title.isHidden = backdrop != nil
         addSubview(title)
         sizePill.isHidden = true
         sizePill.onStep = { [weak self] step in self?.resizeSelectedText(by: step) }
@@ -377,6 +374,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     // MARK: Drawing
 
     override func draw(_ dirtyRect: NSRect) {
+        backdrop?.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         for item in document.items + [preview].compactMap({ $0 }) { draw(item) }
         if stroke.count > 1, let s = Easel.freehand(stroke) { draw(s) }
         for item in document.items where picked.contains(item.id) {
@@ -503,9 +501,38 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         }
     }
 
+    /// Render only the artwork at the source resolution. Editor controls and selection stay on screen.
+    func captureBitmap(over original: CGImage) -> CGImage? {
+        guard bounds.width > 0, bounds.height > 0,
+              let ctx = CGContext(data: nil, width: original.width, height: original.height, bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: original.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.draw(original, in: CGRect(x: 0, y: 0, width: original.width, height: original.height))
+        ctx.translateBy(x: 0, y: CGFloat(original.height))
+        ctx.scaleBy(x: CGFloat(original.width) / bounds.width, y: -CGFloat(original.height) / bounds.height)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        for item in document.items {
+            if let field = texts[item.id] { field.cell?.draw(withFrame: rect(item.frame), in: self) }
+            else { draw(item) }
+        }
+        return ctx.makeImage()
+    }
+
+    private func readPicture(_ file: String) -> Data? {
+        if let transientPictures { return transientPictures[file] }
+        return try? Data(contentsOf: EaselFiles.pictures(document.id).appendingPathComponent(file))
+    }
+
+    private func writePicture(_ data: Data, as name: String) -> Bool {
+        if transientPictures != nil { transientPictures?[name] = data; return true }
+        return (try? data.write(to: EaselFiles.pictures(document.id).appendingPathComponent(name))) != nil
+    }
+
     private func picture(_ file: String) -> NSImage? {
         if let cached = images[file] { return cached }
-        let image = NSImage(contentsOf: EaselFiles.pictures(document.id).appendingPathComponent(file))
+        let image = readPicture(file).flatMap(NSImage.init(data:))
         images[file] = image
         return image
     }
@@ -708,6 +735,10 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         if event.keyCode == 51 || event.keyCode == 117, !picked.isEmpty {  // Delete, Forward Delete
             deleteSelected()
         } else if event.keyCode == 53 {
+            if backdrop != nil, tool == .pointer, picked.isEmpty {
+                nextResponder?.cancelOperation(nil)
+                return
+            }
             picked = []
             // Arc: Escape with a tool in hand goes back to the pointer.
             if tool != .pointer { onToolKey(.pointer) }
@@ -993,7 +1024,9 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     @objc func copy(_ sender: Any?) {
         // Every picked item, bottom to top (#580).
         let items = document.items.filter { picked.contains($0.id) }
-        guard let item = items.first, let data = try? JSONEncoder().encode(EaselClip(easel: document.id, items: items)) else { return }
+        let files = Set(items.flatMap(Easel.files))
+        let pictures = transientPictures?.filter { files.contains($0.key) }
+        guard let item = items.first, let data = try? JSONEncoder().encode(EaselClip(easel: document.id, items: items, pictures: pictures)) else { return }
         let pb = NSPasteboard.general
         pb.clearContents()
         // Cra's own type for pasting on an easel, and what other apps can take (for one item).
@@ -1001,8 +1034,8 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         if items.count == 1 {
             switch item.kind {
             case .link(let l): other[.string] = Data(l.url.utf8); other[.URL] = Data(l.url.utf8)
-            case .capture(let c): other[.png] = try? Data(contentsOf: picturesURL(c.image))
-            case .image(let f): other[.png] = try? Data(contentsOf: picturesURL(f))
+            case .capture(let c): other[.png] = readPicture(c.image)
+            case .image(let f): other[.png] = readPicture(f)
             case .text(let s, _): other[.string] = Data(s.utf8)
             default: break
             }
@@ -1019,8 +1052,6 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
 
     @objc func delete(_ sender: Any?) { deleteSelected() }
-
-    private func picturesURL(_ file: String) -> URL { EaselFiles.pictures(document.id).appendingPathComponent(file) }
 
     /// Paste: easel items copied in Cra, else a web address as a link card, else a picture.
     @objc func paste(_ sender: Any?) {
@@ -1039,11 +1070,11 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
 
     private func pasteItems(_ clip: EaselClip) {
         // Pictures come along from the easel they were copied from.
-        let from = EaselFiles.pictures(clip.easel), to = EaselFiles.pictures(document.id)
         func carry(_ file: String) -> String {
             guard clip.easel != document.id else { return file }
             let name = UUID().uuidString + "." + (file as NSString).pathExtension
-            try? FileManager.default.copyItem(at: from.appendingPathComponent(file), to: to.appendingPathComponent(name))
+            let bytes = clip.pictures?[file] ?? (try? Data(contentsOf: EaselFiles.pictures(clip.easel).appendingPathComponent(file)))
+            if let bytes { _ = writePicture(bytes, as: name) }
             return name
         }
         let visible = enclosingScrollView?.documentVisibleRect ?? bounds
@@ -1076,10 +1107,9 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     func duplicateSelected() {
         let items = document.items.filter { picked.contains($0.id) }
         guard !items.isEmpty else { return }
-        let pics = EaselFiles.pictures(document.id)
         func clone(_ file: String) -> String {
             let name = UUID().uuidString + "." + (file as NSString).pathExtension
-            try? FileManager.default.copyItem(at: pics.appendingPathComponent(file), to: pics.appendingPathComponent(name))
+            if let data = readPicture(file) { _ = writePicture(data, as: name) }
             return name
         }
         let copies = items.map { item in
@@ -1110,7 +1140,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     private func addPicture(_ image: NSImage, at point: NSPoint?) {
         guard let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return }
         let name = UUID().uuidString + ".png"
-        try? png.write(to: EaselFiles.pictures(document.id).appendingPathComponent(name))
+        guard writePicture(png, as: name) else { return }
         let scale = min(1, 420 / max(image.size.width, image.size.height, 1))
         let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
         let visible = enclosingScrollView?.documentVisibleRect ?? bounds
@@ -1141,7 +1171,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             @MainActor func keep(_ data: Data?) -> String? {
                 guard let data else { return nil }
                 let name = UUID().uuidString + ".img"
-                return (try? data.write(to: EaselFiles.pictures(easel).appendingPathComponent(name))) != nil ? name : nil
+                return self.writePicture(data, as: name) ? name : nil
             }
             link.image = keep(picture) ?? link.image
             link.icon = keep(icon) ?? link.icon
@@ -1479,6 +1509,18 @@ final class EaselToolbar: NSView {
 
     /// The button under the pointer (Arc: a darker fill than the picked tool's, and the tool's key).
     private(set) var hovered: EaselToolbarLayout.Item? { didSet { if hovered != oldValue { needsDisplay = true } } }
+
+    func bind(to sheet: EaselSheetView) {
+        onPick = { [weak self, weak sheet] tool in
+            guard let self, let sheet else { return }
+            if tool == .image { sheet.addPictureFromFile(); return }
+            sheet.tool = tool
+            self.tool = tool
+        }
+        sheet.onToolKey = onPick
+        sheet.onToolDone = { [weak self] in self?.onPick(.pointer) }
+        onDuplicate = { [weak sheet] in sheet?.duplicateSelected() }
+    }
 
     override var isFlipped: Bool { true }
 

@@ -274,7 +274,7 @@ Read from a 2x still of the menu beside a capture, with two easels ("Test", "Mov
 - Rows: Save to Library, Copy, Save..., Send via iMessage... | Edit, Retake | New Easel (a plus), then
   each easel by name with the easel squiggle. An easel is picked in the menu itself: there is no
   "Send To…" row opening a second list, which is what Cra had.
-- Save to Library toggles a local copy in Library ▸ Media and keeps the menu open. Edit remains open. Typing narrows
+- Save to Library toggles a local copy in Library ▸ Media and keeps the menu open. Edit opens an in-memory Easel for annotations. Done updates the image in the capture menu and any saved Library copy. Typing narrows
   every row by its title, Return runs the picked row or the first one left, ↑ ↓ move, Escape ends the
   mode. At most eight easels are listed, the latest edited first; typing reaches the others. What the
   field does in Arc wasn't tried (Arc can only be looked at here), so the narrowing is Cra's reading

@@ -6,7 +6,7 @@ import Foundation
 /// and every easel by name, picked straight from the menu. The first row toggles the capture in the Library.
 public enum CaptureMenuLayout {
     public enum Item: Equatable, Sendable {
-        case library, copy, save, message, retake, newEasel
+        case library, copy, save, message, edit, retake, newEasel
         case easel(UUID)
     }
 
@@ -46,7 +46,7 @@ public enum CaptureMenuLayout {
         let needle = filter.trimmingCharacters(in: .whitespaces).lowercased()
         func keep(_ rows: [Row]) -> [Row] { needle.isEmpty ? rows : rows.filter { $0.title.lowercased().contains(needle) } }
         let actions = keep([Row(.library, "Save to Library"), Row(.copy, "Copy"), Row(.save, "Save..."), Row(.message, "Send via iMessage...")])
-        let again = keep([Row(.retake, "Retake")])
+        let again = keep([Row(.edit, "Edit"), Row(.retake, "Retake")])
         let named = easels.map { Row(.easel($0.id), $0.title.isEmpty ? "Untitled Easel" : $0.title) }
         let newEasel = keep([Row(.newEasel, "New Easel")])
         var listed = Array(keep(named).prefix(easelLimit))

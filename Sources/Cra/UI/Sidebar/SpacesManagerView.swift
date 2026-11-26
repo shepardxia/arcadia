@@ -136,7 +136,7 @@ final class SpacesManagerView: NSView {
 
 /// One space's card: its theme behind its header row, tab list and footer.
 @MainActor
-private final class SpaceManagerCard: NSView {
+private final class SpaceManagerCard: NSView, NSTextFieldDelegate {
     private let spaceID: UUID
     private let store: SidebarStore
     private let ui: SidebarUIState
@@ -177,6 +177,8 @@ private final class SpaceManagerCard: NSView {
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
         symbol.imageScaling = .scaleNone
+        title.delegate = self
+        title.focusRingType = .none
         for v in [background, emoji, symbol, title, list, brush, move, more] as [NSView] { addSubview(v) }
         sync()
     }
@@ -190,13 +192,13 @@ private final class SpaceManagerCard: NSView {
             guard let s = store.space(spaceID) else { return }
             emoji.stringValue = s.emoji
             symbol.image = SpaceIconImage.glyph(for: s, points: 13)
-            title.stringValue = s.title
+            if !title.isEditable { title.stringValue = s.title }
             background.palette = s.theme.palette
             colors = SidebarColors(s.theme.palette)
         } onChange: { [weak self] in
             Task { @MainActor in self?.sync() }
         }
-        title.textColor = colors.textSecondary
+        title.textColor = title.isEditable ? colors.textPrimary : colors.textSecondary
         symbol.contentTintColor = colors.textSecondary
         for b in [brush, more] { b.colors = colors }
         move.tint = colors.isDark ? NSColor.white.withAlphaComponent(0.55) : colors.glyph
@@ -208,12 +210,54 @@ private final class SpaceManagerCard: NSView {
               let down = NSEvent.mouseEvent(with: .rightMouseDown, location: event.locationInWindow, modifierFlags: [],
                                             timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil,
                                             eventNumber: 0, clickCount: 1, pressure: 1),
-              let m = SpaceMenu.make(spaceID: spaceID, store: store, ui: ui, actions: actions, anchor: self, from: .library, rename: {}) else { return }
+              let m = menu(for: event) else { return }
         NSMenu.popUpContextMenu(m, with: down, for: self)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        SpaceMenu.make(spaceID: spaceID, store: store, ui: ui, actions: actions, anchor: self, from: .library, rename: {})
+        SpaceMenu.make(spaceID: spaceID, store: store, ui: ui, actions: actions, anchor: self, from: .library) { [weak self] in
+            self?.beginRename()
+        }
+    }
+
+    private func beginRename() {
+        guard let window, let space = store.space(spaceID) else { return }
+        title.stringValue = space.title
+        title.isEditable = true
+        title.textColor = colors.textPrimary
+        window.makeKey()
+        title.selectText(nil)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, shouldChangeCharactersIn range: NSRange,
+                 replacementString string: String?) -> Bool {
+        (textView.string as NSString).replacingCharacters(in: range, with: string ?? "").count <= Space.maximumTitleLength
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+        title.delegate = nil
+        title.abortEditing()
+        finishRename(nil)
+        title.delegate = self
+        return true
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        finishRename(title.stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private func finishRename(_ name: String?) {
+        guard title.isEditable else { return }
+        title.isEditable = false
+        title.isSelectable = false
+        guard var space = store.space(spaceID) else { return }
+        if let name, !name.isEmpty, name != space.title {
+            space.rename(to: name)
+            store.updateSpace(space)
+        }
+        title.stringValue = space.title
+        title.textColor = colors.textSecondary
     }
 
     override func layout() {

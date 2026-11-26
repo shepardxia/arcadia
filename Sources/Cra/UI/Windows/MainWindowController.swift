@@ -501,7 +501,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         sidebarActions.closeLibrary = { [weak self] in self?.leaveLibrary() }
         sidebarActions.restoreArchived = { [weak self] id in
             guard let self else { return }
-            _ = self.store.restoreArchived(id)
+            _ = self.store.restoreArchived(id, window: self.windowID)
             self.closeLibrary()
         }
         sidebarActions.resetPinnedTab = { [weak self] id in self?.resetPinnedTab(id) }
@@ -5637,7 +5637,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                 fillEmptyPane(empty, with: id)
             }
         case .archived(let id):
-            store.restoreArchived(id)
+            store.restoreArchived(id, window: windowID)
         case .navigate:
             let address = TypedURL.navigation(typed: typed, rowURL: s.url, rowIsForTyped: typed == commandBar.query)
             open(address ?? commandBar.engine.searchURL(typed), address: address != nil)

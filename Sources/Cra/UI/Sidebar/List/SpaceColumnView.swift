@@ -474,14 +474,14 @@ enum SpaceMenu {
                 // From the dock, a space that isn't open opens first for what shows in its sidebar.
                 let open: () -> Void = SpaceMenuLayout.opensSpaceFirst(item, from: origin, spaceIsOpen: isOpen)
                     ? { store.focusSpace(id, window: ui.windowID) } : {}
-                add(item, to: m, space: space, store: store, ui: ui, actions: actions, anchor: anchor, open: open, rename: rename)
+                add(item, to: m, space: space, store: store, ui: ui, actions: actions, anchor: anchor, origin: origin, open: open, rename: rename)
             }
         }
         return m
     }
 
     private static func add(_ item: SpaceMenuLayout.Item, to m: NSMenu, space: Space, store: SidebarStore, ui: SidebarUIState,
-                            actions: SidebarActions, anchor: NSView, open: @escaping () -> Void, rename: @escaping () -> Void) {
+                            actions: SidebarActions, anchor: NSView, origin: SpaceMenuLayout.Origin, open: @escaping () -> Void, rename: @escaping () -> Void) {
         let id = space.id
         switch item {
         case .changeIcon:
@@ -489,7 +489,11 @@ enum SpaceMenu {
         case .rename:
             MenuItems.add(m, "Rename Space…") { open(); rename() }
         case .editTheme:
-            MenuItems.add(m, "Edit Theme Color…") { open(); actions.editSpaceTheme(space) }
+            MenuItems.add(m, "Edit Theme Color…") { [weak anchor] in
+                open()
+                if origin == .library, let anchor { actions.editSpaceThemeBeside(space, anchor) }
+                else { actions.editSpaceTheme(space) }
+            }
         case .setProfile:
             let profiles = MenuItems.submenu(m, "Set Profile")
             MenuItems.add(profiles, store.profileName(nil), on: space.profileID == nil) { store.setProfile(nil, forSpace: id) }

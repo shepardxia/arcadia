@@ -2536,11 +2536,12 @@ final class SidebarStore {
     }
 
     @discardableResult
-    func restoreArchived(_ id: UUID, select: Bool = true) -> SidebarItem? {
+    func restoreArchived(_ id: UUID, select: Bool = true, window: UUID? = nil) -> SidebarItem? {
         guard let idx = archive.firstIndex(where: { $0.id == id }) else { return nil }
         let entry = archive.remove(at: idx)
         var it = entry.item
-        let sid = entry.sourceSpaceID.flatMap { spaces[$0] != nil ? $0 : nil } ?? focusedSpaceID
+        let targetWindow = isStandalone(window: window) ? lastNormalWindowID : self.window(window).id
+        let sid = entry.sourceSpaceID.flatMap { spaces[$0] != nil ? $0 : nil } ?? focusedSpaceID(window: targetWindow)
         let space = spaces[sid]!
         // Back into the folder it was closed from, if that's still in the space.
         let folder = entry.sourceFolderID.flatMap { items[$0]?.isFolder == true && spaceID(ofItem: $0) == sid ? $0 : nil }
@@ -2558,10 +2559,10 @@ final class SidebarStore {
         it.isUnread = false
         items[it.id] = it
         var p = items[parent]!
-        let index = folder != nil ? min(entry.sourceIndex ?? 0, p.children.count) : entry.wasPinned ? p.children.count : 0
+        let index = folder != nil ? max(0, min(entry.sourceIndex ?? 0, p.children.count)) : entry.wasPinned ? p.children.count : 0
         p.children.insert(it.id, at: index)
         items[parent] = p
-        if select { selectTab(it.id) } else { touch() }
+        if select { selectTab(it.id, window: targetWindow) } else { touch() }
         return it
     }
 

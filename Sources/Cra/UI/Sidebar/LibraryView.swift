@@ -95,7 +95,7 @@ final class LibraryView: NSView {
         self.ui = ui
         self.actions = actions
         self.favicons = favicons
-        list = LibraryListView(page: page, store: store, actions: actions, favicons: favicons)
+        list = LibraryListView(page: page, store: store, windowID: ui.windowID, actions: actions, favicons: favicons)
         super.init(frame: .zero)
         rail.onPick = { actions.showLibrary($0) }
         rail.onBack = { actions.closeLibrary() }
@@ -424,6 +424,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
     }
 
     private let store: SidebarStore
+    private let windowID: UUID
     private let actions: SidebarActions
     private let favicons: FaviconCache
     var exportEasels: (UUID?) -> Void = { _ in }
@@ -458,9 +459,10 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
     private let empty = LibraryEmptyView()
     private var mediaCard: NSHostingView<MediaOptInCard>?
 
-    init(page: LibraryPage, store: SidebarStore, actions: SidebarActions, favicons: FaviconCache) {
+    init(page: LibraryPage, store: SidebarStore, windowID: UUID, actions: SidebarActions, favicons: FaviconCache) {
         self.page = page
         self.store = store
+        self.windowID = windowID
         self.actions = actions
         self.favicons = favicons
         super.init(frame: .zero)
@@ -602,7 +604,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             if !all.isEmpty, needle.isEmpty { out.insert(.exportCard, at: 0) }
             // Arc's empty Easels page: "Out of ideas!"
             empty.show(symbol: "pencil.and.scribble", title: all.isEmpty ? "Out of ideas!" : "No matches",
-                       detail: all.isEmpty ? "Choose File ▸ New Easel to create a new Easel." : nil)
+                       detail: all.isEmpty ? "Click the + sign in the Sidebar to create a new Easel." : nil)
         case .boosts:
             let all = BoostStore.shared.boosts
             let shown = needle.isEmpty ? all : all.filter { $0.name.lowercased().contains(needle) || $0.host.contains(needle) }
@@ -613,7 +615,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             if all.isEmpty {
                 empty.link("Boost Gallery", to: URL(string: "https://arc.net/boosts?ref=arc-app")!) { [weak self] url in
                     guard let self else { return }
-                    store.createTab(url: url.absoluteString, window: (window?.windowController as? MainWindowController)?.windowID)
+                    store.createTab(url: url.absoluteString, window: windowID)
                     actions.closeLibrary()
                 }
             }
@@ -909,9 +911,9 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             v.identifier = .init("boost")
             v.show(b, icon: boostIcon(b), ink: colors.isDark ? .white : .black,
                    hoverFill: colors.hoverFill, tint: switchTint, knob: switchKnob)
-            v.open = { [store, actions] in
+            v.open = { [store, actions, windowID] in
                 // Opens the site, where the boost shows.
-                _ = store.createTab(url: "https://\(b.host)/", select: true)
+                _ = store.createTab(url: "https://\(b.host)/", select: true, window: windowID)
                 actions.closeLibrary()
             }
             return v

@@ -66,3 +66,21 @@ extension TabCustomIcon {
         }
     }
 }
+
+extension ArcSpaceIcon {
+    /// The icon of an Arc space with this `iconType`. No `iconType` is Remove Icon in Arc, a dot in
+    /// its dock, and stays icon-less (#252). `symbolExists` says whether macOS has an SF Symbol of
+    /// that name, for Arc's `symbol` case, which names one directly.
+    public static func icon(_ iconType: [String: Any]?, symbolExists: (String) -> Bool) -> SpaceIcon {
+        guard let iconType else { return .none }
+        if let e = iconType["emoji_v2"] as? String { return SpaceIcon(emoji: e, symbol: nil) }
+        if let code = iconType["emoji"] as? Int, let scalar = UnicodeScalar(code) { return .emoji(String(Character(scalar))) }
+        if let name = iconType["icon"] as? String, let symbol = symbol(forArcIcon: name) { return .symbol(symbol) }
+        if let name = iconType["symbol"] as? String, !name.isEmpty, symbolExists(name) { return .symbol(name) }
+        return .emoji(fallback)
+    }
+}
+
+extension SpaceIcon {
+    public static let pickerSymbols = ArcSpaceIcon.picker.map(\.symbol)
+}

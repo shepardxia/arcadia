@@ -587,7 +587,7 @@ final class CaptureView: NSView {
     private func makeMenu(png: Data) -> CaptureMenu {
         // Only the easels that fit the page inside its margins (a Peek or a Little Window is short).
         let room = bounds.height - 2 * ContentCapture.menuMargin
-        let menu = CaptureMenu(easels: CaptureOverlay.easels(), maxHeight: room) { [weak self] action in
+        let menu = CaptureMenu(png: png, easels: CaptureOverlay.easels(), maxHeight: room) { [weak self] action in
             guard let self else { return }
             self.isSettled = false
             if action == .retake {
@@ -864,10 +864,14 @@ final class CaptureBubble: NSView {
 /// narrows the rows as you type; 40 pt rows with a 13 pt symbol centred 25 pt in at white 30 % and
 /// 14 pt medium text from 41 pt at white 90 %; sections apart by 9 pt with a hairline 10 pt in from
 /// both sides. The last section is where the capture can go: New Easel, then each easel by name
-/// (CraCore CaptureMenuLayout). Arc's Save to Library and Edit rows Cra doesn't have yet.
+/// (CraCore CaptureMenuLayout).
 final class CaptureMenu: NSView, NSTextFieldDelegate {
     static let cornerRadius: CGFloat = 10
 
+    private let fileName: String
+    private let png: Data
+    private var saved: URL?
+    private var saving = false
     private let easels: [CaptureMenuLayout.Destination]
     /// The page's height inside its margins: the menu lists only the easels that fit.
     private let maxHeight: CGFloat
@@ -882,7 +886,9 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
     /// Escape in the field.
     var onCancel: () -> Void = {}
 
-    init(easels: [CaptureMenuLayout.Destination], maxHeight: CGFloat = .infinity, choose: @escaping (CaptureOverlay.Action) -> Void) {
+    init(png: Data, easels: [CaptureMenuLayout.Destination], maxHeight: CGFloat = .infinity, choose: @escaping (CaptureOverlay.Action) -> Void) {
+        fileName = CaptureLibrary.fileName()
+        self.png = png
         self.easels = easels
         self.maxHeight = maxHeight
         self.choose = choose
@@ -929,6 +935,7 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
 
     private static func symbol(_ item: CaptureMenuLayout.Item) -> String {
         switch item {
+        case .library: "photo.on.rectangle"
         case .copy: "doc.on.doc.fill"
         case .save: "square.and.arrow.down.fill"
         case .message: "message.fill"
@@ -938,14 +945,30 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
         }
     }
 
-    private static func action(_ item: CaptureMenuLayout.Item) -> CaptureOverlay.Action {
+    private func activate(_ item: CaptureMenuLayout.Item) {
         switch item {
-        case .copy: .copy
-        case .save: .save
-        case .message: .message
-        case .retake: .retake
-        case .newEasel: .newEasel
-        case .easel(let id): .sendToEasel(id)
+        case .library:
+            guard !saving else { return }
+            saving = true
+            Task { @MainActor in
+                defer { saving = false }
+                do {
+                    saved = try await CaptureLibrary.shared.toggle(png, fileName: fileName, saved: saved)
+                    if let index = rows.firstIndex(where: { $0.item == .library }) {
+                        rowViews[index].showLibraryState(saved: saved != nil)
+                    }
+                } catch {
+                    CraLog.note("Capture library: \(error.localizedDescription)")
+                    let alert = NSAlert(error: error)
+                    if let window { alert.beginSheetModal(for: window, completionHandler: nil) }
+                }
+            }
+        case .copy: choose(.copy)
+        case .save: choose(.save)
+        case .message: choose(.message)
+        case .retake: choose(.retake)
+        case .newEasel: choose(.newEasel)
+        case .easel(let id): choose(.sendToEasel(id))
         }
     }
 
@@ -969,7 +992,8 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
             }
             for row in section {
                 let index = rowViews.count
-                let v = CaptureMenuRow(title: row.title, symbol: Self.symbol(row.item)) { [weak self] in self?.choose(Self.action(row.item)) }
+                let v = CaptureMenuRow(title: row.title, symbol: Self.symbol(row.item)) { [weak self] in self?.activate(row.item) }
+                if row.item == .library { v.showLibraryState(saved: saved != nil) }
                 v.onHover = { [weak self] inside in
                     if inside { self?.selected = index } else if self?.selected == index { self?.selected = nil }
                 }
@@ -1038,7 +1062,7 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
     private func runSelected() -> Bool {
         if let i = selected { rowViews[i].run(); return true }
         guard let row = CaptureMenuLayout.defaultRow(sections, filter: field.stringValue) else { return false }
-        choose(Self.action(row.item))
+        activate(row.item)
         return true
     }
 
@@ -1110,8 +1134,24 @@ final class CaptureMenuRow: NSView {
         icon.frame = NSRect(x: 25 - 10, y: (bounds.height - 20) / 2, width: 20, height: 20)
         label.sizeToFit()
         // A long easel name ends in an ellipsis inside the menu.
-        label.frame.size.width = min(label.frame.width, bounds.width - 41 - 14)
+        checkmark?.frame = NSRect(x: bounds.width - 32, y: (bounds.height - 16) / 2, width: 16, height: 16)
+        label.frame.size.width = min(label.frame.width, bounds.width - 41 - (checkmark == nil ? 14 : 36))
         label.frame.origin = NSPoint(x: 41, y: ((bounds.height - label.frame.height) / 2).rounded())
+    }
+
+    private var checkmark: NSImageView?
+
+    func showLibraryState(saved: Bool) {
+        let mark = checkmark ?? NSImageView()
+        if checkmark == nil { addSubview(mark); checkmark = mark }
+        mark.image = NSImage(systemSymbolName: saved ? "checkmark.circle.fill" : "circle", accessibilityDescription: nil)
+        mark.contentTintColor = CaptureStyle.menuText
+        mark.setAccessibilityElement(false)
+        label.stringValue = saved ? "Saved to Library" : "Save to Library"
+        setAccessibilityRole(.checkBox)
+        setAccessibilityLabel("Save to Library")
+        setAccessibilityValue(saved ? 1 : 0)
+        needsLayout = true
     }
 
     override func updateTrackingAreas() {
@@ -1143,68 +1183,24 @@ final class CaptureMenuRow: NSView {
 
 // MARK: - Pointers and sound
 
-/// Arc's two capture pointers, drawn the same way: a dark camera with a white outline over an
-/// element that a click would take, and a crosshair with that camera at its top right elsewhere.
+private let captureArtwork = Bundle.main.url(forResource: "CaptureArtwork", withExtension: "bundle").flatMap(Bundle.init(url:))
+
 @MainActor
 enum CaptureCursors {
-    static let camera: NSCursor = {
-        let size = NSSize(width: 24, height: 19)
-        let image = NSImage(size: size, flipped: false) { r in
-            drawCamera(in: r.insetBy(dx: 1, dy: 1))
-            return true
-        }
-        return NSCursor(image: image, hotSpot: NSPoint(x: size.width / 2, y: size.height / 2))
-    }()
+    static let camera = cursor("camera-cursor", hotSpot: CGPoint(x: 12, y: 9.5))
+    static let cross = cursor("camera-cross-cursor", hotSpot: CGPoint(x: 25, y: 25))
 
-    static let cross: NSCursor = {
-        let size = NSSize(width: 34, height: 32)
-        let image = NSImage(size: size, flipped: false) { _ in
-            // The crosshair: 16 pt arms, 1.5 pt dark lines on a light halo, centred 9 pt from the
-            // bottom-left; the camera above and right of it.
-            let c = NSPoint(x: 9, y: 9)
-            for (color, width) in [(NSColor.white.withAlphaComponent(0.8), 3.5), (NSColor(white: 0.17, alpha: 1), 1.5)] {
-                color.setStroke()
-                let p = NSBezierPath()
-                p.lineWidth = width
-                p.move(to: NSPoint(x: c.x - 8, y: c.y)); p.line(to: NSPoint(x: c.x + 8, y: c.y))
-                p.move(to: NSPoint(x: c.x, y: c.y - 8)); p.line(to: NSPoint(x: c.x, y: c.y + 8))
-                p.stroke()
-            }
-            drawCamera(in: NSRect(x: 12, y: 14, width: 21, height: 16))
-            return true
-        }
-        // Hot spots count from the top-left.
-        return NSCursor(image: image, hotSpot: NSPoint(x: 9, y: size.height - 9))
-    }()
-
-    /// A camera body with a lens ring and a dot, dark with a white outline, in `r` (y up).
-    private static func drawCamera(in r: NSRect) {
-        let body = NSRect(x: r.minX, y: r.minY, width: r.width, height: r.height * 0.78)
-        let hump = NSRect(x: r.midX - r.width * 0.2, y: body.maxY - 2, width: r.width * 0.4, height: r.height * 0.22 + 2)
-        let shape = NSBezierPath(roundedRect: body, xRadius: 3, yRadius: 3)
-        shape.append(NSBezierPath(roundedRect: hump, xRadius: 1.5, yRadius: 1.5))
-        NSColor.white.setStroke()
-        shape.lineWidth = 2
-        shape.stroke()
-        NSColor(srgbRed: 0.13, green: 0.16, blue: 0.19, alpha: 1).setFill()
-        shape.fill()
-        let d = body.height * 0.5
-        let lens = NSBezierPath(ovalIn: NSRect(x: body.midX - d / 2, y: body.midY - d / 2, width: d, height: d))
-        NSColor.white.setStroke()
-        lens.lineWidth = 1.4
-        lens.stroke()
-        NSColor.white.setFill()
-        NSBezierPath(ovalIn: NSRect(x: body.maxX - 4.5, y: body.maxY - 4.5, width: 2, height: 2)).fill()
+    private static func cursor(_ name: String, hotSpot: CGPoint) -> NSCursor {
+        guard let image = captureArtwork?.image(forResource: name) else { return .crosshair }
+        return NSCursor(image: image, hotSpot: hotSpot)
     }
 }
 
-/// macOS's own screenshot sound, when a capture is taken (Arc plays its capture.wav there). A
-/// system sound plays in the sound server, so the main thread never waits for an output device.
 @MainActor
 enum CaptureSound {
     private static let id: SystemSoundID? = {
         var id: SystemSoundID = 0
-        let url = URL(fileURLWithPath: "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif")
+        guard let url = captureArtwork?.url(forResource: "capture", withExtension: "wav") else { return nil }
         return AudioServicesCreateSystemSoundID(url as CFURL, &id) == noErr ? id : nil
     }()
 

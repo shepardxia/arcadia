@@ -33,7 +33,7 @@ final class MediaScanner {
         // One scan at a time; the folders asked for meanwhile are read next.
         guard !scanning else { pending = folders; return }
         scanning = true
-        let urls = folders.compactMap(Self.url)
+        let urls = [CaptureLibrary.directory] + folders.compactMap(Self.url)
         Task.detached(priority: .utility) {
             var found: [MediaLibrary.File] = []
             let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey]

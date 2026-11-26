@@ -3,11 +3,10 @@ import Foundation
 
 /// Arc's menu beside a capture (Arc 1.173.1, a 2x still, 17 Nov 2026): a "Send To…" field on
 /// top that takes the keyboard, then the capture's actions, Retake, and where it can go: New Easel
-/// and every easel by name, picked straight from the menu. Arc's Save to Library and Edit rows
-/// have no counterpart in Cra and are left out.
+/// and every easel by name, picked straight from the menu. The first row toggles the capture in the Library.
 public enum CaptureMenuLayout {
     public enum Item: Equatable, Sendable {
-        case copy, save, message, retake, newEasel
+        case library, copy, save, message, retake, newEasel
         case easel(UUID)
     }
 
@@ -46,7 +45,7 @@ public enum CaptureMenuLayout {
     public static func sections(easels: [Destination], filter: String = "", maxHeight: CGFloat = .infinity) -> [[Row]] {
         let needle = filter.trimmingCharacters(in: .whitespaces).lowercased()
         func keep(_ rows: [Row]) -> [Row] { needle.isEmpty ? rows : rows.filter { $0.title.lowercased().contains(needle) } }
-        let actions = keep([Row(.copy, "Copy"), Row(.save, "Save..."), Row(.message, "Send via iMessage...")])
+        let actions = keep([Row(.library, "Save to Library"), Row(.copy, "Copy"), Row(.save, "Save..."), Row(.message, "Send via iMessage...")])
         let again = keep([Row(.retake, "Retake")])
         let named = easels.map { Row(.easel($0.id), $0.title.isEmpty ? "Untitled Easel" : $0.title) }
         let newEasel = keep([Row(.newEasel, "New Easel")])

@@ -539,6 +539,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             _ = DownloadHistory.shared.entries
             _ = DownloadHistory.shared.live
             _ = DownloadHistory.shared.thumbnails.count
+            _ = CaptureLibrary.shared.revision
             _ = MediaScanner.shared.files
             _ = BoostStore.shared.boosts
             // An easel made, renamed or deleted, or a capture sent to one (it was only the archive
@@ -559,20 +560,21 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         mediaCard?.isHidden = true
         switch page {
         case .media:
-            guard store.settings.mediaLibraryEnabled else {
+            let external = store.settings.mediaLibraryEnabled
+            MediaScanner.shared.rescan(external ? store.settings.mediaFolders : [])
+            let all = external ? MediaScanner.shared.files : MediaScanner.shared.files.filter {
+                URL(fileURLWithPath: $0.path).deletingLastPathComponent().standardizedFileURL.path == CaptureLibrary.directory.standardizedFileURL.path
+            }
+            if !external && all.isEmpty {
                 showMediaCard()
                 empty.show(symbol: "photo.on.rectangle", title: "", detail: nil)
                 break
             }
-            // Read again whenever the page shows, a search changes or the folders change; the scan is
-            // cheap, off the main thread, and reads only the folders ticked.
-            MediaScanner.shared.rescan(store.settings.mediaFolders)
             if mediaHiddenObserver == nil {
                 mediaHiddenObserver = NotificationCenter.default.addObserver(forName: MediaPreviewController.hidden, object: nil, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated { if self?.page == .media { self?.reload() } }
                 }
             }
-            let all = MediaScanner.shared.files
             let shown = MediaLibrary.shown(all, query: query, hidden: Set(store.settings.mediaHidden))
             out = MediaLibrary.rows(shown).map { .media($0) }
             empty.show(symbol: "photo.on.rectangle", title: all.isEmpty ? "Nothing here yet!" : "No matches",
@@ -631,7 +633,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         }
         rows = out
         needsLayout = true
-        empty.isHidden = !out.isEmpty || (page == .media && !store.settings.mediaLibraryEnabled)
+        empty.isHidden = !out.isEmpty || (page == .media && mediaCard?.isHidden == false)
         scroll.isHidden = out.isEmpty
         table.reloadData()
         refresh()
@@ -771,10 +773,9 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
                 if on { store.settings.mediaFolders.removeAll { $0 == f } } else { store.settings.mediaFolders.append(f) }
             }
         }
-        if store.settings.mediaLibraryEnabled {
-            menu.addItem(.separator())
-            MenuItems.add(menu, "Hide Media") { store.settings.mediaLibraryEnabled = false }
-        }
+        menu.addItem(.separator())
+        let enabled = store.settings.mediaLibraryEnabled
+        MenuItems.add(menu, enabled ? "Hide Media" : "Show Media") { store.settings.mediaLibraryEnabled = !enabled }
         return menu
     }
 

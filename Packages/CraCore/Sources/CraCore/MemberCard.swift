@@ -12,6 +12,8 @@ public struct MemberCard: Equatable, Sendable {
     /// Which of the card's colour themes this member gets (0..<themeCount), from the same seed as the nickname, so
     /// cards differ from member to member as Arc's do.
     public let theme: Int
+    /// The local card uses one of the eight gradients in Arc’s membership artwork.
+    public let gradient: Int
 
     public static let themeCount = 4
 
@@ -35,6 +37,7 @@ public struct MemberCard: Equatable, Sendable {
         let seed = "\(name)|\(Int(since.timeIntervalSince1970))"
         nickname = Self.nickname(seed: seed)
         theme = Self.theme(seed: seed)
+        gradient = Int(Self.hash(seed) % 8) + 1
         self.since = since
         stamps = Self.stamps(since: since, now: now, calendar: calendar)
     }

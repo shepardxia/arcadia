@@ -119,6 +119,11 @@ private struct MemberCardColumn: View {
     }
 }
 
+private enum MemberCardArtwork {
+    static let bundle = Bundle.main.url(forResource: "ARC_MembershipCard", withExtension: "bundle").flatMap(Bundle.init(url:))
+    static func image(_ name: String) -> NSImage? { bundle?.image(forResource: name) }
+}
+
 /// The card itself, 240 × 360 pt like Arc's: a cream card, a picture of Cra's mark on the app icon's sand, the
 /// member's name and nickname, the stamps, and a foot with the date they joined.
 struct MemberCardFace: View {
@@ -153,18 +158,29 @@ struct MemberCardFace: View {
             .padding(.bottom, 10)
             HStack(alignment: .bottom) {
                 HStack(spacing: 0) {
-                    Text("CRA").font(.system(size: 8, weight: .bold)).padding(.horizontal, 6)
-                    Hatch().stroke(theme.deep.opacity(0.7), lineWidth: 0.6).frame(width: 12)
-                        .clipped()
-                        .overlay(Rectangle().stroke(theme.deep, lineWidth: 1))
+                    Text(MemberCardArtwork.bundle == nil ? "CRA" : "ARC").font(.system(size: 8, weight: .bold)).padding(.horizontal, 6)
+                    Group {
+                        if let lines = MemberCardArtwork.image("Lines") {
+                            Image(nsImage: lines).renderingMode(.template).resizable()
+                        } else {
+                            Hatch().stroke(theme.deep.opacity(0.7), lineWidth: 0.6)
+                        }
+                    }
+                    .frame(width: 12).clipped()
+                    .overlay(Rectangle().stroke(theme.deep, lineWidth: 1))
                     Text(card.since.formatted(.dateTime.day().month(.abbreviated).year()))
                         .font(.system(size: 8, weight: .bold)).padding(.horizontal, 6)
                 }
                 .frame(height: 15)
                 .overlay(RoundedRectangle(cornerRadius: 2).stroke(theme.deep, lineWidth: 1))
                 Spacer(minLength: 4)
-                Text("OPEN\nSOURCE").font(.system(size: 9, weight: .regular, design: .serif))
-                    .multilineTextAlignment(.trailing).lineSpacing(-2)
+                if let wordmark = MemberCardArtwork.image("BrowserCompany") {
+                    Image(nsImage: wordmark).renderingMode(.template).resizable().scaledToFit()
+                        .frame(width: 51).accessibilityLabel("The Browser Company")
+                } else {
+                    Text("OPEN\nSOURCE").font(.system(size: 9, weight: .regular, design: .serif))
+                        .multilineTextAlignment(.trailing).lineSpacing(-2)
+                }
             }
             .foregroundStyle(theme.deep)
         }
@@ -174,20 +190,24 @@ struct MemberCardFace: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// Arc's card shows a gradient with a wavy bite out of it, the cream showing through. Cra's bite is its own mark:
-    /// the C's four ribbons, large and cropped by the right and bottom edges, each cut 72 % through the member's
-    /// gradient so they overlap like the mark's translucent segments (Victor picked this, variant D, 12 Nov 2026).
-    private var art: some View {
-        LinearGradient(colors: [theme.light, theme.deep], startPoint: .topLeading, endPoint: .bottomTrailing)
-            .mask {
-                ZStack {
-                    Rectangle()
-                    SegmentedC().blendMode(.destinationOut)
+    @ViewBuilder private var art: some View {
+        if let gradient = MemberCardArtwork.image("fallback-gradient-\(card.gradient)"),
+           let mask = MemberCardArtwork.image("Shape\(card.theme + 1)") {
+            Image(nsImage: gradient).resizable().scaledToFill()
+                .frame(width: 208, height: 192).clipped()
+                .mask(Image(nsImage: mask).resizable())
+        } else {
+            LinearGradient(colors: [theme.light, theme.deep], startPoint: .topLeading, endPoint: .bottomTrailing)
+                .mask {
+                    ZStack {
+                        Rectangle()
+                        SegmentedC().blendMode(.destinationOut)
+                    }
+                    .compositingGroup()
                 }
-                .compositingGroup()
-            }
-            .frame(height: 192)
-            .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                .frame(height: 192)
+                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+        }
     }
 
     var theme: MemberCardTheme { MemberCardTheme.all[card.theme % MemberCardTheme.all.count] }
@@ -251,22 +271,27 @@ private struct MemberStamp: View {
     var body: some View {
         ZStack {
             Circle().fill(MemberCardFace.cream)
-            Circle().stroke(color, lineWidth: 1.5)
-            Circle().inset(by: 4).stroke(color, style: StrokeStyle(lineWidth: 0.8, dash: [2, 1.5]))
-            VStack(spacing: 0) {
-                switch stamp {
-                case .early(let year):
-                    Text("EARLY").font(.system(size: 6.5, weight: .heavy))
-                    Text("’\(year % 100)").font(.system(size: 13, weight: .heavy, design: .rounded))
-                case .months(let n):
-                    Text("\(n)").font(.system(size: 15, weight: .heavy, design: .rounded))
-                    Text(n == 1 ? "MONTH" : "MONTHS").font(.system(size: 5.5, weight: .heavy))
-                case .anniversary(let n):
-                    Text("\(n)").font(.system(size: 15, weight: .heavy, design: .rounded))
-                    Text(n == 1 ? "YEAR" : "YEARS").font(.system(size: 5.5, weight: .heavy))
+            if case .anniversary(let years) = stamp, let ring = MemberCardArtwork.image("stamp") {
+                Image(nsImage: ring).renderingMode(.template).resizable().foregroundStyle(color)
+                Text("\(years)").font(.system(size: 14, weight: .heavy, design: .rounded)).foregroundStyle(color)
+            } else {
+                Circle().stroke(color, lineWidth: 1.5)
+                Circle().inset(by: 4).stroke(color, style: StrokeStyle(lineWidth: 0.8, dash: [2, 1.5]))
+                VStack(spacing: 0) {
+                    switch stamp {
+                    case .early(let year):
+                        Text("EARLY").font(.system(size: 6.5, weight: .heavy))
+                        Text("’\(year % 100)").font(.system(size: 13, weight: .heavy, design: .rounded))
+                    case .months(let n):
+                        Text("\(n)").font(.system(size: 15, weight: .heavy, design: .rounded))
+                        Text(n == 1 ? "MONTH" : "MONTHS").font(.system(size: 5.5, weight: .heavy))
+                    case .anniversary(let n):
+                        Text("\(n)").font(.system(size: 15, weight: .heavy, design: .rounded))
+                        Text(n == 1 ? "YEAR" : "YEARS").font(.system(size: 5.5, weight: .heavy))
+                    }
                 }
+                .foregroundStyle(color)
             }
-            .foregroundStyle(color)
         }
         .frame(width: 40, height: 40)
     }

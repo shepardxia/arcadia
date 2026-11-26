@@ -109,6 +109,9 @@ cp resources/Cra.sdef "$APP/Contents/Resources/Cra.sdef"
 [ -d resources/app-icons ] && cp -R resources/app-icons "$APP/Contents/Resources/app-icons"
 ARC_REFERENCE="${CRA_ARC_REFERENCE:-/Applications/Arc.app}"
 if [ "${CRA_RELEASE:-}" != 1 ] && [ "${CRA_SIGN_IDENTITY:--}" = - ] && [ -d "$ARC_REFERENCE/Contents/Resources/ARCClients_BaseAssets.bundle" ]; then
+  if [ -d "$ARC_REFERENCE/Contents/Resources/ARC_MembershipCard.bundle" ]; then
+    cp -R "$ARC_REFERENCE/Contents/Resources/ARC_MembershipCard.bundle" "$APP/Contents/Resources/"
+  fi
   swift scripts/stage-arc-icons.swift "$ARC_REFERENCE" "$APP/Contents/Resources" "$STAGE/Arc.iconset"
   iconutil -c icns "$STAGE/Arc.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
   # AppKit can use the 128pt Retina image for the 256pt standard image of an icns.

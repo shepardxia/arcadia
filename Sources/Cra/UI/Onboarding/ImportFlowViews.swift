@@ -27,7 +27,6 @@ struct ImportFlowView: View {
         ZStack(alignment: .topLeading) {
             c.background
             if model.step == .outro {
-                // Dia's RebrandOutroView fills the window: logo, then the welcome line.
                 OutroStep(model: model, c: c)
                     .transition(.opacity)
             } else {
@@ -104,14 +103,8 @@ private struct DefaultBrowserStep: View {
     var body: some View {
         let system = model.system
         ZStack(alignment: .topLeading) {
-            Text("Fast, secure, and packed with all your browser essentials")
-                .font(.system(size: 29, weight: .regular, design: .serif))
-                .tracking(-0.6)
-                .foregroundStyle(c.title)
-                .lineLimit(2)
-                .lineSpacing(1)
-                .frame(width: ImportMetrics.columnWidth, alignment: .topLeading)
-                .offset(y: ImportMetrics.titleTop)
+            StepHeader(title: "Go steady with Arc?",
+                       subtitle: "Make Arc your default browser so links open here.", c: c)
             VStack(alignment: .leading, spacing: 8) {
                 SelectableRow(c: c, checked: system.isDefaultBrowser || model.setAsDefault, disabled: system.isDefaultBrowser,
                               toggle: { model.setAsDefault.toggle() }) {
@@ -151,8 +144,8 @@ private struct SourceStep: View {
     let c: ImportColors
     var body: some View {
         ZStack(alignment: .topLeading) {
-            StepHeader(title: "Import now to get connected",
-                       subtitle: "Import once and stay in your flow. Your spaces, tabs, folders and extensions come with you.", c: c)
+            StepHeader(title: model.firstRun ? "Get us up to speed." : "Import from another browser",
+                       subtitle: "Bring your most important tabs, passwords, history, and bookmarks with you.", c: c)
             let cols = [GridItem(.fixed(ImportMetrics.card.width), spacing: ImportMetrics.gap),
                         GridItem(.fixed(ImportMetrics.card.width))]
             // Three rows of cards fit; more browsers scroll under a soft edge.

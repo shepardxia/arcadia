@@ -6,13 +6,13 @@ import SwiftUI
 // docs/arc-reverse-engineering.md, "Dia import onboarding" and "Dia onboarding
 // steps"). First launch runs Dia's order: cover page, default browser, privacy,
 // import (browser → Safari export / unlock passwords → spaces → extensions →
-// progress → passwords result), pinned tabs, personalization, outro. Import
+// progress → passwords result), Space theme, favorite apps and membership card. Import
 // from the menu runs only the import part.
 
 enum ImportStep: Int, Comparable {
     case cover, defaultBrowser, privacy
     case source, safariExport, passwordsFile, unlock, spaces, extensions, progress, credentialsResult
-    case pinnedTabs, personalization, outro
+    case personalization, pinnedTabs, outro
     static func < (a: ImportStep, b: ImportStep) -> Bool { a.rawValue < b.rawValue }
 }
 
@@ -123,7 +123,9 @@ final class ImportFlowModel {
     private var pinsLoaded = false
 
     // Personalization step.
-    private(set) var chosenTheme: Int?
+    private(set) var chosenTheme: SpaceTheme?
+    private let initialSpaceID: UUID
+    private var setupSpace: Space? { store.space(importedSpaceID ?? initialSpaceID) }
 
     private var faviconCache: [String: NSImage] = [:]
     private let store: SidebarStore
@@ -143,6 +145,7 @@ final class ImportFlowModel {
     init(store: SidebarStore, favicons: FaviconCache, firstRun: Bool, onClose: @escaping () -> Void,
          onFinish: @escaping (ImportOutcome) -> Void) {
         self.store = store
+        self.initialSpaceID = store.focusedSpace.id
         self.favicons = favicons
         self.firstRun = firstRun
         self.onClose = onClose
@@ -216,7 +219,7 @@ final class ImportFlowModel {
     }
 
     private func goToOnboardingTail() {
-        go(offersPinnedTabs ? .pinnedTabs : .personalization)
+        go(.personalization)
     }
 
     /// Ends the import part: the rest of the onboarding, or close.
@@ -454,7 +457,7 @@ final class ImportFlowModel {
 
     var previewTheme: SpaceTheme? {
         // Personalization previews the picked swatch, or the space's current theme.
-        if step == .personalization { return chosenTheme.map { SpaceTheme.presets[$0] } ?? store.focusedSpace.theme }
+        if step == .personalization { return chosenTheme ?? setupSpace?.theme }
         guard let plan, let i = previewSpace, i < plan.spaces.count else { return nil }
         return plan.spaces[i].theme
     }
@@ -511,11 +514,13 @@ final class ImportFlowModel {
         if let source { NativeMessagingHosts.recordImport(from: source, into: AppPaths.chromiumCache) }
 
         // A fresh install starts with one empty space; once real spaces arrive it only gets in the way.
-        let emptyBefore = firstRun && !selection.spaces.isEmpty
-            ? store.orderedSpaces.filter { store.tabs(under: $0.pinnedContainerID).isEmpty && store.tabs(under: $0.todayContainerID).isEmpty }
-            : []
+        var replacing: [UUID] = []
+        if firstRun, !selection.spaces.isEmpty, let initial = store.space(initialSpaceID),
+           [initial.pinnedContainerID, initial.todayContainerID, initial.favoritesContainerID].allSatisfy({ store.children(of: $0).isEmpty }) {
+            replacing = [initial.id]
+        }
         let result = store.apply(selection, includeArchive: includeArchive, includeSettings: includeSettings,
-                                 replacing: emptyBefore.map(\.id))
+                                 replacing: replacing)
         importedSpaceID = result.spaceIDs.first
         importedProfiles = result.profiles
         favicons.reset()
@@ -592,7 +597,7 @@ final class ImportFlowModel {
     // MARK: Pinned tabs (Dia's PinnedTabsView)
 
     /// Shown unless the favorites grid already has a full row.
-    var offersPinnedTabs: Bool { store.tabs(under: store.focusedSpace.favoritesContainerID).count < 4 }
+    var offersPinnedTabs: Bool { setupSpace.map { store.tabs(under: $0.favoritesContainerID).count < 4 } ?? false }
 
     /// Dia's pre-pinnable apps (PinnedTabs/Icons/* in its Onboarding bundle).
     static let presetPins: [PinCandidate] = [
@@ -654,30 +659,28 @@ final class ImportFlowModel {
     /// Adds the picked sites to the favorites grid and moves on.
     func continueFromPinnedTabs() {
         let picked = pinCandidates.filter { selectedPins.contains($0.host) }
-        if !picked.isEmpty {
+        if let space = setupSpace, !picked.isEmpty {
             var plan = ImportPlan(source: "Onboarding")
             plan.favorites = picked.map { ImportedItem(customTitle: $0.name, pageTitle: $0.name, url: $0.url) }
-            store.apply(plan, includeArchive: false, includeSettings: false)
-            for p in picked { if let icon = pinIcons[p.host], let key = FaviconKey.key(for: p.url) { favicons.store(icon, forKey: key) } }
+            store.apply(plan, includeArchive: false, includeSettings: false, favoritesIn: space)
+            for p in picked {
+                if let icon = pinIcons[p.host], let key = FaviconKey.key(for: p.url) { favicons.store(icon, forKey: key) }
+            }
         }
-        go(.personalization)
+        go(.outro)
     }
 
-    // MARK: Personalization (Dia's PersonalizationView)
+    func chooseTheme(_ theme: SpaceTheme) { chosenTheme = theme }
 
-    func chooseTheme(_ i: Int) {
-        chosenTheme = i
-        var space = store.focusedSpace
-        space.theme = SpaceTheme.presets[i]
-        store.updateSpace(space)
+    var classicLayout: Bool { store.settings.showToolbar }
+
+    func continueFromPersonalization() {
+        if var space = setupSpace, let chosenTheme {
+            space.theme = chosenTheme
+            store.updateSpace(space)
+        }
+        go(offersPinnedTabs ? .pinnedTabs : .outro)
     }
-
-    var classicLayout: Bool {
-        get { store.settings.showToolbar }
-        set { store.settings.showToolbar = newValue }
-    }
-
-    func continueFromPersonalization() { go(.outro) }
 }
 
 /// Dia shows the import as its own 928×544 window with no title bar.

@@ -58,7 +58,7 @@ private struct DefaultBrowserBanner: View {
 // MARK: - The card
 
 /// The card and Arc's three buttons under it: share it, save it as a picture, copy it.
-private struct MemberCardColumn: View {
+struct MemberCardColumn: View {
     @State private var copied = false
 
     private var card: MemberCard {

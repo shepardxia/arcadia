@@ -319,8 +319,8 @@ struct PinnedTabsStep: View {
     private let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: 4)
     var body: some View {
         ZStack(alignment: .topLeading) {
-            StepHeader(title: "Keep your favorites handy",
-                       subtitle: "Pin the apps you use most so they're always a click away in Cra.", c: c)
+            StepHeader(title: "Choose the apps you use most.",
+                       subtitle: "Select your favorite apps to keep them handy in your sidebar.", c: c)
             ScrollView {
                 LazyVGrid(columns: cols, spacing: 10) {
                     ForEach(model.pinCandidates) { p in
@@ -376,70 +376,34 @@ private struct PinCard: View {
     }
 }
 
-// MARK: - Personalization (Dia's PersonalizationView)
+// MARK: - First Space theme
 
-/// Dia 1.54's PersonalizationView: the colour swatches in one row, then "Choose how you would like
-/// to view your tabs:" over two PersonalizationTabLayoutButtons (window illustrations, Dia's
-/// TabLayout/* artwork, with a ring around the picked one and its name underneath). Dia picks a
-/// tab layout; Cra's two layouts place the address bar (Arc's View ▸ Show Toolbar).
 struct PersonalizationStep: View {
-    @Bindable var model: ImportFlowModel
+    let model: ImportFlowModel
     let c: ImportColors
+    @State private var editing = false
+
     var body: some View {
+        let theme = model.previewTheme ?? SpaceTheme.presets[0]
         ZStack(alignment: .topLeading) {
-            StepHeader(title: "Make it yours",
-                       subtitle: "Pick the theme color and layout that feel right for you.", c: c)
-            HStack(spacing: (ImportMetrics.columnWidth - 34 * CGFloat(SpaceTheme.presets.count)) / CGFloat(SpaceTheme.presets.count - 1)) {
-                ForEach(SpaceTheme.presets.indices, id: \.self) { i in
-                    ThemeSwatch(theme: SpaceTheme.presets[i], on: model.chosenTheme == i, c: c) { model.chooseTheme(i) }
+            StepHeader(title: "Add some flair with a theme.",
+                       subtitle: "Pick a color, any color — add your favorite shade to your new home on the internet.", c: c)
+            Button { editing = true } label: {
+                VStack(spacing: 12) {
+                    SpaceBackground(palette: theme.palette)
+                        .frame(width: ImportMetrics.columnWidth, height: 152)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    Text("Click to pick a color").foregroundStyle(c.body)
                 }
             }
-            .frame(width: ImportMetrics.columnWidth, alignment: .leading)
-            .offset(y: ImportMetrics.listTop)
-            Text("Choose where the address bar goes:")
-                .font(.system(size: 13))
-                .foregroundStyle(c.body)
-                .offset(y: 228)
-            HStack(spacing: 12) {
-                // Settings ▸ Tabs ▸ Address Bar offers the same two (#305).
-                ForEach(AddressBarPlacement.allCases, id: \.self) { LayoutTile(placement: $0, model: model, c: c) }
+            .buttonStyle(.plain)
+            .popover(isPresented: $editing) {
+                SpaceStyleEditor(theme: theme, onChange: model.chooseTheme)
             }
-            .offset(y: 252)
+            .offset(y: ImportMetrics.listTop)
             PrimaryButton(title: "Continue", c: c, enabled: true) { model.continueFromPersonalization() }
                 .offset(x: -1, y: ImportMetrics.buttonTop)
         }
-    }
-}
-
-/// Dia's PersonalizationTabLayoutButton: the illustration at its 230×180 artwork size scaled to
-/// the column, a 3 pt ring when picked, the name in TabLayoutLabelText underneath.
-private struct LayoutTile: View {
-    let placement: AddressBarPlacement
-    @Bindable var model: ImportFlowModel
-    let c: ImportColors
-
-    private static let width: CGFloat = (ImportMetrics.columnWidth - 12) / 2
-
-    var body: some View {
-        let toolbar = placement == .toolbar
-        let selected = model.classicLayout == toolbar
-        let k = Self.width / 230
-        VStack(spacing: 7) {
-            LayoutArt(toolbar: toolbar, selected: selected, dark: c.dark)
-                .frame(width: 230, height: 180)
-                .scaleEffect(k, anchor: .topLeading)
-                .frame(width: 230 * k, height: 180 * k, alignment: .topLeading)
-            // TabLayoutLabelText: black 53% / white 60%.
-            Text(placement.title)
-                .font(.system(size: 13))
-                .foregroundStyle(c.dark ? Color.white.opacity(0.6) : Color.black.opacity(0.53))
-        }
-        .contentShape(Rectangle())
-        .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { model.classicLayout = toolbar } }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(placement.title): the address bar \(placement.detail.lowercased())")
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction { model.classicLayout = toolbar }
     }
 }
 
@@ -493,49 +457,23 @@ struct LayoutArt: View {
     }
 }
 
-private struct ThemeSwatch: View {
-    let theme: SpaceTheme
-    let on: Bool
-    let c: ImportColors
-    let tap: () -> Void
-    var body: some View {
-        let colors = theme.colors.map { Color(hex: $0) }
-        Circle()
-            .fill(LinearGradient(colors: colors.count > 1 ? colors : [colors.first ?? .gray, colors.first ?? .gray],
-                                 startPoint: .topLeading, endPoint: .bottomTrailing))
-            .frame(width: 34, height: 34)
-            .overlay(Circle().strokeBorder(c.ink.opacity(on ? 0.95 : 0), lineWidth: 2).padding(-3))
-            .overlay(on ? Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.white).shadow(radius: 1) : nil)
-            .contentShape(Circle())
-            .onTapGesture { withAnimation(.easeOut(duration: 0.12)) { tap() } }
-    }
-}
-
-
-// MARK: - Outro (Dia's RebrandOutroView)
-
 struct OutroStep: View {
     let model: ImportFlowModel
     let c: ImportColors
-    @State private var shown = false
     var body: some View {
-        VStack(spacing: 22) {
-            BrandMark(size: 76)
-                .scaleEffect(shown ? 1 : 0.8)
-                .opacity(shown ? 1 : 0)
-            Text("Welcome to your new\nhome on the internet")
-                .font(.system(size: 34, weight: .regular, design: .serif))
-                .tracking(-0.6)
-                .multilineTextAlignment(.center)
-                .lineSpacing(3)
-                .foregroundStyle(c.title)
-                .opacity(shown ? 1 : 0)
-                .offset(y: shown ? 0 : 12)
-            PrimaryButton(title: "Start browsing", c: c, enabled: true, width: 260) { model.finish() }
-                .opacity(shown ? 1 : 0)
-                .padding(.top, 8)
+        HStack(spacing: 54) {
+            VStack(alignment: .leading, spacing: 18) {
+                let firstName = NSFullUserName().split(whereSeparator: \.isWhitespace).first.map(String.init)
+                Text(firstName.map { "Welcome to Arc, \($0)" } ?? "Welcome to Arc")
+                    .font(.system(size: 34, weight: .regular, design: .serif)).foregroundStyle(c.title)
+                Text("Here’s your Arc Card. Show it off to the world or keep it to yourself.")
+                    .font(.system(size: 15)).foregroundStyle(c.body)
+                PrimaryButton(title: "Start browsing", c: c, enabled: true, width: 260) { model.finish() }
+                    .padding(.top, 10)
+            }
+            .frame(width: 345, alignment: .leading)
+            MemberCardColumn().frame(width: MemberCardFace.size.width)
         }
         .frame(width: ImportWindowController.size.width, height: ImportWindowController.size.height)
-        .onAppear { withAnimation(.spring(response: 0.6, dampingFraction: 0.7).delay(0.15)) { shown = true } }
     }
 }

@@ -595,7 +595,7 @@ extension SidebarStore {
     /// ("JYSK 2"). Favorites on the current space skip URLs it already has. `replacing`
     /// spaces (a fresh install's empty one) are deleted afterwards and don't take titles.
     @discardableResult
-    func apply(_ plan: ImportPlan, includeArchive: Bool, includeSettings: Bool, replacing: [UUID] = []) -> ImportResult {
+    func apply(_ plan: ImportPlan, includeArchive: Bool, includeSettings: Bool, replacing: [UUID] = [], favoritesIn space: Space? = nil) -> ImportResult {
         var result = ImportResult()
         // A tab or favorite Cra already has (an earlier import, the same address twice here) counts as copied.
         result.report = plan.report(includeArchive: includeArchive)
@@ -691,7 +691,7 @@ extension SidebarStore {
             insert(it.children.filter { $0.liveItemURL != nil }, into: folder.id, skip: existingURLs(under: folder.id), pinned: pinned)
         }
 
-        let current = focusedSpace.favoritesContainerID
+        let current = (space ?? focusedSpace).favoritesContainerID
         insert(plan.favorites, into: current, skip: existingURLs(under: current), pinned: true)
 
         // Archive entries and link routes name spaces by title: point them at this import's spaces.

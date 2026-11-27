@@ -639,7 +639,11 @@ final class SidebarTopBarView: NSView {
         let wasCompact = compact
         let wasHeight = preferredHeight
         compact = !store.settings.showToolbar
-        colors = SidebarColors(store.focusedSpace(window: ui.windowID).theme.palette)
+        let space = store.focusedSpace(window: ui.windowID)
+        colors = SidebarColors(space.theme.palette)
+        if colors.isDark, space.standaloneWindowID != nil, space.theme == BlankWindow.theme {
+            colors.textPrimary = .white.withAlphaComponent(0.85)
+        }
         let tab = store.selectedTab(window: ui.windowID)
         devNav = !compact && (tab?.tab.map { store.settings.isDeveloperMode(url: $0.url) } ?? false)
         let active = ui.appActive
@@ -885,6 +889,7 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
     var pinsProfile = "Default"
     var showAccessories = false { didSet { if showAccessories != oldValue { refreshAccessories(animated: true) } } }
     private let label = NSTextField.sidebarLabel(size: 13, weight: .medium)
+    private let addressFade = CAGradientLayer()
     private let search = NSButton()
     private let tip: ArcTooltipAnchorView
     private var accessories: [NSView] = []
@@ -919,7 +924,12 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
         wantsLayer = true
         layer?.cornerRadius = 12
         layer?.cornerCurve = .continuous
-        label.lineBreakMode = .byTruncatingMiddle
+        label.lineBreakMode = .byClipping
+        label.cell?.truncatesLastVisibleLine = false
+        label.wantsLayer = true
+        addressFade.startPoint = CGPoint(x: 0, y: 0.5)
+        addressFade.endPoint = CGPoint(x: 1, y: 0.5)
+        addressFade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
         search.isBordered = false
         search.image = SidebarSymbols.image("magnifyingglass", size: 14, weight: .medium)
         search.imagePosition = .imageOnly
@@ -1075,10 +1085,21 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
             v.frame = NSRect(x: right, y: (h - 28) / 2, width: 28, height: 28)
         }
         search.frame = NSRect(x: 6, y: (h - 24) / 2, width: 24, height: 24)
-        let x: CGFloat = search.isHidden ? 12 : 33
+        let x: CGFloat = search.isHidden ? 13 : 33
         let lh = label.intrinsicContentSize.height
         let labelY = translateLine.isHidden ? (h - lh) / 2 : 6 + (18 - lh) / 2
         label.frame = NSRect(x: x - SidebarText.inset, y: labelY, width: max(0, right - x) + 2 * SidebarText.inset, height: lh)
+        let width = label.bounds.width
+        if width > 0, label.intrinsicContentSize.width > width {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            addressFade.frame = label.bounds
+            addressFade.locations = [0, NSNumber(value: max(0, 1 - 18 / Double(width))), 1]
+            label.layer?.mask = addressFade
+            CATransaction.commit()
+        } else {
+            label.layer?.mask = nil
+        }
         tip.frame = NSRect(x: 0, y: 0, width: right, height: h)
         field?.frame = label.frame
         if !translateLine.isHidden {

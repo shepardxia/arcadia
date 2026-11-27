@@ -423,6 +423,22 @@ final class SidebarGlyphButton: NSView {
 /// FaviconView for AppKit rows: the cached favicon, one-colour glyphs flipped to suit the fill,
 /// a globe while there is none.
 final class SidebarFaviconView: NSImageView {
+    private static let darkFileIcon = fileIcon(color: NSColor(red: 0.88, green: 0.88, blue: 0.94, alpha: 0.30))
+    private static let lightFileIcon = fileIcon(color: NSColor.black.withAlphaComponent(0.24))
+
+    static func filePlaceholder(for url: String?, dark: Bool) -> NSImage? {
+        guard url?.hasPrefix("file:") == true else { return nil }
+        return dark ? darkFileIcon : lightFileIcon
+    }
+
+    private static func fileIcon(color: NSColor) -> NSImage {
+        NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in
+            color.setFill()
+            NSBezierPath(roundedRect: NSRect(x: 1, y: 1, width: 14, height: 14), xRadius: 3, yRadius: 3).fill()
+            return true
+        }
+    }
+
     private var shown: (NSImage?, Bool, Bool)?
 
     init(size: CGFloat = CraMetrics.favicon) {
@@ -1422,7 +1438,7 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
             slash.frame = NSRect(x: x, y: ((h - s.height) / 2).rounded(), width: s.width, height: s.height)
             x += s.width + 5
         } else {
-            x += CraMetrics.favicon + 11
+            x += CraMetrics.favicon + 10
         }
         if showsSound {
             let s = soundButton.size
@@ -2605,7 +2621,7 @@ final class NewTabRowView: SidebarRowView {
         let h = bounds.height
         plus.frame = NSRect(x: CraMetrics.rowLeading, y: 0, width: CraMetrics.favicon, height: h)
         let th = label.intrinsicContentSize.height
-        let x = CraMetrics.rowLeading + CraMetrics.favicon + 9
+        let x = CraMetrics.rowLeading + CraMetrics.favicon + 10
         let w = max(0, bounds.width - 10 - x) + 2 * SidebarText.inset
         guard !preview.isHidden else {
             label.frame = NSRect(x: x - SidebarText.inset, y: (h - th) / 2, width: w, height: th)

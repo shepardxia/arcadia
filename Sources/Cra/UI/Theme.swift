@@ -16,11 +16,11 @@ struct SpacePalette {
         }
     }
     let gradientColors: [Color]
-    let textPrimary: Color
-    let textSecondary: Color
+    var textPrimary: Color
+    var textSecondary: Color
     let textTertiary: Color
     let hoverFill: Color
-    let selectedFill: Color
+    var selectedFill: Color
     let separator: Color
     /// The sidebar URL pill and a favorite tile at rest; both take `pillHoverFill` under the pointer.
     let pillFill: Color

@@ -3012,46 +3012,10 @@ struct BrowserWindowsBehind {
     }
 }
 
-/// Resting face of a standard window button. The native button handles presses, keyboard
-/// access and its hover symbols, and hides or fades this face along with itself.
-private final class LittleWindowButtonFace: NSView {
-    let tint: NSColor
-
-    init(button: NSButton, tint: NSColor) {
-        self.tint = tint
-        super.init(frame: button.bounds)
-        autoresizingMask = [.width, .height]
-        setAccessibilityElement(false)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let base = NSColor(dark ? LittleStripTones.stripLeft : LittleChromeTones.lightStripLeft)
-        let rim = base.blended(withFraction: 0.33, of: tint) ?? base
-        let face = dark ? NSColor(hex: "#6A6A74") : base.blended(withFraction: 0.24, of: .black) ?? base
-        let disc = NSRect(x: bounds.midX - 7, y: bounds.midY - 7, width: 14, height: 14)
-        rim.setFill()
-        NSBezierPath(ovalIn: disc).fill()
-        face.setFill()
-        NSBezierPath(ovalIn: disc.insetBy(dx: 0.75, dy: 0.75)).fill()
-    }
-}
-
 /// A panel like Little Arc's, so it can open on another app's full-screen Space (#186), that
 /// otherwise acts as the window it was: main when titled, Escape left to the page and the app.
 final class LittleWindow: NSPanel {
-    private var lightFaces: [NSWindow.ButtonType: LittleWindowButtonFace] = [:]
-    private weak var lightTrackingHost: NSView?
-    private var lightTracking: NSTrackingArea?
+    private let lightFaces = WindowButtonFaces(sidebar: false)
     /// Arc's open animation: ~120 ms from a small rectangle to the full frame.
     override func animationResizeTime(_ newFrame: NSRect) -> TimeInterval { LittleMetrics.openDuration }
     /// A Peek is borderless (Arc's card has no title bar) but still takes the keyboard, unless it
@@ -3140,47 +3104,19 @@ final class LittleWindow: NSPanel {
     }
 
     private func positionTrafficLights() {
-        guard styleMask.contains(.titled), let host = contentView?.superview else { return }
-        if styleMask.contains(.fullScreen) {
-            lightFaces.values.forEach { $0.isHidden = true }
-            if let lightTracking { lightTrackingHost?.removeTrackingArea(lightTracking) }
-            lightTracking = nil
-            return
-        }
-        let controls: [(NSWindow.ButtonType, NSColor)] = [(.closeButton, .systemRed), (.miniaturizeButton, .systemYellow), (.zoomButton, .systemGreen)]
-        var group = NSRect.null
-        for (i, control) in controls.enumerated() {
-            let (type, tint) = control
-            guard let b = standardWindowButton(type), let sv = b.superview else { continue }
-            let target = NSPoint(x: 17 + CGFloat(i) * 23 - b.frame.width / 2, y: sv.bounds.height - LittleMetrics.barHeight / 2 - b.frame.height / 2)
-            if abs(b.frame.origin.x - target.x) >= 0.5 || abs(b.frame.origin.y - target.y) >= 0.5 { b.setFrameOrigin(target) }
-            if lightFaces[type]?.superview !== b {
-                let face = LittleWindowButtonFace(button: b, tint: tint)
-                b.addSubview(face)
-                lightFaces[type] = face
+        guard styleMask.contains(.titled) else { return }
+        let fullScreen = styleMask.contains(.fullScreen)
+        if !fullScreen {
+            for (i, type) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
+                guard let button = standardWindowButton(type), let parent = button.superview else { continue }
+                let target = NSPoint(x: 17 + CGFloat(i) * 23 - button.frame.width / 2,
+                                     y: parent.bounds.height - LittleMetrics.barHeight / 2 - button.frame.height / 2)
+                if abs(button.frame.minX - target.x) >= 0.5 || abs(button.frame.minY - target.y) >= 0.5 {
+                    button.setFrameOrigin(target)
+                }
             }
-            group = group.union(host.convert(b.bounds, from: b))
         }
-        guard !group.isNull else { return }
-        if lightTrackingHost !== host || lightTracking?.rect != group {
-            if let lightTracking { lightTrackingHost?.removeTrackingArea(lightTracking) }
-            let area = NSTrackingArea(rect: group, options: [.activeAlways, .mouseEnteredAndExited], owner: self, userInfo: nil)
-            host.addTrackingArea(area)
-            lightTrackingHost = host
-            lightTracking = area
-            let over = group.contains(host.convert(mouseLocationOutsideOfEventStream, from: nil))
-            lightFaces.values.forEach { $0.isHidden = over }
-        }
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        if let lightTracking, event.trackingArea === lightTracking { lightFaces.values.forEach { $0.isHidden = true } }
-        else { super.mouseEntered(with: event) }
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        if let lightTracking, event.trackingArea === lightTracking { lightFaces.values.forEach { $0.isHidden = false } }
-        else { super.mouseExited(with: event) }
+        lightFaces.update(in: self, visible: !fullScreen)
     }
 
 }

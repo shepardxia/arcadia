@@ -114,8 +114,11 @@ final class SidebarStore {
         for var s in doc.spaces {
             // An Auto theme saved before #677 gets today's dark half: its colours as Arc keeps them, not darkened.
             if let theme = SpaceThemeVariants.upgradedDarkHalf(s.theme) { s.theme = theme }
+            if s.standaloneWindowID != nil {
+                s.theme = BlankWindow.restoredTheme(s.theme)
+                blankSpaceIDs.insert(s.id)
+            }
             spaces[s.id] = s
-            if s.standaloneWindowID != nil { blankSpaceIDs.insert(s.id) }
         }
         profiles = doc.profiles ?? []
         defaultProfileName = doc.defaultProfileName

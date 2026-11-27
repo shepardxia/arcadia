@@ -149,6 +149,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                backing: .buffered, defer: false)
         super.init(window: window)
+        if isBlank { window.blankWindowFaces = WindowButtonFaces(sidebar: true) }
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
@@ -6854,6 +6855,7 @@ final class CraWindow: NSWindow {
     /// were. With the sidebar hidden the toolbar's toggle and ← sit where they were, and on macOS 27.2
     /// a click on ← there did nothing or zoomed the window (GitHub #449; on 26 the toolbar gets it).
     /// Out of the window, hidden buttons can't take a press on any macOS.
+    var blankWindowFaces: WindowButtonFaces?
     private var trafficLightsParked = false
     private static let parkedShift: CGFloat = 1000
 
@@ -6895,5 +6897,6 @@ final class CraWindow: NSWindow {
                 b.setFrameOrigin(target)
             }
         }
+        blankWindowFaces?.update(in: self, visible: !fullScreen && !trafficLightsParked)
     }
 }

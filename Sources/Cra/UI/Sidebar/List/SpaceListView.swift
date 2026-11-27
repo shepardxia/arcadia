@@ -300,7 +300,14 @@ final class SpaceListView: NSView, NSDraggingSource {
 
     private func build() -> Built? {
         guard let space = store.space(spaceID) else { return nil }
-        let palette = space.theme.palette
+        var palette = space.theme.palette
+        if palette.isDark, space.standaloneWindowID != nil, space.theme == BlankWindow.theme {
+            // The default standalone tab titles keep the blue of Arc's theme. The secondary
+            // row and selection are translucent, so their shades follow the window below.
+            palette.textPrimary = Color(.sRGB, red: 222 / 255, green: 223 / 255, blue: 1, opacity: 1)
+            palette.textSecondary = .white.opacity(0.45)
+            palette.selectedFill = .white.opacity(0.19)
+        }
         let window = ui.windowID
         let drop = ui.listDrop
         let picks = ui.multiSelection
@@ -436,14 +443,14 @@ final class SpaceListView: NSView, NSDraggingSource {
                 return .tab(TabRowModel(
                     id: item.id, depth: row.depth, pinned: pinned, title: title, customTitle: item.title != nil,
                     renameText: item.title ?? title, subtitle: subtitle,
-                    icon: img, flipIcon: flip, liveIcon: liveIcon,
+                    icon: img ?? SidebarFaviconView.filePlaceholder(for: tab.url, dark: palette.isDark), flipIcon: flip, liveIcon: liveIcon,
                     editing: renaming == item.id, selected: selected,
                     highlighted: picks.isEmpty ? selected && !placeholder : picks.contains(item.id),
                     capturing: capturing.contains(item.id), shared: shared.contains(item.id),
                     canShareInstead: shareInstead.contains(item.id), agent: agents.contains(item.id), audible: audible.contains(item.id), muted: tab.muted, unread: item.isUnread,
                     navigatedAway: navigatedAway,
                     focusRing: focusID == item.id, developerMode: developerMode, peeked: row.peeked,
-                    homeIcon: homeImg, homeFlipIcon: homeFlip,
+                    homeIcon: homeImg ?? SidebarFaviconView.filePlaceholder(for: tab.savedURL, dark: palette.isDark), homeFlipIcon: homeFlip,
                     peekIcon: peekBadges[item.id].flatMap { icon($0.iconKey).0 },
                     tidyRename: tidyRename))
             case .split:
@@ -451,7 +458,7 @@ final class SpaceListView: NSView, NSDraggingSource {
                 let cells = children.map { c -> SplitRowModel.Cell in
                     let (img, flip) = icon(c.tab?.iconKey)
                     let title = c.title == nil ? c.tab.map { TidyTitleRules.arc.tidy(c.displayTitle, url: $0.url) } ?? c.displayTitle : c.displayTitle
-                    return .init(id: c.id, title: title, icon: img, flipIcon: flip)
+                    return .init(id: c.id, title: title, icon: img ?? SidebarFaviconView.filePlaceholder(for: c.tab?.url, dark: palette.isDark), flipIcon: flip)
                 }
                 let selected = row.selected
                 return .split(SplitRowModel(

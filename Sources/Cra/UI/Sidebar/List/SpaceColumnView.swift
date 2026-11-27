@@ -91,13 +91,12 @@ final class SpaceColumnView: NSView {
         let tiles = favorites.tilesBottom(forWidth: w - 16)
         // Keep empty columns clipped at their own top; only favorite notes use the pager's overhang.
         layer?.masksToBounds = tiles == nil
-        // A Blank Window (Arc 1.172 captures, 6 Nov): its header sits 5 pt higher than a space's
-        // with no favorites, and its tabs 1.5 pt closer under it.
+        // With no favorites the two headers align. Blank Window tabs have no divider.
         let blank = store.isBlank(space: spaceID)
-        let base = tiles ?? (blank ? -13 : -8)
+        let base = tiles ?? -8
         set(header, NSRect(x: 8, y: base + 8, width: w - 16, height: header.isHidden ? 0 : 36))
         // The list's line sits 11.5 pt into it (3 pt inset, then halfway down the 18 pt divider).
-        let top = base + (!header.isHidden ? (blank ? 41.5 : 43) : tiles == nil ? 4 : 7)
+        let top = base + (!header.isHidden ? (blank ? 41 : 43) : tiles == nil ? 4 : 7)
         set(list, NSRect(x: 0, y: top, width: w, height: max(0, bounds.height - top)))
     }
 }

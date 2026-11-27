@@ -178,6 +178,9 @@ final class ImportFlowModel {
         }
     }
 
+    var memberCardVariation: UInt { store.settings.memberCardVariation }
+    func randomizeMemberCard() { store.settings.memberCardVariation &+= 1 }
+
     var setupTheme: SpaceTheme { chosenTheme ?? setupSpace?.theme ?? SpaceThemeVariants.defaultSpace }
 
     var blockAds: Bool {

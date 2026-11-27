@@ -354,7 +354,7 @@ struct OutroStep: View {
             accent: Color(scheme == .dark ? theme.tintedLight : theme.shaded),
             buttonTitle: "Get Started", next: model.finish
         )) {
-            MemberCardColumn(isFirstRun: true)
+            MemberCardColumn(variation: model.memberCardVariation, randomize: model.randomizeMemberCard)
                 .scaleEffect(0.725)
                 .frame(width: 174, height: 300)
         }

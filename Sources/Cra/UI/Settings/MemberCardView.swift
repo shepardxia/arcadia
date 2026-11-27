@@ -4,6 +4,7 @@ import SwiftUI
 /// Settings' first tab, laid out as Arc 1.172.2's Account tab (Victor, 12 Nov 2026): the default-browser banner over
 /// the window, the member card on the left with Share, Save and Copy under it, and sharing on the right.
 struct MemberPane: View {
+    @Environment(SidebarStore.self) private var store
     private let system = SystemIntegration.shared
     @State private var sharing = false
 
@@ -17,7 +18,7 @@ struct MemberPane: View {
                     .padding(.top, 14)
                 }
                 HStack(alignment: .top, spacing: 34) {
-                    MemberCardColumn()
+                    MemberCardColumn(variation: store.settings.memberCardVariation)
                         .frame(width: MemberCardFace.size.width)
                     ShareCraCard { sharing = true }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -57,13 +58,15 @@ private struct DefaultBrowserBanner: View {
 
 // MARK: - The card
 
-/// The card and Arc's three buttons under it: share it, save it as a picture, copy it.
+/// First run offers another design. Settings offers a clipboard copy of the saved design.
 struct MemberCardColumn: View {
-    var isFirstRun = false
+    let variation: UInt
+    var randomize: (() -> Void)?
+    private var isFirstRun: Bool { randomize != nil }
     @State private var copied = false
 
     private var card: MemberCard {
-        MemberCard(fullName: NSFullUserName(), since: Self.joined, now: Date())
+        MemberCard(fullName: NSFullUserName(), since: Self.joined, now: Date(), variation: variation)
     }
 
     /// The day Cra's data folder was made: the first time Cra ran on this Mac with this profile.
@@ -74,10 +77,9 @@ struct MemberCardColumn: View {
     var body: some View {
         let card = card
         VStack(spacing: isFirstRun ? 33 : 18) {
-            MemberCardFace(card: card)
-                .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+            InteractiveMemberCard(card: card, isFirstRun: isFirstRun)
             HStack(spacing: isFirstRun ? 27 : 34) {
-                if let image = Self.render(card) {
+                if let image = Self.render(card, isFirstRun: isFirstRun) {
                     ShareLink(item: Image(nsImage: image), message: Text(isFirstRun ? "I just signed up for Arc by The Browser Company!" : ShareCra.text),
                               preview: SharePreview(isFirstRun ? "My Arc Card" : "My Cra card", image: Image(nsImage: image))) {
                         Image(systemName: "square.and.arrow.up")
@@ -86,8 +88,14 @@ struct MemberCardColumn: View {
                 }
                 Button { save(card) } label: { Image(systemName: "square.and.arrow.down") }
                     .help("Save your card as a picture")
-                Button { copy(card) } label: { Image(systemName: copied ? "checkmark" : "doc.on.doc") }
-                    .help("Copy your card")
+                if let randomize {
+                    Button(action: randomize) { Image(systemName: "dice") }
+                        .accessibilityLabel("Randomize card")
+                        .help("Randomize your card")
+                } else {
+                    Button { copy(card) } label: { Image(systemName: copied ? "checkmark" : "doc.on.doc") }
+                        .help("Copy your card")
+                }
             }
             .buttonStyle(.plain)
             .font(.system(size: 16))
@@ -95,14 +103,14 @@ struct MemberCardColumn: View {
         }
     }
 
-    @MainActor static func render(_ card: MemberCard) -> NSImage? {
-        let renderer = ImageRenderer(content: MemberCardFace(card: card).environment(\.colorScheme, .light))
+    @MainActor static func render(_ card: MemberCard, isFirstRun: Bool = false) -> NSImage? {
+        let renderer = ImageRenderer(content: MemberCardFace(card: card, isFirstRun: isFirstRun).environment(\.colorScheme, .light))
         renderer.scale = 2
         return renderer.nsImage
     }
 
     private func save(_ card: MemberCard) {
-        guard let image = Self.render(card), let tiff = image.tiffRepresentation,
+        guard let image = Self.render(card, isFirstRun: isFirstRun), let tiff = image.tiffRepresentation,
               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = isFirstRun ? "My Arc Card.png" : "My Cra Card.png"
@@ -120,37 +128,64 @@ struct MemberCardColumn: View {
     }
 }
 
+private struct InteractiveMemberCard: View {
+    let card: MemberCard
+    let isFirstRun: Bool
+    @State private var pointer: CGPoint?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let size = MemberCardFace.size
+        Color.clear.frame(width: size.width, height: size.height)
+            .overlay {
+                MemberCardFace(card: card, isFirstRun: isFirstRun, pointer: reduceMotion ? nil : pointer)
+                    .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+            }
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let point):
+                    pointer = CGPoint(x: 2 * point.x / size.width - 1, y: 2 * point.y / size.height - 1)
+                case .ended:
+                    pointer = nil
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: pointer == nil)
+    }
+}
+
 private enum MemberCardArtwork {
     static let bundle = Bundle.main.url(forResource: "ARC_MembershipCard", withExtension: "bundle").flatMap(Bundle.init(url:))
     static func image(_ name: String) -> NSImage? { bundle?.image(forResource: name) }
 }
 
-/// The card itself, 240 × 360 pt like Arc's: a cream card, a picture of Cra's mark on the app icon's sand, the
-/// member's name and nickname, the stamps, and a foot with the date they joined.
+/// The same face supplies both the interactive card and the still image used for sharing.
 struct MemberCardFace: View {
     static let size = CGSize(width: 240, height: 360)
-    static let cream = Color(.sRGB, red: 1, green: 0.99, blue: 0.92)
+    static let cream = Color(.sRGB, red: 252/255, green: 250/255, blue: 229/255)
     static let blue = Color(.sRGB, red: 0x3f / 255, green: 0x6d / 255, blue: 0xf5 / 255)
     static let coral = Color(.sRGB, red: 0xf0 / 255, green: 0x57 / 255, blue: 0x4f / 255)
     static let green = Color(.sRGB, red: 0x4f / 255, green: 0xbe / 255, blue: 0x7e / 255)
 
     let card: MemberCard
+    var isFirstRun = false
+    var pointer: CGPoint?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             art
             Text(card.name)
-                .font(.system(size: 24, weight: .heavy))
+                .font(.system(size: 24, weight: .bold))
                 .foregroundStyle(theme.deep)
                 .lineLimit(1).minimumScaleFactor(0.5)
-                .padding(.top, 18)
-            Text(card.nickname)
+                .padding(.top, 15)
+            Text(card.nickname.uppercased())
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .foregroundStyle(theme.deep)
                 .padding(.top, 2)
             Spacer(minLength: 0)
             HStack(spacing: -6) {
-                ForEach(Array(card.stamps.enumerated()), id: \.offset) { i, stamp in
+                ForEach(Array((isFirstRun ? [] : card.stamps).enumerated()), id: \.offset) { i, stamp in
                     // Older stamps fade, as Arc's first anniversary is paler than its second.
                     MemberStamp(stamp: stamp, color: theme.deep.opacity(i == card.stamps.count - 1 ? 1 : 0.5))
                         .rotationEffect(.degrees(i % 2 == 0 ? -8 : 6))
@@ -177,7 +212,7 @@ struct MemberCardFace: View {
                 Spacer(minLength: 4)
                 if let wordmark = MemberCardArtwork.image("BrowserCompany") {
                     Image(nsImage: wordmark).renderingMode(.template).resizable().scaledToFit()
-                        .frame(width: 51).accessibilityLabel("The Browser Company")
+                        .frame(width: 46).accessibilityLabel("The Browser Company")
                 } else {
                     Text("OPEN\nSOURCE").font(.system(size: 9, weight: .regular, design: .serif))
                         .multilineTextAlignment(.trailing).lineSpacing(-2)
@@ -188,14 +223,16 @@ struct MemberCardFace: View {
         .padding(16)
         .frame(width: Self.size.width, height: Self.size.height)
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Self.cream))
+        .rotation3DEffect(.degrees(Double(pointer?.y ?? 0) * -5), axis: (x: 1, y: 0, z: 0), perspective: 0.45)
+        .rotation3DEffect(.degrees(Double(pointer?.x ?? 0) * 5), axis: (x: 0, y: 1, z: 0), perspective: 0.45)
+        .scaleEffect(pointer == nil ? 1 : 1.10)
         .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder private var art: some View {
-        if let gradient = MemberCardArtwork.image("fallback-gradient-\(card.gradient)"),
-           let mask = MemberCardArtwork.image("Shape\(card.theme + 1)") {
-            Image(nsImage: gradient).resizable().scaledToFill()
-                .frame(width: 208, height: 192).clipped()
+        if let mask = MemberCardArtwork.image("Shape\(card.shape)") {
+            MemberCardGradient(index: card.gradient, ink: theme.deep, pointer: pointer)
+                .frame(width: 208, height: 192)
                 .mask(Image(nsImage: mask).resizable())
         } else {
             LinearGradient(colors: [theme.light, theme.deep], startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -214,22 +251,69 @@ struct MemberCardFace: View {
     var theme: MemberCardTheme { MemberCardTheme.all[card.theme % MemberCardTheme.all.count] }
 }
 
+/// A mesh follows the pointer beneath the stationary die-cut. Each row is one of the observed card palettes.
+private struct MemberCardGradient: View {
+    let index: Int
+    let ink: Color
+    let pointer: CGPoint?
+    private static let palettes: [[UInt32]] = [
+        [0xab376c, 0xab3958, 0xa53c57, 0x8e2f7b, 0xca425f, 0x953d71, 0xb83668, 0xb62537, 0x942a59],
+        [0x5db596, 0x1ca574, 0x3aad85, 0x81a492, 0x7cc4a8, 0x5bb794, 0x47a57f, 0xadccba, 0xa5b2a1],
+        [0xc87c1b, 0xd98749, 0xc2774c, 0xa26820, 0xb26717, 0xd07b58, 0x4e492b, 0xb26908, 0xb9661e],
+        [0x436481, 0x465a79, 0x536f8f, 0x48769f, 0x2d6d87, 0x737c9d, 0x744997, 0x34658d, 0x44446f],
+        [0x6f4382, 0x554c84, 0x374f7f, 0x904379, 0x6e3785, 0x38497f, 0x985175, 0x6d3e84, 0x484283],
+        [0x259f82, 0x239e81, 0x269982, 0x338d86, 0x23a182, 0x19b683, 0x5b5789, 0x3a7b85, 0x1bb381],
+        [0x2d567c, 0x1d3f55, 0x20374c, 0x3479a1, 0x1c3a54, 0x223955, 0x3b89b4, 0x336584, 0x67688b],
+        [0xd94437, 0xdd422a, 0xd8310e, 0xde3e22, 0xda4026, 0xd53504, 0xd4110a, 0xd1170a, 0xc74604],
+    ]
+    private static let points: [SIMD2<Float>] = [0, 0.5, 1].flatMap { (y: Float) in
+        [0, 0.5, 1].map { SIMD2($0, y) }
+    }
+
+    var body: some View {
+        Group {
+            if #available(macOS 15, *) {
+                MeshGradient(width: 3, height: 3, points: Self.points,
+                             colors: Self.palettes[index - 1].map(MemberCardTheme.rgb))
+            } else if let image = MemberCardArtwork.image("fallback-gradient-\(index)") {
+                Image(nsImage: image).resizable().scaledToFill()
+            } else {
+                LinearGradient(colors: Self.palettes[index - 1].prefix(3).map(MemberCardTheme.rgb),
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
+        }
+        .frame(width: 208, height: 192)
+        .rotationEffect(.degrees(pointer.map { -90 - 70 * Double($0.x) + 24 * Double($0.y) } ?? 0))
+        .scaleEffect(pointer == nil ? 1 : 1.6)
+        .offset(x: (pointer?.x ?? 0) * 10, y: (pointer?.y ?? 0) * 10)
+        .overlay {
+            if let pointer {
+                let center = UnitPoint(x: 0.85 + 0.45 * pointer.x, y: 0.65 + 0.55 * pointer.y)
+                RadialGradient(colors: [ink.opacity(0.52), .clear], center: center,
+                               startRadius: 4, endRadius: 108)
+            }
+        }
+        .overlay(.white.opacity(pointer == nil ? 0 : 0.13))
+        .clipped()
+    }
+}
+
 /// A member's colours: the gradient behind the C, from its light corner to its deep one, and the deep one for the
 /// name and the ink. Pairs of Cra's mark colours (brand/README.md), the light end a tint of the deep one's neighbour.
 struct MemberCardTheme {
     let light: Color
     let deep: Color
 
-    private static func rgb(_ hex: UInt32) -> Color {
+    fileprivate static func rgb(_ hex: UInt32) -> Color {
         Color(.sRGB, red: Double(hex >> 16 & 0xff) / 255, green: Double(hex >> 8 & 0xff) / 255, blue: Double(hex & 0xff) / 255)
     }
 
-    /// Coral, blue, green, sunset: MemberCard.themeCount of them.
+    /// Inks sampled from the first-run card recording.
     static let all = [
-        MemberCardTheme(light: rgb(0xf7c2a6), deep: rgb(0xe23d2e)),
-        MemberCardTheme(light: rgb(0xb9cbff), deep: rgb(0x2f5be8)),
-        MemberCardTheme(light: rgb(0xd3efb9), deep: rgb(0x23945a)),
-        MemberCardTheme(light: rgb(0xfbe3a0), deep: rgb(0xe8692a)),
+        MemberCardTheme(light: rgb(0xf7c2a6), deep: rgb(0xac0a05)),
+        MemberCardTheme(light: rgb(0xb9cbff), deep: rgb(0x551d68)),
+        MemberCardTheme(light: rgb(0xd3efb9), deep: rgb(0x049361)),
+        MemberCardTheme(light: rgb(0xfbe3a0), deep: rgb(0xb30883)),
     ]
 }
 

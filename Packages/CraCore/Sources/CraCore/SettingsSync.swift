@@ -269,6 +269,7 @@ public extension AppSettings {
         s.crashReports = .ask
         s.askedToShare = false
         s.downloadLocations = [:]
+        s.memberCardVariation = 0
         s.hasSeenImportPrompt = false
         s.chromeEngine = AppSettings().chromeEngine
         s.perfRecording = AppSettings.perfRecordingDefault
@@ -286,6 +287,7 @@ public extension AppSettings {
         s.crashReports = crashReports
         s.askedToShare = askedToShare
         s.downloadLocations = downloadLocations
+        s.memberCardVariation = memberCardVariation
         s.hasSeenImportPrompt = hasSeenImportPrompt
         s.chromeEngine = chromeEngine
         s.perfRecording = perfRecording

@@ -14,6 +14,7 @@ public struct MemberCard: Equatable, Sendable {
     public let theme: Int
     /// The local card uses one of the eight gradients in Arc’s membership artwork.
     public let gradient: Int
+    public let shape: Int
 
     public static let themeCount = 4
 
@@ -32,12 +33,14 @@ public struct MemberCard: Equatable, Sendable {
     /// The months the first-year stamp marks.
     public static let monthMilestones = [1, 3, 6]
 
-    public init(fullName: String, since: Date, now: Date, calendar: Calendar = Calendar(identifier: .gregorian)) {
+    public init(fullName: String, since: Date, now: Date, variation: UInt = 0, calendar: Calendar = Calendar(identifier: .gregorian)) {
         name = Self.displayName(fullName)
         let seed = "\(name)|\(Int(since.timeIntervalSince1970))"
-        nickname = Self.nickname(seed: seed)
-        theme = Self.theme(seed: seed)
-        gradient = Int(Self.hash(seed) % 8) + 1
+        let styleSeed = variation == 0 ? seed : "\(seed)|\(variation)"
+        nickname = Self.nickname(seed: styleSeed)
+        theme = Self.theme(seed: styleSeed)
+        shape = Self.theme(seed: seed) + 1
+        gradient = (Int(Self.hash(seed) % 8) + 3 * Int(variation % 8)) % 8 + 1
         self.since = since
         stamps = Self.stamps(since: since, now: now, calendar: calendar)
     }

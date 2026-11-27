@@ -700,8 +700,8 @@ final class SpaceListView: NSView, NSDraggingSource {
 
     // MARK: Layout
 
-    /// SpaceSectionView's stacks: 3 pt on top, pinned rows, the 18 pt divider, then Today; rows
-    /// 1 pt apart and 10 pt in from the sides. Arc 1.171 (31 Oct): every pinned row takes 41 pt,
+    /// SpaceSectionView's stacks: 3 pt on top, pinned rows, the 17 pt divider, then Today; rows
+    /// 1 pt apart and 8 pt in from the sides. Arc 1.171 (31 Oct): every pinned row takes 41 pt,
     /// the first one too, so the first sits 1 pt lower than Today's; nothing pinned takes none.
     /// With Today empty the divider takes no room either: Arc 1.171 (2 Nov) puts New Tab one
     /// pinned row (41 pt) under the last pinned tab, and Cra's line left an 18 pt gap there
@@ -719,7 +719,7 @@ final class SpaceListView: NSView, NSDraggingSource {
             }
             if isDivider {
                 if case .divider(true, _)? = rows[i].eager { afterLine = true } else { afterLine = false }
-                let h: CGFloat = afterLine ? 18 : 0
+                let h: CGFloat = afterLine ? 17 : 0
                 rows[i].frame = NSRect(x: 0, y: y, width: width, height: h)
                 y += h
                 continue
@@ -1064,6 +1064,16 @@ final class SpaceListView: NSView, NSDraggingSource {
         return (h as? TabRowView)?.text ?? "\(type(of: h))"
     }
 
+    /// Button rows paint inside an 8 pt margin but take presses across the sidebar.
+    fileprivate func row(at point: NSPoint) -> SidebarRowView? {
+        guard let row = rows.first(where: {
+            let frame = placed($0)
+            return point.y >= frame.minY && point.y < frame.maxY
+        }), let view = views[row.key],
+              view.activationBounds.contains(view.convert(point, from: document)) else { return nil }
+        return view
+    }
+
     private func hoverAt(_ windowPoint: NSPoint?) {
         var target: SidebarRowView?
         var local = NSPoint.zero
@@ -1072,7 +1082,7 @@ final class SpaceListView: NSView, NSDraggingSource {
         if let wp = windowPoint, ui.spaceSwipe == 0, ui.libraryPage == nil,
            let window, isUncovered(atScreenPoint: window.convertPoint(toScreen: wp)) {
             let p = document.convert(wp, from: nil)
-            if document.shownRect.contains(p), let row = rows.first(where: { placed($0).contains(p) }), let v = views[row.key] {
+            if document.shownRect.contains(p), let v = row(at: p) {
                 target = v
                 local = v.convert(wp, from: nil)
             }
@@ -1137,10 +1147,14 @@ final class SpaceListView: NSView, NSDraggingSource {
             CraLog.note("sidebar double-click: rename")
             ui.renamingID = id
         } else {
-            ui.clearPicks(anchor: id)
-            if ui.keyboardFocusID != nil { ui.keyboardFocusID = nil }
-            store.selectTab(id, window: ui.windowID)
+            activateTab(id)
         }
+    }
+
+    func activateTab(_ id: UUID) {
+        ui.clearPicks(anchor: id)
+        if ui.keyboardFocusID != nil { ui.keyboardFocusID = nil }
+        store.selectTab(id, window: ui.windowID)
     }
 
     /// Close acts on every picked tab when this row is one of them.
@@ -1612,6 +1626,12 @@ final class SpaceListDocument: NSView {
         }
         isMouseInside = false
         list?.pointerMoved(nil)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard hit === self else { return hit }
+        return list?.row(at: convert(point, from: superview)) ?? self
     }
 
     // Right-click on empty list space; rows have their own menus.

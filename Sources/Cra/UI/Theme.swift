@@ -571,7 +571,7 @@ enum CraMetrics {
     static let sidebarDefaultWidth: CGFloat = SidebarResize.snapWidth
     static let rowHeight: CGFloat = 40
     static let rowSpacing: CGFloat = 1
-    static let rowCorner: CGFloat = 10
+    static let rowCorner: CGFloat = 12
     static let favicon: CGFloat = 16
     /// A nested row's step in (Arc 1.171, measured at 1x: favicon 26 → 42, text 45 → 61; GitHub #139).
     static let indent: CGFloat = 16

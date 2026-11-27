@@ -394,6 +394,14 @@ final class SidebarGlyphButton: NSView {
 
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
+    override func isAccessibilityEnabled() -> Bool { enabled }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard enabled else { return false }
+        action()
+        return true
+    }
+
     override func mouseDown(with event: NSEvent) {
         if hold.down(event, enabled: enabled, secondary: secondaryAction.map { f in { [weak self] in if let self { f(self) } } }) { return }
         if turnsOnPress, enabled { glyph.pressTurn(true) }
@@ -623,6 +631,14 @@ class SidebarRowView: NSView {
 
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
+
+    var activationBounds: NSRect {
+        accessibilityRole() == .button ? bounds.insetBy(dx: -CraMetrics.rowInset, dy: 0) : bounds
+    }
+
+    override func accessibilityFrame() -> NSRect {
+        window?.convertToScreen(convert(activationBounds, to: nil)) ?? super.accessibilityFrame()
+    }
 
     func hoverChanged() { refreshBackground() }
     /// The row's resting fill (hover, selection).
@@ -912,6 +928,7 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
         layer?.insertSublayer(regionLayer, at: 1)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
+        setAccessibilityEnabled(true)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -1497,6 +1514,13 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
 
     override func dragItemID(at point: NSPoint) -> UUID? { model?.editing == true ? nil : model?.id }
 
+    override func accessibilityPerformPress() -> Bool {
+        guard let m = model, let list else { return false }
+        if m.editing { commitRename() }
+        list.activateTab(m.id)
+        return true
+    }
+
     /// Arc switches tabs on the press (SidebarRowPress.selectsOnPress): a plain single press on the
     /// row, not on a pinned tab's icon away from home (that one goes back or separates on release).
     override func pressDown(_ event: NSEvent, at point: NSPoint) -> Bool {
@@ -1589,7 +1613,7 @@ struct FolderRowModel: Equatable {
 final class FolderRowView: SidebarRowView, NSTextFieldDelegate {
     private(set) var model: FolderRowModel?
     private let glyph = FolderGlyphView(frame: NSRect(x: 0, y: 0, width: CraMetrics.favicon, height: 20))
-    private let titleLabel = NSTextField.sidebarLabel(size: 14, weight: .medium)
+    private let titleLabel = NSTextField.sidebarLabel(size: 14, weight: .semibold)
     private var renameField: NSTextField?
     private var accessory: NSView?
 
@@ -1599,6 +1623,7 @@ final class FolderRowView: SidebarRowView, NSTextFieldDelegate {
         addSubview(titleLabel)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
+        setAccessibilityEnabled(true)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -1708,7 +1733,7 @@ final class FolderRowView: SidebarRowView, NSTextFieldDelegate {
         f.isBordered = false
         f.drawsBackground = false
         f.focusRingType = .none
-        f.font = .systemFont(ofSize: 14, weight: .medium)
+        f.font = titleLabel.font
         f.textColor = colors.textPrimary
         f.delegate = self
         f.cell?.isScrollable = true
@@ -1753,9 +1778,16 @@ final class FolderRowView: SidebarRowView, NSTextFieldDelegate {
     // Every click toggles, however fast they come: double-click-to-rename made quick
     // open/close clicks start a rename that then swallowed the clicks. Rename is in the menu.
     override func click(_ event: NSEvent, at point: NSPoint) {
-        guard let m = model, let list else { return }
+        _ = toggleFolder()
+    }
+
+    override func accessibilityPerformPress() -> Bool { toggleFolder() }
+
+    private func toggleFolder() -> Bool {
+        guard let m = model, let list else { return false }
         if m.editing { commitRename() }
         list.store.setExpanded(m.id, FolderPeek.clickOpens(expanded: m.expanded))
+        return true
     }
 
     override func contextMenu(at point: NSPoint) -> NSMenu? {
@@ -2461,6 +2493,7 @@ final class NewTabRowView: SidebarRowView {
         addSubview(preview)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
+        setAccessibilityEnabled(true)
         setAccessibilityLabel("New Tab")
         refreshColors()
     }
@@ -2582,6 +2615,12 @@ final class NewTabRowView: SidebarRowView {
         let top = (h - th - ph) / 2
         label.frame = NSRect(x: x - SidebarText.inset, y: top, width: w, height: th)
         preview.frame = NSRect(x: x - SidebarText.inset, y: top + th, width: w, height: ph)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let list else { return false }
+        list.actions.openCommandBar(.newTab)
+        return true
     }
 
     override func click(_ event: NSEvent, at point: NSPoint) {
@@ -2731,9 +2770,10 @@ final class DividerRowView: SidebarRowView {
                 right = tidy.frame.minX + TidyButton.broomInkInset - 9.5
             }
         }
-        let y = (bounds.height - 1) / 2
-        line.frame = NSRect(x: 18, y: y, width: max(0, right - 18), height: 1)
-        squiggle.place(from: 18, to: max(18, right), midY: y + 0.5)
+        let scale = window?.backingScaleFactor ?? 2
+        let y = floor(bounds.midY * scale) / scale
+        line.frame = NSRect(x: 18, y: y, width: max(0, right - 18), height: 1 / scale)
+        squiggle.place(from: 18, to: max(18, right), midY: bounds.midY)
     }
 
     private final class ClearButton: NSView {

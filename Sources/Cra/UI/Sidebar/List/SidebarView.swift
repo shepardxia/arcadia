@@ -1873,7 +1873,7 @@ final class SpaceCellView: NSView, ArcTooltipTarget {
 /// pointer is on it, #608) and, over it, the latest download's "bin" (DownloadsUI.DownloadToLibrary):
 /// the file's thumbnail, 32 pt with 8 pt corners, up and to the right of the glyph. It drops in from 6 pt above, overshoots 12 pt
 /// below and settles (Arc 1.170 at 60 fps), and is faint while the window is in the background.
-final class LibraryButtonView: NSView {
+final class LibraryButtonView: NSView, NSDraggingSource {
     private let store: SidebarStore
     private let ui: SidebarUIState
     private let actions: SidebarActions
@@ -1884,7 +1884,12 @@ final class LibraryButtonView: NSView {
     private let binTip: ArcTooltipAnchorView
     /// The ring on the bin's corner while downloads run (#272).
     private let badge = DownloadProgressBadgeView()
-    private var shownDownload: UInt32?
+    private enum BadgeID: Equatable { case download(UInt32), media(UUID) }
+    private var shownBadge: BadgeID?
+    private var shownPath: String?
+    private var mediaFile: DownloadHistory.Entry?
+    private var pressedFile: (path: String, media: DownloadHistory.Entry?, point: NSPoint)?
+    private var draggedFile = false
     private var hovering = false { didSet { if hovering != oldValue { glyph.setHovered(hovering); refresh() } } }
     var colors = SidebarColors() { didSet { if colors != oldValue { glyph.dark = colors.isDark; badge.colors = colors; refresh() } } }
     static let binOffset = CGSize(width: 9, height: -12)
@@ -1947,17 +1952,33 @@ final class LibraryButtonView: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
 
     private func observe() {
-        let (download, active) = withObservationTracking { (ui.recentDownload, ui.appActive) } onChange: { [weak self] in
+        withObservationTracking {
+            let history = DownloadHistory.shared
+            let download = store.settings.mediaFolders.contains(.downloads) ? ui.recentDownload : nil
+            let badgeID: BadgeID?
+            let path: String?
+            let image: NSImage?
+            if let file = history.mediaBadge, file.date >= (download?.startedAt ?? .distantPast) {
+                badgeID = .media(file.id)
+                path = file.path
+                image = history.thumbnail(for: file.path) ?? NSWorkspace.shared.icon(forFile: file.path)
+                mediaFile = file
+            } else {
+                badgeID = download.map { .download($0.id) }
+                path = download?.path
+                image = download?.image
+                mediaFile = nil
+            }
+            bin.isHidden = badgeID == nil
+            badge.isHidden = mediaFile != nil
+            binImage.contents = image
+            bin.alphaValue = ui.appActive ? 1 : 0.4
+            binTip.text = path.map { ($0 as NSString).lastPathComponent } ?? ""
+            shownPath = path
+            if badgeID != nil, badgeID != shownBadge { drop() }
+            shownBadge = badgeID
+        } onChange: { [weak self] in
             Task { @MainActor in self?.observe() }
-        }
-        guard let download else { bin.isHidden = true; shownDownload = nil; return }
-        bin.isHidden = false
-        binImage.contents = download.image
-        bin.alphaValue = active ? 1 : 0.4
-        binTip.text = (download.path as NSString).lastPathComponent
-        if shownDownload != download.id {
-            shownDownload = download.id
-            drop()
         }
     }
 
@@ -1996,7 +2017,7 @@ final class LibraryButtonView: NSView {
 
     /// The bin reveals its file when clicked. Until the download has one, the part hanging over the
     /// sidebar's next button leaves that button its clicks (#491).
-    private var binHasFile: Bool { !bin.isHidden && ui.recentDownload?.path.isEmpty == false }
+    private var binHasFile: Bool { !bin.isHidden && shownPath?.isEmpty == false }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let p = convert(point, from: superview)
@@ -2037,14 +2058,62 @@ final class LibraryButtonView: NSView {
         return true
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? { LibraryView.mediaSourcesMenu(store) }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        if bin.frame.contains(convert(event.locationInWindow, from: nil)), let shownBadge {
+            let row: DownloadHistory.Listed?
+            switch shownBadge {
+            case .media: row = mediaFile.map(DownloadHistory.Listed.finished)
+            case .download(let id):
+                let history = DownloadHistory.shared
+                row = history.live.first { $0.id == id }.map(DownloadHistory.Listed.live)
+                    ?? history.entries.last { $0.path == shownPath }.map(DownloadHistory.Listed.finished)
+            }
+            if let row {
+                let menu = NSMenu()
+                DownloadRowMenu.fill(menu, for: row)
+                return menu
+            }
+        }
+        return LibraryView.mediaSourcesMenu(store)
+    }
 
-    override func mouseDown(with event: NSEvent) {}
+    override func mouseDown(with event: NSEvent) {
+        draggedFile = false
+        if binHasFile, let path = shownPath, bin.frame.contains(convert(event.locationInWindow, from: nil)) {
+            pressedFile = (path, mediaFile, event.locationInWindow)
+        } else {
+            pressedFile = nil
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let file = pressedFile else { return }
+        let p = event.locationInWindow
+        guard hypot(p.x - file.point.x, p.y - file.point.y) > 3, FileManager.default.fileExists(atPath: file.path) else { return }
+        pressedFile = nil
+        draggedFile = true
+        let item = NSDraggingItem(pasteboardWriter: URL(fileURLWithPath: file.path) as NSURL)
+        item.setDraggingFrame(bin.frame, contents: DownloadHistory.shared.thumbnail(for: file.path) ?? NSWorkspace.shared.icon(forFile: file.path))
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .outsideApplication ? [.copy, .generic] : .copy
+    }
+
     override func mouseUp(with event: NSEvent) {
+        defer { pressedFile = nil }
+        guard !draggedFile else { return }
         let p = convert(event.locationInWindow, from: nil)
-        if binHasFile, bin.frame.contains(p), let path = ui.recentDownload?.path {
-            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-        } else if bounds.contains(p) {
+        if let file = pressedFile, bin.frame.contains(p) {
+            if let media = file.media, MediaLibrary.isMedia(media.path), let window {
+                let frame = window.convertToScreen(convert(bin.frame, to: nil))
+                MediaPreviewController.shared.show([.init(path: media.path, date: media.date)], at: 0, from: frame, over: window)
+                DownloadHistory.shared.readMedia()
+            } else {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file.path)])
+            }
+        } else if pressedFile == nil, bounds.contains(p) {
             actions.toggleLibrary()
         }
     }

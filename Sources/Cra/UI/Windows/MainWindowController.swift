@@ -1595,6 +1595,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// glyph is thrown at it from the pointer (DownloadFlight). Measured on Arc 1.170: the
     /// file stays 30 s after the glyph lands, then fades out over 0.15 s.
     private func showDownloadInSidebar(_ download: CraDownloadInfo, name: String) {
+        guard store.settings.mediaFolders.contains(.downloads) else { return }
         let type = UTType(filenameExtension: (name as NSString).pathExtension) ?? .data
         sidebarUI.recentDownload = RecentDownload(id: download.identifier, path: download.fullPath,
                                                   image: NSWorkspace.shared.icon(for: type))

@@ -33,16 +33,47 @@ final class DownloadHistory {
 
     private(set) var live: [Live] = []
     /// Screenshots the system took lately, listed with the downloads in the hover list (ScreenshotWatcher).
-    var screenshots: [Entry] = []
+    private(set) var screenshots: [Entry] = []
+    private(set) var libraryFiles: [Entry] = []
+    var showsDownloadsInTray = true
+    private(set) var mediaBadge: Entry?
+    @ObservationIgnored private var badgeReadThrough = Date()
+    @ObservationIgnored private var badgeExpiry: ScheduledWork?
+
+    func updateMedia(screenshots: [Entry], libraryFiles: [Entry], clock: Scheduler) {
+        if self.screenshots != screenshots { self.screenshots = screenshots }
+        if self.libraryFiles != libraryFiles { self.libraryFiles = libraryFiles }
+        let files = screenshots + libraryFiles
+        if let mediaBadge, !files.contains(mediaBadge) { clearMediaBadge() }
+        guard let newest = files.max(by: { $0.date < $1.date }), newest.date > badgeReadThrough else { return }
+        let remaining = 30 - max(0, clock.now.timeIntervalSince(newest.date))
+        guard remaining > 0 else { return }
+        clearMediaBadge()
+        badgeReadThrough = newest.date
+        mediaBadge = newest
+        badgeExpiry = clock.after(remaining) { [weak self] in self?.clearMediaBadge() }
+    }
+
+    /// Opening the Library or expanding the flyout marks the current files seen in every window.
+    func readMedia(through date: Date = Date()) {
+        badgeReadThrough = max(badgeReadThrough, date)
+        clearMediaBadge()
+    }
+
+    private func clearMediaBadge() {
+        badgeExpiry?.cancel()
+        badgeExpiry = nil
+        mediaBadge = nil
+    }
     /// Hide from Cra on a screenshot: it stays off the list and Library ▸ Media.
-    @ObservationIgnored var hideScreenshot: (String) -> Void = { _ in }
+    @ObservationIgnored var hideMedia: (String) -> Void = { _ in }
     /// When a download last stopped running (finished, failed or cancelled), for the bin.
     @ObservationIgnored private(set) var lastEnded: Date?
 
     /// The hover list: newest downloads, oldest first: files still on disk, and running, failed
     /// or cancelled ones.
     var recent: [Listed] {
-        DownloadList.tray(entries: entries, live: live, screenshots: screenshots, limit: Self.listLimit) {
+        DownloadList.tray(entries: showsDownloadsInTray ? entries : [], live: showsDownloadsInTray ? live : [], screenshots: screenshots + libraryFiles, limit: Self.listLimit) {
             FileManager.default.fileExists(atPath: $0)
         }
     }
@@ -106,9 +137,9 @@ final class DownloadHistory {
     /// Arc's Hide from Arc: the row leaves both lists, the file stays where it is.
     func hide(_ row: Listed) {
         switch row {
-        case .finished(let e) where isScreenshot(e):
-            screenshots.removeAll { $0.id == e.id }
-            hideScreenshot(e.path)
+        case .finished(let e) where isScreenshot(e) || libraryFiles.contains(e):
+            removeMedia(e)
+            hideMedia(e.path)
         case .finished(let e):
             entries.removeAll { $0.id == e.id }
             file.save(entries)
@@ -124,10 +155,16 @@ final class DownloadHistory {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    if self.isScreenshot(e) { self.screenshots.removeAll { $0.id == e.id } } else { self.hide(.finished(e)) }
+                    if self.isScreenshot(e) || self.libraryFiles.contains(e) { self.removeMedia(e) } else { self.hide(.finished(e)) }
                 }
             }
         }
+    }
+
+    private func removeMedia(_ entry: Entry) {
+        screenshots.removeAll { $0.id == entry.id }
+        libraryFiles.removeAll { $0.id == entry.id }
+        if mediaBadge?.id == entry.id { clearMediaBadge() }
     }
 
     /// A row the screenshot feed put there, not a download.

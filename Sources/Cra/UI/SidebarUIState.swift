@@ -68,7 +68,11 @@ final class SidebarUIState {
     @ObservationIgnored var downloadsListWork: DispatchWorkItem?
     /// The Library page this window's sidebar shows, nil while it shows the tabs (Arc keeps the
     /// Library per window and reopens it on the page last shown).
-    var libraryPage: LibraryPage?
+    var libraryPage: LibraryPage? {
+        didSet {
+            if (oldValue == nil) != (libraryPage == nil) { DownloadHistory.shared.readMedia() }
+        }
+    }
     @ObservationIgnored var lastLibraryPage: LibraryPage = .downloads
     /// A two-finger swipe pulling the Library in from the left of the first space, or back out
     /// (Arc 1.171): how much of it shows, 0 the space, 1 the Library, past 1 while it
@@ -188,6 +192,7 @@ final class SidebarUIState {
 }
 
 struct RecentDownload: Equatable {
+    var startedAt = Date()
     let id: UInt32
     var path: String
     /// The file type's icon until the download finishes, then its Quick Look thumbnail.

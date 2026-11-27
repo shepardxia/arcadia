@@ -9,10 +9,13 @@ import Observation
 final class ScreenshotWatcher {
     static let shared = ScreenshotWatcher()
 
-    private var query: NSMetadataQuery?
-    private var observers: [NSObjectProtocol] = []
+    private var query: LibraryFileQuery?
+    private var folderQuery: LibraryFileQuery?
+    private var folderFiles: [ScreenshotFeed.Shot] = []
     private weak var store: SidebarStore?
     private var shots: [ScreenshotFeed.Shot] = []
+    private var captures: [ScreenshotFeed.Shot] = []
+    private var captureScan: Task<Void, Never>?
     private var refresh: ScheduledWork?
     private var scheduler: Scheduler = LiveScheduler.shared
 
@@ -20,7 +23,7 @@ final class ScreenshotWatcher {
         guard self.store == nil else { return }
         self.store = store
         self.scheduler = scheduler
-        DownloadHistory.shared.hideScreenshot = { [weak store] path in
+        DownloadHistory.shared.hideMedia = { [weak store] path in
             guard let store, !store.settings.mediaHidden.contains(path) else { return }
             store.settings.mediaHidden.append(path)
         }
@@ -28,6 +31,17 @@ final class ScreenshotWatcher {
             Pair(folders: store?.settings.mediaFolders ?? [], hidden: store?.settings.mediaHidden ?? [])
         }) { [weak self] pair in
             self?.settingsChanged(folders: pair.folders)
+        }
+        observeChanges(of: { [weak store] in
+            store?.settings.showLibraryCaptures == true ? CaptureLibrary.shared.revision : nil
+        }) { [weak self] revision in
+            self?.scanCaptures(enabled: revision != nil)
+        }
+        observeChanges(of: { [weak store] in
+            guard let store, store.settings.mediaLibraryEnabled else { return [URL]() }
+            return store.settings.mediaFolders.filter { $0 == .documents || $0 == .desktop }.compactMap(MediaScanner.url)
+        }) { [weak self] folders in
+            self?.watchMediaFolders(folders)
         }
         // The list's day moves on: what aged out leaves it.
         refresh = scheduler.every(15 * 60) { [weak self] in self?.publish() }
@@ -39,6 +53,7 @@ final class ScreenshotWatcher {
     }
 
     private func settingsChanged(folders: [MediaLibrary.Folder]) {
+        DownloadHistory.shared.showsDownloadsInTray = folders.contains(.downloads)
         if ScreenshotFeed.enabled(folders: folders) {
             if query == nil { restartQuery() } else { publish() }
         } else {
@@ -73,55 +88,73 @@ final class ScreenshotWatcher {
     private func restartQuery() {
         guard let store, ScreenshotFeed.enabled(folders: store.settings.mediaFolders) else { return }
         stopQuery()
-        let since = Date().addingTimeInterval(-ScreenshotFeed.window)
-        let q = NSMetadataQuery()
-        q.predicate = NSPredicate(format: "kMDItemIsScreenCapture == 1 AND kMDItemFSCreationDate >= %@", since as NSDate)
         var scopes: [Any] = [NSMetadataQueryUserHomeScope]
         if let folder = Self.screenshotFolder, !folder.path.hasPrefix(NSHomeDirectory() + "/") { scopes.append(folder) }
-        q.searchScopes = scopes
-        q.notificationBatchingInterval = 0.3
-        let center = NotificationCenter.default
-        for name in [Notification.Name.NSMetadataQueryDidFinishGathering, .NSMetadataQueryDidUpdate] {
-            observers.append(center.addObserver(forName: name, object: q, queue: .main) { _ in
-                MainActor.assumeIsolated { ScreenshotWatcher.shared.collect() }
-            })
+        query = LibraryFileQuery(scopes: scopes, matching: NSPredicate(format: "kMDItemIsScreenCapture == 1"),
+                                 accepts: { _, _ in true }) { [weak self] files in
+            self?.shots = files
+            self?.publish()
         }
-        query = q
-        q.start()
     }
 
     private func stopQuery() {
         query?.stop()
         query = nil
-        for o in observers { NotificationCenter.default.removeObserver(o) }
-        observers = []
         shots = []
     }
 
-    private func collect() {
-        guard let q = query else { return }
-        q.disableUpdates()
-        defer { q.enableUpdates() }
-        var found: [ScreenshotFeed.Shot] = []
-        for case let item as NSMetadataItem in q.results {
-            guard let path = item.value(forAttribute: NSMetadataItemPathKey) as? String else { continue }
-            let date = item.value(forAttribute: "kMDItemFSCreationDate") as? Date
-                ?? item.value(forAttribute: NSMetadataItemFSContentChangeDateKey) as? Date ?? .distantPast
-            found.append(.init(path: path, date: date))
-        }
-        shots = found
+    private func watchMediaFolders(_ folders: [URL]) {
+        folderQuery?.stop()
+        folderQuery = nil
+        folderFiles = []
         publish()
+        guard !folders.isEmpty else { return }
+        let directories = Set(folders.map { $0.standardizedFileURL.path })
+        let media = NSPredicate(format: "kMDItemContentTypeTree == 'public.image' OR kMDItemContentTypeTree == 'public.movie'")
+        folderQuery = LibraryFileQuery(scopes: folders, matching: media, accepts: { item, url in
+            // A screenshot in Desktop follows the Screenshots switch. Only the files the Media grid
+            // would show belong here, even though Spotlight also searches nested directories.
+            directories.contains(url.deletingLastPathComponent().standardizedFileURL.path)
+                && MediaLibrary.isMedia(url.path) && (item.value(forAttribute: "kMDItemIsScreenCapture") as? Bool) != true
+        }) { [weak self] files in
+            self?.folderFiles = files
+            self?.publish()
+        }
+    }
+
+    /// Saved captures live in the app's own folder and are available before Show Media is enabled.
+    private func scanCaptures(enabled: Bool) {
+        captureScan?.cancel()
+        guard enabled else { captures = []; publish(); return }
+        let directory = CaptureLibrary.directory
+        captureScan = Task {
+            let files = await Task.detached(priority: .utility) {
+                let keys: Set<URLResourceKey> = [.creationDateKey, .isRegularFileKey]
+                let urls = (try? FileManager.default.contentsOfDirectory(at: directory,
+                    includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])) ?? []
+                return urls.compactMap { url -> ScreenshotFeed.Shot? in
+                    guard MediaLibrary.isMedia(url.path), let values = try? url.resourceValues(forKeys: keys),
+                          values.isRegularFile == true, let date = values.creationDate else { return nil }
+                    return .init(path: url.path, date: date)
+                }
+            }.value
+            guard !Task.isCancelled else { return }
+            captures = files
+            publish()
+        }
     }
 
     private func publish() {
         guard let store else { return }
+        let history = DownloadHistory.shared
+        let hidden = Set(store.settings.mediaHidden)
         let entries = ScreenshotFeed.entries(shots, enabled: ScreenshotFeed.enabled(folders: store.settings.mediaFolders),
-                                             hidden: Set(store.settings.mediaHidden), downloads: DownloadHistory.shared.entries,
-                                             now: scheduler.now)
-        if entries != DownloadHistory.shared.screenshots {
-            DownloadHistory.shared.screenshots = entries
-            CraLog.note("screenshots in the downloads list: \(entries.count)")
-        }
+                                             hidden: hidden, downloads: history.entries, now: scheduler.now)
+        let media = folderFiles + (store.settings.showLibraryCaptures ? captures : [])
+        let saved = ScreenshotFeed.entries(media, enabled: true, hidden: hidden,
+                                           downloads: history.entries + entries, now: scheduler.now)
+        if entries != history.screenshots { CraLog.note("screenshots in the downloads list: \(entries.count)") }
+        history.updateMedia(screenshots: entries, libraryFiles: saved, clock: scheduler)
     }
 
     /// For the `downloads-tray-screenshots` scenario: a picture as the system's screenshot tool saves
@@ -143,5 +176,47 @@ final class ScreenshotWatcher {
         }
         _ = mark.withUnsafeBytes { setxattr(url.path, "com.apple.metadata:kMDItemIsScreenCapture", $0.baseAddress, mark.count, 0, 0) }
         CraLog.note("fake screenshot: \(url.lastPathComponent)")
+    }
+}
+
+/// A live Spotlight result set shared by the screenshot feed and the enabled external media folders.
+@MainActor
+private final class LibraryFileQuery {
+    private let query = NSMetadataQuery()
+    private var observers: [NSObjectProtocol] = []
+
+    init(scopes: [Any], matching predicate: NSPredicate, accepts: @escaping (NSMetadataItem, URL) -> Bool,
+         changed: @escaping ([ScreenshotFeed.Shot]) -> Void) {
+        let since = Date().addingTimeInterval(-ScreenshotFeed.window)
+        query.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+            predicate, NSPredicate(format: "kMDItemFSCreationDate >= %@", since as NSDate)
+        ])
+        query.searchScopes = scopes
+        query.notificationBatchingInterval = 0.3
+        for name in [Notification.Name.NSMetadataQueryDidFinishGathering, .NSMetadataQueryDidUpdate] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: query, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, !self.query.isStopped else { return }
+                    self.query.disableUpdates()
+                    defer { self.query.enableUpdates() }
+                    let files = self.query.results.compactMap { result -> ScreenshotFeed.Shot? in
+                        guard let item = result as? NSMetadataItem,
+                              let path = item.value(forAttribute: NSMetadataItemPathKey) as? String,
+                              accepts(item, URL(fileURLWithPath: path)) else { return nil }
+                        let date = item.value(forAttribute: "kMDItemFSCreationDate") as? Date
+                            ?? item.value(forAttribute: NSMetadataItemFSContentChangeDateKey) as? Date ?? .distantPast
+                        return .init(path: path, date: date)
+                    }
+                    changed(files)
+                }
+            })
+        }
+        query.start()
+    }
+
+    func stop() {
+        query.stop()
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers = []
     }
 }

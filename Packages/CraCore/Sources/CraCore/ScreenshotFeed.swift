@@ -45,7 +45,7 @@ public enum ScreenshotFeed {
             .filter { shot in
                 let name = (shot.path as NSString).lastPathComponent
                 let age = now.timeIntervalSince(shot.date)
-                return extensions.contains((name as NSString).pathExtension.lowercased()) && !name.hasPrefix(".")
+                return (extensions.contains((name as NSString).pathExtension.lowercased()) || MediaLibrary.isMedia(shot.path)) && !name.hasPrefix(".")
                     && age >= -60 && age <= window && !hidden.contains(shot.path) && !downloaded.contains(shot.path)
                     && seen.insert(shot.path).inserted
             }

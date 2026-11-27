@@ -469,7 +469,8 @@ final class SpaceListView: NSView, NSDraggingSource {
                 let cells = children.map { c -> SplitRowModel.Cell in
                     let (img, flip) = icon(c.tab?.iconKey)
                     let title = c.title == nil ? c.tab.map { TidyTitleRules.arc.tidy(c.displayTitle, url: $0.url) } ?? c.displayTitle : c.displayTitle
-                    return .init(id: c.id, title: title, icon: img ?? SidebarFaviconView.pagePlaceholder(for: c.tab?.url, dark: palette.isDark), flipIcon: flip)
+                    return .init(id: c.id, title: title, icon: img ?? SidebarFaviconView.pagePlaceholder(for: c.tab?.url, dark: palette.isDark),
+                                 flipIcon: flip, capturing: capturing.contains(c.id))
                 }
                 let selected = row.selected
                 return .split(SplitRowModel(

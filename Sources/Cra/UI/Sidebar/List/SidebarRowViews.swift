@@ -918,6 +918,53 @@ private final class DropBadgeView: NSView {
 
 // MARK: - Tab row
 
+private final class SidebarRecordingDot: NSView {
+    init() {
+        let diameter = CGFloat(RecordingDot.diameter)
+        super.init(frame: NSRect(x: 0, y: 0, width: diameter, height: diameter))
+        wantsLayer = true
+        layer?.cornerRadius = diameter / 2
+        layer?.backgroundColor = NSColor.systemRed.cgColor
+        _ = ArcTooltipAnchorView.attach(to: self, help: "This tab is using your camera or microphone")
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    static func update(_ dot: inout SidebarRecordingDot?, visible: Bool, in parent: NSView) {
+        if visible {
+            if let dot { dot.syncCapturePulse(); return }
+            let view = SidebarRecordingDot()
+            dot = view
+            parent.addSubview(view)
+        } else {
+            dot?.removeFromSuperview()
+            dot = nil
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncCapturePulse()
+    }
+
+    /// Arc's pulse: the red toward white and back, forever; still under Reduce Motion.
+    private func syncCapturePulse() {
+        guard let layer else { return }
+        let pulse = window != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        guard pulse != (layer.animation(forKey: "pulse") != nil) else { return }
+        guard pulse else { layer.removeAnimation(forKey: "pulse"); return }
+        let red = NSColor.systemRed
+        let a = CABasicAnimation(keyPath: "backgroundColor")
+        a.fromValue = red.cgColor
+        a.toValue = (red.blended(withFraction: CGFloat(RecordingDot.pulseWhite), of: .white) ?? red).cgColor
+        a.duration = RecordingDot.pulseHalfPeriod
+        a.autoreverses = true
+        a.repeatCount = .infinity
+        a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(a, forKey: "pulse")
+    }
+}
+
 struct TabRowModel: Equatable {
     var id: UUID
     var depth: Int
@@ -1339,46 +1386,14 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
         subtitleLabel.isHidden = shownSubtitle == nil || renameField != nil
     }
 
-    /// Arc's recording dot (RecordingDot): before the favicon, pulsing. Made once per row and shown or hidden.
-    private lazy var captureDot: NSView = {
-        let d = CGFloat(RecordingDot.diameter)
-        let dot = NSView(frame: NSRect(x: 0, y: 0, width: d, height: d))
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = d / 2
-        dot.layer?.backgroundColor = NSColor.systemRed.cgColor
-        _ = ArcTooltipAnchorView.attach(to: dot, help: "This tab is using your camera or microphone")
-        addSubview(dot)
-        return dot
-    }()
-    private var showsCaptureDot = false
+    private var captureDot: SidebarRecordingDot?
     /// `cra://debug?recordingDot`: the dot shows, and where it and the favicon are in the row.
     var recordingDotReadout: String {
-        guard showsCaptureDot else { return "dot=0 icon=\(Int(favicon.frame.minX))" }
+        guard let captureDot else { return "dot=0 icon=\(Int(favicon.frame.minX))" }
         let pulsing = captureDot.layer?.animation(forKey: "pulse") != nil
         return "dot=1 x=\(Int(captureDot.frame.minX)) w=\(Int(captureDot.frame.width)) icon=\(Int(favicon.frame.minX)) pulse=\(pulsing ? 1 : 0)"
     }
 
-    /// Arc's pulse: the red toward white and back, forever; still under Reduce Motion.
-    private func syncCapturePulse() {
-        guard let layer = captureDot.layer else { return }
-        let pulse = showsCaptureDot && window != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        guard pulse != (layer.animation(forKey: "pulse") != nil) else { return }
-        guard pulse else { layer.removeAnimation(forKey: "pulse"); return }
-        let red = NSColor.systemRed
-        let a = CABasicAnimation(keyPath: "backgroundColor")
-        a.fromValue = red.cgColor
-        a.toValue = (red.blended(withFraction: CGFloat(RecordingDot.pulseWhite), of: .white) ?? red).cgColor
-        a.duration = RecordingDot.pulseHalfPeriod
-        a.autoreverses = true
-        a.repeatCount = .infinity
-        a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        layer.add(a, forKey: "pulse")
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if showsCaptureDot { syncCapturePulse() }
-    }
     /// Arc 1.171: a playing or muted tab shows a speaker between the favicon and the title (17.5 pt
     /// wide, 8 pt before the title, in the glyph tone); clicking it mutes or unmutes the tab
     /// (31 Oct 2026, issue #28).
@@ -1420,12 +1435,7 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
         guard let m = model, list != nil else { return }
         let id = m.id
         var shown: [NSView] = []
-        if m.capturing != showsCaptureDot {
-            showsCaptureDot = m.capturing
-            captureDot.isHidden = !m.capturing
-            needsLayout = true
-        }
-        if showsCaptureDot { syncCapturePulse() }
+        SidebarRecordingDot.update(&captureDot, visible: m.capturing, in: self)
         let sound = (m.muted || m.audible) && !m.editing
         if sound {
             if soundButton.superview == nil { addSubview(soundButton) }
@@ -1489,10 +1499,10 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
         super.layout()
         guard let m = model else { return }
         let h = bounds.height
-        let lead = RecordingDot.leading(iconX: Double(CraMetrics.rowLeading + CGFloat(m.depth) * CraMetrics.indent), recording: showsCaptureDot)
+        let lead = RecordingDot.leading(iconX: Double(CraMetrics.rowLeading + CGFloat(m.depth) * CraMetrics.indent), recording: m.capturing)
         if let dx = lead.dotX {
             let d = CGFloat(RecordingDot.diameter)
-            captureDot.frame = NSRect(x: CGFloat(dx), y: (h - d) / 2, width: d, height: d)
+            captureDot?.frame = NSRect(x: CGFloat(dx), y: (h - d) / 2, width: d, height: d)
         }
         var x = CGFloat(lead.iconX)
         favicon.frame = NSRect(x: x, y: (h - CraMetrics.favicon) / 2, width: CraMetrics.favicon, height: CraMetrics.favicon)
@@ -1897,6 +1907,7 @@ struct SplitRowModel: Equatable {
         var title: String
         var icon: NSImage?
         var flipIcon: Bool
+        var capturing: Bool
     }
     var id: UUID
     var depth: Int
@@ -2252,6 +2263,8 @@ final class SplitCellView: NSView, ArcTooltipTarget {
     private let favicon = SidebarFaviconView()
     private let titleLabel = NSTextField.sidebarLabel(size: 14)
     private let pill = CALayer()
+    private var capturing = false
+    private var captureDot: SidebarRecordingDot?
     private var close: SidebarGlyphButton?
     private var title = ""
     var hovering = false
@@ -2280,6 +2293,7 @@ final class SplitCellView: NSView, ArcTooltipTarget {
     }
 
     func apply(_ m: SplitRowModel.Cell, colors: SidebarColors, pill shown: Bool) {
+        capturing = m.capturing
         title = m.title
         favicon.show(m.icon, flip: m.flipIcon, colors: colors)
         titleLabel.stringValue = m.title
@@ -2315,7 +2329,16 @@ final class SplitCellView: NSView, ArcTooltipTarget {
         CATransaction.setDisableActions(true)
         pill.frame = bounds.insetBy(dx: 0, dy: SplitRowMetrics.pillInset)
         CATransaction.commit()
-        let fx = SplitRowMetrics.favicon
+        // Arc reserves a 14 pt indicator slot only when the pane can still fit its favicon.
+        let inset = SplitRowMetrics.favicon
+        let slot = CGFloat(RecordingDot.shift)
+        let fits = bounds.width >= 2 * inset + CraMetrics.favicon + slot
+        SidebarRecordingDot.update(&captureDot, visible: capturing && fits && !isHidden, in: self)
+        if let captureDot {
+            let d = captureDot.bounds.width
+            captureDot.setFrameOrigin(NSPoint(x: inset + (slot - d) / 2, y: (h - d) / 2))
+        }
+        let fx = inset + (captureDot == nil ? 0 : slot)
         favicon.frame = NSRect(x: fx, y: (h - CraMetrics.favicon) / 2, width: CraMetrics.favicon, height: CraMetrics.favicon)
         var right = bounds.width
         if let close {

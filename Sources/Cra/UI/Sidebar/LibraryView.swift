@@ -1096,8 +1096,8 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
     /// An archived tab's hover buttons (Arc 1.172.1): the bin removes it from the archive, the
     /// curved arrow brings it back.
     private var remove: (() -> Void)?
-    private let binButton = NSImageView()
-    private let restoreButton = NSImageView()
+    private let binButton = LibraryActionView()
+    private let restoreButton = LibraryActionView()
     /// A download's ••• on hover (Arc 1.17x, #649): Arc's row menu from a click, as a right-click gives it.
     private let moreButton = LibraryActionView()
     private let moreGlyph = NSImageView()
@@ -1136,6 +1136,8 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
             b.setAccessibilityLabel(label)
             card.addSubview(b)
         }
+        binButton.press = { [weak self] in self?.remove?() }
+        restoreButton.press = { [weak self] in self?.restore?() }
         moreButton.wantsLayer = true
         moreButton.layer?.cornerRadius = 8
         moreButton.layer?.cornerCurve = .continuous
@@ -1180,6 +1182,14 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
         isDownloadRow = false
         self.restore = restore
         self.remove = remove
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(e.item.displayTitle)
+        setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "Remove from Archive") { [weak self] in
+            guard let remove = self?.remove else { return false }
+            remove()
+            return true
+        }])
         let ink: NSColor = colors.isDark ? .white : .black
         tile.layer?.contents = nil
         tile.layer?.backgroundColor = ink.withAlphaComponent(0.04).cgColor
@@ -1200,6 +1210,10 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
         self.colors = colors
         isDownloadRow = true
         self.listed = listed
+        setAccessibilityElement(false)
+        setAccessibilityRole(.unknown)
+        setAccessibilityLabel(nil)
+        setAccessibilityCustomActions(nil)
         restore = nil
         remove = nil
         let ink: NSColor = colors.isDark ? .white : .black
@@ -1256,7 +1270,7 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
         // Both rows keep their text origin fixed as the file preview changes size.
         let isDownload = isDownloadRow
         let t: CGFloat = isDownload ? 26 : 24
-        let x: CGFloat = 9
+        let x: CGFloat = isDownload ? 9 : 13
         tile.frame = NSRect(x: x, y: (h - t) / 2, width: t, height: t)
         icon.frame = NSRect(x: (t - 16) / 2, y: (t - 16) / 2, width: 16, height: 16)
         // Arc's archived row on hover: the bin and the restore arrow 34 pt apart, 14 pt from the right.
@@ -1283,6 +1297,12 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
         let top = (h - 33) / 2
         title.frame = NSRect(x: tx - SidebarText.inset, y: top, width: tw + 2 * SidebarText.inset, height: 17)
         detail.frame = NSRect(x: tx - SidebarText.inset, y: top + 18, width: tw + 2 * SidebarText.inset, height: 15)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let restore else { return false }
+        restore()
+        return true
     }
 
     // MARK: Pointer
@@ -1327,7 +1347,7 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
 }
 
 /// The containing row handles mouse input. VoiceOver activates the individual button.
-private final class LibraryActionView: NSView {
+private final class LibraryActionView: NSImageView {
     var press: (() -> Void)?
 
     override func accessibilityPerformPress() -> Bool {

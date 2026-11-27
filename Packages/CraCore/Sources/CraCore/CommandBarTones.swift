@@ -19,8 +19,8 @@ public struct CommandBarTones: Equatable, Sendable {
     /// the bar at 45–50 over anything, which put the darkest theme's selected row below the bar.
     public static func panel(dark: Bool, centeredBrowser: Bool = false) -> ArcThemeData.Color {
         guard dark else { return ArcThemeData.Color(.white, 0.94) }
-        // Arc 1.174's full browser bar over black, middle grey and white reads 19, 33 and 48.
-        let gray = centeredBrowser ? 17.0 / 255 : 26.0 / 255
+        // Arc 1.174's centered bar over matched black, middle grey and white stripes reads 22, 36 and 50.
+        let gray = centeredBrowser ? 21.0 / 255 : 26.0 / 255
         return ArcThemeData.Color(RGB(gray, gray, gray), centeredBrowser ? 0.80 : 0.85)
     }
 

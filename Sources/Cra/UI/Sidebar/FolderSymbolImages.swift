@@ -38,26 +38,13 @@ extension FolderSymbol {
 enum IoniconImage {
     private static let characters = Dictionary(uniqueKeysWithValues: ArcSpaceIcon.picker.map { ($0.symbol, $0.glyph) })
     private static let cache = NSCache<NSString, NSImage>()
-    private static let font: CGFont = {
-        guard let url = Bundle.main.url(forResource: "Ionicons", withExtension: "ttf", subdirectory: "fonts"),
-              let provider = CGDataProvider(url: url as CFURL), let font = CGFont(provider) else {
-            preconditionFailure("Missing or invalid Ionicons font")
-        }
-        return font
-    }()
+    private static let font = BundledSymbolFont(named: "Ionicons")
 
     static func image(for symbol: String, points: CGFloat) -> NSImage? {
         guard let character = characters[symbol] else { return nil }
         let key = "\(symbol)@\(points)" as NSString
         if let image = cache.object(forKey: key) { return image }
-        let face = CTFontCreateWithGraphicsFont(font, points, nil, nil) as NSFont
-        let text = NSAttributedString(string: character, attributes: [.font: face, .foregroundColor: NSColor.black])
-        let image = NSImage(size: NSSize(width: points, height: points), flipped: false) { bounds in
-            let size = text.size()
-            text.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
-            return true
-        }
-        image.isTemplate = true
+        let image = font.image(character, points: points)
         cache.setObject(image, forKey: key)
         return image
     }

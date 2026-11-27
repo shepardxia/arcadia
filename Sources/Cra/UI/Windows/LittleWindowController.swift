@@ -3441,7 +3441,7 @@ final class LittleToolbarView: NSView {
         isInsecure = insecure
         let padlock = tones.map { NSColor($0.padlock) } ?? LittlePalette.insecure
         search.layer?.backgroundColor = insecure ? padlock.withAlphaComponent(0.10).cgColor : nil
-        search.image = SidebarSymbols.image(insecure ? "lock.open" : "magnifyingglass", size: 13, weight: .medium)
+        search.image = insecure ? SidebarSymbols.image("lock.open", size: 13, weight: .medium) : IcoMoonSymbols.littleToolbarSearch
         search.contentTintColor = insecure ? padlock : tones.map(LittlePalette.toolbarIcon)
     }
 
@@ -3470,7 +3470,7 @@ final class LittleToolbarView: NSView {
         let pillW = max(0, openButton.frame.minX - LittleMetrics.pillGap - LittleMetrics.pillLeft)
         pill.frame = NSRect(x: LittleMetrics.pillLeft, y: y, width: pillW, height: ch)
         // The padlock's tile sits 4 pt in from the pill's left and top, 22 pt square.
-        search.frame = isInsecure ? NSRect(x: 4, y: (ch - 22) / 2, width: 22, height: 22) : NSRect(x: 0, y: 0, width: 32, height: ch)
+        search.frame = isInsecure ? NSRect(x: 4, y: (ch - 22) / 2, width: 22, height: 22) : NSRect(x: 0, y: -0.5, width: 32, height: ch)
         // Trailing controls share their hit areas with the shell’s hover handling.
         link.frame = NSRect(x: pillW - 2.5 - 26, y: (ch - 26) / 2, width: 26, height: 26)
         puzzle.frame = NSRect(x: link.frame.minX - 5.5 - 26, y: (ch - 26) / 2 - 0.5, width: 26, height: 26)

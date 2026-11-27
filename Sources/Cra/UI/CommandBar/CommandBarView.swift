@@ -384,7 +384,8 @@ final class CommandBarView: NSView {
         } else {
             leadingIcon.imageScaling = .scaleNone
             if case .symbol(let name) = glyph {
-                leadingIcon.image = SidebarSymbols.image(name, size: centeredBrowser ? 12.5 : 12, weight: centeredBrowser ? .semibold : .medium)
+                leadingIcon.image = (centeredBrowser ? IcoMoonSymbols.commandBarImage(name) : nil)
+                    ?? SidebarSymbols.image(name, size: centeredBrowser ? 12.5 : 12, weight: centeredBrowser ? .semibold : .medium)
             }
             leadingIcon.contentTintColor = centeredBrowser && dark ? .white : NSColor.labelColor.withAlphaComponent(0.85)
             leadingIcon.layer?.masksToBounds = false
@@ -845,9 +846,9 @@ final class CommandBarRowView: NSView {
             }
             emoji.isHidden = true
             icon.isHidden = false
-            let searchGlyph = browserLiteral && s.kind == .search
-            let size: CGFloat = searchGlyph ? 12.5 : (browserLiteral ? 13 : 14)
-            icon.image = SidebarSymbols.image(s.symbol ?? "globe", size: size, weight: searchGlyph ? .semibold : .medium)
+            let symbol = s.symbol ?? "globe"
+            icon.image = (browserLiteral ? IcoMoonSymbols.commandBarImage(symbol) : nil)
+                ?? SidebarSymbols.image(symbol, size: browserLiteral ? 13 : 14, weight: .medium)
             icon.imageScaling = .scaleNone
             icon.contentTintColor = !selected && browserLiteral ? inks.foreground.withAlphaComponent(0.70) : ink
         }
@@ -912,7 +913,7 @@ final class CommandBarRowView: NSView {
         let h = bounds.height
         // 10 pt padding, a 24 pt favicon tile, 8 pt to the title, and a 24 pt arrow tile.
         iconBox.frame = NSRect(x: 10, y: (h - 24) / 2, width: 24, height: 24)
-        icon.frame = iconBox.frame.insetBy(dx: 4, dy: 4).offsetBy(dx: browserLiteral && shown?.0.kind == .search ? 0.5 : 0, dy: 0)
+        icon.frame = iconBox.frame.insetBy(dx: 4, dy: 4)
         let es = emoji.intrinsicContentSize
         emoji.frame = NSRect(x: 10 + (24 - es.width) / 2, y: (h - es.height) / 2, width: es.width, height: es.height)
         var right = bounds.width - 12

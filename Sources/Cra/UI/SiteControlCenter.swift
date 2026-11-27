@@ -47,8 +47,9 @@ enum SiteControlCenterMetrics {
     static let gap: CGFloat = 8
 }
 
-private enum SiteControlArtwork {
-    static let bundle = Bundle.main.url(forResource: "ARC_SiteControlCenter", withExtension: "bundle").flatMap(Bundle.init(url:))
+enum SiteControlArtwork {
+    private static let bundle = Bundle.main.url(forResource: "ARC_SiteControlCenter", withExtension: "bundle").flatMap(Bundle.init(url:))
+    static let sidebarButton = template("icon-control-center")
 
     static func template(_ name: String) -> NSImage? {
         guard let image = bundle?.image(forResource: name)?.copy() as? NSImage else { return nil }

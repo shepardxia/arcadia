@@ -591,6 +591,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                                         : self.store.settings.showToolbar == false ? button?.minY : nil)
         }
         sidebarActions.showExtensionsMenu = { [weak self] in self?.showToolbarExtensionsMenu() }
+        sidebarActions.showSidebarSiteControls = { [weak self] anchor in self?.showToolbarExtensionsMenu(from: anchor) }
         sidebarActions.showTranslate = { [weak self] id, anchor in self?.showTranslate(id, from: anchor) }
         sidebarActions.showBlockedPopups = { [weak self] id, anchor in self?.showBlockedPopups(id, from: anchor) }
         sidebarActions.paneRunExtension = { [weak self] pane, id in

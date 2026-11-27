@@ -904,6 +904,7 @@ enum ReloadMenu {
 
 /// The URL pill on the sidebar's second row while the toolbar is hidden.
 final class SidebarURLPill: NSView, NSTextFieldDelegate {
+    private static let copyLinkIcon = SidebarSymbols.image("link", size: 14, weight: .medium)
     var actions: SidebarActions?
     /// The Chromium profile folder its pinned extensions are listed for, for their menus' Unpin (#695).
     var pinsProfile = "Default"
@@ -912,7 +913,10 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
     private let addressFade = CAGradientLayer()
     private let search = NSButton()
     private let tip: ArcTooltipAnchorView
-    private var accessories: [NSView] = []
+    private var accessories: [ToolbarGlyphButton] = []
+    private var focusWatch: NSKeyValueObservation?
+    private var keyboardFocus = false
+    private var revealsAccessories: Bool { showAccessories || keyboardFocus }
     /// What each of `accessories` is, in order.
     private(set) var shownItems: [ToolbarComposition.Item] = []
     private var hovering = false { didSet { if hovering != oldValue { refreshFill() } } }
@@ -970,6 +974,35 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        focusWatch = window?.observe(\.firstResponder, options: [.initial, .new]) { [weak self] window, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let focused = (window.firstResponder as? NSView)?.isDescendant(of: self) == true
+                guard focused != self.keyboardFocus else { return }
+                self.keyboardFocus = focused
+                self.refreshAccessories(animated: false)
+                self.refreshFill()
+            }
+        }
+        if window == nil, keyboardFocus {
+            keyboardFocus = false
+            refreshAccessories(animated: false)
+            refreshFill()
+        }
+    }
+
+    override var acceptsFirstResponder: Bool {
+        ToolbarKeyboard.takesFocus(enabled: hasTab && field == nil, byClick: NSApp.currentEvent?.isPointerPress == true)
+    }
+    override var canBecomeKeyView: Bool { NSApp.isFullKeyboardAccessEnabled && super.canBecomeKeyView }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill() }
+    override func keyDown(with event: NSEvent) {
+        if ToolbarKeyboard.presses(event) { click() } else { super.keyDown(with: event) }
+    }
+
     /// Arc's "Translation Available" under the address (#310): a second line in the field, the
     /// address's left edge, 17 pt tall, opening the translate popover. Arc 1.17x AX (10 Nov): the
     /// address at 6 pt from the field's top, the line at 23 pt, the tab list 2 pt under it.
@@ -1024,7 +1057,7 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
     }
 
     private func refreshFill() {
-        layer?.backgroundColor = (hovering || field != nil ? colors.pillHoverFill : colors.pillFill).cgColor
+        layer?.backgroundColor = (hovering || keyboardFocus || field != nil ? colors.pillHoverFill : colors.pillFill).cgColor
     }
 
     /// Whether the pins go in this field (else in the grid over the favorites), for its width.
@@ -1036,20 +1069,36 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
     /// (while they leave the address room), Copy Link, then the Site Control Center's sliders,
     /// which show with no extension installed too (#226).
     private func refreshAccessories(animated: Bool) {
-        accessories.forEach { $0.removeFromSuperview() }
-        accessories = []
-        shownItems = []
-        guard showAccessories, search.isHidden, field == nil, let m = model, let actions else { needsLayout = true; return }
+        guard revealsAccessories, search.isHidden, field == nil, let m = model, let actions else {
+            let removed = accessories
+            accessories = []
+            shownItems = []
+            for button in removed { button.removeFromSuperview() }
+            needsLayout = true
+            return
+        }
         pinsInField = PinnedExtensionGrid.fitsInURLField(count: m.pinned.count, fieldWidth: bounds.width)
-        let icons = Dictionary(m.pinned.map { ($0.0, $0.2) }, uniquingKeysWith: { a, _ in a })
+        let pins = Dictionary(m.pinned.map { ($0.0, (name: $0.1, image: $0.2)) }, uniquingKeysWith: { a, _ in a })
         let items = ToolbarComposition.urlFieldAccessories(pinnedExtensions: m.pinned.map(\.0), fieldWidth: bounds.width)
-        for item in showsPeek ? PeekAddress.fieldAccessories(items) : items {
+        let visible = showsPeek ? PeekAddress.fieldAccessories(items) : items
+        let structureChanged = shownItems != visible
+        let buttons = visible.map { item in
+            shownItems.firstIndex(of: item).map { accessories[$0] } ?? ToolbarGlyphButton()
+        }
+        let removed = accessories.filter { !buttons.contains($0) }
+        accessories = buttons
+        shownItems = visible
+        if let focused = window?.firstResponder as? ToolbarGlyphButton, removed.contains(focused) {
+            window?.makeFirstResponder(self)
+        }
+        for button in removed { button.removeFromSuperview() }
+        for (item, b) in zip(visible, buttons) {
             switch item {
             case .pinnedExtension(let id):
-                let b = ToolbarGlyphButton()
                 // Arc's pinned extension buttons have no tooltip (#106), unless they can't run here.
-                b.configure(symbol: nil, image: icons[id] ?? nil, help: protectedMedia.map(ExtensionStore.offOnProtectedMedia) ?? "",
-                            enabled: protectedMedia == nil, width: 28, iconSize: 16, tint: colors.textSecondary)
+                b.configure(symbol: nil, image: pins[id]?.image, help: protectedMedia.map(ExtensionStore.offOnProtectedMedia) ?? "",
+                            enabled: protectedMedia == nil, width: 28, iconSize: 16, tint: colors.textSecondary,
+                            accessibilityName: pins[id]?.name ?? id)
                 b.action = { actions.runExtension(id) }
                 // Arc's menu for the pinned extension (#695).
                 b.menuProvider = { [weak self] in
@@ -1057,44 +1106,58 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
                         ExtensionsMenu.actionMenu(for: $0, profile: self?.pinsProfile ?? "Default", open: { actions.openURL($0) })
                     }
                 }
-                accessories.append(b)
             case .copyURL:
                 let id = showsQuote ? tabID : nil
-                let copy = SidebarGlyphButton(symbol: id == nil ? "link" : "quote.bubble", size: 28, height: 28,
-                                             iconSize: 14, weight: .regular, help: id == nil ? "Copy URL (⇧⌘C)" : "Copy URL as Quote (⌃⇧⌘C)", colors: colors) {}
+                let command = id == nil ? "copyURL" : "copyURLQuote"
+                let name = id == nil ? "Copy URL" : "Copy URL as Quote"
+                let shortcut = KeyBindingRegistry.shared.action(command)?.primary?.display
+                b.imageOffset = id == nil ? NSPoint(x: 0, y: 0.5) : .zero
+                configureAccessory(b, symbol: id == nil ? "link" : "quote.bubble", image: id == nil ? Self.copyLinkIcon : nil, size: 14,
+                                   help: shortcut.map { "\(name) (\($0))" } ?? name, active: m.active)
                 // Arc confirms a click here in place as well as with the toast; ⇧⌘C only toasts (#361).
-                copy.action = { [weak copy] in
+                b.action = { [weak b] in
                     if let id { actions.copySidebarQuote(id) } else { actions.performAction("copyURL") }
-                    copy?.playCopyCheck(glyphSize: 14)
+                    b?.playCopyCheck(glyphSize: 14)
                 }
-                copy.active = m.active
-                accessories.append(copy)
             case .extensions:
-                let e = SidebarGlyphButton(symbol: "slider.horizontal.2.square", size: 28, height: 28, iconSize: 15, weight: .regular, help: "Extensions", colors: colors) { actions.showExtensionsMenu() }
-                e.active = m.active
-                accessories.append(e)
+                configureAccessory(b, symbol: "slider.horizontal.2.square", image: SiteControlArtwork.sidebarButton,
+                                   size: 15, help: "Site Control Center", active: m.active)
+                b.action = { [weak b] in
+                    guard let b, let window = b.window else { return }
+                    actions.showSidebarSiteControls(window.convertToScreen(b.convert(b.bounds, to: nil)))
+                }
             default:
                 continue
             }
-            shownItems.append(item)
-        }
-        for v in accessories {
-            addSubview(v)
+            guard b.superview !== self else { continue }
+            addSubview(b)
             if animated {
-                v.alphaValue = 0
+                b.alphaValue = 0
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = 0.15
-                    v.animator().alphaValue = 1
+                    b.animator().alphaValue = 1
                 }
             }
         }
         needsLayout = true
+        if keyboardFocus, structureChanged || buttons.first?.nextKeyView == nil {
+            // AppKit needs the new buttons' frames to place them in the current Tab sequence.
+            layoutSubtreeIfNeeded()
+            window?.recalculateKeyViewLoop()
+        }
+    }
+
+    private func configureAccessory(_ button: ToolbarGlyphButton, symbol: String, image: NSImage?, size: CGFloat, help: String, active: Bool) {
+        let ink = colors.isDark ? NSColor.white.withAlphaComponent(active ? 0.59 : 0.55)
+                                : NSColor.black.withAlphaComponent(active ? 0.59 : 0.24)
+        button.configure(symbol: symbol, image: image, help: help, enabled: true, width: 28,
+                         iconSize: size, tint: ink, hover: colors.hoverFill)
     }
 
     /// The accessories' hover fill is the sidebar's, not the toolbar's.
     override func layout() {
         super.layout()
-        if let m = model, showAccessories, PinnedExtensionGrid.fitsInURLField(count: m.pinned.count, fieldWidth: bounds.width) != pinsInField {
+        if let m = model, revealsAccessories, PinnedExtensionGrid.fitsInURLField(count: m.pinned.count, fieldWidth: bounds.width) != pinsInField {
             refreshAccessories(animated: false)
         }
         let h = bounds.height
@@ -1235,12 +1298,7 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
     /// Runs the shown button's own action, as a click on it would (scenario hook, #226).
     func debugPress(_ item: ToolbarComposition.Item) -> Bool {
         guard let i = shownItems.firstIndex(of: item) else { return false }
-        switch accessories[i] {
-        case let b as SidebarGlyphButton: b.action()
-        case let b as ToolbarGlyphButton: b.action()
-        default: return false
-        }
-        return true
+        return accessories[i].accessibilityPerformPress()
     }
 }
 
@@ -1256,10 +1314,14 @@ final class TranslateLineButton: NSView {
             label.font = .systemFont(ofSize: isQuote ? 13 : 12, weight: isQuote ? .semibold : .regular)
         }
     }
-    override var acceptsFirstResponder: Bool { isQuote }
+    override var acceptsFirstResponder: Bool {
+        ToolbarKeyboard.takesFocus(enabled: !isHidden, byClick: NSApp.currentEvent?.isPointerPress == true)
+    }
+    override var canBecomeKeyView: Bool { NSApp.isFullKeyboardAccessEnabled && super.canBecomeKeyView }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill() }
     override func keyDown(with event: NSEvent) {
-        if isQuote, event.keyCode == 49 || event.keyCode == 36 { action() }
-        else { super.keyDown(with: event) }
+        if ToolbarKeyboard.presses(event) { action() } else { super.keyDown(with: event) }
     }
     var tint = NSColor.secondaryLabelColor { didSet { refresh() } }
     var hoverTint = NSColor.labelColor { didSet { refresh() } }

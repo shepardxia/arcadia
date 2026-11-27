@@ -802,6 +802,7 @@ private final class ToolbarMenuAction: NSObject {
 /// ToolbarIcon / ToolbarImageButton: a glyph (or an extension's icon) with a rounded hover fill.
 final class ToolbarGlyphButton: NSView {
     var action: () -> Void = {}
+    func playCopyCheck(glyphSize: CGFloat) { imageView.playCopyCheck(glyphSize: glyphSize) }
     /// Right-click menu (a pinned extension's icon options).
     var menuProvider: (() -> NSMenu?)?
     /// Right-click, ⌃-click or a held press (ButtonHold): Back and Forward's history (#416).
@@ -872,7 +873,7 @@ final class ToolbarGlyphButton: NSView {
 
     /// `animated` swaps another symbol in the way Arc swaps refresh and stop.
     func configure(symbol: String?, image: NSImage?, help: String, enabled: Bool, width: CGFloat, iconSize: CGFloat, tint: NSColor,
-                   hover: NSColor = .white.withAlphaComponent(0.1), animated: Bool = false) {
+                   hover: NSColor = .white.withAlphaComponent(0.1), animated: Bool = false, accessibilityName: String? = nil) {
         self.width = width
         self.enabled = enabled
         self.hover = hover
@@ -881,7 +882,8 @@ final class ToolbarGlyphButton: NSView {
             shown = (symbol, image, iconSize, tint, enabled)
             if let symbol {
                 imageView.imageScaling = .scaleNone
-                let glyph = SidebarSymbols.image(symbol, size: iconSize)
+                // A template supplied with a fallback symbol keeps its native canvas and insets.
+                let glyph = image ?? SidebarSymbols.image(symbol, size: iconSize)
                 if animated, was != nil, was != symbol { imageView.swapSymbol(glyph) } else { imageView.image = glyph }
                 turnsOnPress = animated && symbol == "arrow.clockwise"
                 imageView.contentTintColor = enabled ? tint : tint.withAlphaComponent(tint.alphaComponent * 0.4)
@@ -896,7 +898,7 @@ final class ToolbarGlyphButton: NSView {
         }
         iconBox = symbol == nil ? NSSize(width: iconSize, height: iconSize) : nil
         needsLayout = true
-        axLabel = ArcTooltipLabel.split(help).0
+        axLabel = accessibilityName ?? ArcTooltipLabel.split(help).0
         if help.isEmpty {
             tip?.removeFromSuperview()
             tip = nil

@@ -3,9 +3,10 @@ import SwiftUI
 /// Arc's Air Traffic Control sheet (Settings ▸ Links, Arc 1.170), measured from window
 /// captures and the accessibility tree: title and "New Route" over a hairline, one
 /// two-line route per entry ("🔗 URL [Contains ⌃⌄] [text] ⊖" / "↳ Open in [Space ⌃⌄]",
-/// 52 pt tall on a 76 pt pitch), then "Default" below a second hairline. Past Arc (#258):
-/// a Little Window destination gets a second popup under it that picks its space.
+/// 52 pt tall on a 76 pt pitch), then "Default" below a second hairline.
 struct AirTrafficControlView: View {
+    static let size = CGSize(width: 508, height: 500)
+    var showsLittleArcSpaces = false
     @Environment(SidebarStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focusedRoute: UUID?
@@ -14,7 +15,7 @@ struct AirTrafficControlView: View {
         @Bindable var store = store
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                Text("Air Traffic Control").font(.system(size: 13, weight: .bold))
+                Text("Air Traffic Control").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
                 Spacer(minLength: 8)
                 Button { addRoute() } label: { Text("New Route").frame(width: 94) }
                     .controlSize(.large)
@@ -40,10 +41,12 @@ struct AirTrafficControlView: View {
                 Spacer(minLength: 0)
             }
             .padding(.leading, 36)
-            .frame(height: 90)
+            .padding(.top, 24)
+            .frame(height: 89.5, alignment: .top)
         }
         .padding(.horizontal, 24)
-        .frame(width: 508, height: 440)
+        .frame(width: Self.size.width, height: Self.size.height)
+        .modifier(DialogSurface(fill: Color(hex: "#161C2F")))
         // Arc opens the sheet with nothing focused; AppKit would select the first route's text.
         .onAppear { DispatchQueue.main.async { NSApp.keyWindow?.makeFirstResponder(nil) } }
     }
@@ -89,7 +92,7 @@ struct AirTrafficControlView: View {
                 }
                 .labelsHidden()
                 .frame(width: 110)
-                TextField("URL", text: binding(id, \.text), prompt: Text("crabrowser.app"))
+                TextField("URL", text: binding(id, \.text), prompt: Text("arc.net"))
                     .textFieldStyle(.roundedBorder)
                     .focused($focusedRoute, equals: id)
                     .frame(width: 210)
@@ -112,8 +115,7 @@ struct AirTrafficControlView: View {
     }
 
     /// Arc's destination menu: an "Open in Space" header over Most Recent Space and
-    /// every space, then Little Arc after a separator. With Little Window chosen, a second
-    /// popup below it names the space the window opens in (#258).
+    /// Additional Settings also exposes the Space for a Little Arc destination.
     private func destinationPicker(_ selection: Binding<LinkDestination>) -> some View {
         let spaces = store.orderedSpaces
         func known(_ id: UUID?) -> UUID? { id.flatMap { id in spaces.contains { $0.id == id } ? id : nil } }
@@ -144,13 +146,13 @@ struct AirTrafficControlView: View {
                     }
                 }
                 Divider()
-                Text("Little Window").tag(LinkDestination.littleWindowInUse)
+                Text("Little Arc").tag(LinkDestination.littleWindowInUse)
             }
             .labelsHidden()
             .frame(width: 165)
-            if selection.wrappedValue.isLittleWindow {
-                Picker("Little Window space", selection: littleSpace) {
-                    Section("Little Window in") {
+            if showsLittleArcSpaces && selection.wrappedValue.isLittleWindow {
+                Picker("Little Arc Space", selection: littleSpace) {
+                    Section("Little Arc in") {
                         Text("Most Recent Space").tag(UUID?.none)
                         ForEach(spaces) { space in
                             let title = SpaceMenuTitle.plain(space.labeled)

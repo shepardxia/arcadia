@@ -14,7 +14,7 @@ struct LinksPane: View {
             VStack(alignment: .leading, spacing: 0) {
                 Image(nsImage: SettingsArtwork.linksHeader)
                     .resizable().frame(height: 135)
-                    .opacity(scheme == .dark ? 0.85 : 1)
+                    .opacity(0.85)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
                     SettingsBlurb("Little Arc is a smaller, simpler Arc window. It’s perfect for quick lookups and reading funny tweets your friends send you.")
@@ -23,8 +23,7 @@ struct LinksPane: View {
                         // Arc: "Open Little Arc when I press ⌥⌘N in any app" (#195).
                         SettingsSwitchLine("Open Little Arc when I press \(shortcut) in any app", isOn: $store.settings.littleWindowShortcutEverywhere)
                         SettingsCardDivider()
-                        // Arc: "Open Little Arc when clicking on links with ⌥⌘ held" (#373). Off in Cra: a ⌘⌥-click opens
-                        // Split View otherwise (#298).
+                        // With this switch off, ⌥⌘-click opens Split View.
                         SettingsSwitchLine("Open Little Arc when clicking on links with ⌥⌘ held", isOn: $store.settings.littleWindowOnOptionCommandClick)
                         SettingsCardDivider()
                         SettingsSwitchLine("Links from other apps open in Little Arc", isOn: $store.settings.openExternalLinksInLittleWindow)
@@ -49,11 +48,14 @@ struct LinksPane: View {
                         SettingsCardDivider()
                         SettingsSwitchLine("Open a Peek window when clicking on links to other sites", isOn: $store.settings.peekLinksToOtherSites) {
                             if !store.settings.peekInEveryTab {
-                                Text("Note: This only affects Favorites and Pinned tabs").font(.system(size: 13).italic()).foregroundStyle(.secondary)
+                                Text("Note: This only affects Favorites and Pinned tabs")
+                                    .font(.system(size: 12).italic())
+                                    .foregroundStyle(scheme == .dark ? Color.white.opacity(0.465) : Color.black.opacity(0.425))
+                                    .padding(.top, 3)
                             }
                         }
                     }
-                    .padding(.top, 20)
+                    .padding(.top, 24)
 
                     SettingsRule().padding(.top, 24)
 
@@ -67,6 +69,7 @@ struct LinksPane: View {
                     }
                     .padding(.top, 20)
                 }
+                .foregroundStyle(Color(nsColor: SettingsPalette.rowText))
                 .padding(.horizontal, SettingsMetrics.paneInset)
                 .padding(.bottom, SettingsMetrics.paneBottom)
             }
@@ -92,12 +95,19 @@ struct LinksPane: View {
 
 struct AdditionalLinkSettings: View {
     @Environment(SidebarStore.self) private var store
+    @State private var showsRouteSpaces = false
 
     var body: some View {
         @Bindable var store = store
         DisclosureGroup("Additional link and tab settings") {
             VStack(alignment: .leading, spacing: 0) {
                 SettingsCard {
+                    SettingsCardRow {
+                        Text("Choose a Space for Little Arc routes")
+                    } trailing: {
+                        Button("Air Traffic Control…") { showsRouteSpaces = true }
+                    }
+                    SettingsCardDivider()
                     // Not in Arc (GitHub #435): the toolbar floats over the page (ToolbarAutoHide.littleWindowFloats).
                     SettingsSwitchLine("Hide the Little Window toolbar until you need it", isOn: $store.settings.autoHideLittleWindowToolbar) {
                         Text("The page takes the toolbar’s room. Move the pointer to the top of the window and the toolbar slides in over the page. ⌘L still edits the address.")
@@ -147,6 +157,9 @@ struct AdditionalLinkSettings: View {
                 }
             }
             .padding(.top, 8)
+        }
+        .sheet(isPresented: $showsRouteSpaces) {
+            AirTrafficControlView(showsLittleArcSpaces: true).environment(store)
         }
     }
 }

@@ -205,7 +205,7 @@ public struct SiteSearch: Equatable, Sendable {
     public let host: String
     /// `%s` (Arc's list) or Chromium's template.
     public let url: String
-    /// The pill's colour, "#RRGGBB"; nil takes the space's, as the tabs scope does.
+    /// The preset pill colour as #RRGGBB. Other sites use their favicon when available.
     public let color: String?
 
     public init(name: String, host: String, url: String, color: String?) {

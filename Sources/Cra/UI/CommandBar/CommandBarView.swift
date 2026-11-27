@@ -240,19 +240,29 @@ final class CommandBarView: NSView {
             closeTile.contentTintColor = LittlePalette.cardCloseGlyph
         }
         let scope = c.scope
+        let siteColor: String?
+        if c.isOpen, case .site(let site) = scope {
+            if let preset = site.color {
+                siteColor = preset
+            } else {
+                let url = site.searchURL("")
+                let key = FaviconKey.key(for: url)
+                siteColor = favicons.dominantColor(forKey: key)
+                if favicons.image(forKey: key) == nil {
+                    SiteIconLoader.shared.want(.init(url: url, iconKey: key, incognito: c.engine.incognito), into: favicons)
+                }
+            }
+        } else {
+            siteColor = nil
+        }
+        let brand = siteColor.map { NSColor(hex: $0) }
         if c.isOpen, (scope == nil) != (shownScope == nil) {
-            let site: SiteSearch? = if case .site(let site) = scope { site } else { nil }
-            scopeChanged(color: site?.color.map { NSColor(hex: $0) })
+            scopeChanged(color: brand)
         }
         shownScope = c.isOpen ? scope : nil
-        // A site's brand colour; the tabs scope and Chromium's other keywords take the space's, the
-        // colour of its rows (Arc's rows take theirs from the theme's palette, CommandBar.SuggestionsView).
-        let highlight: NSColor
-        if case .site(let site) = scope, let hex = site.color { highlight = NSColor(hex: hex) } else { highlight = Self.ink(tones.selection.rgb, tones.selection.alpha) }
-        // Not in Arc (#457, off by default): the site's colour fills the bar until its search ends. The wash
-        // still plays on Tab and fades into it.
-        shownFill = if c.isOpen, case .site(let site) = scope {
-            ScopedSearchFill.fill(enabled: c.fillsSiteScope, siteColor: site.color, space: tones.selection.rgb, dark: dark)
+        let highlight = brand ?? Self.ink(tones.selection.rgb, tones.selection.alpha)
+        shownFill = if c.isOpen, case .site = scope {
+            ScopedSearchFill.fill(enabled: c.fillsSiteScope, siteColor: siteColor, space: tones.selection.rgb, dark: dark)
         } else { nil }
         if let fill = shownFill { tint.layer?.backgroundColor = Self.ink(fill, 0.97).cgColor }
         // Arc's address panel has no line under its field (#663).

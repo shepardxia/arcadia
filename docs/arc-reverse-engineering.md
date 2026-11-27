@@ -123,7 +123,7 @@ Legend: [O] observed in shipped artifact or data file, [I] inference, [U] unknow
   filled by a `loadedSiteSearchDominantColor` action from `FaviconDominantColorFetcher.fetchColor`. So the hard-coded
   colour follows the engine's URL, not its keyword: YouTube with its keyword edited to `yt` keeps its red. Any other
   engine takes its favicon's dominant colour. Cra keys its palette on the search URL's host (`SiteSearch.init(_:)`,
-  subdomains included) and gives engines outside it the space's colour.
+  subdomains included). For other engines Cra samples the favicon and uses the Space colour while it is unavailable.
   [U] Arc's favicon colour algorithm, and whether its URL match is exact or by host.
 - [O] Scopes (1 Nov, Arc 1.171 Swift field names): `ScopedSearchType` has two cases, `siteSearch` and `typeTravel`;
   there is no tab scope. The bar's state keeps `scopedSearchType`, `scopedSearchColor`,

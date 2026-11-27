@@ -56,6 +56,7 @@ public struct PictureInPictureScrubber: Sendable, Equatable {
     public let wasPlaying: Bool
     /// Where the video is with the drag so far, in seconds.
     public private(set) var position: Double
+    public private(set) var rate = 1.0
     private let pressY: CGFloat
     private var lastX: CGFloat
 
@@ -78,7 +79,8 @@ public struct PictureInPictureScrubber: Sendable, Equatable {
     public mutating func move(to point: CGPoint) -> Double {
         let dx = point.x - lastX
         lastX = point.x
-        position = min(max(position + Double(dx / trackWidth) * duration * Self.rate(above: point.y - pressY), 0), duration)
+        rate = Self.rate(above: point.y - pressY)
+        position = min(max(position + Double(dx / trackWidth) * duration * rate, 0), duration)
         return position
     }
 }

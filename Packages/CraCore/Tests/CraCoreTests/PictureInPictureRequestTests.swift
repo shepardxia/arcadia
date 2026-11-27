@@ -128,6 +128,15 @@ import JavaScriptCore
         }
     }
 
+    @Test func automaticYouTubeVideoCanPlaySilently() {
+        let site = PictureInPictureSite(url: "https://www.youtube.co.uk/watch?v=test")
+        let ask = PictureInPictureRequest.script(engine: .chromium, automatic: true, request: true,
+                                                 startsWhenInaudible: site.startsWhenInaudible)
+        #expect(run(ask, videos: "[{ name: 'film', muted: true }]") == ("ok", "std:film"))
+        #expect(run(ask, videos: "[{ name: 'preview', muted: true, paused: true }]") == ("none", ""))
+        #expect(PictureInPictureSite(url: "https://example.com/youtube.com/") == .other)
+    }
+
     @Test func leavingATabTakesOnlyAVideoPlayingAloud() {
         for engine in [PictureInPictureRequest.Engine.chromium, .webKit] {
             let look = PictureInPictureRequest.script(engine: engine, automatic: true, request: false)

@@ -15,6 +15,15 @@ final class PictureInPictureControlsView: NSView {
 
     var address = "" { didSet { addressLabel.stringValue = address; needsLayout = true } }
 
+    private var site = PictureInPictureSite.other
+
+    func setSource(_ url: String) {
+        site = PictureInPictureSite(url: url)
+        address = PictureInPictureLayout.address(of: url)
+        scrubber.allowsSeeking = site.showsSeekControls
+        needsLayout = true
+    }
+
     /// Where the video is and how long it is, in seconds (0 long: a stream, no scrubber).
     func setTime(position: Double, duration: Double) {
         let had = scrubber.isHidden
@@ -22,6 +31,7 @@ final class PictureInPictureControlsView: NSView {
         if had != scrubber.isHidden { needsLayout = true }
     }
 
+    private let precisionLabel = NSTextField(labelWithString: "")
     private let scrubber = PictureInPictureScrubberView()
     private let scrim = CALayer()
     private let addressLabel = NSTextField(labelWithString: "")
@@ -70,7 +80,20 @@ final class PictureInPictureControlsView: NSView {
         }
         skipBackButton.onClick = { PictureInPictureChrome.shared.actions?.skip(-15) }
         skipAheadButton.onClick = { PictureInPictureChrome.shared.actions?.skip(15) }
+        precisionLabel.alignment = .center
+        precisionLabel.font = .preferredFont(forTextStyle: .headline)
+        precisionLabel.textColor = .white
+        precisionLabel.lineBreakMode = .byTruncatingTail
+        precisionLabel.isHidden = true
+        addSubview(precisionLabel)
         addSubview(scrubber)
+        scrubber.onPrecision = { [weak self] multiplier in
+            guard let label = self?.precisionLabel else { return }
+            if let multiplier {
+                label.stringValue = multiplier == 1 ? "Drag upwards to seek precisely" : "Seeking at \(multiplier)× precision"
+            }
+            label.isHidden = multiplier == nil
+        }
         scrubber.onPress = { [weak self] in self?.show() }
         scrubber.onSeek = { PictureInPictureChrome.shared.actions?.seek($0) }
         scrubber.isPlaying = { PictureInPictureChrome.shared.isPlaying }
@@ -117,8 +140,10 @@ final class PictureInPictureControlsView: NSView {
         // Back to Tab shows its words from 400 pt wide, as in Arc.
         backButton.label = PictureInPictureLayout.labelsBackToTab(width: bounds.width) ? "Back to Tab" : nil
         let bar = PictureInPictureLayout.topBar(width: bounds.width, buttonSize: Self.topButtonSize, backWidth: backButton.fittingWidth,
-                                                addressWidth: addressLabel.stringValue.isEmpty ? 0 : PictureInPictureButton.textWidth(addressLabel))
+                                                addressWidth: addressLabel.stringValue.isEmpty ? 0 : PictureInPictureButton.textWidth(addressLabel),
+                                                showsClose: site.showsClose)
         backButton.frame = bar.back
+        closeButton.isHidden = !site.showsClose
         closeButton.frame = bar.close
         minimizeButton.isHidden = bar.minimize == nil
         if let frame = bar.minimize { minimizeButton.frame = frame }
@@ -133,8 +158,9 @@ final class PictureInPictureControlsView: NSView {
         playButton.resize(pointSize: centre.playPointSize, diameter: centre.playDiameter)
         skipBackButton.resize(pointSize: centre.skipPointSize, diameter: centre.skipDiameter)
         skipAheadButton.resize(pointSize: centre.skipPointSize, diameter: centre.skipDiameter)
-        skipBackButton.isHidden = !centre.showsSkips
-        skipAheadButton.isHidden = !centre.showsSkips
+        playButton.isHidden = !site.showsPlay
+        skipBackButton.isHidden = !centre.showsSkips || !site.showsSeekControls
+        skipAheadButton.isHidden = skipBackButton.isHidden
         let c = NSPoint(x: bounds.midX, y: bounds.midY)
         playButton.setFrameOrigin(NSPoint(x: c.x - playButton.frame.width / 2, y: c.y - playButton.frame.height / 2))
         skipBackButton.setFrameOrigin(NSPoint(x: playButton.frame.minX - centre.gap - skipBackButton.frame.width, y: c.y - skipBackButton.frame.height / 2))
@@ -142,6 +168,9 @@ final class PictureInPictureControlsView: NSView {
         // The scrubber's view is the band that takes the pointer; its capsule is drawn inside.
         let area = PictureInPictureScrubber.dragArea(in: bounds.size)
         scrubber.frame = NSRect(x: area.minX, y: bounds.height - area.maxY, width: area.width, height: area.height)
+        let labelHeight = ceil(precisionLabel.font?.boundingRectForFont.height ?? 18)
+        precisionLabel.frame = NSRect(x: area.minX, y: scrubber.frame.minY - labelHeight - 4,
+                                       width: area.width, height: labelHeight)
         scrubber.track = PictureInPictureScrubber.track(in: bounds.size).offsetBy(dx: -area.minX, dy: -area.minY)
     }
 
@@ -184,7 +213,7 @@ final class PictureInPictureControlsView: NSView {
             guard let self, self.shown else { return }
             // Keep the controls while the pointer rests on a button.
             if self.scrubber.isDragging { self.hide(after: 2.5); return }
-            if pointerInside(), self.buttons.contains(where: { $0.isHovered && !$0.isHidden }) { self.hide(after: 2.5); return }
+            if pointerInside(), self.scrubber.isHovering || self.buttons.contains(where: { $0.isHovered && !$0.isHidden }) { self.hide(after: 2.5); return }
             self.shown = false
             self.fade(to: 0, duration: PictureInPictureLayout.fadeDuration)
         }
@@ -210,6 +239,22 @@ final class PictureInPictureControlsView: NSView {
 @MainActor
 final class PictureInPictureScrubberView: NSView {
     var onSeek: (Double) -> Void = { _ in }
+    var onPrecision: (Int?) -> Void = { _ in }
+    private(set) var isHovering = false
+
+    private func updatePrecision() {
+        guard !isHidden, drag != nil || isHovering else { return onPrecision(nil) }
+        onPrecision(Int(1 / (drag?.rate ?? 1)))
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovering = true; updatePrecision() }
+    override func mouseExited(with event: NSEvent) { isHovering = false; updatePrecision() }
     var onPress: () -> Void = {}
     /// Whether the video plays now, and the way to pause or play it: a playing video holds while
     /// the scrubber is held and plays on when it is let go, as Arc's (`wasPlayingAtDragBegin`).
@@ -219,6 +264,18 @@ final class PictureInPictureScrubberView: NSView {
     var track: CGRect = .zero { didSet { redraw() } }
     private var position = 0.0
     private var duration = 0.0
+    var allowsSeeking = true {
+        didSet { updateVisibility() }
+    }
+
+    private func updateVisibility() {
+        isHidden = !allowsSeeking || !PictureInPictureScrubber.shows(duration: duration)
+        if isHidden {
+            isHovering = false
+            release()
+            updatePrecision()
+        }
+    }
     private var drag: PictureInPictureScrubber?
     private let rail = CALayer()
     private let fill = CALayer()
@@ -246,7 +303,7 @@ final class PictureInPictureScrubberView: NSView {
     /// The page's word on where the video is. A drag in progress knows better until it ends.
     func setTime(position: Double, duration: Double) {
         self.duration = duration
-        isHidden = !PictureInPictureScrubber.shows(duration: duration)
+        updateVisibility()
         guard drag == nil else { return }
         self.position = position
         redraw()
@@ -261,8 +318,9 @@ final class PictureInPictureScrubberView: NSView {
 
     /// A press at `point` in a window of `size` (origin bottom left): the video goes there.
     func press(at point: CGPoint, in size: CGSize) {
-        guard drag == nil, let d = PictureInPictureScrubber(press: point, in: size, duration: duration, playing: isPlaying()) else { return }
+        guard !isHidden, drag == nil, let d = PictureInPictureScrubber(press: point, in: size, duration: duration, playing: isPlaying()) else { return }
         drag = d
+        updatePrecision()
         if d.wasPlaying { togglePlayback() }
         seek(to: d.position)
     }
@@ -270,6 +328,7 @@ final class PictureInPictureScrubberView: NSView {
     func release() {
         guard let d = drag else { return }
         drag = nil
+        updatePrecision()
         if d.wasPlaying { togglePlayback() }
     }
 
@@ -291,8 +350,14 @@ final class PictureInPictureScrubberView: NSView {
     override func mouseDragged(with event: NSEvent) {
         guard drag != nil else { return }
         onPress()
-        seek(to: drag!.move(to: event.locationInWindow))
+        move(to: event.locationInWindow)
     }
+    func move(to point: CGPoint) {
+        guard let position = drag?.move(to: point) else { return }
+        seek(to: position)
+        updatePrecision()
+    }
+
     override func mouseUp(with event: NSEvent) { release() }
 }
 

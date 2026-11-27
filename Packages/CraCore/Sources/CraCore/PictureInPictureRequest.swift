@@ -30,11 +30,11 @@ public enum PictureInPictureRequest {
     /// ask; a look only), "none", or the page's refusal as "<Name>: <message>".
     ///
     /// The video: the one playing, then the largest. Leaving a tab (`automatic`) takes only a
-    /// video that plays aloud at some size: muted ones are hover previews and GIF-like loops.
+    /// playing video of sufficient size. Sites with activatesWhenInaudible also qualify when muted.
     ///
     /// A WebKit that does refuse an opted-out video is asked again through WebKit's own
     /// presentation mode, the call Safari's menu ends in.
-    public static func script(engine: Engine, automatic: Bool, request: Bool) -> String {
+    public static func script(engine: Engine, automatic: Bool, request: Bool, startsWhenInaudible: Bool = false) -> String {
         let optedOut = takesOptedOutVideo(engine: engine)
         let refused = optedOut
             ? """
@@ -52,7 +52,7 @@ public enum PictureInPictureRequest {
           if (document.pictureInPictureElement) return 'ok';
           const area = v => { const r = v.getBoundingClientRect(); return r.width * r.height; };
           const v = [...document.querySelectorAll('video')].filter(v => (\(optedOut) || !v.disablePictureInPicture) && v.readyState >= 1)
-            .filter(v => !auto || (!v.paused && !v.ended && !v.muted && v.volume > 0 && v.videoWidth > 0 && area(v) >= 20000))
+            .filter(v => !auto || (!v.paused && !v.ended && (\(startsWhenInaudible) || (!v.muted && v.volume > 0)) && v.videoWidth > 0 && area(v) >= 20000))
             .sort((a, b) => ((b.paused ? 0 : 1) - (a.paused ? 0 : 1)) || (area(b) - area(a)))[0];
           if (!v) return 'none';
           return request ? v.requestPictureInPicture().then(() => 'ok', \(refused)) : 'video';

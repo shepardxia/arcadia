@@ -184,7 +184,7 @@ final class PictureInPictureChrome {
     var actions: PictureInPictureActions?
     var isPlaying = false
     var time: (position: Double, duration: Double) = (0, 0)
-    var address = ""
+    var sourceURL = ""
     func videoEntered() {}
     func videoLeft() {}
 }

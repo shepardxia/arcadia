@@ -920,7 +920,7 @@ Arc 1.172 binary (otool/llvm-objdump on the arm64 slice, 8 Nov, #246):
   `backToPipClicked`) then has it. The #246 reporter's Arc windows had no Minimize at 224 and 277 pt
   wide and had it at 396. The local build shows Minimize 6 pt left of Close from 280 pt wide.
   It leaves PiP without pausing or selecting the tab (`exitPictureInPicture`), so
-  the tab's card comes back in the sidebar player. No per-site switch, and no `offscreen` stash.
+  the tab's card comes back in the sidebar player.
 - [O static] Scrubber: 5 pt capsule (15 pt drag area) 8 pt above the bottom (4 when tiny), white over
   white 30 %; dragging upwards slows seeking by 2^round(dy / 60 pt), down to 1/16. Cra draws it
   (`PictureInPictureScrubber` in CraCore, 12 Nov) for a video with an end, and a press goes to that
@@ -935,6 +935,21 @@ Arc 1.172 binary (otool/llvm-objdump on the arm64 slice, 8 Nov, #246):
   was rather than jumping to the press; whether a plain press seeks, and the speed label's words
   and look, are not settled: Arc's hover controls don't show while a script drives the pointer with
   Arc in the background, and its PiP window hides when Arc is made active.
+Arc 1.174 (arm64 build 91305), video player:
+- The offscreen placement belongs to ARCUI’s shared movable window. Video PiP builds its options
+  at `0x10252ee34`. The base masks are 0xaf and 0x40. The optional 0x400 stash flag is gated by
+  witness slot 0xb0. ArcPIPWindowControllerViewModel’s table at `0x10425f140` points this slot
+  to `0x100003b60`, which always returns false. The mutually exclusive 0x200 flag installs
+  `onSwipeToDismiss` at `0x10099e62c`. Neither flag is set for Arc’s video window.
+- ScrubSpeedLabel uses a system headline. At `0x10253a514` its normal text is “Drag upwards to
+  seek precisely”. For a multiplier of at least 2 its interpolated text is “Seeking at N× precision”.
+  The local player shows these on hover and during seeking. The label’s precise location and its
+  transition still need a visual comparison.
+- The shipped `ARC_WebContentBehaviorConfigurationClient.bundle` configures Twitch with play,
+  skip and scrub disabled, Spotify and Netflix with skip and scrub disabled, and Meet with close
+  disabled. YouTube allows inaudible video. The disallow list includes Slack, Meet and Teams.
+  Cra applies those control rules to video PiP and excludes those three sites from its automatic
+  video request. Chromium’s document PiP request for an active call remains available.
 The local build keeps the native opening width inside Arc’s limits and restores saved placements.
 It uses Arc’s GoBack and GoForward artwork when available and scales a pressed button to 95%.
 The window rests on one display. When let go across two, it slides onto the one most of it is on; dragged to another display, it

@@ -40,8 +40,8 @@ final class PictureInPictureChrome {
         didSet { for o in overlays.values { o.controls.setTime(position: time.position, duration: time.duration) } }
     }
     /// The page's host, centred in the top bar (Arc's; Chrome's own strip stays hidden, #246).
-    var address = "" {
-        didSet { for o in overlays.values { o.controls.address = address } }
+    var sourceURL = "" {
+        didSet { for o in overlays.values { o.controls.setSource(sourceURL) } }
     }
 
     static let cornerRadius = PictureInPictureLayout.cornerRadius
@@ -133,7 +133,7 @@ final class PictureInPictureChrome {
         let overlay = PictureInPictureOverlay(over: window)
         overlays[ObjectIdentifier(window)] = overlay
         overlay.controls.isPlaying = isPlaying
-        overlay.controls.address = address
+        overlay.controls.setSource(sourceURL)
         overlay.controls.setTime(position: time.position, duration: time.duration)
         window.addChildWindow(overlay, ordered: .above)
         overlay.orderFront(nil)

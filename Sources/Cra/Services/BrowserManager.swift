@@ -1103,9 +1103,11 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     private func leaveTab(_ tabID: UUID, video: Bool = true) {
         guard let rt = runtimes[tabID], store.settings.allowsAutoPictureInPicture(url: rt.browser.currentURL),
               !rt.browser.isInPictureInPicture else { return }
+        let allowsVideo = video && PictureInPictureSite(url: rt.browser.currentURL).allowsAutomaticVideo
         rt.pendingAutoPictureInPicture = true
         guard rt.browser.isCapturingMedia, !(rt.browser is WebKitBrowser) else {
-            if video { requestPictureInPicture(tabID, automatic: true) }
+            rt.pendingAutoPictureInPicture = allowsVideo
+            if allowsVideo { requestPictureInPicture(tabID, automatic: true) }
             return
         }
         let asked = clock.now
@@ -1121,7 +1123,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
                     rt.pendingAutoPictureInPicture = false
                 } else if answer["pictureInPicture"] as? Bool == true {
                     rt.pendingAutoPictureInPicture = false
-                } else if video, rt.pendingAutoPictureInPicture {
+                } else if allowsVideo, rt.pendingAutoPictureInPicture {
                     self.requestPictureInPicture(tabID, automatic: true)
                 } else {
                     rt.pendingAutoPictureInPicture = false
@@ -1152,9 +1154,8 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
 
     /// Arc's presentPipForOccludedWindow: a window out of sight and not key leaves its video tabs
     /// the way a tab switch does (a four-finger swipe to another desktop, another app on top), and
-    /// the video comes back when the window is key again. Only pages playing sound get the video
-    /// request: it wants an unmuted video playing, and a page without one in its main frame gets
-    /// the activation nudge, which an app switch shouldn't send to every page. A call (camera or
+    /// the video comes back when the window is key again. Pages playing sound and services that
+    /// opt into inaudible playback get the video request. A call (camera or
     /// microphone in use) has its own `enterpictureinpicture` handler run (Meet, #198).
     func windowVisibilityChanged(covered: Bool) {
         guard covered != windowCovered else { return }
@@ -1165,8 +1166,9 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
                 // A WebKit page's own fullscreen window covers this one: that is the video on
                 // screen, not out of sight. Asked then, WebKit's Picture in Picture got stuck in its
                 // transition and never opened for that video again.
-                if rt.browser.isAudible || rt.browser.isCapturingMedia, !PageEngines.isInOwnFullscreen(rt.browser) {
-                    leaveTab(id, video: rt.browser.isAudible)
+                let video = rt.browser.isAudible || PictureInPictureSite(url: rt.browser.currentURL).startsWhenInaudible
+                if video || rt.browser.isCapturingMedia, !PageEngines.isInOwnFullscreen(rt.browser) {
+                    leaveTab(id, video: video)
                 }
             } else if rt.autoPictureInPicture || rt.pendingAutoPictureInPicture || rt.sessionPictureInPictureAt != nil {
                 returnToTab(rt)
@@ -1269,7 +1271,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
                 minimize: { [weak self] in self?.minimizePictureInPicture(id) })
             PictureInPictureChrome.shared.isPlaying = browser.isPictureInPicturePlaying
             PictureInPictureChrome.shared.time = (0, 0)   // the page says where its video is right after
-            PictureInPictureChrome.shared.address = PictureInPictureLayout.address(of: browser.currentURL)
+            PictureInPictureChrome.shared.sourceURL = browser.currentURL
             PictureInPictureChrome.shared.videoEntered()
         } else {
             PictureInPictureChrome.shared.videoLeft()
@@ -1496,7 +1498,8 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         guard let browser = runtimes[id]?.browser else { return }
         let webKit = browser is WebKitBrowser
         func evaluate(_ request: Bool, then: @escaping (String?) -> Void) {
-            let script = PictureInPictureRequest.script(engine: webKit ? .webKit : .chromium, automatic: automatic, request: request)
+            let script = PictureInPictureRequest.script(engine: webKit ? .webKit : .chromium, automatic: automatic, request: request,
+                                                       startsWhenInaudible: PictureInPictureSite(url: browser.currentURL).startsWhenInaudible)
             let params: [String: Any] = ["expression": script, "returnByValue": true, "awaitPromise": true, "userGesture": request]
             let json = String(data: try! JSONSerialization.data(withJSONObject: params), encoding: .utf8)!
             browser.sendDevToolsMethod("Runtime.evaluate", params: json) { result, _ in

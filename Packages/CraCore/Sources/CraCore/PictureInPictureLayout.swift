@@ -82,13 +82,14 @@ public enum PictureInPictureLayout {
         public var address: CGRect?
     }
 
-    public static func topBar(width: CGFloat, buttonSize b: CGFloat, backWidth: CGFloat? = nil, addressWidth: CGFloat) -> TopBar {
+    public static func topBar(width: CGFloat, buttonSize b: CGFloat, backWidth: CGFloat? = nil, addressWidth: CGFloat, showsClose: Bool = true) -> TopBar {
         let c = buttonCentreInset(width: width)
         let y = c - b / 2
         let back = CGRect(x: c - b / 2, y: y, width: backWidth ?? b, height: b)
         let close = CGRect(x: width - c - b / 2, y: y, width: b, height: b)
-        let minimize = width < 280 ? nil : CGRect(x: close.minX - minimizeGap - b, y: y, width: b, height: b)
-        let room = 2 * (min(width / 2 - back.maxX, (minimize ?? close).minX - width / 2) - addressGap)
+        let minimize = width < 280 ? nil : CGRect(x: showsClose ? close.minX - minimizeGap - b : close.minX, y: y, width: b, height: b)
+        let trailingEdge = minimize?.minX ?? (showsClose ? close.minX : width - back.minX)
+        let room = 2 * (min(width / 2 - back.maxX, trailingEdge - width / 2) - addressGap)
         let w = min(addressWidth, room)
         let address = addressWidth > 0 && w >= addressMinWidth
             ? CGRect(x: width / 2 - w / 2, y: c - addressFontSize, width: w, height: 2 * addressFontSize) : nil

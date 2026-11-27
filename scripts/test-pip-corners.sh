@@ -7,7 +7,7 @@ trap 'rm -rf "$TEST_DIR"' EXIT
 xcrun swiftc -swift-version 5 -parse-as-library ${CRA_TEST_SWIFTC_FLAGS:-} \
   Sources/Cra/UI/PictureInPicture/PictureInPictureControls.swift \
   Packages/CraCore/Sources/CraCore/PictureInPictureLayout.swift Packages/CraCore/Sources/CraCore/PictureInPictureScrubber.swift Packages/CraCore/Sources/CraCore/PictureInPictureThrow.swift \
-  Packages/CraCore/Sources/CraCore/PictureInPictureGesture.swift \
+  Packages/CraCore/Sources/CraCore/PictureInPictureSite.swift Packages/CraCore/Sources/CraCore/PictureInPictureGesture.swift \
   Tests/PictureInPictureCornersTests.swift \
   -o "$TEST_DIR/pip-corners-tests"
 "$TEST_DIR/pip-corners-tests"

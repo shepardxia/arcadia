@@ -275,6 +275,7 @@ Read from a 2x still of the menu beside a capture, with two easels ("Test", "Mov
   each easel by name with the easel squiggle. An easel is picked in the menu itself: there is no
   "Send To…" row opening a second list, which is what Cra had.
 - Save to Library keeps the menu open and remembers the choice for subsequent captures. Unticking it removes the current copy from Library ▸ Media. Private windows start each capture unchecked.
+- ⇧⌘2 and Capture Image… use the page in the foreground Little Window or Peek. Capture covers the viewport below its toolbar. Each window owns its pending image request and overlay.
 - The menu follows the macOS appearance using the Capture catalog colors. The saved row has a leading checked circle and a blue title.
 - Edit opens an in-memory Easel for annotations. Done updates the image in the capture menu and any saved Library copy. Typing narrows
   every row by its title, Return runs the picked row or the first one left, ↑ ↓ move, Escape ends the

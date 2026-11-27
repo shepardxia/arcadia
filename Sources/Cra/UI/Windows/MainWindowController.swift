@@ -3401,8 +3401,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         b.setZoomLevel(b.zoomLevel() + delta)
     }
 
-    var captureOverlay: CaptureOverlay?
-    var captureRequest: (id: UUID, window: NSWindow)?
+    let pageCapture = PageCaptureSession()
 
     /// Send To… an easel: the capture goes on it, under what is there, and its tab comes forward
     /// (a new one when it has none open).
@@ -3477,21 +3476,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     }
 
     /// The capture menu's choice, once the overlay is down.
-    func captureFinished(_ action: CaptureOverlay.Action?, _ png: Data?, in peek: LittleWindowController? = nil,
+    func captureFinished(_ action: CaptureOverlay.Action?, _ png: Data?, in little: LittleWindowController? = nil,
                          from: (browser: CraBrowser, rect: CGRect, page: CGSize)? = nil) {
         if action?.goesToAnEasel == true, let from, let png {
             captureSource(from.browser, rect: from.rect, page: from.page) { [weak self] source in
-                self?.captureFinished(action, png, in: peek, source: source)
+                self?.captureFinished(action, png, in: little, source: source)
             }
             return
         }
-        captureFinished(action, png, in: peek, source: nil)
+        captureFinished(action, png, in: little, source: nil)
     }
 
-    private func captureFinished(_ action: CaptureOverlay.Action?, _ png: Data?, in peek: LittleWindowController?, source: Easel.Capture?) {
-        captureOverlay = nil
-        if let peek {
-            if peek.canCapturePage, action != nil || NSApp.isActive { peek.focusPage() }
+    private func captureFinished(_ action: CaptureOverlay.Action?, _ png: Data?, in little: LittleWindowController?, source: Easel.Capture?) {
+        if let little {
+            if little.canCapturePage, action != nil || NSApp.isActive { little.focusPage() }
         } else if action != nil || NSApp.isActive, window?.isVisible == true {
             window?.makeKey()
             currentBrowser?.setFocused(true)
@@ -3500,9 +3498,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         case .copy?:
             guard let png else { return }
             PageCommands.copyCapture(png)
-            if let peek { peek.showToast("Screenshot Copied to Clipboard") } else { showToast("Screenshot Copied to Clipboard") }
+            if let little { little.showToast("Screenshot Copied to Clipboard") } else { showToast("Screenshot Copied to Clipboard") }
         case .save?:
-            if let png { saveCapture(png, over: peek?.window) }
+            guard let png else { return }
+            if let little, let window = little.window { PageCommands.saveCapture(png, over: window, host: little) }
+            else { saveCapture(png) }
         case .message?:
             if let png { sendCaptureViaMessages(png) }
         case .newEasel?:
@@ -3512,7 +3512,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             guard let png else { return }
             sendCapture(png, toEasel: id, source: source)
         case .retake?:
-            capturePage(in: peek)
+            capturePage(in: little)
         case nil:
             break
         }
@@ -5406,12 +5406,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     func savePageAs() { PageCommands.savePageAs(self) }
 
     func captureFullPage() {
-        captureOverlay?.close()
+        pageCapture.cancel()
         PageCommands.captureFullPage(self)
     }
 
     func capturePortrait(anchor: NSView? = nil, quick: Bool = false) {
-        captureOverlay?.close()
+        pageCapture.cancel()
         PageCommands.capturePortrait(self, anchor: anchor, quick: quick)
     }
 
@@ -6557,6 +6557,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
     func windowWillClose(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
+        pageCapture.cancel()
         quoteSelection.follow(nil, page: nil) { [weak self] _ in self?.sidebarUI.quoteSelectionPage = nil }
         // A page being made goes with its window: the space it was opened on gets its theme back.
         cancelSpaceCreation()

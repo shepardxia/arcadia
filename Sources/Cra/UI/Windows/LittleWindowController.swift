@@ -178,6 +178,12 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// Arc's Peek: this Little Window sits over a browser window, which a dimming panel
     /// covers; a click on it, Escape or the close button ends the Peek.
     let isPeek: Bool
+    let pageCapture = PageCaptureSession()
+    var captureDestination: MainWindowController? {
+        if isPeek { return peekParent }
+        return app.mainWindows.first { $0.windowID == store.lastNormalWindowID }
+            ?? app.mainWindows.first { !$0.isStandalone }
+    }
     private(set) weak var peekParent: MainWindowController?
     /// This Peek to its window's veil (MainWindowController.showPeekVeil).
     let peekID = UUID()
@@ -1101,7 +1107,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     func parkPeek() {
         guard isPeek, !isParked, !closingPeek, let window, let parent = peekParent else { return }
         isParked = true
-        peekParent?.closeCapture(in: self)
+        pageCapture.cancel()
         openingPeek = false
         transition?.remove()
         transition = nil
@@ -1164,7 +1170,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     func dropPeek() {
         guard isPeek, let window, !closingPeek else { return }
         closingPeek = true
-        peekParent?.closeCapture(in: self)
+        pageCapture.cancel()
         transition?.remove()
         transition = nil
         guard windowShouldClose(window) else { return }
@@ -1191,7 +1197,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     private func closePeekAnimated(then finish: @escaping () -> Void) {
         guard let window, let parent = peekParent, let pw = parent.window else { finish(); return }
         closingPeek = true
-        parent.closeCapture(in: self)
+        pageCapture.cancel()
         if openingPeek {
             parent.hidePeekVeil(for: peekID)
             if let transition { transition.retractOpening(done: finish) }
@@ -1931,8 +1937,12 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         case "share": PageCommands.share(self)
         case "copyURLQuote": PageCommands.copyURLAsQuote(self)
         case "savePageAs": PageCommands.savePageAs(self)
-        case "captureFullPage": PageCommands.captureFullPage(self)
-        case "capturePortrait": PageCommands.capturePortrait(self)
+        case "captureFullPage":
+            pageCapture.cancel()
+            PageCommands.captureFullPage(self)
+        case "capturePortrait":
+            pageCapture.cancel()
+            PageCommands.capturePortrait(self)
         case "jumpToSelection": PageCommands.jumpToSelection(browser)
         case "pictureInPicture": browser?.requestPictureInPicture(automatic: false)
         case "cast": if browser?.runChromeCommand("IDC_ROUTE_MEDIA") != true { showToast("Nothing to Cast") }
@@ -2097,6 +2107,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
 
     func windowWillClose(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
+        pageCapture.cancel()
         handBackFocus()  // closes that skip windowShouldClose: the page's own window.close()
         extensionsPopover?.performClose(nil)
         stopBarLook()

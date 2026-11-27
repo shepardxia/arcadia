@@ -22,6 +22,7 @@ enum CaptureOverlayTests {
         checkFailureRecovery()
         checkMainWindow()
         checkLittleWindow()
+        checkLittleWindowImage()
         checkOptionPicksDeeper()
         checkFieldKeepsEditingKeys()
         print("Capture overlay: \(checks) checks, \(failures) failed")
@@ -169,7 +170,7 @@ enum CaptureOverlayTests {
         pressCapture(fixture)
         fixture.answerScreenshots()
         expect(fixture.peekPanel().isVisible, "capture can be started again after a screenshot failure")
-        fixture.main.closeCapture(in: fixture.peek)
+        fixture.peek.pageCapture.cancel()
         expect(fixture.peekWindow.childWindows?.contains(where: { $0 is CapturePanel }) != true,
                "closing Peek's capture removes its panel")
     }
@@ -180,16 +181,16 @@ enum CaptureOverlayTests {
         defer { fixture.close() }
         pressCapture(fixture)
         fixture.peek.isParked = true
-        fixture.main.closeCapture(in: fixture.peek)
+        fixture.peek.pageCapture.cancel()
         fixture.peek.isParked = false
         fixture.answerScreenshots()
         expect(fixture.peekWindow.childWindows?.contains(where: { $0 is CapturePanel }) != true,
                "returning to Peek must not reopen a cancelled capture when its screenshot arrives")
 
-        fixture.main.captureOverlay?.close()
+        fixture.main.pageCapture.overlay?.close()
         pressCapture(fixture)
         fixture.peek.isParked = true
-        fixture.main.closeCapture(in: fixture.peek)
+        fixture.peek.pageCapture.cancel()
         fixture.peek.isParked = false
         fixture.main.capturePage()
         fixture.answerScreenshot(from: fixture.peekBrowser, color: .red)
@@ -210,7 +211,7 @@ enum CaptureOverlayTests {
             defer { fixture.close() }
             fixture.main.capturePage(liftImageAt: NSPoint(x: 30, y: 30), in: fixture.peek)
             fixture.peek.isParked = true
-            fixture.main.closeCapture(in: fixture.peek)
+            fixture.peek.pageCapture.cancel()
             fixture.peek.isParked = false
             fixture.main.capturePage()
             fixture.peekBrowser.reply(to: "\(PageScript.world):Runtime.evaluate", with: result)
@@ -233,7 +234,7 @@ enum CaptureOverlayTests {
             fatalError("The main window's capture panel is missing")
         }
         expect(panel.isVisible && panel.parent === fixture.mainWindow, "normal capture still belongs to the main window")
-        fixture.main.closeCapture(in: fixture.peek)
+        fixture.peek.pageCapture.cancel()
         expect(panel.isVisible && panel.parent === fixture.mainWindow, "closing Peek's capture leaves another window's capture alone")
         fixture.main.capturePage()
         expect(panel.parent == nil && !panel.isVisible, "normal capture still toggles off")
@@ -243,14 +244,34 @@ enum CaptureOverlayTests {
     private static func checkLittleWindow() {
         let fixture = Fixture()
         defer { fixture.close() }
+        fixture.mainWindow.removeChildWindow(fixture.peekWindow)
         fixture.peek.isPeek = false
         pressCapture(fixture)
         fixture.answerScreenshots()
-        expect(fixture.peekWindow.childWindows?.contains(where: { $0 is CapturePanel }) != true,
-               "ordinary Little Windows keep their existing capture behaviour")
+        let panel = fixture.peekPanel()
+        expect(panel.parent === fixture.peekWindow && panel.frame == fixture.pageRect,
+               "standalone capture covers the Little Window’s own page")
+        guard let image = panel.contentView?.layer?.sublayers?.first?.contents,
+              CFGetTypeID(image as CFTypeRef) == CGImage.typeID else { fatalError("Missing Little Window screenshot") }
+        expectRed(image as! CGImage)
+        pressCapture(fixture)
+        expect(!panel.isVisible && panel.parent == nil, "the shortcut dismisses standalone capture")
         expect(fixture.mainWindow.childWindows?.contains(where: { $0 is CapturePanel }) != true,
                "an ordinary Little Window does not send capture to the main page")
         expect(!fixture.peek.handleCapture(action: "reload"), "other commands remain with their existing handlers")
+    }
+
+    @MainActor
+    private static func checkLittleWindowImage() {
+        let fixture = Fixture()
+        defer { fixture.close() }
+        fixture.mainWindow.removeChildWindow(fixture.peekWindow)
+        fixture.peek.isPeek = false
+        fixture.peek.browser(fixture.peekBrowser, requestsCaptureOfImageAt: NSPoint(x: 30, y: 30))
+        fixture.peekBrowser.reply(to: "\(PageScript.world):Runtime.evaluate", with: #"{"result":{"value":{"x":20,"y":20,"width":160,"height":120}}}"#)
+        fixture.answerScreenshots()
+        expect(fixture.peek.pageCapture.overlay?.takenRect != nil, "Capture Image lifts an image directly on the Little Window")
+        fixture.peek.pageCapture.cancel()
     }
 
     /// #451: the pointer on a title line lights Arc's choice, the card around it; holding ⌥ lights
@@ -263,7 +284,7 @@ enum CaptureOverlayTests {
         defer { fixture.close() }
         fixture.main.capturePage()
         fixture.answerScreenshots()
-        guard let overlay = fixture.main.captureOverlay, let panel = fixture.mainWindow.childWindows?.first(where: { $0 is CapturePanel }),
+        guard let overlay = fixture.main.pageCapture.overlay, let panel = fixture.mainWindow.childWindows?.first(where: { $0 is CapturePanel }),
               let view = panel.contentView else { fatalError("The main window's capture panel is missing") }
         let isolated = "\(PageScript.world):Runtime.evaluate"
         fixture.mainBrowser.reply(to: isolated, with: #"{"result":{"value":2}}"#)  // devicePixelRatio
@@ -371,7 +392,7 @@ private final class Fixture {
         main.browsers.visibleRuntime = TabRuntime(browser: mainBrowser)
         peek = LittleWindowController(window: peekWindow)
         peek.browser = peekBrowser
-        peek.peekParent = main
+        peek.captureDestination = main
         mainWindow.contentView!.addSubview(mainBrowser.containerView)
         if childHosted {
             let frame = peekWindow.convertToScreen(peekBrowser.containerView.frame)
@@ -418,9 +439,10 @@ private final class Fixture {
     }
 
     func close() {
-        main.captureOverlay?.close()
+        peek.pageCapture.cancel()
+        main.pageCapture.cancel()
         if let host { peekWindow.removeChildWindow(host); host.close() }
-        mainWindow.removeChildWindow(peekWindow)
+        peekWindow.parent?.removeChildWindow(peekWindow)
         peekWindow.close()
         mainWindow.close()
     }

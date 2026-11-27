@@ -2,6 +2,20 @@ import AppKit
 import CraCEF
 import ImageIO
 
+@MainActor
+final class PageCaptureSession {
+    var request: UUID?
+    var overlay: CaptureOverlay?
+
+    func cancel() {
+        request = nil
+        // The source is going away. Dismiss without restoring focus to it.
+        overlay?.onFinish = nil
+        overlay?.close()
+        overlay = nil
+    }
+}
+
 extension MainWindowController {
     /// Arc's Capture (⇧⌘2 again closes it): the page dims, a click takes the element under the
     /// pointer and a drag a rectangle, then a menu copies, saves or sends it (CaptureOverlay).
@@ -9,16 +23,17 @@ extension MainWindowController {
     /// whatever display the window is on and whatever is in front of it.
     /// `liftImageAt` (Capture Image… on an image, page points from its top left): the image there
     /// is taken at once and moves to the middle of the page with the menu beside it, as in Arc.
-    func capturePage(liftImageAt point: NSPoint? = nil, in peek: LittleWindowController? = nil) {
-        if let open = captureOverlay, open.isOpen {
+    func capturePage(liftImageAt point: NSPoint? = nil, in little: LittleWindowController? = nil) {
+        let session = little?.pageCapture ?? pageCapture
+        if let open = session.overlay, open.isOpen {
             open.close()
             if point == nil { return }
         }
-        guard captureRequest == nil, let source = captureSource(in: peek) else { return }
+        guard session.request == nil, let source = captureSource(in: little) else { return }
         let b = source.browser
         let request = UUID()
-        captureRequest = (request, source.window)
-        guard let point else { takeCapture(b, liftImageAt: nil, in: peek, request: request); return }
+        session.request = request
+        guard let point else { takeCapture(b, liftImageAt: nil, in: little, request: request); return }
         // Where the image is first: the picture is taken with the menu already closed.
         let scale = source.window.backingScaleFactor
         let script = ContentCapture.imageRectScript(x: point.x * scale, y: point.y * scale)
@@ -26,14 +41,14 @@ extension MainWindowController {
             .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         b.evaluate(inIsolatedWorld: PageScript.world, params: params) { [weak self, weak b] result, _ in
             MainActor.assumeIsolated {
-                guard let self, self.captureRequest?.id == request else { return }
-                guard let b else { self.captureRequest = nil; return }
+                guard session.request == request else { return }
+                guard let self, let b else { session.request = nil; return }
                 let value = result.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
                     .flatMap { ($0["result"] as? [String: Any])?["value"] as? [String: Any] }
-                guard let value, let source = self.captureSource(in: peek), source.browser === b,
+                guard let value, let source = self.captureSource(in: little), source.browser === b,
                       let rect = ContentCapture.elementRect(fromPicker: value, scale: scale, pageBounds: CGRect(origin: .zero, size: source.rect.size))
-                else { self.captureRequest = nil; return }
-                self.takeCapture(b, liftImageAt: rect, in: peek, request: request)
+                else { session.request = nil; return }
+                self.takeCapture(b, liftImageAt: rect, in: little, request: request)
             }
         }
     }
@@ -66,59 +81,55 @@ extension MainWindowController {
     /// cra.log lists the rows left, and the row titled `run` is then chosen.
     func debugCaptureMenu(typed: String, run: String?) {
         // A menu already showing takes the text and the choice.
-        if let overlay = captureOverlay, overlay.isOpen {
+        if let overlay = pageCapture.overlay, overlay.isOpen {
             CraLog.note("capture menu: \(overlay.debugMenu(typed: typed, run: run))")
             return
         }
-        guard captureRequest == nil, let source = captureSource(in: nil) else { CraLog.note("capture menu: no page"); return }
+        guard pageCapture.request == nil, let source = captureSource(in: nil) else { CraLog.note("capture menu: no page"); return }
         let request = UUID()
-        captureRequest = (request, source.window)
+        pageCapture.request = request
         let rect = CGRect(x: 40, y: 40, width: max(60, min(320, source.rect.width - 80)), height: max(60, min(200, source.rect.height - 80)))
         takeCapture(source.browser, liftImageAt: rect, in: nil, request: request, staysWithoutKeys: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            guard let overlay = self?.captureOverlay, overlay.isOpen else { CraLog.note("capture menu: none"); return }
+            guard let overlay = self?.pageCapture.overlay, overlay.isOpen else { CraLog.note("capture menu: none"); return }
             CraLog.note("capture menu: \(overlay.debugMenu(typed: typed, run: run))")
         }
     }
 
-    private func takeCapture(_ b: CraBrowser, liftImageAt image: CGRect?, in peek: LittleWindowController?, request: UUID,
+    private func takeCapture(_ b: CraBrowser, liftImageAt image: CGRect?, in little: LittleWindowController?, request: UUID,
                              staysWithoutKeys: Bool = false) {
+        let session = little?.pageCapture ?? pageCapture
         let lift = image
         b.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"png","captureBeyondViewport":false}"#) { [weak self, weak b] shot, error in
             MainActor.assumeIsolated {
-                guard let self, self.captureRequest?.id == request else { return }
-                self.captureRequest = nil
-                guard let b, let source = self.captureSource(in: peek), source.browser === b else { return }
+                guard session.request == request else { return }
+                session.request = nil
+                guard let self, let b, let source = self.captureSource(in: little), source.browser === b else { return }
                 guard let image = Self.screenshotImage(shot) else {
                     NSLog("Cra: capture failed: %@", error ?? "no data")
-                    if let peek { peek.showToast("Capture Failed") } else { self.showToast("Capture Failed") }
+                    if let little { little.showToast("Capture Failed") } else { self.showToast("Capture Failed") }
                     return
                 }
                 let overlay = CaptureOverlay(over: source.window, pageRect: source.rect, shot: image, browser: b)
                 overlay.staysWithoutKeys = staysWithoutKeys
-                overlay.onFinish = { [weak self, weak overlay, weak b] action, png in
+                overlay.onFinish = { [weak self, weak overlay, weak b, weak session] action, png in
+                    session?.overlay = nil
                     let from = b.flatMap { b in overlay?.takenRect.map { (browser: b, rect: $0, page: overlay?.pageSize ?? .zero) } }
-                    self?.captureFinished(action, png, in: peek, from: from)
+                    self?.captureFinished(action, png, in: little, from: from)
                 }
-                self.captureOverlay = overlay
+                session.overlay = overlay
                 if let lift { overlay.lift(lift) }
             }
         }
     }
 
-    func closeCapture(in peek: LittleWindowController) {
-        guard let window = peek.window else { return }
-        if captureRequest?.window === window { captureRequest = nil }
-        if captureOverlay?.parentWindow === window { captureOverlay?.close() }
-    }
-
     /// The focused page on screen, whether its view is embedded in the card or in its own window.
-    private func captureSource(in peek: LittleWindowController?) -> (browser: CraBrowser, window: NSWindow, rect: NSRect)? {
+    private func captureSource(in little: LittleWindowController?) -> (browser: CraBrowser, window: NSWindow, rect: NSRect)? {
         let browser: CraBrowser
         let window: NSWindow
         let host: NSWindow?
-        if let peek {
-            guard peek.canCapturePage, let b = peek.browser, let w = peek.window else { return nil }
+        if let little {
+            guard little.canCapturePage, let b = little.browser, let w = little.window else { return nil }
             browser = b
             window = w
             host = b.hostWindow

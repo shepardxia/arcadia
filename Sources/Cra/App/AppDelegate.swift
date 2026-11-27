@@ -813,13 +813,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             // #258: the route's space names the page's profile and where ⌘O sends it.
             openLittleWindow(url: url, space: openableSpace(space), fromOtherApp: true)
             return
-        case .space(let id) where store.space(id) != nil:
+        case .space(let id) where openableSpace(id) != nil:
             store.createTab(url: url, in: id, select: true)
         case .space, .mostRecentSpace:
             store.createTab(url: url, select: true)
         }
         main.showWindow(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if !HitchMonitor.background { NSApp.activate(ignoringOtherApps: true) }
     }
 
     // MARK: Menu bar (#231)

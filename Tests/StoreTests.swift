@@ -196,7 +196,20 @@ enum StoreTests {
         little.arcItemID = "little-arc-tab"
         little.origin = .littleArc
         duplicateNames.archive = [second, little]
-        let added = composition.store.apply(duplicateNames, includeArchive: true, includeSettings: false)
+        // Two same-named Spaces, a custom Meet route, and a broader rule ahead of it.
+        let originalRoutes = composition.store.settings.linkRoutes
+        let originalDefault = composition.store.settings.defaultLinkDestination
+        composition.store.settings.linkRoutes = [.googleMeet]
+        let target = plan.settings.linkRoutes!.first { $0.text == "work.example.com" }!.destination
+        let broad = ImportedLinkRoute(match: .contains, text: "google.com", destination: target)
+        let meet = ImportedLinkRoute(match: .contains, text: "meet.google.com", destination: .mostRecentSpace)
+        duplicateNames.settings.linkRoutes = [broad, meet]
+        duplicateNames.settings.defaultLinkDestination = target
+        let added = composition.store.apply(duplicateNames, includeArchive: true, includeSettings: true)
+        let secondSpace = LinkDestination.littleWindow(space: added.spaceIDs[1])
+        expect(composition.store.settings.destination(forExternalURL: "https://meet.google.com/call") == secondSpace,
+               "the imported rule ahead of Meet wins and maps the second same-named Space by ID")
+        expect(composition.store.settings.defaultLinkDestination == secondSpace, "the default retains that Space too")
         expect(added.archived == 2, "different Arc item IDs at an existing address each reach the archive")
         var filter = ArchiveFilter()
         filter.places = [.space(added.spaceIDs[1])]
@@ -208,6 +221,13 @@ enum StoreTests {
         duplicateNames.spaces = []
         expect(composition.store.apply(duplicateNames, includeArchive: true, includeSettings: false).archived == 0,
                "a repeated archive import recognizes the same Arc records")
+        composition.store.settings.linkRoutes = [.googleMeet]
+        duplicateNames.settings.linkRoutes = []
+        composition.store.apply(duplicateNames, includeArchive: false, includeSettings: true)
+        expect(composition.store.settings.linkRoutes.isEmpty && composition.store.settings.defaultLinkDestination == secondSpace,
+               "an empty imported list stays empty and a settings-only import finds its prior Space by ID")
+        composition.store.settings.linkRoutes = originalRoutes
+        composition.store.settings.defaultLinkDestination = originalDefault
         for id in added.spaceIDs { composition.store.deleteSpace(id) }
         composition.store.replaceImportedArchive(priorArchive)
     }
@@ -2646,7 +2666,7 @@ enum StoreTests {
     @MainActor
     private static func arcSpacesWithoutAThemeShareOneDefault() throws {
         let plan = try ArcImporter.plan()
-        expect(plan.spaces.count == 2 && plan.spaces.allSatisfy { $0.theme == SpaceThemeVariants.defaultSpace && $0.theme.editorColors.isEmpty },
+        expect(plan.spaces.count == 2 && plan.spaces.allSatisfy { $0.theme == SpaceThemeVariants.defaultSpace && $0.theme?.editorColors.isEmpty == true },
                "every themeless Arc space gets the same default theme")
     }
 
@@ -2841,7 +2861,8 @@ enum StoreTests {
     @MainActor
     private static func favoriteDropEligibility() {
         let store = AppComposition(clock: ManualScheduler()).store
-        let home = store.focusedSpace
+        let profile = store.createProfile(name: "Favorite drop fixture")
+        let home = store.createSpace(title: "Drops", emoji: "", profileID: profile.id)
         let folder = store.createFolder(named: "Folder", in: home.pinnedContainerID)
         expect(store.favoriteItem(folder.id, for: home.id) == nil, "the card declines folders")
         let a = store.createTab(url: "https://example.test/a", in: home.id)

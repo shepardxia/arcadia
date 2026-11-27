@@ -61,7 +61,7 @@ struct AirTrafficControlView: View {
                         routeRow(route.id).id(route.id)
                     }
                 }
-                .padding(.top, 24)
+                .padding(.top, 23.5)
                 .padding(.bottom, 16)
                 .padding(.leading, 31)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -87,7 +87,9 @@ struct AirTrafficControlView: View {
             HStack(spacing: 8) {
                 Label("URL", systemImage: "link")
                     .labelStyle(RouteLabelStyle())
+                    .fixedSize()
                     .frame(width: 49, alignment: .leading)
+                    .offset(x: 0.5)
                     .accessibilityLabel("Link URL")
                 Picker("Match", selection: binding(id, \.match)) {
                     ForEach(LinkMatchStyle.allCases) { Text($0.label).tag($0) }
@@ -98,10 +100,17 @@ struct AirTrafficControlView: View {
                     .textFieldStyle(.roundedBorder)
                     .focused($focusedRoute, equals: id)
                     .frame(width: 210)
+                    .overlay {
+                        // A faint warm tint over the native field in Arc's dark sheet.
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(Color(red: 1, green: 0.85, blue: 0.75).opacity(0.08))
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                 Button { removeRoute(id) } label: {
                     Image(systemName: "minus.circle.fill").font(.system(size: 13))
                         .symbolRenderingMode(.palette)
-                        .foregroundStyle(.background, .secondary)
+                        .foregroundStyle(Color(hex: "#161C2F"), .white.opacity(0.5))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Remove")
@@ -109,7 +118,9 @@ struct AirTrafficControlView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Label("Open in", systemImage: "arrow.turn.down.right")
                     .labelStyle(RouteLabelStyle())
+                    .fixedSize()
                     .frame(width: 70, alignment: .leading)
+                    .offset(x: 0.5, y: 0.5)
                 destinationPicker(binding(id, \.destination))
             }
             .padding(.leading, 74)
@@ -152,6 +163,7 @@ struct AirTrafficControlView: View {
             }
             .labelsHidden()
             .frame(width: 165)
+            .offset(x: 0.5)
             if showsLittleArcSpaces && selection.wrappedValue.isLittleWindow {
                 Picker("Little Arc Space", selection: littleSpace) {
                     Section("Little Arc in") {
@@ -190,13 +202,13 @@ struct AirTrafficControlView: View {
     }
 }
 
-/// Secondary 13 pt label with its symbol in front ("🔗 URL", "↳ Open in").
+/// Secondary 14 pt label with its symbol in front ("🔗 URL", "↳ Open in").
 private struct RouteLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 6) {
-            configuration.icon.font(.system(size: 12))
-            configuration.title.font(.system(size: 13))
+        HStack(spacing: 4) {
+            configuration.icon.font(.system(size: 14))
+            configuration.title.font(.system(size: 14))
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.white.opacity(0.5))
     }
 }

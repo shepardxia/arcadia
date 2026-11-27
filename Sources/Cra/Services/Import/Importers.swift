@@ -65,11 +65,17 @@ struct ImportedArchiveEntry {
     var faviconPath: String? = nil
 }
 
-/// Air Traffic Control destinations name spaces by title; ids differ between browsers.
+/// Arc stores a Space ID in an Air Traffic Control destination. An older Cra import
+/// may have retained only the title, before importedArcSpaceID was saved.
+struct ImportedRouteSpace {
+    let id: String
+    let legacyTitle: String?
+}
+
 enum ImportedLinkDestination {
     case mostRecentSpace
-    case space(title: String)
-    case littleWindow(spaceTitle: String?)
+    case space(ImportedRouteSpace)
+    case littleWindow(ImportedRouteSpace?)
 }
 
 struct ImportedLinkRoute {
@@ -90,13 +96,13 @@ struct ImportedSettings {
     var showToolbar: Bool?
     var toolbarShowsFullURL: Bool?
     var sharedQuotesEnabled: Bool?
-    var linkRoutes: [ImportedLinkRoute] = []
+    var linkRoutes: [ImportedLinkRoute]?
     var defaultLinkDestination: ImportedLinkDestination?
     /// Arc's domainToProfilePreferences, by site, so two reads of one file are equal.
     var siteProfiles: [ImportedSiteProfile] = []
 
     var isEmpty: Bool {
-        autoArchive == nil && sidebarWidth == nil && showToolbar == nil && toolbarShowsFullURL == nil && sharedQuotesEnabled == nil && linkRoutes.isEmpty && defaultLinkDestination == nil
+        autoArchive == nil && sidebarWidth == nil && showToolbar == nil && toolbarShowsFullURL == nil && sharedQuotesEnabled == nil && linkRoutes == nil && defaultLinkDestination == nil
             && siteProfiles.isEmpty
     }
 }
@@ -383,7 +389,10 @@ enum ArcImporter {
         if let ldata = try? Data(contentsOf: supportDir.appendingPathComponent("StorableLinkRouting.json")),
            let lroot = try? JSONSerialization.jsonObject(with: ldata) as? [String: Any] {
             plan.settings.defaultLinkDestination = linkDestination(lroot["defaultDestination"], spaceTitles: spaceTitleByID)
-            plan.settings.linkRoutes = (lroot["rules"] as? [[String: Any]] ?? []).compactMap { linkRoute($0, spaceTitles: spaceTitleByID) }
+            if let rules = lroot["rules"] as? [[String: Any]] {
+                let routes = rules.compactMap { linkRoute($0, spaceTitles: spaceTitleByID) }
+                if rules.isEmpty || !routes.isEmpty { plan.settings.linkRoutes = routes }
+            }
         }
         return plan
     }
@@ -417,21 +426,20 @@ enum ArcImporter {
         return ImportedLinkRoute(match: style, text: text, destination: dest)
     }
 
-    /// `{littleArc: {_0: <profile>}}` or `{space: {_0: {mostRecent: {}}}}`; a specific
-    /// space is recognised by its id anywhere inside either. Arc's editor never wrote a
-    /// Little Arc with a space, but one written by hand loaded in that space's profile;
-    /// Cra's Little Window route can name the space (#258).
     private static func linkDestination(_ value: Any?, spaceTitles: [String: String]) -> ImportedLinkDestination? {
         guard let d = value as? [String: Any] else { return nil }
-        func title(_ v: Any) -> String? {
-            if let s = v as? String { return spaceTitles[s] }
-            if let o = v as? [String: Any] { return o.values.lazy.compactMap(title).first }
-            if let a = v as? [Any] { return a.lazy.compactMap(title).first }
-            return nil
+        func space(in payload: [String: Any]) -> ImportedRouteSpace? {
+            guard let profile = payload["_0"] as? [String: Any],
+                  let target = profile["space"] as? [String: Any], let id = target["_0"] as? String else { return nil }
+            let title = spaceTitles[id]
+            let uniqueTitle = title.flatMap { name in
+                spaceTitles.values.filter { $0.caseInsensitiveCompare(name) == .orderedSame }.count == 1 ? name : nil
+            }
+            return ImportedRouteSpace(id: id, legacyTitle: uniqueTitle)
         }
-        if let little = d["littleArc"] { return .littleWindow(spaceTitle: title(little)) }
-        guard let space = d["space"] else { return nil }
-        return title(space).map { .space(title: $0) } ?? .mostRecentSpace
+        if let little = d["littleArc"] as? [String: Any] { return .littleWindow(space(in: little)) }
+        guard let main = d["space"] as? [String: Any] else { return nil }
+        return space(in: main).map(ImportedLinkDestination.space) ?? .mostRecentSpace
     }
 
     /// Arc caches favicons as 32x32 PNGs named md5(item id): the sidebar's in SidebarItemsFaviconCache,
@@ -711,7 +719,7 @@ extension SidebarStore {
         let current = (space ?? focusedSpace).favoritesContainerID
         insert(plan.favorites, into: current, skip: existingURLs(under: current), pinned: true)
 
-        // Arc archive entries refer to the original space ID, even when titles repeat.
+        // Arc archive entries and routing destinations refer to the original Space ID.
         var importedIDs: [String: UUID] = [:]
         for space in orderedSpaces where !replacing.contains(space.id) {
             if let id = space.importedArcSpaceID { importedIDs[id] = space.id }
@@ -816,18 +824,33 @@ extension SidebarStore {
             if let t = plan.settings.showToolbar { settings.showToolbar = t }
             if let f = plan.settings.toolbarShowsFullURL { settings.toolbarShowsFullURL = f }
             if let enabled = plan.settings.sharedQuotesEnabled { settings.sharedQuotesEnabled = enabled }
-            // Air Traffic Control, pointed at the spaces of the same name.
+            func routeSpace(_ source: ImportedRouteSpace) -> UUID? {
+                if let id = importedIDs[source.id] { return id }
+                guard let title = source.legacyTitle else { return nil }
+                let legacy = orderedSpaces.filter {
+                    $0.importedArcSpaceID == nil && !isIncognito(space: $0.id) && $0.title.caseInsensitiveCompare(title) == .orderedSame
+                }
+                return legacy.count == 1 ? legacy[0].id : nil
+            }
             func destination(_ d: ImportedLinkDestination) -> LinkDestination {
                 switch d {
                 case .mostRecentSpace: return .mostRecentSpace
-                case .littleWindow(let title): return .littleWindow(space: title.flatMap(spaceID(titled:)))
-                case .space(let title):
-                    return spaceID(titled: title).map { .space($0) } ?? .mostRecentSpace
+                case .littleWindow(let space): return .littleWindow(space: space.flatMap(routeSpace))
+                case .space(let space): return routeSpace(space).map(LinkDestination.space) ?? .mostRecentSpace
                 }
             }
             if let d = plan.settings.defaultLinkDestination { settings.defaultLinkDestination = destination(d) }
-            for r in plan.settings.linkRoutes where !settings.linkRoutes.contains(where: { $0.match == r.match && $0.text == r.text }) {
-                settings.linkRoutes.append(LinkRoute(match: r.match, text: r.text, destination: destination(r.destination)))
+            if let routes = plan.settings.linkRoutes {
+                let seed = LinkRoute.googleMeet
+                if settings.linkRoutes.count == 1, let only = settings.linkRoutes.first,
+                   only.text == seed.text, only.match == seed.match, only.destination == seed.destination {
+                    // The initial Meet shortcut must not precede or override Arc's first matching rule.
+                    settings.linkRoutes = routes.map { LinkRoute(match: $0.match, text: $0.text, destination: destination($0.destination)) }
+                } else {
+                    for r in routes where !settings.linkRoutes.contains(where: { $0.match == r.match && $0.text == r.text }) {
+                        settings.linkRoutes.append(LinkRoute(match: r.match, text: r.text, destination: destination(r.destination)))
+                    }
+                }
             }
             // Little Arc's profile per site, on the Cra profile its folder became; a folder no imported
             // space is on has no Cra profile, and its sites follow the window used last.

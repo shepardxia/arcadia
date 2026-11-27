@@ -736,6 +736,8 @@ public struct AppSettings: Codable, Equatable {
     public var mediaFolders: [MediaLibrary.Folder] = MediaLibrary.Folder.allCases
     /// App-owned captures are available even before access to external media is enabled.
     public var showLibraryCaptures: Bool = true
+    /// The choice made in Capture’s Save to Library row, also applied to the next capture.
+    public var saveCaptureToLibrary: Bool = false
     /// Files taken off Library ▸ Media with Arc's "Hide from Arc" (the file stays on disk).
     public var mediaHidden: [String] = []
     /// Arc's Settings ▸ Links ▸ "Archive Little Arcs after:".
@@ -1198,6 +1200,7 @@ extension AppSettings {
         mediaLibraryEnabled = try c.decodeIfPresent(Bool.self, forKey: .mediaLibraryEnabled) ?? false
         mediaFolders = (try? c.decodeIfPresent([MediaLibrary.Folder].self, forKey: .mediaFolders)) ?? MediaLibrary.Folder.allCases
         showLibraryCaptures = try c.decodeIfPresent(Bool.self, forKey: .showLibraryCaptures) ?? true
+        saveCaptureToLibrary = try c.decodeIfPresent(Bool.self, forKey: .saveCaptureToLibrary) ?? false
         mediaHidden = (try? c.decodeIfPresent([String].self, forKey: .mediaHidden)) ?? []
         littleWindowArchiveAfter = (try? c.decodeIfPresent(LittleWindowArchive.self, forKey: .littleWindowArchiveAfter)) ?? .sixHours
         restoreWindows = try c.decodeIfPresent(Bool.self, forKey: .restoreWindows) ?? true

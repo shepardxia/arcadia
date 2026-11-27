@@ -3,13 +3,14 @@ import AudioToolbox
 import CoreImage
 import CraCEF
 import QuartzCore
+import SwiftUI
 import UniformTypeIdentifiers
 
 /// Arc's Capture (⇧⌘2, the camera in the Site Control Center), measured on Arc 1.171 (offline Arc,
 /// 2x window captures and 120 fps recordings, 4 Nov 2026; numbers in docs/arc-reverse-engineering.md).
 /// The page turns grey and darker in one frame; the element under the pointer stays in colour inside
 /// a dark ring that springs from element to element; a click takes that element, a drag takes a
-/// rectangle; a white hint at the bottom says which. Once taken, the capture stays lit and a dark
+/// rectangle; a white hint at the bottom says which. Once taken, the capture stays lit and a
 /// menu beside it copies, saves or sends it, or starts again.
 ///
 /// Cra draws all of it over a picture of the page taken as the mode starts (Chromium's own
@@ -32,6 +33,7 @@ final class CaptureOverlay {
     /// The easels a capture can go to, the latest edited first: the menu's rows after New Easel.
     /// The app sets it at launch (the overlay knows nothing of where easels are kept).
     typealias PresentEditor = @MainActor (NSView, @escaping @MainActor (Data?) -> Void) -> Void
+    static var libraryPreference: Binding<Bool>?
     static var makeEditor: ((Data, CGSize) -> PresentEditor?)?
     static var easels: () -> [CaptureMenuLayout.Destination] = { [] }
 
@@ -124,25 +126,35 @@ final class CapturePanel: NSPanel {
     }
 }
 
-/// Arc's colours for Capture (ARC_Capture.bundle's asset catalog, dark appearance where it has one).
+/// Arc’s Capture catalog follows the appearance of the panel.
 enum CaptureStyle {
-    /// The ring around what is being captured (measured #161C2F).
-    static let ring = NSColor(srgbRed: 22 / 255, green: 28 / 255, blue: 47 / 255, alpha: 1)
+    private static func color(_ name: String, fallback: NSColor) -> NSColor {
+        guard let captureArtwork else { return fallback }
+        return NSColor(named: name, bundle: captureArtwork) ?? fallback
+    }
+
+    static let ring = color("ImageViewBackground", fallback: .windowBackgroundColor)
     /// Greyscale (Rec. 601 luma) under a 25 % black veil: 243 → 181, 255 → 191 (measured).
     static let dim: CGFloat = 0.75
     /// Arc's OverlayBubbleText, which reads at ~78 % on the white card (measured 93,55,169 at its darkest).
     static let bubbleText = NSColor(srgbRed: 0.204, green: 0.021, blue: 0.58, alpha: 0.78)
     static let bubbleBlue = NSColor(srgbRed: 0, green: 0.278, blue: 1, alpha: 0.5)
     static let bubblePink = NSColor(srgbRed: 1, green: 0.6, blue: 0.6, alpha: 0.5)
-    static let menuFill = NSColor(srgbRed: 0.071, green: 0.059, blue: 0.18, alpha: 1)
-    static let menuText = NSColor(white: 1, alpha: 0.9)
-    static let menuIcon = NSColor(white: 1, alpha: 0.3)
-    static let menuDivider = NSColor(white: 1, alpha: 0.07)
-    /// The "Send To…" field: a lighter box on the menu, its prompt dimmer than a row's text.
-    static let menuField = NSColor(white: 1, alpha: 0.07)
-    static let menuPrompt = NSColor(white: 1, alpha: 0.45)
-    static let menuHover = NSColor(srgbRed: 0.161, green: 0.18, blue: 0.757, alpha: 1)
-    static let menuHoverText = NSColor(white: 1, alpha: 0.95)
+    static let menuFill = color("Background", fallback: .windowBackgroundColor)
+    static let menuText = color("TextColor", fallback: .labelColor)
+    static let menuField = color("TextFieldBackground", fallback: .quaternaryLabelColor)
+    static let menuPrompt = NSColor(name: nil) { appearance in
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return (dark ? NSColor.white : .black).withAlphaComponent(dark ? 0.45 : 0.22)
+    }
+    static let menuHover = color("HoveredCellBackground", fallback: .unemphasizedSelectedContentBackgroundColor)
+    static let menuSelection = color("HoveredAndKeyboardSelectedBackground", fallback: .selectedContentBackgroundColor)
+    static let menuSelectedText = color("TextColorForSelectedCells", fallback: .white)
+    static let menuToggle = color("ToggleCellTextColor", fallback: .controlAccentColor)
+    static let menuIcon = NSColor(name: nil) { appearance in
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return (dark ? NSColor.white : .black).withAlphaComponent(0.3)
+    }
 }
 
 // MARK: - The page, the lens and the pointer
@@ -198,6 +210,11 @@ final class CaptureView: NSView {
 
     /// While a choice made in the menu is being carried out, losing the keys isn't a cancel.
     private(set) var isSettled = true
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance { ring.fillColor = CaptureStyle.ring.cgColor }
+    }
 
     init(frame: NSRect, shot: CGImage, browser: CraBrowser, scale: CGFloat) {
         self.shot = shot
@@ -592,7 +609,8 @@ final class CaptureView: NSView {
     private func makeMenu(png: Data, size: CGSize) -> CaptureMenu {
         // Only the easels that fit the page inside its margins (a Peek or a Little Window is short).
         let room = bounds.height - 2 * ContentCapture.menuMargin
-        let menu = CaptureMenu(png: png, easels: CaptureOverlay.easels(), maxHeight: room) { [weak self] action, bytes in
+        let menu = CaptureMenu(png: png, easels: CaptureOverlay.easels(), maxHeight: room,
+                               libraryPreference: browser?.isIncognito == false ? CaptureOverlay.libraryPreference : nil) { [weak self] action, bytes in
             guard let self else { return }
             self.isSettled = false
             if action == .retake {
@@ -876,7 +894,7 @@ final class CaptureBubble: NSView {
 // MARK: - The menu after a capture
 
 /// Arc's CapturedImageActionsView, dark whatever the theme (Arc 1.173.1, 17 Nov 2026): 273 pt
-/// wide, 10 pt corners, fill (18,15,46); a "Send To…" field on top that takes the keyboard and
+/// wide, 10 pt corners, white in Aqua and navy in Dark Aqua; a "Send To…" field on top that takes the keyboard and
 /// narrows the rows as you type; 40 pt rows with a 13 pt symbol centred 25 pt in at white 30 % and
 /// 14 pt medium text from 41 pt at white 90 %; sections apart by 9 pt with a hairline 10 pt in from
 /// both sides. The last section is where the capture can go: New Easel, then each easel by name
@@ -889,8 +907,12 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
     var editor: CaptureOverlay.PresentEditor?
     var didEdit: ((Data) -> Void)?
     private(set) var editing = false
+    private let libraryPreference: Binding<Bool>?
+    private var wantsSaved: Bool
     private var saved: URL?
     private var saving = false
+    private var imageRevision = 0
+    private var savedRevision = 0
     private let easels: [CaptureMenuLayout.Destination]
     /// The page's height inside its margins: the menu lists only the easels that fit.
     private let maxHeight: CGFloat
@@ -900,12 +922,16 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
     private var lines: [NSView] = []
     private let fieldBox = NSView()
     private let field = NSTextField()
-    private var selected: Int? { didSet { for (i, r) in rowViews.enumerated() { r.highlighted = i == selected } } }
+    private var selected: Int?
+    private var selectedByKeyboard = false
     private let choose: (CaptureOverlay.Action, Data) -> Void
     /// Escape in the field.
     var onCancel: () -> Void = {}
 
-    init(png: Data, easels: [CaptureMenuLayout.Destination], maxHeight: CGFloat = .infinity, choose: @escaping (CaptureOverlay.Action, Data) -> Void) {
+    init(png: Data, easels: [CaptureMenuLayout.Destination], maxHeight: CGFloat = .infinity,
+         libraryPreference: Binding<Bool>? = nil, choose: @escaping (CaptureOverlay.Action, Data) -> Void) {
+        self.libraryPreference = libraryPreference
+        wantsSaved = libraryPreference?.wrappedValue == true
         fileName = CaptureLibrary.fileName()
         self.png = png
         self.easels = easels
@@ -931,7 +957,7 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
         fieldBox.layer?.cornerCurve = .continuous
         fieldBox.frame = NSRect(x: m.fieldInset, y: m.fieldTop, width: m.width - 2 * m.fieldInset, height: m.fieldHeight)
         addSubview(fieldBox)
-        let font = NSFont.systemFont(ofSize: 14, weight: .medium)
+        let font = NSFont.systemFont(ofSize: 13, weight: .medium)
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
@@ -943,22 +969,32 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
         field.delegate = self
         field.setAccessibilityLabel("Send To")
         let fh = ceil(field.intrinsicContentSize.height)
-        field.frame = NSRect(x: 8, y: ((m.fieldHeight - fh) / 2).rounded(), width: fieldBox.frame.width - 16, height: fh)
+        field.frame = NSRect(x: 11, y: ((m.fieldHeight - fh) / 2).rounded() - 0.5, width: fieldBox.frame.width - 22, height: fh)
         fieldBox.addSubview(field)
         rebuild()
+        if wantsSaved { updateLibraryCopy() }
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = CaptureStyle.menuFill.cgColor
+            fieldBox.layer?.backgroundColor = CaptureStyle.menuField.cgColor
+            for line in lines { line.layer?.backgroundColor = CaptureStyle.menuField.cgColor }
+        }
+    }
+
     private static func symbol(_ item: CaptureMenuLayout.Item) -> String {
         switch item {
-        case .library: "photo.on.rectangle"
-        case .copy: "doc.on.doc.fill"
+        case .library: "circle"
+        case .copy: "doc.on.clipboard.fill"
         case .save: "square.and.arrow.down.fill"
         case .message: "message.fill"
-        case .edit: "pencil"
+        case .edit: "pencil.and.outline"
         case .retake: "arrow.counterclockwise"
         case .newEasel: "plus"
         case .easel: "scribble"
@@ -968,21 +1004,12 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
     private func activate(_ item: CaptureMenuLayout.Item) {
         switch item {
         case .library:
-            guard !saving else { return }
-            saving = true
-            Task { @MainActor in
-                defer { saving = false }
-                do {
-                    saved = try await CaptureLibrary.shared.toggle(png, fileName: fileName, saved: saved)
-                    if let index = rows.firstIndex(where: { $0.item == .library }) {
-                        rowViews[index].showLibraryState(saved: saved != nil)
-                    }
-                } catch {
-                    showError(error)
-                }
-            }
+            wantsSaved.toggle()
+            libraryPreference?.wrappedValue = wantsSaved
+            showLibraryChoice()
+            updateLibraryCopy()
         case .edit:
-            guard !saving, !editing, let editor, let host = superview else { return }
+            guard !editing, let editor, let host = superview else { return }
             editing = true
             editor(host) { [weak self] data in
                 guard let self else { return }
@@ -990,15 +1017,9 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
                 focus()
                 guard let data else { return }
                 png = data
+                imageRevision += 1
                 didEdit?(data)
-                if let saved {
-                    saving = true
-                    Task { @MainActor in
-                        defer { self.saving = false }
-                        do { try await CaptureLibrary.shared.replace(saved, with: data) }
-                        catch { self.showError(error) }
-                    }
-                }
+                updateLibraryCopy()
             }
         case .copy: run(.copy)
         case .save: run(.save)
@@ -1006,6 +1027,44 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
         case .retake: run(.retake)
         case .newEasel: run(.newEasel)
         case .easel(let id): run(.sendToEasel(id))
+        }
+    }
+
+    private func showLibraryChoice() {
+        if let i = rows.firstIndex(where: { $0.item == .library }) {
+            rowViews[i].showLibraryState(saved: wantsSaved)
+        }
+    }
+
+    /// Keep the latest toggle and edit even if they arrive while a PNG write is in flight.
+    private func updateLibraryCopy() {
+        guard !saving else { return }
+        saving = true
+        Task { @MainActor in
+            defer { saving = false }
+            do {
+                while wantsSaved != (saved != nil) || (wantsSaved && savedRevision != imageRevision) {
+                    let revision = imageRevision
+                    if wantsSaved, let saved {
+                        try await CaptureLibrary.shared.replace(saved, with: png)
+                    } else {
+                        saved = try await CaptureLibrary.shared.toggle(png, fileName: fileName, saved: saved)
+                    }
+                    savedRevision = revision
+                }
+            } catch {
+                wantsSaved = saved != nil
+                showLibraryChoice()
+                showError(error)
+            }
+        }
+    }
+
+    private func select(_ index: Int?, byKeyboard: Bool) {
+        selected = index
+        selectedByKeyboard = byKeyboard
+        for (i, row) in rowViews.enumerated() {
+            row.highlight = index != i ? .none : (byKeyboard ? .keyboard : .hover)
         }
     }
 
@@ -1022,7 +1081,7 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
             if si > 0 {
                 let line = NSView(frame: NSRect(x: 10, y: y + 4.25, width: m.width - 20, height: 0.5))
                 line.wantsLayer = true
-                line.layer?.backgroundColor = CaptureStyle.menuDivider.cgColor
+                line.layer?.backgroundColor = CaptureStyle.menuField.cgColor
                 addSubview(line)
                 lines.append(line)
                 y += m.sectionGap
@@ -1030,9 +1089,11 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
             for row in section {
                 let index = rowViews.count
                 let v = CaptureMenuRow(title: row.title, symbol: Self.symbol(row.item)) { [weak self] in self?.activate(row.item) }
-                if row.item == .library { v.showLibraryState(saved: saved != nil) }
+                if row.item == .library { v.showLibraryState(saved: wantsSaved) }
                 v.onHover = { [weak self] inside in
-                    if inside { self?.selected = index } else if self?.selected == index { self?.selected = nil }
+                    guard let self else { return }
+                    if inside { self.select(index, byKeyboard: false) }
+                    else if self.selected == index && !self.selectedByKeyboard { self.select(nil, byKeyboard: false) }
                 }
                 v.frame = NSRect(x: 0, y: y, width: m.width, height: m.rowHeight)
                 addSubview(v)
@@ -1041,7 +1102,7 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
                 y += m.rowHeight
             }
         }
-        selected = nil
+        select(nil, byKeyboard: false)
     }
 
     override var intrinsicContentSize: NSSize {
@@ -1097,7 +1158,8 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
 
     private func move(_ by: Int) {
         guard !rowViews.isEmpty else { return }
-        if let i = selected { selected = min(max(i + by, 0), rowViews.count - 1) } else { selected = by > 0 ? 0 : rowViews.count - 1 }
+        let i = selected.map { min(max($0 + by, 0), rowViews.count - 1) } ?? (by > 0 ? 0 : rowViews.count - 1)
+        select(i, byKeyboard: true)
     }
 
     /// Return: the picked row, or the first one left once something is typed.
@@ -1143,7 +1205,9 @@ final class CaptureMenuRow: NSView {
     private let label: NSTextField
     private let action: () -> Void
     var onHover: ((Bool) -> Void)?
-    var highlighted = false { didSet { paint() } }
+    enum Highlight { case none, hover, keyboard }
+    var highlight: Highlight = .none { didSet { if oldValue != highlight { paint() } } }
+    private var libraryChecked = false
 
     init(title: String, symbol: String, action: @escaping () -> Void) {
         self.action = action
@@ -1172,24 +1236,22 @@ final class CaptureMenuRow: NSView {
 
     override func layout() {
         super.layout()
-        fill.frame = bounds.insetBy(dx: 5, dy: 2)
-        icon.frame = NSRect(x: 25 - 10, y: (bounds.height - 20) / 2, width: 20, height: 20)
+        fill.frame = bounds.insetBy(dx: 10, dy: 4)
+        let symbolWidth = icon.image?.size.width ?? 16
+        icon.frame = NSRect(x: 18, y: (bounds.height - 20) / 2 + 0.5, width: symbolWidth, height: 20)
         label.sizeToFit()
         // A long easel name ends in an ellipsis inside the menu.
-        checkmark?.frame = NSRect(x: bounds.width - 32, y: (bounds.height - 16) / 2, width: 16, height: 16)
-        label.frame.size.width = min(label.frame.width, bounds.width - 41 - (checkmark == nil ? 14 : 36))
-        label.frame.origin = NSPoint(x: 41, y: ((bounds.height - label.frame.height) / 2).rounded())
+        let textX = icon.frame.maxX + 7
+        label.frame.size.width = min(label.frame.width, max(0, bounds.width - textX - 14))
+        label.frame.origin = NSPoint(x: textX, y: ((bounds.height - label.frame.height) / 2).rounded() + 0.5)
     }
 
-    private var checkmark: NSImageView?
-
     func showLibraryState(saved: Bool) {
-        let mark = checkmark ?? NSImageView()
-        if checkmark == nil { addSubview(mark); checkmark = mark }
-        mark.image = NSImage(systemSymbolName: saved ? "checkmark.circle.fill" : "circle", accessibilityDescription: nil)
-        mark.contentTintColor = CaptureStyle.menuText
-        mark.setAccessibilityElement(false)
+        libraryChecked = saved
+        icon.image = NSImage(systemSymbolName: saved ? "checkmark.circle.fill" : "circle", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
         label.stringValue = saved ? "Saved to Library" : "Save to Library"
+        paint()
         setAccessibilityRole(.checkBox)
         setAccessibilityLabel("Save to Library")
         setAccessibilityValue(saved ? 1 : 0)
@@ -1216,10 +1278,22 @@ final class CaptureMenuRow: NSView {
     private func paint() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        fill.backgroundColor = highlighted ? CaptureStyle.menuHover.cgColor : nil
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            switch highlight {
+            case .none: fill.backgroundColor = nil
+            case .hover: fill.backgroundColor = CaptureStyle.menuHover.cgColor
+            case .keyboard: fill.backgroundColor = CaptureStyle.menuSelection.cgColor
+            }
+        }
         CATransaction.commit()
-        label.textColor = highlighted ? CaptureStyle.menuHoverText : CaptureStyle.menuText
-        icon.contentTintColor = highlighted ? CaptureStyle.menuHoverText : CaptureStyle.menuIcon
+        let activeInk = highlight == .keyboard ? CaptureStyle.menuSelectedText : (libraryChecked ? CaptureStyle.menuToggle : nil)
+        label.textColor = activeInk ?? CaptureStyle.menuText
+        icon.contentTintColor = activeInk ?? CaptureStyle.menuIcon
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        paint()
     }
 }
 

@@ -137,6 +137,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             return EaselBrowser(frame: frame, url: url, delegate: delegate, incognito: incognito, profilePath: profilePath)
         }
         CaptureOverlay.makeEditor = { data, size in CaptureImageEditor(data: data, size: size)?.present }
+        CaptureOverlay.libraryPreference = Binding(get: { [store] in store.settings.saveCaptureToLibrary },
+                                                  set: { [store] in store.settings.saveCaptureToLibrary = $0 })
         CaptureOverlay.easels = { EaselFiles.all().map { CaptureMenuLayout.Destination(id: $0.id, title: $0.title) } }
         EaselBrowser.registerServices(self)
         // Arc's Boosts: each page on a boosted site gets its boosts; an edit shows at once.

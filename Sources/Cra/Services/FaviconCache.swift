@@ -40,8 +40,13 @@ final class FaviconCache {
     func selectionColors(forKey key: String?) -> [String]? {
         guard let key else { return nil }
         if let colors = selectionPalettes[key] { return colors }
-        guard let image = image(forKey: key),
-              let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        guard let image = image(forKey: key), let colors = Self.selectionColors(in: image) else { return nil }
+        selectionPalettes[key] = colors
+        return colors
+    }
+
+    static func selectionColors(in image: NSImage) -> [String]? {
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         let size = 16
         var pixels = [UInt8](repeating: 0, count: size * size * 4)
         guard let context = CGContext(data: &pixels, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
@@ -49,9 +54,7 @@ final class FaviconCache {
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
         else { return nil }
         context.draw(cg, in: CGRect(x: 0, y: 0, width: size, height: size))
-        let colors = FavoriteSelectionTint.sample(rgba: pixels, width: size, height: size)
-        selectionPalettes[key] = colors
-        return colors
+        return FavoriteSelectionTint.sample(rgba: pixels, width: size, height: size)
     }
 
     /// Average colour of the favicon's opaque pixels as "#RRGGBB" (Arc tints

@@ -114,6 +114,7 @@ final class ImportFlowModel {
     private(set) var pinIcons: [String: NSImage] = [:]
     var selectedPins: Set<String> = []
     private var pinsLoaded = false
+    private var pinsEdited = false
 
     // Personalization step.
     private(set) var chosenTheme: SpaceTheme?
@@ -592,47 +593,49 @@ final class ImportFlowModel {
     /// Shown unless the favorites grid already has a full row.
     var offersPinnedTabs: Bool { setupSpace.map { store.tabs(under: $0.favoritesContainerID).count < 4 } ?? false }
 
-    /// Dia's pre-pinnable apps (PinnedTabs/Icons/* in its Onboarding bundle).
     static let presetPins: [PinCandidate] = [
+        PinCandidate(host: "x.com", name: "X", url: "https://x.com/"),
         PinCandidate(host: "mail.google.com", name: "Gmail", url: "https://mail.google.com/"),
-        PinCandidate(host: "calendar.google.com", name: "Calendar", url: "https://calendar.google.com/"),
-        PinCandidate(host: "app.slack.com", name: "Slack", url: "https://app.slack.com/"),
-        PinCandidate(host: "notion.so", name: "Notion", url: "https://www.notion.so/"),
-        PinCandidate(host: "github.com", name: "GitHub", url: "https://github.com/"),
-        PinCandidate(host: "figma.com", name: "Figma", url: "https://www.figma.com/"),
-        PinCandidate(host: "youtube.com", name: "YouTube", url: "https://www.youtube.com/"),
+        PinCandidate(host: "calendar.google.com", name: "Google Calendar", url: "https://calendar.google.com/"),
         PinCandidate(host: "open.spotify.com", name: "Spotify", url: "https://open.spotify.com/"),
-        PinCandidate(host: "drive.google.com", name: "Drive", url: "https://drive.google.com/"),
-        PinCandidate(host: "docs.google.com", name: "Docs", url: "https://docs.google.com/"),
-        PinCandidate(host: "linear.app", name: "Linear", url: "https://linear.app/"),
-        PinCandidate(host: "canva.com", name: "Canva", url: "https://www.canva.com/"),
+        PinCandidate(host: "youtube.com", name: "YouTube", url: "https://www.youtube.com/"),
+        PinCandidate(host: "notion.so", name: "Notion", url: "https://www.notion.so/"),
+        PinCandidate(host: "app.slack.com", name: "Slack", url: "https://app.slack.com/"),
+        PinCandidate(host: "figma.com", name: "Figma", url: "https://www.figma.com/"),
+        PinCandidate(host: "outlook.live.com", name: "Outlook", url: "https://outlook.live.com/"),
     ]
 
-    /// Most visited sites from the browser imported from (Dia's rankedTopSitesTask),
-    /// then the presets, twelve in all; the first four visited sites start ticked. Without an
-    /// import, only the presets: no other browser's history is read unasked (#757).
+    /// Imported top sites take the first cells. The ordinary fresh install needs no network or history.
     func loadPinCandidates() {
         guard !pinsLoaded else { return }
         pinsLoaded = true
+        let favorites = setupSpace.map { store.tabs(under: $0.favoritesContainerID) } ?? []
+        let existing = Set(favorites.compactMap { $0.tab.flatMap { FaviconKey.key(for: $0.url) }.map(Boost.siteHost) })
+        let presets = Self.presetPins.filter { !existing.contains($0.host) }
+        pinCandidates = presets
+        for pin in presets {
+            if let url = Bundle.main.url(forResource: pin.host, withExtension: "png", subdirectory: "brand/setup-apps") {
+                pinIcons[pin.host] = NSImage(contentsOf: url)
+            }
+        }
         let source = self.source?.kind == .safari || needsFullDiskAccess ? nil : self.source
         let fromExport = exportTopSites
-        let existing = Set(store.tabs(under: store.focusedSpace.favoritesContainerID).compactMap { $0.tab.flatMap { FaviconKey.key(for: $0.url) } })
-        pinCandidates = Self.presetPins
+        guard source != nil || !fromExport.isEmpty else { return }
         Task { @MainActor in
             let (sites, icons) = await Task.detached(priority: .userInitiated) { () -> ([TopSite], [String: NSImage]) in
                 let sites = fromExport.isEmpty ? (source?.topSites(limit: 16) ?? []) : fromExport
-                let hosts = sites.map(\.host) + Self.presetPins.map(\.host)
-                return (sites, source?.favicons(hosts: hosts) ?? [:])
+                return (sites, source?.favicons(hosts: sites.map(\.host) + presets.map(\.host)) ?? [:])
             }.value
-            var seen = Set<String>()
+            pinIcons.merge(icons) { staged, _ in staged }
+            guard !pinsEdited else { return }
+            var seen = existing
             var out: [PinCandidate] = []
-            for s in sites where out.count < 6 && seen.insert(s.host).inserted && !existing.contains(s.host) {
-                let preset = Self.presetPins.first { $0.host == s.host }
+            for s in sites where out.count < 6 && seen.insert(Boost.siteHost(s.host)).inserted {
+                let preset = presets.first { $0.host == Boost.siteHost(s.host) }
                 out.append(preset ?? PinCandidate(host: s.host, name: Self.displayName(s), url: s.url))
             }
             let visited = out.prefix(4).map(\.host)
-            for p in Self.presetPins where out.count < 12 && seen.insert(p.host).inserted { out.append(p) }
-            pinIcons = icons
+            for p in presets where seen.insert(p.host).inserted { out.append(p) }
             pinCandidates = out
             selectedPins = Set(visited)
         }
@@ -646,10 +649,15 @@ final class ImportFlowModel {
     }
 
     func togglePin(_ host: String) {
+        pinsEdited = true
         if selectedPins.contains(host) { selectedPins.remove(host) } else { selectedPins.insert(host) }
     }
 
-    func continueFromPinnedTabs() { go(.privacy) }
+    func continueFromPinnedTabs(skipping: Bool = false) {
+        pinsEdited = true
+        if skipping { selectedPins.removeAll() }
+        go(.privacy)
+    }
 
     private func applySelectedPins() {
         let picked = pinCandidates.filter { selectedPins.contains($0.host) }

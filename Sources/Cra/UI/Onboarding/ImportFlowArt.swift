@@ -37,7 +37,7 @@ struct ImportArtPanel: View {
                 Image(systemName: MaxPane.glyph).font(.system(size: 96, weight: .medium))
                     .foregroundStyle(colors.title).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityHidden(true)
-            case .cover, .defaultBrowser, .privacy:
+            case .cover, .defaultBrowser, .privacy, .pinnedTabs:
                 EmptyView()
             case .personalization:
                 // A live preview of a Cra window in the picked theme colour and layout.
@@ -60,10 +60,6 @@ struct ImportArtPanel: View {
                 .animation(.spring(response: 0.35, dampingFraction: 0.85), value: model.classicLayout)
             case .unlock, .safariExport, .passwordsFile, .credentialsResult:
                 KeyArt(colors: colors, accent: accent(model.previewTheme))
-            case .pinnedTabs:
-                WindowMock(theme: theme, colors: colors) {
-                    PlaceholderSidebar(theme: theme)
-                } pane: { EmptyView() }
             case .outro:
                 EmptyView()
             }

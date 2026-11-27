@@ -53,6 +53,19 @@ for name in ["GmailAppTrayIcon", "YouTubeAppTrayIcon", "WhatsAppAppTrayIcon"] {
     try data.write(to: favorites.appendingPathComponent(name + ".tiff"))
 }
 
+let setupApps = output.appendingPathComponent("brand/setup-apps", isDirectory: true)
+try files.createDirectory(at: setupApps, withIntermediateDirectories: true)
+// The picker depicts a white sidebar in both system appearances.
+for (host, name) in [("x.com", "twitter"), ("mail.google.com", "gmail"), ("calendar.google.com", "GoogleCalendarLight"),
+                         ("open.spotify.com", "spotify"), ("youtube.com", "youtube"), ("notion.so", "NotionIcon"),
+                         ("app.slack.com", "slack"), ("figma.com", "figma"), ("outlook.live.com", "outlook")] {
+    var rep: NSImageRep?
+    NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
+        rep = catalog.image(forResource: name)?.representations.max(by: { $0.pixelsWide < $1.pixelsWide })
+    }
+    if let rep { try writePNG(rep, to: setupApps.appendingPathComponent(host + ".png")) }
+}
+
 // These images accompany working controls in the Settings window. Keep all native scales.
 let settings = output.appendingPathComponent("brand/settings", isDirectory: true)
 try files.createDirectory(at: settings, withIntermediateDirectories: true)

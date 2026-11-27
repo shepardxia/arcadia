@@ -27,6 +27,8 @@ struct ImportFlowView: View {
             switch model.step {
             case .cover:
                 SetupWelcomePage(start: model.continueFromCover)
+            case .pinnedTabs:
+                SetupFavoritesPage(model: model)
             case .privacy, .defaultBrowser:
                 SetupChoicePage(model: model)
             default:
@@ -52,7 +54,7 @@ struct ImportFlowView: View {
                     .transition(.opacity)
                 Group {
                     switch model.step {
-                    case .cover, .defaultBrowser, .privacy: EmptyView()
+                    case .cover, .defaultBrowser, .privacy, .pinnedTabs: EmptyView()
                     case .max: OnboardingMaxStep(model: model, c: c)
                     case .source: SourceStep(model: model, c: c)
                     case .safariExport, .passwordsFile: ExportedFileStep(model: model, c: c)
@@ -61,7 +63,6 @@ struct ImportFlowView: View {
                     case .extensions: ExtensionsStep(model: model, c: c)
                     case .progress: ProgressStep(model: model, c: c)
                     case .credentialsResult: CredentialsResultStep(model: model, c: c)
-                    case .pinnedTabs: PinnedTabsStep(model: model, c: c)
                     case .personalization: PersonalizationStep(model: model, c: c)
                     case .outro: EmptyView()
                     }

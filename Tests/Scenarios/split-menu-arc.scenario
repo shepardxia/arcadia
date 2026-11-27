@@ -18,7 +18,7 @@ wait 1
 cra://debug?splitMenu=1&label=today
 expect-log split menu today: Share Split View…\|──\|Separate All Tabs\|Add Tab…\|Convert to Vertical Split View\|──\|Tab Options \(off\)\|Fixture left ▸\|Fixture right ▸\|──\|Change Icon…\|Rename…\|──\|Duplicate\|Move to ▸\|──\|Archive Item\|Archive Other Tabs ⌥\|Archive Tabs Below\|Archive Tabs Above \(off\) ⌥$
 expect-log split menu today Fixture left: Separate from Split View\|──\|Share ▸\|Mute \(off\)\|Copy Link\|Copy link as Markdown\|──\|Archive Item$
-expect-log split menu today Move to: .*Personal\|──\|New Space…$
+expect-log split menu today Move to: .*Space 1\|──\|New Space…$
 
 # Duplicate puts the whole split right after it, in the background; Archive Other Tabs leaves the split.
 cra://debug?splitMenu=1&label=dup&run=Duplicate

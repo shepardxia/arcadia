@@ -8,6 +8,7 @@ import Observation
 @MainActor
 @Observable
 final class FaviconCache {
+    private static let starterArtwork = Bundle.main.url(forResource: "ARC_StorableSidebar", withExtension: "bundle").flatMap(Bundle.init(url:))
     private static let persistenceQueue = DispatchQueue(label: "dk.kildahl.cra.favicons", qos: .utility)
     private(set) var images: [String: NSImage] = [:]
     private var attemptedDiskLoad: Set<String> = []
@@ -24,6 +25,14 @@ final class FaviconCache {
             if let img = NSImage(contentsOf: file) {
                 images[key] = img
                 return img
+            }
+        }
+        if let page = ArcBasicsPage.pagesByIconKey[key] {
+            let image = page == .social ? SpaceMenuIcon.image(emoji: "🌀", symbol: nil, size: 16)
+                : page.artwork.flatMap { Self.starterArtwork?.image(forResource: $0) }
+            if let image {
+                images[key] = image
+                return image
             }
         }
         // A tab's own icon not on disk (cleared, or saved by an incognito page): the site's (#211).

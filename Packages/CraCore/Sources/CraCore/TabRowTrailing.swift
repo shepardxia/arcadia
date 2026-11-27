@@ -15,8 +15,9 @@ public enum TabRowTrailing {
     /// air from the label's box, as in Arc (GitHub #243). It was 26, a gap kept from when a 22 pt
     /// "back to pinned page" button also sat before the close button.
     public static let nameGap: CGFloat = 15
-    /// The name's box to the row's end with no control shown.
-    public static let restingTail: CGFloat = 21
+    /// With an empty trailing edge, the 228 pt sidebar fits “The Browser Company” and
+    /// “Import Logins & Book…” one folder deep in the first-launch recording.
+    public static let restingTail: CGFloat = 8
 
     public struct Control: Equatable, Sendable {
         /// The control's own width.

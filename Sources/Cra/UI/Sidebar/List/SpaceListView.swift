@@ -301,6 +301,8 @@ final class SpaceListView: NSView, NSDraggingSource {
     private func build() -> Built? {
         guard let space = store.space(spaceID) else { return nil }
         var palette = space.theme.palette
+        // Light sidebar selections in the first-run recording composite white over the Space.
+        if !palette.isDark { palette.selectedFill = .white.opacity(0.83) }
         if space.standaloneWindowID != nil, space.theme == BlankWindow.theme {
             // The default standalone tab titles keep the blue of Arc's theme. The secondary
             // row and selection are translucent, so their shades follow the window below.

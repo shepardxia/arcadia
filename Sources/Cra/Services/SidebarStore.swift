@@ -108,9 +108,14 @@ final class SidebarStore {
     /// Every date the store stamps or compares (AppComposition passes the app's clock).
     @ObservationIgnored let clock: Scheduler
 
+    private static func freshSidebar() -> SidebarDocument {
+        // The ringed planet is the Ionicons glyph stored under this Space icon key.
+        SidebarDocument.fresh(title: "Space 1", icon: .symbol("globe.americas.fill"))
+    }
+
     init(clock: Scheduler? = nil) {
         self.clock = clock ?? LiveScheduler.shared
-        let doc = sidebarFile.load(or: SidebarDocument.fresh)
+        let doc = sidebarFile.load(or: Self.freshSidebar)
         for var s in doc.spaces {
             // An Auto theme saved before #677 gets today's dark half: its colours as Arc keeps them, not darkened.
             if let theme = SpaceThemeVariants.upgradedDarkHalf(s.theme) { s.theme = theme }
@@ -220,7 +225,7 @@ final class SidebarStore {
         }
         // No space a window can list (none, or only Blank Windows' own).
         if spaceOrder.isEmpty {
-            let doc = SidebarDocument.fresh()
+            let doc = Self.freshSidebar()
             for s in doc.spaces { spaces[s.id] = s }
             spaceOrder = doc.spaceOrder
             for it in doc.items { items[it.id] = it }

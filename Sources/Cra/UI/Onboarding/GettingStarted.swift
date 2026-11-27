@@ -5,7 +5,7 @@ import CoreText
 import SwiftUI
 
 final class GettingStartedBrowser: NativeBrowser {
-    static let address = "https://arc.net/welcome-to-arc"
+    static let address = ArcBasicsPage.guide.rawValue
 
     static func recognizes(_ value: String) -> Bool {
         if value == "about:arc101" { return true }
@@ -13,7 +13,7 @@ final class GettingStartedBrowser: NativeBrowser {
               url.host?.lowercased() == "arc.net", url.port == nil || url.port == 443 else { return false }
         return url.path == "/welcome-to-arc" || url.path == "/welcome-to-arc/"
     }
-    static let title = "Getting Started"
+    static let title = ArcBasicsPage.guide.title
 
     @MainActor
     init(frame: NSRect, delegate: CraBrowserDelegate?, shortcuts: @escaping () -> Void, help: @escaping () -> Void) {
@@ -26,24 +26,35 @@ final class GettingStartedBrowser: NativeBrowser {
     override var currentTitle: String { Self.title }
 
     @MainActor static func open(in store: SidebarStore, space: UUID, window: UUID, firstRun: Bool = false) {
-        if let existing = store.allTabs().first(where: { $0.tab.map { recognizes($0.url) } == true && store.isInSpace($0.id, space) }) {
-            store.selectTab(existing.id, window: window)
-            return
-        }
+        let existing = store.allTabs().first { $0.tab.map { recognizes($0.url) } == true && store.isInSpace($0.id, space) }
         guard firstRun, let destination = store.space(space) else {
-            store.createTab(url: address, title: title, in: space, window: window)
+            if let existing { store.selectTab(existing.id, window: window) }
+            else { store.createTab(url: address, title: title, in: space, window: window) }
             return
         }
         let parent = destination.pinnedContainerID
-        let folder = store.children(of: parent).first { $0.isFolder && $0.displayTitle == "Arc Basics" }
-            ?? store.createFolder(named: "Arc Basics", in: parent, index: 0, window: window)
-        let guide = store.createTab(url: address, title: title, in: space, select: false, parent: folder.id, index: 0, window: window)
-        for (label, url) in [
-            ("Arc Resources", "https://resources.arc.net/"),
-            ("Import Logins & Bookmarks", "https://resources.arc.net/hc/en-us/articles/19335089616791-Import-Bookmarks-Logins-History-Extensions-from-Your-Previous-Browser"),
-            ("The Browser Company", "https://www.youtube.com/@TheBrowserCompany/videos"),
-        ] where !store.children(of: folder.id).contains(where: { $0.tab?.url == url }) {
-            store.createTab(url: url, title: label, in: space, select: false, parent: folder.id, window: window)
+        let priorFolder = store.children(of: parent).first { $0.isFolder && $0.displayTitle == "Arc Basics" }
+        if let existing, existing.parentID != priorFolder?.id {
+            store.selectTab(existing.id, window: window)
+            return
+        }
+        let folder = priorFolder ?? store.createFolder(named: "Arc Basics", in: parent, index: 0, window: window)
+        func pin(_ page: ArcBasicsPage) -> SidebarItem {
+            if let tab = store.children(of: folder.id).first(where: { $0.tab?.savedURL == page.rawValue }) { return tab }
+            let tab = store.createTab(url: page.rawValue, title: page.title, in: space, pinned: true,
+                                      select: false, parent: folder.id, index: page == .guide ? 0 : nil, window: window)
+            store.markUnread(tab.id, false)
+            return tab
+        }
+        let guide = existing ?? pin(.guide)
+        for page: ArcBasicsPage in [.resources, .importHelp, .videos] { _ = pin(page) }
+        let hasSplit = store.children(of: folder.id).contains { item in
+            item.isSplit && store.children(of: item.id).compactMap { $0.tab?.savedURL } ==
+                [ArcBasicsPage.newsletter.rawValue, ArcBasicsPage.social.rawValue]
+        }
+        if !hasSplit {
+            let newsletter = pin(.newsletter), social = pin(.social)
+            store.createSplit(with: [newsletter.id, social.id], inPlace: true, window: window)
         }
         store.setExpanded(folder.id, true, window: window)
         store.selectTab(guide.id, window: window)

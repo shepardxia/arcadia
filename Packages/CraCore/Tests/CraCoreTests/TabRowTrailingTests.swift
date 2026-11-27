@@ -18,12 +18,9 @@ struct TabRowTrailingTests {
         #expect(Self.textX + l.textWidth == l.controlX[0] - 15)
     }
 
-    /// At rest, with nothing at the row's end, the name keeps its 21 pt tail (#243: Arc's rows match
-    /// there).
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/243"))
-    func restingTailIsUnchanged() {
-        let l = TabRowTrailing.layout(rowWidth: Self.width, textX: Self.textX, controls: [])
-        #expect(Self.textX + l.textWidth == Self.width - 21)
+    @Test func restingFolderTabFitsTheRecordedImportLabel() {
+        let l = TabRowTrailing.layout(rowWidth: 212, textX: 54, controls: [])
+        #expect(l.textWidth == 150)
     }
 
     /// The unread dot and a peek badge sit centred where the close button shows, and the name stops

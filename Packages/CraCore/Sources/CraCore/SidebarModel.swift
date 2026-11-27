@@ -86,7 +86,7 @@ public struct TabData: Codable, Equatable {
     /// Going back to the pinned page shows it again before the page loads (GitHub #139).
     public var homeTitle: String?
 
-    public var iconKey: String? { customIconKey ?? faviconKey }
+    public var iconKey: String? { customIconKey ?? ArcBasicsPage.initialIcon(for: url, stored: faviconKey) }
 
     /// A title the page reported. On a pinned tab's own page it is also the home's name.
     public mutating func noteTitle(_ title: String, pinned: Bool) {
@@ -425,13 +425,16 @@ public struct SidebarDocument: Codable, Equatable {
         self.defaultProfileName = defaultProfileName
     }
 
-    public static func fresh() -> SidebarDocument {
+    public static func fresh() -> SidebarDocument { fresh(title: "Personal", icon: .newSpace) }
+
+    public static func fresh(title: String, icon: SpaceIcon) -> SidebarDocument {
         let spaceID = UUID()
         let fav = SidebarItem.container(.favorites(spaceID: spaceID))
         let pinned = SidebarItem.container(.pinned(spaceID: spaceID))
         let today = SidebarItem.container(.today(spaceID: spaceID))
-        let space = Space(id: spaceID, title: "Personal", emoji: "🌱", theme: SpaceThemeVariants.defaultSpace, favoritesContainerID: fav.id,
+        var space = Space(id: spaceID, title: title, emoji: "", theme: SpaceThemeVariants.defaultSpace, favoritesContainerID: fav.id,
                           pinnedContainerID: pinned.id, todayContainerID: today.id, createdAt: Date())
+        space.icon = icon
         return SidebarDocument(spaceOrder: [spaceID], spaces: [space], items: [fav, pinned, today])
     }
 }

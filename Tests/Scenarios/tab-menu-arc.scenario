@@ -18,7 +18,7 @@ wait 1
 # Listed: the pinned tab, then Today's c (open), b, a.
 cra://debug?tabMenu=1&label=pinned
 expect-log tab menu pinned: Copy Link\|Share ▸\|──\|Change Icon…\|Rename…\|Mute \(off\)\|Edit Pinned Page ▸\|──\|Open in Split View\|Duplicate\|Move to ▸\|──\|Remove Pin$
-expect-log tab menu pinned Move to: .*Personal\|──\|New Space…$
+expect-log tab menu pinned Move to: .*Space 1\|──\|New Space…$
 cra://debug?tabMenu=2&label=open
 expect-log tab menu open: Copy Link\|Share ▸\|──\|Change Icon…\|Rename…\|Mute \(off\)\|Customize Page…\|──\|Add Split View\|Duplicate\|Move to ▸\|──\|Archive Tab\|Archive Other Tabs ⌥\|Archive Tabs Below\|Archive Tabs Above \(off\) ⌥$
 cra://debug?tabMenu=4&label=last

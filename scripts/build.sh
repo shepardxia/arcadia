@@ -110,6 +110,9 @@ cp resources/Cra.sdef resources/TopDomains.json resources/RegistrySuffixes.txt "
 [ -d resources/app-icons ] && cp -R resources/app-icons "$APP/Contents/Resources/app-icons"
 ARC_REFERENCE="${CRA_ARC_REFERENCE:-/Applications/Arc.app}"
 if [ "${CRA_RELEASE:-}" != 1 ] && [ "${CRA_SIGN_IDENTITY:--}" = - ] && [ -d "$ARC_REFERENCE/Contents/Resources/ARCClients_BaseAssets.bundle" ]; then
+  if [ -d "$ARC_REFERENCE/Contents/Resources/ARC_StorableSidebar.bundle" ]; then
+    cp -R "$ARC_REFERENCE/Contents/Resources/ARC_StorableSidebar.bundle" "$APP/Contents/Resources/"
+  fi
   if [ -d "$ARC_REFERENCE/Contents/Resources/ARC_SidebarBanner.bundle" ]; then
     cp -R "$ARC_REFERENCE/Contents/Resources/ARC_SidebarBanner.bundle" "$APP/Contents/Resources/"
   fi

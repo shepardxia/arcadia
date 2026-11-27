@@ -18,7 +18,7 @@ expect-log Cra cdp Runtime.evaluate .*"value":"placed"
 cra://debug?clickAt=760,400&mods=1572864
 wait 2
 cra://debug?littleShown=option-command
-expect-log little shown option-command: windows=1 space=Personal profile=Default
+expect-log little shown option-command: windows=1 space=Space 1 profile=Default
 cra://debug?split=option-command
 expect-log split option-command: panes=none selected=\S+n=source downloads=0$
 

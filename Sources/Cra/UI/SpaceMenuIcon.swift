@@ -22,13 +22,7 @@ enum SpaceMenuIcon {
         guard !emoji.isEmpty else { return nil }
         let key = "\(emoji)@\(size)"
         if let hit = cache[key] { return hit }
-        let text = NSAttributedString(string: emoji, attributes: [.font: NSFont.systemFont(ofSize: size)])
-        let side = ceil(size * 16 / 13)
-        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-            let s = text.size()
-            text.draw(at: NSPoint(x: rect.midX - s.width / 2, y: rect.midY - s.height / 2))
-            return true
-        }
+        let image = NSImage(emoji: emoji, pointSize: size)
         cache[key] = image
         return image
     }

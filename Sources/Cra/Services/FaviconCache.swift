@@ -28,7 +28,7 @@ final class FaviconCache {
             }
         }
         if let page = ArcBasicsPage.pagesByIconKey[key] {
-            let image = page == .social ? SpaceMenuIcon.image(emoji: "🌀", symbol: nil, size: 16)
+            let image = page == .social ? NSImage(emoji: "🌀", pointSize: 16)
                 : page.artwork.flatMap { Self.starterArtwork?.image(forResource: $0) }
             if let image {
                 images[key] = image

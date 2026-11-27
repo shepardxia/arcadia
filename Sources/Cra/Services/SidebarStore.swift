@@ -1674,17 +1674,25 @@ final class SidebarStore {
         if isPinned(id) { unpinTab(id) } else { pinTab(id) }
     }
 
-    /// Favorites belong to one space: the tab's own unless another is given.
-    /// `index` is a place among the favorites container's children (#176: a tab dropped between tiles); nil appends.
-    func addToFavorites(_ id: UUID, in spaceID: UUID? = nil, at index: Int? = nil) {
-        // A pane brings its whole split: Arc's top apps hold a split as one tile (AppItem.childItems).
-        let id = splitContaining(id)?.id ?? id
-        guard let it = items[id], it.isTab || it.isSplit else { return }
-        guard let space = spaces[spaceID ?? self.spaceID(ofItem: id) ?? focusedSpaceID], !isBlank(space: space.id) else { return }
+    /// A pane brings its whole split. The preview and the drop must agree on the actual tile.
+    func favoriteItem(_ id: UUID, for spaceID: UUID) -> UUID? {
+        guard let item = splitContaining(id) ?? items[id], item.isTab || item.isSplit,
+              spaces[spaceID] != nil, !isBlank(space: spaceID),
+              isIncognito(item: item.id) == isIncognito(space: spaceID) else { return nil }
+        return item.id
+    }
+
+    /// Insert in the destination Space's Favorites. With no index the item goes last.
+    @discardableResult
+    func addToFavorites(_ id: UUID, in spaceID: UUID? = nil, at index: Int? = nil) -> Bool {
+        guard let space = spaces[spaceID ?? self.spaceID(ofItem: id) ?? focusedSpaceID],
+              let id = favoriteItem(id, for: space.id) else { return false }
         // A new favorite takes the tile color when every existing one shares it.
         let colors = Set(favoriteTabs(in: space).map { $0.tab?.tileColor })
         moveItem(id, to: space.favoritesContainerID, index: index)
+        guard items[id]?.parentID == space.favoritesContainerID else { return false }
         if colors.count == 1, let color = colors.first!, items[id]?.tab?.tileColor == nil { setTileColor(color, for: [id]) }
+        return true
     }
 
     /// The favorites' own tabs, not the panes of favorite splits.

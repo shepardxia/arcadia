@@ -104,6 +104,7 @@ enum StoreTests {
         collapsedPinnedPeek()
         closeSuccessor()
         favoritesEmptyState()
+        favoriteDropEligibility()
         sharedFavorites()
         removedFavoriteComesBackOnUndo()
         profileTabsSpaceBySpace()
@@ -2835,6 +2836,28 @@ enum StoreTests {
         let restored = AppComposition(clock: ManualScheduler()).store
         expect(restored.isFavoritesEmptyStateDismissed(in: home, window: first) && !restored.isFavoritesEmptyStateDismissed(in: home, window: other),
                "window choices survive a relaunch")
+    }
+
+    @MainActor
+    private static func favoriteDropEligibility() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let home = store.focusedSpace
+        let folder = store.createFolder(named: "Folder", in: home.pinnedContainerID)
+        expect(store.favoriteItem(folder.id, for: home.id) == nil, "the card declines folders")
+        let a = store.createTab(url: "https://example.test/a", in: home.id)
+        let b = store.createTab(url: "https://example.test/b", in: home.id)
+        let split = store.createSplit(with: [a.id, b.id])!
+        expect(store.favoriteItem(b.id, for: home.id) == split.id && store.addToFavorites(b.id, in: home.id),
+               "dragging a pane previews and adds the whole split")
+        expect(store.children(of: home.favoritesContainerID).map(\.id) == [split.id], "the split occupies one tile")
+
+        let colored = store.createTab(url: "https://example.test/color", in: home.id)
+        store.addToFavorites(colored.id, in: home.id)
+        store.setTileColor("#CC4422", for: [colored.id])
+        let incognito = store.addIncognitoWindow(frame: nil)
+        let tab = store.createTab(url: "https://example.test/private", in: incognito.focusedSpaceID, window: incognito.id)
+        expect(!store.addToFavorites(tab.id, in: home.id) && store.item(tab.id)?.tab?.tileColor == nil,
+               "a declined private drop cannot inherit a regular Favorite's color")
     }
 
     // promise: #617

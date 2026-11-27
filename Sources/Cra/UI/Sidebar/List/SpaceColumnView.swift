@@ -688,14 +688,13 @@ final class FavoritesGridView: NSView {
         clipsToBounds = false
         strip.onDrop = { [weak self] id in
             guard let self else { return false }
-            self.store.addToFavorites(id, in: self.spaceID)
-            return true
+            return self.store.addToFavorites(id, in: self.spaceID)
         }
         strip.onTargetChange = { [weak self] _ in self?.onHeightChange(true) }
         // A Blank Window has no favorites (Arc, #220).
         strip.accepts = { [weak self] id in
-            guard let self else { return false }
-            return !self.isFavorite(id) && !self.store.isBlank(space: self.spaceID)
+            guard let self, let tile = self.store.favoriteItem(id, for: self.spaceID) else { return false }
+            return !self.isFavorite(tile)
         }
         card.accepts = strip.accepts
         card.onDrop = strip.onDrop
@@ -978,9 +977,8 @@ final class FavoritesGridView: NSView {
     private func dropSlot(_ info: NSDraggingInfo) -> Drop? {
         guard !order.isEmpty,
               let data = info.draggingPasteboard.data(forType: .craSidebarItem),
-              let id = (try? JSONDecoder().decode(SidebarDragItem.self, from: data))?.id,
-              let item = store.item(id), item.isTab || item.isSplit,
-              store.isIncognito(item: id) == store.isIncognito(space: spaceID), !store.isBlank(space: spaceID) else { return nil }
+              let item = try? JSONDecoder().decode(SidebarDragItem.self, from: data),
+              let id = store.favoriteItem(item.id, for: spaceID) else { return nil }
         let w = bounds.width
         let top = extensionGrid(forWidth: w).favoritesOffset
         let p = convert(info.draggingLocation, from: nil)
@@ -1011,15 +1009,16 @@ final class FavoritesGridView: NSView {
     func isFavorite(_ id: UUID) -> Bool { order.contains(id) }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let d = drop ?? dropSlot(sender), let space = store.space(spaceID) else { drop = nil; return false }
+        guard let d = dropSlot(sender), let space = store.space(spaceID) else { drop = nil; return false }
         let container = space.favoritesContainerID
         let children = store.item(container)?.children ?? []
         let resting = order.filter { $0 != d.id }
         let index = d.slot < resting.count ? (children.firstIndex(of: resting[d.slot]) ?? children.count) : children.count
         if order.contains(d.id) {
             store.moveItem(d.id, to: container, index: index)
-        } else {
-            store.addToFavorites(d.id, in: spaceID, at: index)
+        } else if !store.addToFavorites(d.id, in: spaceID, at: index) {
+            drop = nil
+            return false
         }
         if store.settings.hapticFeedbackOnReorder {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .drawCompleted)
@@ -1061,12 +1060,12 @@ class FavoritesDropTarget: NSView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard draggedID(sender) != nil else { return [] }
-        targeted = true
-        return sender.draggingSourceOperationMask.contains(.move) ? .move : .copy
+        draggingUpdated(sender)
     }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        draggedID(sender) == nil ? [] : (sender.draggingSourceOperationMask.contains(.move) ? .move : .copy)
+        targeted = draggedID(sender) != nil
+        guard targeted else { return [] }
+        return sender.draggingSourceOperationMask.contains(.move) ? .move : .copy
     }
     override func draggingExited(_ sender: NSDraggingInfo?) { targeted = false }
     override func draggingEnded(_ sender: NSDraggingInfo) { targeted = false }
@@ -1134,7 +1133,7 @@ final class FavoritesEmptyCard: FavoritesDropTarget {
     private let border = CAShapeLayer()
     private let content = FlippedView()
     private let badge = NSImageView()
-    private let title = NSTextField.sidebarLabel(size: 13, weight: .semibold)
+    private let title = NSTextField.sidebarLabel(size: 13, weight: .medium)
     private let subtitle = NSTextField(wrappingLabelWithString: "")
     private let close = FavoritesEmptyCardClose()
 
@@ -1152,10 +1151,12 @@ final class FavoritesEmptyCard: FavoritesDropTarget {
         content.wantsLayer = true
         badge.imageScaling = .scaleNone
         badge.wantsLayer = true
-        badge.shadow = NSShadow()
+        badge.image = SidebarSymbols.image("star.circle.fill", size: 16)
+        badge.layer?.masksToBounds = false
+        badge.layer?.shadowOffset = .zero
+        badge.layer?.shadowRadius = 6
         title.stringValue = "Drag to add Favorites"
         title.alignment = .center
-        subtitle.font = .systemFont(ofSize: 11)
         subtitle.maximumNumberOfLines = 2
         close.onPress = { [weak self] in self?.onDismiss() }
         for v in [badge, title, subtitle, close] { content.addSubview(v) }
@@ -1171,28 +1172,23 @@ final class FavoritesEmptyCard: FavoritesDropTarget {
     override func refresh() {
         guard let p = palette else { return }
         let dark = p.isDark
-        // Arc's badge is the darkest ink on a light theme (the toolbar's shade) and the brightest on
-        // a dark one; the star inside takes the other end, with a glow of its colour on dark themes.
-        let ink = NSColor(dark ? p.textPrimary : p.toolbarFill)
-        let star = NSColor(dark ? p.toolbarFill : p.folderFill)
-        let text = dark ? NSColor.white.withAlphaComponent(0.85) : NSColor(p.textPrimary)
+        let ink = NSColor(p.favoritesCard.badge)
+        let text = NSColor(p.favoritesCard.title)
         let lighter = targeted ? 0.32 : 0.14
         fill.fillColor = (dark ? NSColor.black.withAlphaComponent(targeted ? 0 : 0.135) : NSColor.white.withAlphaComponent(lighter)).cgColor
         border.strokeColor = ink.withAlphaComponent(0.3).cgColor
         border.lineDashPattern = targeted ? nil : [5.5, 4.5]
         content.alphaValue = targeted ? 0.5 : 1
-        badge.image = NSImage(systemSymbolName: "star.circle.fill", accessibilityDescription: nil)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 16, weight: .regular)
-                .applying(NSImage.SymbolConfiguration(paletteColors: [star, ink])))
-        badge.shadow?.shadowColor = dark ? star : .clear
-        badge.shadow?.shadowBlurRadius = 6
+        badge.contentTintColor = ink
+        badge.layer?.shadowColor = NSColor(p.favoritesCard.glow).cgColor
+        badge.layer?.shadowOpacity = 0.48
         title.textColor = text
         let para = NSMutableParagraphStyle()
         para.alignment = .center
         para.minimumLineHeight = 15
         para.maximumLineHeight = 15
         subtitle.attributedStringValue = NSAttributedString(string: "Favorites keep your most used sites and apps close",
-                                                            attributes: [.font: NSFont.systemFont(ofSize: 11), .paragraphStyle: para,
+                                                            attributes: [.font: NSFont.systemFont(ofSize: 12), .kern: -0.2, .paragraphStyle: para,
                                                                          .foregroundColor: text.withAlphaComponent(text.alphaComponent * 0.7)])
         close.color = text.withAlphaComponent(text.alphaComponent * 0.7)
         needsLayout = true
@@ -1212,9 +1208,11 @@ final class FavoritesEmptyCard: FavoritesDropTarget {
         // subtitle 53–83 (two 15 pt lines, 150 pt wide), × centred 15 pt in from the top-right corner.
         let b = badge.image?.size ?? NSSize(width: 16, height: 16)
         badge.frame = NSRect(x: ((w - b.width) / 2).rounded(.down), y: (19.75 - b.height / 2).rounded(), width: b.width, height: b.height)
+        // The glow shows through the star cutout as well as around the circle.
+        badge.layer?.shadowPath = CGPath(ellipseIn: NSRect(x: (b.width - 16) / 2, y: (b.height - 16) / 2, width: 16, height: 16), transform: nil)
         title.frame = NSRect(x: 10, y: 33.5, width: max(0, w - 20), height: 16)
         let sw = min(150, max(0, w - 20))
-        subtitle.frame = NSRect(x: ((w - sw) / 2).rounded(), y: 53, width: sw, height: 30)
+        subtitle.frame = NSRect(x: (w - sw) / 2, y: 53.5, width: sw, height: 30)
         close.frame = NSRect(x: w - 15 - 7, y: 15 - 7, width: 14, height: 14)
     }
 }

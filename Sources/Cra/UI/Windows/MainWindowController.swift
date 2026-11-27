@@ -3283,7 +3283,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             }
             if audible, store.isFavorite(id) { CraLog.note("close tab: favorite playing sound unloaded") }
             // A pinned split closes as one: every pane unloads and goes back to its page.
-            for p in store.closePinnedTab(id, wasOpen: wasSelected) {
+            for p in store.closePinnedTab(id, wasOpen: wasSelected, window: windowID) {
                 for w in app.mainWindows { w.browsers.unload(p); w.dropPeeks(from: p) }
             }
             // Arc goes back to the tab shown before this one if its page is still loaded, and
@@ -3310,7 +3310,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     }
 
     func resetPinnedTab(_ id: UUID) {
-        guard let home = store.resetPinnedTab(id) else { return }
+        guard let home = store.resetPinnedTab(id, window: windowID) else { return }
         app.runtime(for: id)?.browser.loadURL(home)
     }
 
@@ -5673,7 +5673,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         case .revealFolder(let id):
             guard store.spaceID(ofItem: id) == focusedSpaceID else { return }
             store.revealInSidebar(id, window: windowID)
-            store.setExpanded(id, true)
+            store.setExpanded(id, true, window: windowID)
             if sidebarUI.libraryPage != nil { closeLibrary() }
             if !sidebarVisible { toggleSidebar() }
             sidebarUI.keyboardFocusID = id

@@ -233,7 +233,7 @@ enum SidebarMenus {
                 case "newFolder":
                     add(menu, title) {
                         store.withPinningWindow(ui.windowID) {
-                            ui.renamingID = store.createFolder(with: ids).id
+                            ui.renamingID = store.createFolder(with: ids, window: ui.windowID).id
                         }
                     }
                 case "archive":
@@ -290,13 +290,13 @@ enum SidebarMenus {
             add(menu, "Paste as New Tab") {
                 guard let sid = store.spaceID(ofItem: id), store.item(id)?.isFolder == true else { return }
                 store.createTab(url: pasted.url, title: pasted.title, in: sid, select: false, parent: id, index: 0, window: ui.windowID)
-                store.setExpanded(id, true)
+                store.setExpanded(id, true, window: list.ui.windowID)
             }
         }
         add(menu, "New Nested Folder…") {
             guard store.item(id)?.isFolder == true else { return }
             let f = store.createFolder(named: "New Folder", in: id, index: 0, window: list.ui.windowID)
-            store.setExpanded(id, true)
+            store.setExpanded(id, true, window: list.ui.windowID)
             ui.renamingID = f.id
         }
         if let sid = store.spaceID(ofItem: id), !store.isStandalone(space: sid) {
@@ -434,6 +434,7 @@ enum SidebarMenus {
     }
 
     static func addPluginFolder(_ entry: LiveFolderPluginStore.Entry, space: UUID, store: SidebarStore, window: NSWindow?) {
+        let owner = (window?.windowController as? MainWindowController)?.windowID ?? store.activeWindowID
         func create(_ settings: [String: String]) {
             Task {
                 do {
@@ -442,7 +443,7 @@ enum SidebarMenus {
                     try await LiveFolderManager.shared.updateSignIn(&configuration, entry: entry)
                     guard let folder = store.createPluginFolder(configuration, title: entry.presentation.folderTitle, inSpace: space,
                         legacySource: entry.package.manifest.legacySource) else { return }
-                    store.setExpanded(folder.id, true)
+                    store.setExpanded(folder.id, true, window: owner)
                     LiveFolderManager.shared.refresh(folder.id, force: true)
                 } catch { AppDialog(title: "Could not add live folder", message: error.localizedDescription).runModal(over: window) }
             }

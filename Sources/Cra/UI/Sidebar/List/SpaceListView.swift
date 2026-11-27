@@ -353,8 +353,8 @@ final class SpaceListView: NSView, NSDraggingSource {
                     add(c, depth: depth, pinned: pinned, parent: item.id, index: index)
                 }
             } else if item.isFolder {
-                let expanded = store.isExpanded(item.id)
-                let peeked = expanded ? [] : store.peekedTabs(in: item.id)
+                let expanded = store.isExpanded(item.id, window: window)
+                let peeked = expanded ? [] : store.peekedTabs(in: item.id, window: window)
                 row.kind = .folder
                 row.expanded = expanded
                 row.folderPeeks = !peeked.isEmpty
@@ -1413,7 +1413,7 @@ final class SpaceListView: NSView, NSDraggingSource {
                 target = nil
             } else if item.isFolder {
                 if f < 0.25 { target = before }
-                else if f >= 0.75 { target = store.isExpanded(rid) ? .insert(parent: rid, index: 0) : after }
+                else if f >= 0.75 { target = store.isExpanded(rid, window: ui.windowID) ? .insert(parent: rid, index: 0) : after }
                 else { target = .into(rid) }
             } else if middle && isTab && item.isTab {
                 // Arc combines two tabs into a split wherever the target sits (#191), in the

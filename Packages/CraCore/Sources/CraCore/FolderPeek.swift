@@ -1,3 +1,5 @@
+import Foundation
+
 /// Arc keeps the open tab in sight when it sits in a closed folder (GitHub #85). Arc 1.171, 2 Nov
 /// 2026: picking such a tab (from the command bar, say) leaves the folders closed and lists the
 /// tab one level under the outermost closed one, whose glyph gets three dots; Arc's window state
@@ -28,13 +30,9 @@ public enum FolderPeek {
         return out
     }
 
-    /// Whether a click on a folder's row opens it: a closed one always does, also while it keeps
-    /// the open tab in sight. Arc 1.171 doesn't open those (real clicks, 2 Nov 2026), which left
-    /// the rest of the folder out of reach until the tab closed (GitHub #213). Closing it again
-    /// keeps the open tab in sight, as before.
-    public static func clickOpens(expanded: Bool) -> Bool {
-        !expanded
-    }
+    /// Arc treats a peeked folder as already showing children. Clicking it closes it down
+    /// to the current tab. A closed folder with no visible children opens.
+    public static func clickOpens(expanded: Bool, peeked: Bool = false) -> Bool { !expanded && !peeked }
 
     /// The peeks once `tab` closes (⌘W) or leaves the sidebar.
     public static func removing<ID: Hashable>(_ tab: ID, peeks: [ID: [ID]]) -> [ID: [ID]] {
@@ -52,5 +50,59 @@ public enum FolderPeek {
         guard let peeked = peeks[folder], !peeked.isEmpty else { return [] }
         let wanted = Set(peeked)
         return tabsInside.filter(wanted.contains)
+    }
+}
+
+/// A missing entry is a fully closed folder. Arc stores this map in each window's expandedItems.
+public enum FolderDisclosure: Codable, Equatable {
+    case expanded
+    case peeked([UUID])
+
+    public var peekedTabs: [UUID] {
+        if case .peeked(let tabs) = self { return tabs }
+        return []
+    }
+}
+
+public extension WindowSession {
+    subscript(folder id: UUID) -> FolderDisclosure? {
+        get { expandedItems?[id] }
+        set {
+            if let newValue {
+                if expandedItems == nil { expandedItems = [:] }
+                expandedItems?[id] = newValue
+            } else {
+                expandedItems?[id] = nil
+                if expandedItems?.isEmpty == true { expandedItems = nil }
+            }
+        }
+    }
+
+    mutating func peek(tab: UUID, in ancestors: [UUID]) {
+        guard let host = FolderPeek.host(folders: ancestors, isExpanded: { self[folder: $0] == .expanded }) else { return }
+        var tabs = self[folder: host]?.peekedTabs ?? []
+        guard !tabs.contains(tab) else { return }
+        tabs.append(tab)
+        self[folder: host] = .peeked(tabs)
+    }
+
+    mutating func removePeekedTab(_ id: UUID, from ancestors: [UUID]) {
+        for folder in ancestors {
+            guard case .peeked(let tabs) = self[folder: folder], tabs.contains(id) else { continue }
+            let kept = tabs.filter { $0 != id }
+            self[folder: folder] = kept.isEmpty ? nil : .peeked(kept)
+        }
+    }
+
+    mutating func copyFolderDisclosure(_ copies: [UUID: UUID]) {
+        for (original, copy) in copies {
+            switch self[folder: original] {
+            case .expanded: self[folder: copy] = .expanded
+            case .peeked(let tabs):
+                let mapped = tabs.compactMap { copies[$0] }
+                if !mapped.isEmpty { self[folder: copy] = .peeked(mapped) }
+            case nil: break
+            }
+        }
     }
 }

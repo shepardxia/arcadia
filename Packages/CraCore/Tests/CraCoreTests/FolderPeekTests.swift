@@ -40,8 +40,9 @@ struct FolderPeekTests {
     }
 
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/213"))
-    func aClickOpensAClosedFolderEvenWithItsOpenTabInSight() {
+    func aClickOpensOnlyAFullyClosedFolder() {
         #expect(FolderPeek.clickOpens(expanded: false))
+        #expect(!FolderPeek.clickOpens(expanded: false, peeked: true))
         #expect(!FolderPeek.clickOpens(expanded: true))
         // Opened, the folder shows all of it; closed again, only the open tab stays in sight.
         #expect(FolderPeek.expanding(outer, true, openTabInside: tab, peeks: [outer: [tab]]).isEmpty)

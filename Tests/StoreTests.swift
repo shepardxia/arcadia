@@ -3370,8 +3370,14 @@ enum StoreTests {
         store.selectTab(elsewhere.id)
         expect(store.peekedTabs(in: outer.id).map(\.id) == [tab.id], "it stays there when another tab is picked")
 
+        let other = store.addWindow(spaceID: store.focusedSpaceID, frame: nil).id
+        store.setExpanded(outer.id, true, window: other)
+        expect(store.isExpanded(outer.id, window: other) && !store.isExpanded(outer.id),
+               "two windows disclose the same folder independently")
+        expect(store.peekedTabs(in: outer.id, window: other).isEmpty && !store.peekedTabs(in: outer.id).isEmpty,
+               "the selected tab only appears under the closed folder in its own window")
         store.setExpanded(outer.id, true)
-        expect(store.peekedTabs(in: outer.id).isEmpty && store.prefs.peekedFolders[outer.id] == nil, "opening the folder drops the peek")
+        expect(store.peekedTabs(in: outer.id).isEmpty && store.window()[folder: outer.id] == .expanded, "opening the folder drops the peek")
         store.selectTab(tab.id)
         expect(store.peekedTabs(in: inner.id).map(\.id) == [tab.id], "with the outer one open, the inner one hosts it")
         store.setExpanded(outer.id, false)

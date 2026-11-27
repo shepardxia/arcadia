@@ -942,6 +942,7 @@ public struct WindowSession: Codable, Equatable, Identifiable {
     /// Sidebar presentation belongs to this window. Missing keys are the default expanded/undismissed state.
     public var collapsedPinnedSpaces: Set<UUID>?
     public var dismissedFavoritesProfiles: Set<String>?
+    public var expandedItems: [UUID: FolderDisclosure]?
     public var frame: String?
     public var sidebarVisible = true
     /// In macOS full screen (the green button, ⌃⌘F; not a page's video), so the window opens in
@@ -1281,6 +1282,7 @@ extension WindowSession {
         focusedSpaceID = try c.decodeIfPresent(UUID.self, forKey: .focusedSpaceID)
         selectedTabPerSpace = try c.decodeIfPresent([UUID: UUID].self, forKey: .selectedTabPerSpace) ?? [:]
         collapsedPinnedSpaces = try c.decodeIfPresent(Set<UUID>.self, forKey: .collapsedPinnedSpaces)
+        expandedItems = try c.decodeIfPresent([UUID: FolderDisclosure].self, forKey: .expandedItems)
         dismissedFavoritesProfiles = try c.decodeIfPresent(Set<String>.self, forKey: .dismissedFavoritesProfiles)
         frame = try c.decodeIfPresent(String.self, forKey: .frame)
         sidebarVisible = try c.decodeIfPresent(Bool.self, forKey: .sidebarVisible) ?? true

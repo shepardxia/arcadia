@@ -171,16 +171,24 @@ final class SidebarStore {
     private func migrateWindowSidebarPreferences() {
         let collapsed = prefs.collapsedPinnedSpaces
         let dismissed = prefs.favoritesEmptyStateDismissed
-        guard !collapsed.isEmpty || !dismissed.isEmpty else { return }
+        guard !collapsed.isEmpty || !dismissed.isEmpty || !prefs.expandedFolders.isEmpty || !prefs.peekedFolders.isEmpty else { return }
         var keys = Set(profileFavorites.filter { dismissed.contains($0.containerID) }.map { CommandBarProfileScope.key($0.profileID) })
         for space in spaces.values where dismissed.contains(space.favoritesContainerID) {
             keys.insert(CommandBarProfileScope.key(space.profileID))
         }
         var migrated = prefs
         for i in migrated.windows.indices where !migrated.windows[i].isIncognito {
+            for id in prefs.expandedFolders where migrated.windows[i][folder: id] == nil {
+                migrated.windows[i][folder: id] = .expanded
+            }
+            for (id, tabs) in prefs.peekedFolders where !tabs.isEmpty && migrated.windows[i][folder: id] == nil {
+                migrated.windows[i][folder: id] = .peeked(tabs)
+            }
             if !collapsed.isEmpty { migrated.windows[i].collapsedPinnedSpaces = (migrated.windows[i].collapsedPinnedSpaces ?? []).union(collapsed) }
             if !keys.isEmpty { migrated.windows[i].dismissedFavoritesProfiles = (migrated.windows[i].dismissedFavoritesProfiles ?? []).union(keys) }
         }
+        migrated.expandedFolders.removeAll()
+        migrated.peekedFolders.removeAll()
         migrated.collapsedPinnedSpaces.removeAll()
         migrated.favoritesEmptyStateDismissed.removeAll()
         prefs = migrated
@@ -261,9 +269,9 @@ final class SidebarStore {
             }
             // A favorite open in this space stays open: it is now this space's copy.
             for i in prefs.windows.indices {
+                prefs.windows[i].copyFolderDisclosure(copies)
                 if let sel = prefs.windows[i].selectedTabPerSpace[sid], let copy = copies[sel] { prefs.windows[i].selectedTabPerSpace[sid] = copy }
             }
-            for (old, new) in copies where prefs.expandedFolders.contains(old) { prefs.expandedFolders.insert(new) }
         }
         items[sharedID] = nil
         touch()
@@ -621,10 +629,10 @@ final class SidebarStore {
         var out: [UUID] = []
         func append(_ item: SidebarItem) {
             if item.isTab { out.append(item.id) }
-            else if item.isFolder, isExpanded(item.id) {
+            else if item.isFolder, isExpanded(item.id, window: window) {
                 children(of: item.id).forEach(append)
             } else if item.isFolder {
-                out.append(contentsOf: peekedTabs(in: item.id).map(\.id))
+                out.append(contentsOf: peekedTabs(in: item.id, window: window).map(\.id))
             }
         }
         listedPinnedItems(in: space, window: window).forEach(append)
@@ -842,7 +850,7 @@ final class SidebarStore {
             $0.selectedTabPerSpace[sid] = id
         }
         favoritesClosedWithCmdW.remove(id)
-        noteShown(id)
+        noteShown(id, window: w)
         if !isIncognito(space: sid) {
             let profile = profileID(space: sid)
             var dates = rankings[profile].recentlySwitchedToTabs[id] ?? []
@@ -856,7 +864,7 @@ final class SidebarStore {
 
     /// A tab coming on screen, picked or handed the selection by a close: it's read and last
     /// active now (Arc clears the unread mark either way).
-    private func noteShown(_ id: UUID) {
+    private func noteShown(_ id: UUID, window: UUID) {
         guard var it = items[id] else { return }
         it.isUnread = false
         if var t = it.tab { t.timeLastActiveAt = clock.now; it.data = .tab(t) }
@@ -869,9 +877,8 @@ final class SidebarStore {
             items[p] = split
         }
         // In a closed folder the tab shows under the outermost closed one (Arc, GitHub #85).
-        let peeks = FolderPeek.opening(id, folders: folderChain(of: id), isExpanded: { self._prefs.expandedFolders.contains($0) },
-                                       peeks: _prefs.peekedFolders)
-        if peeks != _prefs.peekedFolders { prefs.peekedFolders = peeks }
+        let ancestors = folderChain(of: id)
+        if !ancestors.isEmpty { updateWindow(window) { $0.peek(tab: id, in: ancestors) } }
     }
 
     func updateTab(_ id: UUID, url: String? = nil, title: String? = nil) {
@@ -947,17 +954,20 @@ final class SidebarStore {
     }
 
     /// Pinned tabs have a home URL. Reset returns there (Arc: resetTab).
-    func resetPinnedTab(_ id: UUID) -> String? {
+    func resetPinnedTab(_ id: UUID, window: UUID? = nil) -> String? {
         guard var it = items[id], var t = it.tab, isPinned(id) else { return nil }
         t.returnHome()
         it.data = .tab(t)
         items[id] = it
         // Closed, it no longer shows under a closed folder or a collapsed pinned section (Arc).
-        let peeks = FolderPeek.removing(id, peeks: _prefs.peekedFolders)
-        if peeks != _prefs.peekedFolders { prefs.peekedFolders = peeks }
+        let owner = untrackedWindow(window).id
+        let ancestors = folderChain(of: id)
+        if !ancestors.isEmpty { updateWindow(owner) { $0.removePeekedTab(id, from: ancestors) } }
         let row = splitContaining(id)?.id
-        let pinned = pinnedPeeks.mapValues { $0.compactMapValues { PinnedPeek.closing(id, rowOfClosed: row, peek: $0) } }
-        if pinned != pinnedPeeks { pinnedPeeks = pinned }
+        if let prior = pinnedPeeks[owner] {
+            let kept = prior.compactMapValues { PinnedPeek.closing(id, rowOfClosed: row, peek: $0) }
+            if prior != kept { pinnedPeeks[owner] = kept }
+        }
         touch()
         return t.savedURL
     }
@@ -1337,12 +1347,12 @@ final class SidebarStore {
     /// an open tab it took in sight under it, as when a folder closes around one.
     func dropIntoFolder(_ ids: [UUID], folder: UUID) {
         moveItems(ids, to: folder, index: 0)
-        let open = Set(_prefs.windows.flatMap { $0.selectedTabPerSpace.values })
-        var peeks = _prefs.peekedFolders
-        for tab in open where ids.contains(where: { $0 == tab || isDescendant(tab, of: $0) }) {
-            peeks = FolderPeek.opening(tab, folders: folderChain(of: tab), isExpanded: { self._prefs.expandedFolders.contains($0) }, peeks: peeks)
+        for session in _prefs.windows {
+            for tab in Set(session.selectedTabPerSpace.values) where ids.contains(where: { $0 == tab || isDescendant(tab, of: $0) }) {
+                let ancestors = folderChain(of: tab)
+                updateWindow(session.id) { $0.peek(tab: tab, in: ancestors) }
+            }
         }
-        if peeks != _prefs.peekedFolders { prefs.peekedFolders = peeks }
     }
 
     private func rootContainerKind(_ id: UUID) -> ContainerKind? { rootContainer(of: id) }
@@ -1781,7 +1791,6 @@ final class SidebarStore {
         let splits = FavoritesSharing.unshare(favoritesBySpace(), lists: profileFavorites)
         guard !splits.isEmpty else { return }
         var windows = prefs.windows
-        var expanded = prefs.expandedFolders
         var own: [UUID: UUID] = [:]
         for s in splits {
             let c = SidebarItem.container(.favorites(spaceID: s.spaceID))
@@ -1794,9 +1803,9 @@ final class SidebarStore {
             for child in items[s.from]?.children ?? [] { copySubtree(child, into: own[s.spaceID]!, copies: &map) }
             // A favorite open in this space stays open: it is now this space's copy.
             for i in windows.indices {
+                windows[i].copyFolderDisclosure(map)
                 if let sel = windows[i].selectedTabPerSpace[s.spaceID], let copy = map[sel] { windows[i].selectedTabPerSpace[s.spaceID] = copy }
             }
-            for (old, new) in map where expanded.contains(old) { expanded.insert(new) }
         }
         for s in splits where s.takes {
             for child in items[s.from]?.children ?? [] { reparent(child, to: own[s.spaceID]!) }
@@ -1811,10 +1820,7 @@ final class SidebarStore {
                 windows[i].selectedTabPerSpace[sid] = nil
             }
         }
-        var p = prefs
-        p.windows = windows
-        p.expandedFolders = expanded
-        prefs = p
+        prefs.windows = windows
         touch()
     }
 
@@ -1839,7 +1845,14 @@ final class SidebarStore {
         guard let space = spaces[sid], let first = ids.first else { return }
         let from = spaceID(ofItem: first)
         let moved = Set(ids + ids.flatMap { tabs(under: $0).map(\.id) })
-        let today = from.flatMap { spaces[$0] }.map { shownTabs(under: $0.todayContainerID) } ?? []
+        var todayByWindow: [UUID: [UUID]] = [:]
+        if let from, let source = spaces[from] {
+            for session in prefs.windows where session.id != following {
+                if let selected = session.selectedTabPerSpace[from], moved.contains(selected) {
+                    todayByWindow[session.id] = shownTabs(under: source.todayContainerID, window: session.id)
+                }
+            }
+        }
         // Favorites the space already shows (#154) stay where they are.
         let favorites = ids.filter { isFavorite($0) && !isInSpace($0, sid) }
         let pinned = ids.filter { !isFavorite($0) && isPinned($0) }
@@ -1851,10 +1864,11 @@ final class SidebarStore {
         guard let from, from != sid, spaceID(ofItem: first) == sid else { return }
         for w in prefs.windows {
             guard let sel = w.selectedTabPerSpace[from], moved.contains(sel) else { continue }
+            let today = todayByWindow[w.id] ?? []
             let list = today.contains(sel) ? today.filter { $0 == sel || !moved.contains($0) } : []
             let next = w.id == following ? nil : closeSuccessor(of: sel, in: from, window: w.id, list: list)
             updateWindow(w.id) { $0.selectedTabPerSpace[from] = next }
-            if let next, w.focusedSpaceID == from { noteShown(next) }
+            if let next, w.focusedSpaceID == from { noteShown(next, window: w.id) }
         }
     }
 
@@ -1899,8 +1913,7 @@ final class SidebarStore {
             items[copy]?.isUnread = false
             items[copy]?.data = .tab(tab)
         }
-        let expanded = copies.compactMap { prefs.expandedFolders.contains($0.key) ? $0.value : nil }
-        prefs.expandedFolders.formUnion(expanded)
+        for session in _prefs.windows where session.expandedItems != nil { updateWindow(session.id) { $0.copyFolderDisclosure(copies) } }
         touch()
         return items[duplicate]
     }
@@ -1912,8 +1925,8 @@ final class SidebarStore {
         var source: UUID
         var space: Space
         var spaceIndex: Int
-        var expanded: Bool
-        var peeked: [UUID]
+        var expandedIn: Set<UUID>
+        var peekedByWindow: [UUID: [UUID]]
         var selected: [UUID: UUID]
         var date: Date
     }
@@ -1934,7 +1947,7 @@ final class SidebarStore {
                           favoritesContainerID: UUID(), pinnedContainerID: UUID(), todayContainerID: UUID(),
                           createdAt: clock.now, profileID: source.profileID, symbol: folder.folderSymbol?.spaceSymbol)
         let conversion = FolderConversion(folder: folder, parent: parent, folderIndex: folderIndex, source: sourceID,
-                                          space: space, spaceIndex: index, expanded: false, peeked: [], selected: [:], date: clock.now)
+                                          space: space, spaceIndex: index, expandedIn: [], peekedByWindow: [:], selected: [:], date: clock.now)
         restoredFolders.removeAll()
         applyFolderConversion(conversion, window: window)
         return spaces[space.id]
@@ -1945,22 +1958,27 @@ final class SidebarStore {
         let folder = edit.folder, space = edit.space, sourceID = edit.source, id = folder.id
         let movedTabs = Set(tabs(under: id).map(\.id))
         let formerAncestors = folderChain(of: id)
-        edit.expanded = prefs.expandedFolders.contains(id)
-        edit.peeked = (formerAncestors + [id]).flatMap { prefs.peekedFolders[$0] ?? [] }.filter(movedTabs.contains)
+        edit.expandedIn = Set(prefs.windows.filter { $0[folder: id] == .expanded }.map(\.id))
+        edit.peekedByWindow = [:]
+        for session in prefs.windows {
+            let peeked = (formerAncestors + [id]).flatMap { session[folder: $0]?.peekedTabs ?? [] }.filter(movedTabs.contains)
+            if !peeked.isEmpty { edit.peekedByWindow[session.id] = peeked }
+        }
         edit.selected = [:]
         edit.date = clock.now
         insertEmptySpace(space, at: edit.spaceIndex)
         for child in folder.children { reparent(child, to: space.pinnedContainerID) }
         detach(id)
         items[id] = nil
-        prefs.expandedFolders.remove(id)
-        prefs.peekedFolders.removeValue(forKey: id)
-        for ancestor in formerAncestors {
-            guard let old = prefs.peekedFolders[ancestor] else { continue }
-            let kept = old.filter { !movedTabs.contains($0) }
-            prefs.peekedFolders[ancestor] = kept.isEmpty ? nil : kept
-        }
         for session in prefs.windows {
+            updateWindow(session.id) { state in
+                state[folder: id] = nil
+                for ancestor in formerAncestors {
+                    guard case .peeked(let tabs) = state[folder: ancestor] else { continue }
+                    let kept = tabs.filter { !movedTabs.contains($0) }
+                    state[folder: ancestor] = kept.isEmpty ? nil : .peeked(kept)
+                }
+            }
             if let selected = session.selectedTabPerSpace[sourceID], movedTabs.contains(selected) {
                 edit.selected[session.id] = selected
                 let next = session.id == window ? nil : closeSuccessor(of: selected, in: sourceID, window: session.id, list: [])
@@ -1968,8 +1986,8 @@ final class SidebarStore {
                     state.selectedTabPerSpace[sourceID] = next
                     state.selectedTabPerSpace[space.id] = selected
                 }
-                if session.id == window { noteShown(selected) }
-                if let next, session.focusedSpaceID == sourceID { noteShown(next) }
+                if session.id == window { noteShown(selected, window: session.id) }
+                if let next, session.focusedSpaceID == sourceID { noteShown(next, window: session.id) }
             }
         }
         focusSpace(space.id, window: window)
@@ -2007,14 +2025,14 @@ final class SidebarStore {
         items[parent.id] = parent
         items[folder.id] = folder
         for child in items[space.pinnedContainerID]?.children ?? [] { reparent(child, to: folder.id) }
-        if edit.expanded { prefs.expandedFolders.insert(folder.id) }
         let inside = Set(tabs(under: folder.id).map(\.id))
-        var peeks = prefs.peekedFolders
-        for tab in edit.peeked where inside.contains(tab) {
-            peeks = FolderPeek.opening(tab, folders: folderChain(of: tab), isExpanded: prefs.expandedFolders.contains, peeks: peeks)
-        }
-        prefs.peekedFolders = peeks
         for session in prefs.windows {
+            updateWindow(session.id) { state in
+                if edit.expandedIn.contains(session.id) { state[folder: folder.id] = .expanded }
+                for tab in edit.peekedByWindow[session.id] ?? [] where inside.contains(tab) {
+                    state.peek(tab: tab, in: folderChain(of: tab))
+                }
+            }
             let inConverted = session.focusedSpaceID == space.id
             let selection = inConverted ? session.selectedTabPerSpace[space.id] : edit.selected[session.id]
             updateWindow(session.id) { state in
@@ -2025,7 +2043,7 @@ final class SidebarStore {
                     state.selectedTabPerSpace[edit.source] = selection
                 }
             }
-            if inConverted, let selection, inside.contains(selection) { noteShown(selection) }
+            if inConverted, let selection, inside.contains(selection) { noteShown(selection, window: session.id) }
         }
         edit.spaceIndex = spaceOrder.firstIndex(of: space.id) ?? edit.spaceIndex
         edit.folder = items[folder.id]!
@@ -2060,7 +2078,7 @@ final class SidebarStore {
         var p = items[parent]!
         p.children.insert(folder.id, at: min(index ?? p.children.count, p.children.count))
         items[parent] = p
-        prefs.expandedFolders.insert(folder.id)
+        updateWindow(window) { $0[folder: folder.id] = .expanded }
         // A collapsed pinned list would hide the new folder (and its rename field).
         if case .pinned(let sid)? = rootContainer(of: parent), isPinnedCollapsed(sid, window: window) { togglePinnedCollapsed(sid, window: window) }
         touch()
@@ -2105,8 +2123,8 @@ final class SidebarStore {
 
     /// A new folder at the top of the space's pinned list holding these tabs.
     @discardableResult
-    func createFolder(with tabIDs: [UUID], named name: String = "New Folder") -> SidebarItem {
-        let folder = createFolder(named: name, in: focusedSpace.pinnedContainerID, index: 0)
+    func createFolder(with tabIDs: [UUID], named name: String = "New Folder", window: UUID? = nil) -> SidebarItem {
+        let folder = createFolder(named: name, in: focusedSpace(window: window).pinnedContainerID, index: 0, window: window)
         moveItems(tabIDs, to: folder.id, index: nil)
         return items[folder.id] ?? folder
     }
@@ -2123,6 +2141,7 @@ final class SidebarStore {
         // Nested folders left behind (now empty) go too.
         for c in children(of: id) where c.isFolder { deleteFolder(c.id) }
         for c in children(of: id) where c.isSplit { items[c.id] = nil }
+        forgetFolderPresentation(of: id)
         detach(id)
         items[id] = nil
         forgetClosedPinnedTab(id)
@@ -2134,28 +2153,27 @@ final class SidebarStore {
     // `notifyItemReaders` signals the items whose state actually changed.
 
     /// A tab group is always open: it has a header, not a folder's disclosure (Arc's TabGroupHeaderCellView).
-    func isExpanded(_ id: UUID) -> Bool {
-        items[id]?.isTabGroup == true || _prefs.expandedFolders.contains(id)
+    func isExpanded(_ id: UUID, window: UUID? = nil) -> Bool {
+        items[id]?.isTabGroup == true || untrackedWindow(window)[folder: id] == .expanded
     }
 
-    /// The tabs a closed folder lists under itself (FolderPeek), in sidebar order.
-    func peekedTabs(in folder: UUID) -> [SidebarItem] {
+    /// The tabs a closed folder lists in this window, in sidebar order.
+    func peekedTabs(in folder: UUID, window: UUID? = nil) -> [SidebarItem] {
         items.observe(folder)
-        guard _prefs.peekedFolders[folder] != nil else { return [] }
-        let inside = tabs(under: folder)
-        let listed = Set(FolderPeek.listed(in: folder, peeks: _prefs.peekedFolders, tabsInside: inside.map(\.id)))
-        return inside.filter { listed.contains($0.id) }
+        guard case .peeked(let ids) = untrackedWindow(window)[folder: folder] else { return [] }
+        let peeked = Set(ids)
+        return tabs(under: folder).filter { peeked.contains($0.id) }
     }
 
     /// The tabs a container shows as rows, top to bottom: an open folder's, a closed folder's
     /// peeked ones, one pane per split (its focused one). Arc hands a close over to the row
     /// above or below among these, never to a tab hidden in a closed folder (#105).
-    func shownTabs(under id: UUID) -> [UUID] {
+    func shownTabs(under id: UUID, window: UUID? = nil) -> [UUID] {
         children(of: id).flatMap { c -> [UUID] in
             if c.isTab { return [c.id] }
             if c.isSplit { return [focusedPane(of: c)].compactMap { $0 } }
             guard c.isFolder else { return [] }
-            return c.isTabGroup || _prefs.expandedFolders.contains(c.id) ? shownTabs(under: c.id) : peekedTabs(in: c.id).map(\.id)
+            return isExpanded(c.id, window: window) ? shownTabs(under: c.id, window: window) : peekedTabs(in: c.id, window: window).map(\.id)
         }
     }
 
@@ -2164,7 +2182,7 @@ final class SidebarStore {
         var out: [UUID] = []
         var p = items[id]?.parentID
         while let pid = p, let parent = items[pid] {
-            if parent.isFolder { out.insert(pid, at: 0) }
+            if parent.isFolder && !parent.isTabGroup { out.insert(pid, at: 0) }
             p = parent.parentID
         }
         return out
@@ -2192,13 +2210,13 @@ final class SidebarStore {
     }
 
     private func notifyItemReaders(of old: WindowPrefs) {
-        for id in old.expandedFolders.symmetricDifference(prefs.expandedFolders) { items.notify(id) }
-        for id in Set(old.peekedFolders.keys).union(prefs.peekedFolders.keys) where old.peekedFolders[id] != prefs.peekedFolders[id] {
-            items.notify(id)
-        }
         let first = spaceOrder.first
         for w in prefs.windows {
             let was = old.windows.first { $0.id == w.id }
+            if w.expandedItems != was?.expandedItems {
+                let before = was?.expandedItems ?? [:], after = w.expandedItems ?? [:]
+                for id in Set(before.keys).union(after.keys) where before[id] != after[id] { items.notify(id) }
+            }
             if w.collapsedPinnedSpaces != was?.collapsedPinnedSpaces || w.dismissedFavoritesProfiles != was?.dismissedFavoritesProfiles {
                 items.notify(w.id)
             }
@@ -2212,17 +2230,13 @@ final class SidebarStore {
             for case let id? in changed { items.notify(id) }
         }
     }
-    func setExpanded(_ id: UUID, _ expanded: Bool) {
-        var p = prefs
-        if expanded { p.expandedFolders.insert(id) } else { p.expandedFolders.remove(id) }
-        // Open, it shows everything; closed again, only the open tab stays in sight (Arc).
-        let open = selectedTabID.flatMap { folderChain(of: $0).contains(id) ? $0 : nil }
-        p.peekedFolders = FolderPeek.expanding(id, expanded, openTabInside: open, peeks: p.peekedFolders)
-        if p != prefs { prefs = p }
+    func setExpanded(_ id: UUID, _ expanded: Bool, window: UUID? = nil) {
+        let open = selectedTabID(window: window).flatMap { folderChain(of: $0).contains(id) ? $0 : nil }
+        updateWindow(window) { $0[folder: id] = expanded ? .expanded : open.map { .peeked([$0]) } }
     }
 
     /// Arc's Collapse All Folders / Expand All Folders: every folder in the space, nested ones too.
-    func setAllFoldersExpanded(_ expanded: Bool, inSpace sid: UUID) {
+    func setAllFoldersExpanded(_ expanded: Bool, inSpace sid: UUID, window: UUID? = nil) {
         guard let space = spaces[sid] else { return }
         var folders: [UUID] = []
         func walk(_ id: UUID) {
@@ -2230,13 +2244,19 @@ final class SidebarStore {
         }
         walk(space.pinnedContainerID)
         walk(space.todayContainerID)
-        for f in folders { setExpanded(f, expanded) }
+        let tab = selectedTabID(window: window)
+        let ancestors = Set(tab.map(folderChain(of:)) ?? [])
+        updateWindow(window) { state in
+            for folder in folders {
+                state[folder: folder] = expanded ? .expanded : (ancestors.contains(folder) ? tab.map { .peeked([$0]) } : nil)
+            }
+        }
     }
 
     /// Arc's Reveal Tab in Sidebar (⌃Space): open the folders the tab sits in, and its space's
     /// pinned section when that is collapsed and the tab is in it.
     func revealInSidebar(_ id: UUID, window: UUID? = nil) {
-        for f in folderChain(of: id) where !isExpanded(f) { setExpanded(f, true) }
+        for f in folderChain(of: id) where !isExpanded(f, window: window) { setExpanded(f, true, window: window) }
         if isPinned(id), let sid = spaceID(ofItem: id), isPinnedCollapsed(sid, window: window) { togglePinnedCollapsed(sid, window: window) }
     }
 
@@ -2388,13 +2408,25 @@ final class SidebarStore {
         return repositories.values.sorted { $0.lowercased() < $1.lowercased() }
     }
 
+    /// A deleted row no longer belongs to any window. Only its own entry and its
+    /// ancestors can contain presentation state for it.
+    private func forgetFolderPresentation(of id: UUID) {
+        let ancestors = folderChain(of: id)
+        guard items[id]?.isFolder == true || !ancestors.isEmpty else { return }
+        for session in _prefs.windows where session.expandedItems != nil {
+            updateWindow(session.id) { state in
+                state[folder: id] = nil
+                state.removePeekedTab(id, from: ancestors)
+            }
+        }
+    }
+
     private func removeLiveTree(_ id: UUID) {
         for child in items[id]?.children ?? [] { removeLiveTree(child) }
+        forgetFolderPresentation(of: id)
         detach(id)
         items[id] = nil
         forgetClosedPinnedTab(id)
-        prefs.expandedFolders.remove(id)
-        prefs.peekedFolders.removeValue(forKey: id)
     }
 
     func applyPluginResults(_ snapshot: LiveFolderPluginSnapshot, to folderID: UUID, context: LiveRequestContext? = nil) {
@@ -2550,12 +2582,18 @@ final class SidebarStore {
         let folder = it.parentID.flatMap { items[$0]?.isFolder == true ? $0 : nil }
         let index = folder.flatMap { items[$0]?.children.firstIndex(of: id) }
         // The Today list a close successor is picked from: walked only for a tab some window has selected (#614).
-        let list = pinned || selectedIn.isEmpty ? [] : (sid.flatMap { spaces[$0] }.map { shownTabs(under: $0.todayContainerID) } ?? [])
+        var listed: [UUID: [UUID]] = [:]
+        if !pinned {
+            for (window, space) in selectedIn {
+                if let container = spaces[space]?.todayContainerID { listed[window] = shownTabs(under: container, window: window) }
+            }
+        }
         // Closed out of a live folder: the item stays out (Arc: hiddenItems). The archive keeps
         // the live copy so ⇧⌘T can put it back.
         if let folder, let live = liveFolder(containing: folder) {
             hideLiveItem(id, in: live.id)
         }
+        forgetFolderPresentation(of: id)
         detach(id)
         items[id] = nil
         forgetClosedPinnedTab(id)
@@ -2573,11 +2611,11 @@ final class SidebarStore {
                 // still goes back to the tab shown before it (Arc).
                 let kept = previousTab[w]
                 let next = split.flatMap { s in items[s.id]?.children.first { items[$0]?.isTab == true } }
-                    ?? closeSuccessor(of: id, in: sid, window: w, list: list)
+                    ?? closeSuccessor(of: id, in: sid, window: w, list: listed[w] ?? [])
                 updateWindow(w) { $0.selectedTabPerSpace[sid] = next }
                 guard focusedSpaceID(window: w) == sid else { continue }
                 if split != nil { previousTab[w] = kept }
-                if let next { noteShown(next) }
+                if let next { noteShown(next, window: w) }
             }
         }
         if let split { collapseSplitIfNeeded(split.id) }
@@ -2663,10 +2701,10 @@ final class SidebarStore {
     /// stack ⇧⌘T takes from, so they come back where they were and not at home (#566). Returns
     /// the panes, for the windows to unload.
     @discardableResult
-    func closePinnedTab(_ id: UUID, wasOpen: Bool) -> [UUID] {
+    func closePinnedTab(_ id: UUID, wasOpen: Bool, window: UUID? = nil) -> [UUID] {
         let panes = paneTabIDs(for: id)
         let pages = panes.map { p in ReopenClosedTab.PaneState(id: p, url: items[p]?.tab?.url, title: items[p]?.tab?.savedTitle) }
-        for p in panes { _ = resetPinnedTab(p) }
+        for p in panes { _ = resetPinnedTab(p, window: window) }
         if wasOpen {
             let page = pages.first { $0.id == id } ?? pages.first
             recordClosedPinnedTab(id, url: page?.url, title: page?.title, paneStates: pages)

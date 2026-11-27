@@ -1786,7 +1786,7 @@ final class FolderRowView: SidebarRowView, NSTextFieldDelegate {
     private func toggleFolder() -> Bool {
         guard let m = model, let list else { return false }
         if m.editing { commitRename() }
-        list.store.setExpanded(m.id, FolderPeek.clickOpens(expanded: m.expanded))
+        list.store.setExpanded(m.id, FolderPeek.clickOpens(expanded: m.expanded, peeked: m.peeked), window: list.ui.windowID)
         return true
     }
 
@@ -3131,7 +3131,7 @@ final class GroupHeaderRowView: SidebarRowView {
             let folder = SidebarGlyphButton(symbol: "folder.badge.plus", size: 26, iconSize: 13, weight: .regular,
                                             help: "Create Folder", colors: colors) { [weak list] in
                 guard let list, let f = list.store.folderFromGroup(id) else { return }
-                list.store.setExpanded(f.id, true)
+                list.store.setExpanded(f.id, true, window: list.ui.windowID)
             }
             let close = SidebarGlyphButton(symbol: "xmark", size: 26, iconSize: 13, help: "", colors: colors) { [weak list] in
                 guard let list else { return }

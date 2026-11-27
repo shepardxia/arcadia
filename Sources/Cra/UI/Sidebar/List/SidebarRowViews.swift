@@ -15,6 +15,7 @@ struct SidebarColors: Equatable {
     var hoverFill = NSColor.clear
     var selectedFill = NSColor.clear
     var separator = NSColor.separatorColor
+    var pageIconInk = NSColor.clear
     var pillFill = NSColor.clear
     var pillHoverFill = NSColor.clear
     var countBadgeFill = NSColor.clear
@@ -29,6 +30,7 @@ struct SidebarColors: Equatable {
         hoverFill = NSColor(p.hoverFill)
         selectedFill = NSColor(p.selectedFill)
         separator = NSColor(p.separator)
+        pageIconInk = NSColor(p.folderTint).withAlphaComponent(0.28)
         pillFill = NSColor(p.pillFill)
         pillHoverFill = NSColor(p.pillHoverFill)
         countBadgeFill = NSColor(p.countBadgeFill)
@@ -429,7 +431,11 @@ final class SidebarGlyphButton: NSView {
 /// a globe while there is none.
 final class SidebarFaviconView: NSImageView {
     private static let darkPageIcon = placeholder(color: NSColor(red: 0.88, green: 0.88, blue: 0.94, alpha: 0.30))
-    private static let lightPageIcon = placeholder(color: NSColor.black.withAlphaComponent(0.24))
+    private static let lightPageIcon: NSImage = {
+        let image = placeholder(color: .black)
+        image.isTemplate = true
+        return image
+    }()
 
     static func pagePlaceholder(for url: String?, dark: Bool) -> NSImage? {
         guard let url, url.hasPrefix("file:") || url.hasPrefix("https:") || url.hasPrefix("http:") else { return nil }
@@ -462,7 +468,8 @@ final class SidebarFaviconView: NSImageView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func show(_ icon: NSImage?, flip: Bool, colors: SidebarColors) {
-        if let s = shown, s.0 === icon, s.1 == flip, s.2 == colors.isDark { return }
+        let pageTint = icon === Self.lightPageIcon ? colors.pageIconInk : nil
+        if let s = shown, s.0 === icon, s.1 == flip, s.2 == colors.isDark, pageTint == nil || pageTint == contentTintColor { return }
         shown = (icon, flip, colors.isDark)
         let size = frame.width
         if let icon {
@@ -474,7 +481,7 @@ final class SidebarFaviconView: NSImageView {
                 contentTintColor = colors.monoGlyph
             } else {
                 image = icon
-                contentTintColor = nil
+                contentTintColor = pageTint
             }
             layer?.cornerRadius = size * 0.22
             layer?.masksToBounds = true
@@ -560,6 +567,11 @@ final class FocusRingLayer: CALayer {
         dashes.lineDashPattern = [6, 6]
     }
 
+    func updateDeveloperColor(dark: Bool) {
+        guard developer, let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) else { return }
+        appearance.performAsCurrentDrawingAppearance { yellow.strokeColor = NSColor.systemYellow.cgColor }
+    }
+
     override init(layer: Any) { super.init(layer: layer) }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -567,7 +579,16 @@ final class FocusRingLayer: CALayer {
         super.layoutSublayers()
         let rect = bounds.insetBy(dx: 1, dy: 1)
         let r = developer ? min(radius, rect.width / 2, rect.height / 2) : radius - 1
-        let path = CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
+        let path: CGPath
+        if developer {
+            // Arc walks AppKit’s rounded rectangle in an unflipped view. The starting corner
+            // and direction determine which dash lands on each edge of this flipped row.
+            let outline = NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).cgPath
+            var flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: bounds.midY * 2)
+            path = outline.copy(using: &flip) ?? outline
+        } else {
+            path = CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
+        }
         for l in [yellow, dashes] {
             l.frame = bounds
             l.path = path
@@ -738,11 +759,11 @@ class SidebarRowView: NSView {
     /// The open row's soft shadow under its fill, on light themes only.
     func setLifted(_ selected: Bool) {
         let lifted = selected && !colors.isDark && decor.combine == nil
-        layer?.shadowOpacity = lifted ? 0.06 : 0
+        layer?.shadowOpacity = lifted ? 0.20 : 0
         if lifted {
             layer?.shadowColor = NSColor.black.cgColor
-            layer?.shadowRadius = 3
-            layer?.shadowOffset = CGSize(width: 0, height: -1)
+            layer?.shadowRadius = 1
+            layer?.shadowOffset = CGSize(width: 0, height: 1)
             layer?.shadowPath = CGPath(roundedRect: fillRect, cornerWidth: CraMetrics.rowCorner, cornerHeight: CraMetrics.rowCorner, transform: nil)
         }
     }
@@ -1019,6 +1040,7 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
                 focusRing = r
             }
         }
+        focusRing?.updateDeveloperColor(dark: colors.isDark)
         if m.shared != (sharedRing != nil) {
             sharedRing?.removeFromSuperlayer()
             sharedRing = nil
@@ -1306,7 +1328,9 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
         if subtitleLabel.alphaValue < 1, shownSubtitle != nil { subtitleFade += 1; subtitleLabel.alphaValue = 1 }
         subtitleLabel.stringValue = shownSubtitle ?? ""
         // Arc draws the subtitle bright while the rename sweeps in.
-        subtitleLabel.textColor = renameSweep.isActive ? colors.textPrimary : colors.textTertiary
+        let developerHost = model?.developerMode == true && !overIcon
+        let restingInk = developerHost ? (colors.isDark ? NSColor.white : .black).withAlphaComponent(0.5) : colors.textTertiary
+        subtitleLabel.textColor = renameSweep.isActive ? colors.textPrimary : restingInk
         subtitleLabel.isHidden = shownSubtitle == nil || renameField != nil
     }
 
@@ -1495,9 +1519,9 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
         let th = titleLabel.intrinsicContentSize.height
         if shownSubtitle != nil {
             let sh = subtitleLabel.intrinsicContentSize.height
-            let top = (h - th - 1 - sh) / 2
+            let top = (h - th - sh) / 2
             titleLabel.frame = NSRect(x: x - SidebarText.inset, y: top, width: textWidth + 2 * SidebarText.inset, height: th)
-            subtitleLabel.frame = NSRect(x: x - SidebarText.inset, y: top + th + 1, width: textWidth + 2 * SidebarText.inset, height: sh)
+            subtitleLabel.frame = NSRect(x: x - SidebarText.inset, y: top + th, width: textWidth + 2 * SidebarText.inset, height: sh)
         } else {
             titleLabel.frame = NSRect(x: x - SidebarText.inset, y: (h - th) / 2, width: textWidth + 2 * SidebarText.inset, height: th)
         }

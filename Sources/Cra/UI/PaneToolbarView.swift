@@ -55,7 +55,7 @@ final class PaneToolbarView: NSView {
         /// The address's hover: white 8 % on a dark bar, the icons' black 5 % on a light one (#694).
         var urlHover = NSColor.white.withAlphaComponent(0.08)
         /// Arc's diagonal stripes behind the developer bar.
-        var stripes = false
+        var stripeOpacity: CGFloat = 0
         /// The developer address field's selected text.
         var selection = NSColor.selectedTextBackgroundColor
         var tabID: UUID?
@@ -248,19 +248,21 @@ final class PaneToolbarView: NSView {
         m.closeTint = m.kind == .emptyPane ? NSColor(palette.textSecondary) : m.fgDim
         m.dividerColor = light ? NSColor.black.withAlphaComponent(0.15) : NSColor.white.withAlphaComponent(0.22)
         if m.kind == .developer {
-            // Arc's developer bar (GitHub #42): the space's colour under faint stripes, whatever the
-            // page's theme-color, with near-white ink (Arc's foregroundPrimary, JYSK 236/237/254),
-            // a white 10% rule along the bottom and a white 8% hover.
-            let theme = store.focusedSpace(window: ui.windowID).theme
+            let theme = store.focusedSpace(window: ui.windowID).theme.shown
+            let dark = palette.isDark
+            let contrast = ArcThemeData.color(.maxContrastColor, theme: theme, dark: dark)
+            let tint = NSColor(contrast.rgb, alpha: contrast.alpha)
+            let neutral = dark ? NSColor.white : .black
+            let secondary = ArcThemeData.color(.foregroundSecondary, theme: theme, dark: dark)
+            let accent = NSColor(secondary.rgb, alpha: secondary.alpha)
             m.fill = theme.developerBarColor
-            let primary = ArcThemeData.color(.foregroundPrimary, theme: theme, dark: true)
-            m.fg = NSColor.white.withAlphaComponent(0.8)
-            m.fgDim = NSColor(primary.rgb, alpha: primary.alpha)
-            m.hairline = NSColor.white.withAlphaComponent(0.1)
-            m.dividerColor = theme.developerSecondaryColor.withAlphaComponent(0.45)
-            m.selection = theme.developerSecondaryColor.withAlphaComponent(0.6)
-            m.hover = NSColor.white.withAlphaComponent(0.08)
-            m.stripes = true
+            m.fg = neutral.withAlphaComponent(dark ? 0.8 : 0.85)
+            m.fgDim = tint
+            m.hairline = neutral.withAlphaComponent(0.1)
+            m.dividerColor = dark ? accent.withAlphaComponent(0.45) : NSColor(RGB.white.mixed(with: contrast.rgb, 0.20))
+            m.selection = accent.withAlphaComponent(0.6)
+            m.hover = neutral.withAlphaComponent(0.08)
+            m.stripeOpacity = dark ? 0.02 : 0.30
         }
         return m
     }
@@ -387,7 +389,8 @@ final class PaneToolbarView: NSView {
             layer?.removeAnimation(forKey: "barFade")
         }
         layer?.backgroundColor = m.fill.cgColor
-        stripes.isHidden = !m.stripes
+        stripes.isHidden = m.stripeOpacity == 0
+        stripes.opacity = m.stripeOpacity
         // The card under the bar takes its colour and height (Arc's developer bar is 40 pt, 32 otherwise).
         (superview as? PaneCardView)?.developerBar = m.kind == .developer ? m.fill : nil
         hairline.isHidden = m.hairline == nil
@@ -1282,6 +1285,7 @@ final class ToolbarURLButton: NSView, NSTextFieldDelegate {
 /// running down to the right, 21 pt wide along the bar every 45 pt, the first band starting
 /// 14.5 pt from the bar's left edge at its top.
 final class DeveloperStripesView: NSView {
+    var opacity: CGFloat = 0 { didSet { if opacity != oldValue { needsDisplay = true } } }
     private static let pitch: CGFloat = 45, band: CGFloat = 21, phase: CGFloat = 14.5
 
     override var isFlipped: Bool { true }
@@ -1303,7 +1307,7 @@ final class DeveloperStripesView: NSView {
             path.close()
             x += Self.pitch
         }
-        NSColor.white.withAlphaComponent(0.02).setFill()
+        NSColor.white.withAlphaComponent(opacity).setFill()
         path.fill()
     }
 }

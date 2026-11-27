@@ -346,14 +346,13 @@ extension SpaceTheme {
         return Color(NSColor(c.rgb, alpha: c.alpha))
     }
 
-    /// Arc composites the dark focus color over black for the opaque developer toolbar.
+    /// The developer toolbar uses a faint accent on white in Light and focus over black in Dark.
     var developerBarColor: NSColor {
-        let c = ArcThemeData.color(.focus, theme: self, dark: true)
-        return NSColor(RGB.black.mixed(with: c.rgb, c.alpha))
-    }
-
-    var developerSecondaryColor: NSColor {
-        let c = ArcThemeData.color(.foregroundSecondary, theme: self, dark: true)
-        return NSColor(c.rgb, alpha: c.alpha)
+        if isDark {
+            let focus = ArcThemeData.color(.focus, theme: self, dark: true)
+            return NSColor(RGB.black.mixed(with: focus.rgb, focus.alpha))
+        }
+        let accent = ArcThemeData.color(.maxContrastColor, theme: self, dark: false)
+        return NSColor(RGB.white.mixed(with: accent.rgb, 0.035))
     }
 }

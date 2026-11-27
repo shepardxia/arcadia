@@ -61,9 +61,9 @@ struct UpdateNoticePill: View {
         .buttonStyle(.plain)
         .foregroundStyle(ink)
         .font(.system(size: 12))
-        .background(expanded ? (dark ? Color.black : .white).opacity(0.90) : ink.opacity(0.10), in: shape)
+        .background(expanded ? (dark ? Color.black : .white).opacity(0.90) : ink.opacity(dark ? 0.10 : 0.03), in: shape)
         .overlay {
-            shape.stroke(ink.opacity(expanded ? 0.10 : 0.17), lineWidth: 1)
+            shape.stroke(ink.opacity(expanded ? 0.10 : dark ? 0.17 : 0.085), lineWidth: 1)
                 .padding(.vertical, expanded ? -0.5 : 0)
                 .allowsHitTesting(false)
         }

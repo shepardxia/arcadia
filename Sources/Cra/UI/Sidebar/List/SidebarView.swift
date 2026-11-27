@@ -642,8 +642,8 @@ final class SidebarTopBarView: NSView {
         compact = !store.settings.showToolbar
         let space = store.focusedSpace(window: ui.windowID)
         colors = SidebarColors(space.theme.palette)
-        if colors.isDark, space.standaloneWindowID != nil, space.theme == BlankWindow.theme {
-            colors.textPrimary = .white.withAlphaComponent(0.85)
+        if space.standaloneWindowID != nil, space.theme == BlankWindow.theme {
+            colors.textPrimary = (colors.isDark ? NSColor.white : .black).withAlphaComponent(0.85)
         }
         let tab = store.selectedTab(window: ui.windowID)
         devNav = tab?.tab.map { store.settings.isDeveloperMode(url: $0.url) } ?? false
@@ -850,6 +850,10 @@ private final class DevMenuChevron: NSView {
     init(actions: SidebarActions) {
         self.actions = actions
         super.init(frame: .zero)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.menuButton)
+        setAccessibilityLabel("Reload options")
+        image.setAccessibilityElement(false)
         image.image = SidebarSymbols.image("chevron.down", size: 10)
         image.imageScaling = .scaleNone
         image.autoresizingMask = [.width, .height]
@@ -865,13 +869,26 @@ private final class DevMenuChevron: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        ReloadMenu.make(actions).popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: self)
+        showMenu()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        showMenu()
+        return true
+    }
+
+    private func showMenu() {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        MenuItems.add(menu, action: "reload", title: "Reload", on: true) { [actions] in actions.performAction("reload") }
+        MenuItems.add(menu, action: "hardReload", title: "Refresh (Ignore Cache)") { [actions] in actions.performAction("hardReload") }
+        menu.addItem(.separator())
+        MenuItems.add(menu, action: "clearCookies", title: "Clear Cookies and Refresh") { [actions] in actions.performAction("clearCookies") }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: self)
     }
 }
 
-/// Arc's menu (Reload ✓ ⌘R, Refresh (Ignore Cache) ⇧⌘R | Clear Cookies and Refresh) in the
-/// registry's words, with Clear Cache beside Clear Cookies and Cra's developer items under
-/// them (#89). Developer Mode's ⌄ after ↻ opens it, and so does a right-click on the toolbar's ↻.
+/// The page toolbar’s extended context menu for a right-click on Reload.
 @MainActor
 enum ReloadMenu {
     static func make(_ actions: SidebarActions) -> NSMenu {

@@ -21,6 +21,18 @@ struct BlankWindowTests {
         #expect(containers.map(\.container) == [.favorites(spaceID: space.id), .pinned(spaceID: space.id), .today(spaceID: space.id)])
     }
 
+    @Test func restoresEarlierStandalonePalettesAndKeepsCustomThemes() {
+        let oldLight = SpaceTheme(colors: ["#DCDBF3", "#E6E3EF"], intensity: 0.9, noise: 0.08, appearance: "light")
+        var saved = SpaceTheme(light: oldLight, dark: BlankWindow.theme.resolved(systemDark: true))
+        #expect(BlankWindow.restoredTheme(saved) == BlankWindow.theme)
+        saved.savedPalette = BlankWindow.theme.savedPalette
+        #expect(BlankWindow.restoredTheme(saved) == BlankWindow.theme)
+        saved.savedPalette?.dark = [:]
+        #expect(BlankWindow.restoredTheme(saved) == BlankWindow.theme)
+        saved.colors = ["#000000", "#112233"]
+        #expect(BlankWindow.restoredTheme(saved) == saved)
+    }
+
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/220"))
     func noSpaceListShowsABlankWindowsSpace() {
         let a = BlankWindow.space(window: UUID(), at: date, id: UUID()).space

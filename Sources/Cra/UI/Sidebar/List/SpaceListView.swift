@@ -301,12 +301,17 @@ final class SpaceListView: NSView, NSDraggingSource {
     private func build() -> Built? {
         guard let space = store.space(spaceID) else { return nil }
         var palette = space.theme.palette
-        if palette.isDark, space.standaloneWindowID != nil, space.theme == BlankWindow.theme {
+        if space.standaloneWindowID != nil, space.theme == BlankWindow.theme {
             // The default standalone tab titles keep the blue of Arc's theme. The secondary
             // row and selection are translucent, so their shades follow the window below.
-            palette.textPrimary = Color(.sRGB, red: 222 / 255, green: 223 / 255, blue: 1, opacity: 1)
-            palette.textSecondary = .white.opacity(0.45)
-            palette.selectedFill = .white.opacity(0.19)
+            if palette.isDark {
+                palette.textPrimary = Color(.sRGB, red: 222 / 255, green: 223 / 255, blue: 1, opacity: 1)
+                palette.textSecondary = .white.opacity(0.45)
+                palette.selectedFill = .white.opacity(0.19)
+            } else {
+                palette.textPrimary = Color(ArcThemeData.color(.title, theme: space.theme.shown, dark: false).rgb)
+                palette.selectedFill = .white.opacity(0.85)
+            }
         }
         let window = ui.windowID
         let drop = ui.listDrop

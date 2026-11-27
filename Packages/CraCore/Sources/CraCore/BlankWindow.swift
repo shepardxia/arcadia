@@ -15,20 +15,24 @@ public enum BlankWindow {
 
     /// Standalone windows follow the system. Arc's dark sidebar shows the default two-stop
     /// background through the window material, even though the sidebar has no Space picker.
-    private static let light = SpaceTheme(colors: ["#DCDBF3", "#E6E3EF"], intensity: 0.9, noise: 0.08, appearance: "light")
+    private static let previousLight = SpaceTheme(colors: ["#DCDBF3", "#E6E3EF"], intensity: 0.9, noise: 0.08, appearance: "light")
     public static let theme: SpaceTheme = {
         var dark = SpaceThemeVariants.colourless(intensity: 1, noise: 0, appearance: "dark")
         dark.background?.intensity = 1
-        var theme = SpaceTheme(light: light, dark: dark)
-        theme.savedPalette = dark.savedPalette
-        return theme
+        var light = SpaceThemeVariants.colourless(intensity: 0.5, noise: 0, appearance: "light")
+        light.vibrant = true
+        return SpaceTheme(light: light, dark: dark)
     }()
-    private static let previousTheme = SpaceTheme(light: light, dark: SpaceTheme(colors: ["#222337", "#2B273A"], intensity: 0.9, noise: 0.08, appearance: "dark"))
+    private static let previousTheme = SpaceTheme(light: previousLight, dark: SpaceTheme(colors: ["#222337", "#2B273A"], intensity: 0.9, noise: 0.08, appearance: "dark"))
 
     public static func restoredTheme(_ saved: SpaceTheme) -> SpaceTheme {
         if saved == previousTheme { return theme }
-        var previous = theme
-        previous.savedPalette = nil
+        // Prior releases paired the same dark variant with a fixed lavender light background.
+        var previous = SpaceTheme(light: previousLight, dark: theme.resolved(systemDark: true))
+        if let palette = saved.savedPalette {
+            guard palette == theme.savedPalette || palette == SpaceTheme.SavedPalette(primary: SpaceTheme.defaultPrimaryColors, light: [:], dark: [:]) else { return saved }
+            previous.savedPalette = palette
+        }
         return saved == previous ? theme : saved
     }
 

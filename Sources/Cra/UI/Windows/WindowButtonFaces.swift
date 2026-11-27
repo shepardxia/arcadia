@@ -81,12 +81,13 @@ private final class WindowButtonFace: NSView {
         let disc = NSRect(x: bounds.midX - 7, y: bounds.midY - 7, width: 14, height: 14)
         let base: NSColor
         if sidebar {
-            base = dark ? NSColor(hex: "#101022") : NSColor(hex: "#DCDBF3")
+            base = dark ? NSColor(hex: "#101022") : NSColor(hex: "#C0C1DB")
         } else {
             base = NSColor(dark ? LittleStripTones.stripLeft : LittleChromeTones.lightStripLeft)
         }
-        let rim = base.blended(withFraction: 0.33, of: tint) ?? base
-        let face = dark ? NSColor(hex: sidebar ? "#5A5A65" : "#6A6A74") : base.blended(withFraction: 0.24, of: .black) ?? base
+        let lightSidebar = sidebar && !dark
+        let rim = base.blended(withFraction: lightSidebar ? 0.10 : 0.33, of: tint) ?? base
+        let face = dark ? NSColor(hex: sidebar ? "#5A5A65" : "#6A6A74") : base.blended(withFraction: lightSidebar ? 0.10 : 0.24, of: .black) ?? base
         rim.setFill()
         NSBezierPath(ovalIn: disc).fill()
         face.setFill()

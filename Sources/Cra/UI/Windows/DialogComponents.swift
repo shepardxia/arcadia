@@ -10,12 +10,13 @@ enum DialogTheme {
 /// The card a dialog draws on. The sheet it sits in already has macOS's 1 pt light edge, as Arc's does,
 /// so the card draws none of its own.
 struct DialogSurface: ViewModifier {
+    var fill = DialogTheme.card
     var cornerRadius: CGFloat = 24
 
     func body(content: Content) -> some View {
         content
             // No rounder than the sheet it covers: macOS 15's 10 pt sheet showed white in a 16 pt card's corners (#753).
-            .background(DialogTheme.card, in: RoundedRectangle(
+            .background(fill, in: RoundedRectangle(
                 cornerRadius: DialogCorner.radius(cornerRadius, macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion),
                 style: .continuous))
             .environment(\.colorScheme, .dark)

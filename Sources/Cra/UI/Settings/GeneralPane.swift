@@ -117,7 +117,8 @@ private struct PreviewsSheet: View {
             Text("Show Arc Previews:").font(.system(size: 14, weight: .medium)).foregroundStyle(.white)
             Text("Save a click! Hover your mouse over an Arc Folder, Pinned, or Favorited tab to quickly preview what you need from that site! [Learn more](https://resources.arc.net/hc/en-us/articles/19335284431639-Previews-Glance-Top-Sites)")
                 .font(.system(size: 12))
-                .foregroundStyle(DialogTheme.body)
+                .lineSpacing(1)
+                .foregroundStyle(Color(hex: "#EFF0FA").opacity(0.75))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
                 .environment(\.openURL, OpenURLAction { url in openURL(url.absoluteString); return .handled })
@@ -131,20 +132,66 @@ private struct PreviewsSheet: View {
                 choice("Notion Calendar", isOn: $store.settings.notionCalendarPreviews)
             }
             .toggleStyle(.checkbox)
-            .padding(.top, 14)
+            .padding(.top, 12)
             Spacer(minLength: 0)
             HStack {
                 Spacer()
-                DialogButton(title: "Done", key: "↩", enabled: true, style: .accent) { dismiss() }
+                PreviewsDoneButton { dismiss() }
                     .keyboardShortcut(.defaultAction)
             }
         }
         .padding(24)
         .frame(width: 422, height: 372)
-        .modifier(DialogSurface())
+        .modifier(DialogSurface(fill: Color(hex: "#151C31")))
     }
 
     private func choice(_ title: String, isOn: Binding<Bool>) -> some View {
         Toggle(isOn: isOn) { Text(title).padding(.leading, 6) }
+    }
+}
+
+private struct PreviewsDoneButton: View {
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        let face = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let cap = RoundedRectangle(cornerRadius: 4, style: .continuous)
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text("Done").font(.system(size: 13))
+                Path { path in
+                    path.move(to: CGPoint(x: 7.5, y: 1))
+                    path.addLine(to: CGPoint(x: 10, y: 1))
+                    path.addQuadCurve(to: CGPoint(x: 12, y: 3), control: CGPoint(x: 12, y: 1))
+                    path.addLine(to: CGPoint(x: 12, y: 5))
+                    path.addQuadCurve(to: CGPoint(x: 10, y: 7), control: CGPoint(x: 12, y: 7))
+                    path.addLine(to: CGPoint(x: 1, y: 7))
+                    path.move(to: CGPoint(x: 4, y: 4))
+                    path.addLine(to: CGPoint(x: 1, y: 7))
+                    path.addLine(to: CGPoint(x: 4, y: 10))
+                }
+                .stroke(Color(hex: "#EDEDFF"), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                .frame(width: 13, height: 11)
+                .offset(x: -0.25, y: 0.5)
+                .frame(width: 27.5, height: 18.5)
+                .background(cap.fill(Color(hex: "#464DFB")))
+                .overlay(cap.strokeBorder(Color(hex: "#6B71FE"), lineWidth: 1))
+                .background(cap.inset(by: -1).fill(Color(hex: "#5B61FD")))
+                .offset(y: -0.5)
+                .accessibilityHidden(true)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .background(face.fill(Color(hex: "#3239FB")))
+            .overlay(face.strokeBorder(Color(hex: "#5B61FD"), lineWidth: 0.5))
+            .background(face.inset(by: -0.5).fill(.white.opacity(0.2)))
+            .background(face.fill(Color(hex: "#383E96")).offset(y: 2))
+            .overlay(face.fill(.black.opacity(hovered ? 0.1 : 0)))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .clickTarget("Done")
     }
 }

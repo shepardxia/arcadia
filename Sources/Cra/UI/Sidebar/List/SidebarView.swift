@@ -468,7 +468,8 @@ final class SidebarView: NSView {
         let dockH: CGFloat = 50
         dock.frame = NSRect(x: 8, y: b.height - dockH, width: b.width - 16, height: dockH)
         let bannerTop = dock.frame.minY - bannerHeight
-        bannerHost.frame = NSRect(x: 0, y: bannerTop, width: b.width, height: bannerHeight)
+        let overhang = UpdateBannerView.overhang
+        bannerHost.frame = NSRect(x: 0, y: bannerTop - overhang, width: b.width, height: bannerHeight + overhang)
         // The player rests where the list ends and takes that room from it; opened, it grows over the list.
         player.frame = NSRect(x: 0, y: th, width: b.width, height: max(0, bannerTop - th))
         let listBottom = bannerTop - NowPlayingMetrics.restHeight(cards: player.shownCount)
@@ -688,6 +689,7 @@ final class SidebarTopBarView: NSView {
             buttons[k] = nil
         }
         rowButtons = shown
+        for b in shown { b.glyphOffsetX = compact && !narrow && b !== toggle ? -0.5 : 0 }
         // The regular header's 32 pt buttons stand 2 pt apart, as in Arc; clicks reach across half of each gap (#818).
         // The narrow and Developer Mode rows touch already.
         for b in shown { b.hitOutset = narrow || (devNav && b !== toggle) ? 0 : CGFloat(SidebarHeaderLayout.hitOutset) }

@@ -186,6 +186,7 @@ final class SidebarGlyphButton: NSView {
     /// The + that opens the creation menu, turned 45° into an × while it is open (Arc's PlusMenuIcon).
     private var plusMark: CAShapeLayer?
     private var shownSymbol: String?
+    var glyphOffsetX: CGFloat = 0 { didSet { if glyphOffsetX != oldValue { needsLayout = true } } }
     /// Arc turns the refresh arrow while it is pressed (NSImageView.pressTurn).
     private var turnsOnPress = false
     /// Stroked instead of the image (SidebarSymbols.closeMark).
@@ -328,6 +329,7 @@ final class SidebarGlyphButton: NSView {
 
     override func layout() {
         super.layout()
+        glyph.frame = bounds.offsetBy(dx: glyphOffsetX, dy: 0)
         // The centre on a whole point of the window: a dragged sidebar width is fractional.
         let mid = convert(CGPoint(x: bounds.midX, y: bounds.midY), to: nil)
         let centre = convert(CGPoint(x: mid.x.rounded(), y: mid.y.rounded()), from: nil)

@@ -1,25 +1,14 @@
 import AppKit
 
-/// Arc's software-update sidebar banners (SidebarBanner `updateAvailable` and `updateSummary`),
-/// above the space dock. Built from TidBITS's screenshots of Arc's banners (May 2023, at 4 px per
-/// point) and Arc 1.171's bundle (ARC_SidebarBanner's update-heart-animation timing, the state's
-/// fields: title, release notes, referral and video rows):
-///
-/// - Ready ("An update is ready!" / "Click to restart", and "New Cra Version Available"): a
-///   56 pt card, title 13 pt semibold and subtitle 11 pt at 10 pt in, a 40 × 37 pt heart with a
-///   download arrow knocked out of it, 10 pt from the right edge. The arrow lifts, dips and springs
-///   back while a heart-shaped ripple grows to 129 % and fades (Arc's 2 s timing); it plays when
-///   the card appears and loops while it's hovered.
-/// - Updated ("Cra updated!"): a 102 pt card, title 14 pt medium with twinkling sparkles, an ✕,
-///   and rows 31.7 pt apart with an icon on a faint 21 pt tile, 13 pt text and a drawn arrow:
-///   What's new, Sponsor Cra. It pops in with a slight tilt that settles.
-///
-/// Cards are white at 82 % over light spaces (a faint white over dark ones); the heart, icons and
-/// sparkles take the space's colour. The heart and arrow are Cra's own drawing.
+import SwiftUI
+
+/// The update notice sits above the space dock. Arc 1.174 expands it upward on hover
+/// to show Automatic Updates and the action for the release. Update summaries and the
+/// sharing prompt use their own cards.
 @MainActor
 final class UpdateBannerView: NSView {
     private enum Kind: Equatable {
-        case ready(title: String, subtitle: String)
+        case update(UpdateNotice)
         case updated
         case sharing
     }
@@ -30,7 +19,7 @@ final class UpdateBannerView: NSView {
     /// Room the sidebar gives the banner (8 pt above the card).
     static var preferredHeight: CGFloat {
         switch kind {
-        case .ready?: return 8 + ReadyCard.height
+        case .update?: return 8 + UpdateNoticePill.headerHeight + 8
         case .updated?: return 8 + UpdatedCard.height
         case .sharing?: return 8 + SharingCard.height
         case nil: return 0
@@ -39,7 +28,7 @@ final class UpdateBannerView: NSView {
 
     private static var kind: Kind? {
         let u = SoftwareUpdater.shared
-        if let n = u.notice { return .ready(title: n.title, subtitle: n.subtitle) }
+        if let notice = u.notice { return .update(notice) }
         if u.updatedTo != nil { return .updated }
         if let app = NSApp.delegate as? AppDelegate,
            SharingPrompt.shows(app.store.settings, mayReport: SharingService.shared.mayReport, onboarding: app.isOnboarding) {
@@ -49,10 +38,17 @@ final class UpdateBannerView: NSView {
     }
 
     var colors = SidebarColors() { didSet { if colors != oldValue { refresh() } } }
-    /// The space's colour (its accent), for the heart, icons and sparkles.
+    /// The space's colour (its accent), for the icons and sparkles.
     var themeColor: String? { didSet { if themeColor != oldValue { refresh() } } }
     private var shown: Kind?
     private var card: BannerCard?
+    private var pill: NSHostingView<UpdateNoticePill>?
+    private var expanded = false
+    /// The expanded panel overlays the list without moving its tabs.
+    static var overhang: CGFloat {
+        if case .update? = kind { return UpdateNoticePill.expandedHeight - UpdateNoticePill.headerHeight }
+        return 0
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -73,10 +69,18 @@ final class UpdateBannerView: NSView {
         shown = kind
         card?.removeFromSuperview()
         card = nil
+        pill?.removeFromSuperview()
+        pill = nil
+        expanded = false
         guard let kind else { return }
         let c: BannerCard
         switch kind {
-        case let .ready(title, subtitle): c = ReadyCard(title: title, subtitle: subtitle)
+        case let .update(notice):
+            let host = NSHostingView(rootView: updatePill(notice))
+            pill = host
+            addSubview(host)
+            needsLayout = true
+            return
         case .updated: c = UpdatedCard()
         case .sharing: c = SharingCard()
         }
@@ -89,19 +93,33 @@ final class UpdateBannerView: NSView {
         if !wasShown { c.appear() }
     }
 
+    private func updatePill(_ notice: UpdateNotice) -> UpdateNoticePill {
+        UpdateNoticePill(notice: notice, dark: colors.isDark, expandedChanged: { [weak self] in self?.expanded = $0 })
+    }
+
     private func refresh() {
+        if case let .update(notice)? = shown { pill?.rootView = updatePill(notice) }
         card?.apply(BannerPalette(colors: colors, themeColor: themeColor))
     }
 
     override func layout() {
         super.layout()
+        if let pill {
+            pill.frame = NSRect(x: 8, y: 8, width: max(0, bounds.width - 16), height: UpdateNoticePill.expandedHeight)
+        }
         guard let card else { return }
-        let h = card is UpdatedCard ? UpdatedCard.height : card is SharingCard ? SharingCard.height : ReadyCard.height
+        let h = card is UpdatedCard ? UpdatedCard.height : SharingCard.height
         card.frame = NSRect(x: 8, y: 8, width: max(0, bounds.width - 16), height: h)
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard let card, card.frame.contains(convert(point, from: superview)) else { return nil }
+        let local = convert(point, from: superview)
+        if let pill {
+            var area = pill.frame
+            if !expanded { area.origin.y = area.maxY - UpdateNoticePill.headerHeight; area.size.height = UpdateNoticePill.headerHeight }
+            return area.contains(local) ? super.hitTest(point) : nil
+        }
+        guard let card, card.frame.contains(local) else { return nil }
         return super.hitTest(point)
     }
 }
@@ -117,7 +135,6 @@ struct BannerPalette {
     let accent: NSColor
     let icon: NSColor
     let hoverIcon: NSColor
-    let heart: NSColor
     let tile: NSColor
     let dark: Bool
 
@@ -131,7 +148,7 @@ struct BannerPalette {
         }
         // Arc's purple space (#9E6EC4): the card fades from white 94 % at its top-left to 58 %
         // toward the bottom right; text is a dark tint of the space (secondary 70 %, the ✕ 36 %);
-        // the heart a paler space colour at 60 %; icons the space colour, darker on hover;
+        // icons the space colour, darker on hover;
         // sparkles a lighter, greyer tone.
         // On a pale space (a light grey, a yellow) those tones would vanish into the white card, so
         // the brightness they're built from is capped where the icon reaches the purple space's
@@ -160,7 +177,6 @@ struct BannerPalette {
         accent = dark ? hsb(s * 0.55, 0.95) : hsb(s * 0.9, min(1, max(v, 0.55) * 1.04))
         icon = dark ? accent : hsb(s * 0.89, v * 0.913)
         hoverIcon = dark ? hsb(s * 0.4, 1) : hsb(s * 1.28, v * 0.78)
-        heart = dark ? hsb(s * 0.5, 0.95, 0.45) : hsb(s * 0.735, v, 0.6)
         tile = dark ? NSColor.white.withAlphaComponent(0.03) : NSColor.black.withAlphaComponent(0.015)
     }
 }
@@ -249,196 +265,6 @@ class BannerCard: NSView {
         guard !close.isHidden, close.frame.insetBy(dx: -5, dy: -5).contains(convert(event.locationInWindow, from: nil)) else { return false }
         onClose()
         return true
-    }
-}
-
-// MARK: - Ready to update
-
-@MainActor
-final class ReadyCard: BannerCard {
-    static let height: CGFloat = 56
-    private let title = NSTextField.sidebarLabel(size: 13, weight: .semibold)
-    private let subtitle = NSTextField.sidebarLabel(size: 11)
-    private let heart = UpdateHeartView()
-
-    init(title: String, subtitle: String) {
-        super.init(frame: .zero)
-        self.title.stringValue = title
-        self.subtitle.stringValue = subtitle
-        for v in [self.title, self.subtitle, heart] as [NSView] { addSubview(v) }
-        close.isHidden = true
-        addSubview(close, positioned: .above, relativeTo: nil)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func apply(_ p: BannerPalette) {
-        super.apply(p)
-        title.textColor = p.title
-        subtitle.textColor = p.secondary
-        heart.color = p.heart
-    }
-
-    override func layout() {
-        super.layout()
-        let w = bounds.width
-        heart.frame = NSRect(x: w - 10 - 40, y: (Self.height - 37) / 2, width: 40, height: 37)
-        let tw = max(0, heart.frame.minX - 6 - 10)
-        title.frame = NSRect(x: 10 - SidebarText.inset, y: 11.5, width: tw + 2 * SidebarText.inset, height: 17)
-        subtitle.frame = NSRect(x: 10 - SidebarText.inset, y: 30.5, width: tw + 2 * SidebarText.inset, height: 15)
-        close.frame = NSRect(x: w - 18, y: 4, width: 14, height: 14)
-    }
-
-    override func appear() {
-        super.appear()
-        heart.play(after: 0.25)
-    }
-
-    override func hoverChanged() {
-        super.hoverChanged()
-        close.isHidden = !hovering
-        heart.loops = hovering
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard bounds.contains(convert(event.locationInWindow, from: nil)), !handleClose(event) else { return }
-        if let notice = SoftwareUpdater.shared.notice { SoftwareUpdater.shared.act(on: notice) }
-    }
-}
-
-/// A heart with a download arrow knocked out of it, and a heart-shaped ripple. Drawn in Arc's
-/// 247 × 229 design box; the motion is Arc's update-heart-animation (60 fps, 120 frames): the arrow
-/// lifts 10 units by frame 15, dips 17.5 below rest by frame 45 and is home by 80; the ripple grows
-/// from 100 % to 129 % and fades from 80 % to 0 between frames 26 and 107.
-@MainActor
-final class UpdateHeartView: NSView {
-    private let heart = CAShapeLayer()
-    private let ripple = CAShapeLayer()
-    private static let box = CGSize(width: 247, height: 229)
-    private static let cycle: CFTimeInterval = 2
-    private var looping = false
-    var color = NSColor.systemPurple { didSet { heart.fillColor = color.cgColor; ripple.fillColor = color.cgColor } }
-    var loops = false {
-        didSet {
-            guard loops != oldValue else { return }
-            if loops, !looping { play(after: 0) }
-        }
-    }
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        for l in [ripple, heart] {
-            l.fillRule = .evenOdd
-            l.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]
-            layer?.addSublayer(l)
-        }
-        ripple.opacity = 0
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var isFlipped: Bool { true }
-
-    /// The heart, top cleft at (123.5, 38), point at (123.5, 229).
-    private static func heartPath() -> CGMutablePath {
-        let p = CGMutablePath()
-        p.move(to: CGPoint(x: 123.5, y: 229))
-        p.addCurve(to: CGPoint(x: 0, y: 72), control1: CGPoint(x: 62, y: 184), control2: CGPoint(x: 0, y: 136))
-        p.addCurve(to: CGPoint(x: 66, y: 0), control1: CGPoint(x: 0, y: 30), control2: CGPoint(x: 28, y: 0))
-        p.addCurve(to: CGPoint(x: 123.5, y: 36), control1: CGPoint(x: 94, y: 0), control2: CGPoint(x: 114, y: 16))
-        p.addCurve(to: CGPoint(x: 181, y: 0), control1: CGPoint(x: 133, y: 16), control2: CGPoint(x: 153, y: 0))
-        p.addCurve(to: CGPoint(x: 247, y: 72), control1: CGPoint(x: 219, y: 0), control2: CGPoint(x: 247, y: 30))
-        p.addCurve(to: CGPoint(x: 123.5, y: 229), control1: CGPoint(x: 247, y: 136), control2: CGPoint(x: 185, y: 184))
-        p.closeSubpath()
-        return p
-    }
-
-    /// A rounded down arrow, `dy` units below its resting place, stem and head merged into one
-    /// shape. Measured from Arc's banner at 4 px per point: a 2.75 pt stroke, the stem's cap at
-    /// 10.5 pt and the tip at 26.5 pt down a 36.75 pt heart, arms ending 6.2 pt either side.
-    private static func arrowPath(dy: CGFloat) -> CGPath {
-        let stem = CGMutablePath(), head = CGMutablePath()
-        stem.move(to: CGPoint(x: 123.5, y: 73 + dy))
-        stem.addLine(to: CGPoint(x: 123.5, y: 150 + dy))
-        head.move(to: CGPoint(x: 85, y: 123.5 + dy))
-        head.addLine(to: CGPoint(x: 123.5, y: 155 + dy))
-        head.addLine(to: CGPoint(x: 162, y: 123.5 + dy))
-        let w: CGFloat = 17
-        return stem.copy(strokingWithWidth: w, lineCap: .round, lineJoin: .round, miterLimit: 4)
-            .union(head.copy(strokingWithWidth: w, lineCap: .round, lineJoin: .round, miterLimit: 4))
-    }
-
-    private func transform() -> CGAffineTransform {
-        let s = min(bounds.width / Self.box.width, bounds.height / Self.box.height)
-        let x = (bounds.width - Self.box.width * s) / 2, y = (bounds.height - Self.box.height * s) / 2
-        return CGAffineTransform(translationX: x, y: y).scaledBy(x: s, y: s)
-    }
-
-    private func heartWithArrow(_ dy: CGFloat) -> CGPath {
-        let p = Self.heartPath().subtracting(Self.arrowPath(dy: dy))
-        var t = transform()
-        return p.copy(using: &t) ?? p
-    }
-
-    /// The ripple: a band along the heart's edge (the heart minus a 75 % heart).
-    private func ripplePath() -> CGPath {
-        let p = Self.heartPath()
-        var inner = CGAffineTransform(translationX: 123.5, y: 114.5).scaledBy(x: 0.75, y: 0.75).translatedBy(x: -123.5, y: -114.5)
-        if let i = Self.heartPath().copy(using: &inner) { p.addPath(i) }
-        var t = transform()
-        return p.copy(using: &t) ?? p
-    }
-
-    override func layout() {
-        super.layout()
-        for l in [heart, ripple] { l.frame = bounds }
-        heart.path = heartWithArrow(0)
-        ripple.path = ripplePath()
-        let t = transform()
-        ripple.anchorPoint = CGPoint(x: (123.5 * t.a + t.tx) / max(1, bounds.width), y: (114.5 * t.d + t.ty) / max(1, bounds.height))
-        ripple.frame = bounds
-    }
-
-    /// One 2 s cycle; while `loops` is set it starts the next when this one ends.
-    func play(after delay: CFTimeInterval) {
-        looping = true
-        layoutSubtreeIfNeeded()
-        let begin = CACurrentMediaTime() + delay
-        let frame: (Double) -> NSNumber = { NSNumber(value: $0 / 120) }
-
-        let arrow = CAKeyframeAnimation(keyPath: "path")
-        arrow.values = [heartWithArrow(0), heartWithArrow(-10), heartWithArrow(17.5), heartWithArrow(0), heartWithArrow(0)]
-        arrow.keyTimes = [frame(0), frame(15), frame(45), frame(80), frame(120)]
-        arrow.timingFunctions = [CAMediaTimingFunction(controlPoints: 0.333, 0, 0.288, 1),
-                                 CAMediaTimingFunction(controlPoints: 0.522, 0, 0.29, 1),
-                                 CAMediaTimingFunction(controlPoints: 0.333, 0, 0.066, 1),
-                                 CAMediaTimingFunction(name: .linear)]
-        arrow.duration = Self.cycle
-        arrow.beginTime = begin
-        heart.add(arrow, forKey: "arrow")
-
-        let scale = CAKeyframeAnimation(keyPath: "transform.scale")
-        scale.values = [1, 1, 1.29, 1.29]
-        scale.keyTimes = [frame(0), frame(26), frame(107), frame(120)]
-        scale.timingFunctions = [CAMediaTimingFunction(name: .linear), CAMediaTimingFunction(controlPoints: 0.245, 0, 0.671, 1),
-                                 CAMediaTimingFunction(name: .linear)]
-        let fade = CAKeyframeAnimation(keyPath: "opacity")
-        fade.values = [0.8, 0.8, 0, 0]
-        fade.keyTimes = scale.keyTimes
-        fade.timingFunctions = [CAMediaTimingFunction(name: .linear), CAMediaTimingFunction(controlPoints: 0.167, 0, 0.357, 1),
-                                CAMediaTimingFunction(name: .linear)]
-        let group = CAAnimationGroup()
-        group.animations = [scale, fade]
-        group.duration = Self.cycle
-        group.beginTime = begin
-        ripple.add(group, forKey: "ripple")
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay + Self.cycle) { [weak self] in
-            guard let self else { return }
-            self.looping = false
-            if self.loops, self.window != nil { self.play(after: 0) }
-        }
     }
 }
 

@@ -20,7 +20,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     private(set) var browsers: BrowserManager!
     private(set) var shell: ShellView!
     private var commandPanel: CommandBarPanel!
-    private lazy var commandShadow = CommandBarShadow()
+    private lazy var commandShadow = BrowserPanelShadow(.commandBar)
+    private lazy var switcherShadow = BrowserPanelShadow(.tabSwitcher)
     /// The ⌘T bar's panel while it is open: where a scripted key press goes (cra://debug?key=…).
     var openCommandPanel: NSWindow? { commandBar.isOpen ? commandPanel : nil }
     private var commandHost: CommandBarView!
@@ -5458,15 +5459,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// Centred on the whole window, like Arc (sidebar included).
     private func showTabSwitcherPanel() {
         guard let window else { return }
-        let size = TabSwitcherMetrics.windowSize(count: tabSwitcher.items.count)
+        let size = TabSwitcherMetrics.panelSize(count: tabSwitcher.items.count)
         let wf = window.frame
         tabSwitcherPanel.setFrame(NSRect(x: (wf.midX - size.width / 2).rounded(.down), y: (wf.midY - size.height / 2).rounded(.down),
                                          width: size.width, height: size.height), display: true)
         if tabSwitcherPanel.parent !== window { window.addChildWindow(tabSwitcherPanel, ordered: .above) }
+        switcherShadow.place(under: tabSwitcherPanel, inside: window)
         tabSwitcherPanel.orderFront(nil)
     }
 
     private func hideTabSwitcherPanel() {
+        switcherShadow.dismiss()
         if tabSwitcherPanel.parent != nil { window?.removeChildWindow(tabSwitcherPanel) }
         tabSwitcherPanel.orderOut(nil)
     }

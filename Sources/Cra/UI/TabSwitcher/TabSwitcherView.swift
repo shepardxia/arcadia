@@ -13,25 +13,18 @@ enum TabSwitcherMetrics {
     static let cardSpacing: CGFloat = 2
     static let paddingH: CGFloat = 16.5
     static let paddingV: CGFloat = 16
-    static let cornerRadius: CGFloat = 26
+    static let cornerRadius: CGFloat = 24
     static let cardCornerRadius: CGFloat = 8
     static let thumbnailCornerRadius: CGFloat = 6.5
     static let favicon: CGFloat = 16
     /// A split's card (#554, Arc 1.172): its frame fills the thumbnail's place, the panes' own
     /// thumbnails inside it (SwitcherSplitLayout) have these corners.
     static let paneCornerRadius: CGFloat = 4.5
-    /// Room around the panel for its shadow (the window is this much larger on each side).
-    static let shadowMargin: CGFloat = 40
-
     static func panelSize(count: Int) -> CGSize {
         let n = CGFloat(max(count, 1))
         return CGSize(width: paddingH * 2 + n * card.width + (n - 1) * cardSpacing, height: paddingV * 2 + card.height)
     }
 
-    static func windowSize(count: Int) -> CGSize {
-        let p = panelSize(count: count)
-        return CGSize(width: p.width + shadowMargin * 2, height: p.height + shadowMargin * 2)
-    }
 }
 
 /// The switcher panel: a dark rounded slab of cards, each a page thumbnail over its favicon
@@ -55,9 +48,6 @@ final class TabSwitcherView: NSView {
             l.cornerRadius = M.cornerRadius
             l.cornerCurve = .continuous
             l.borderWidth = 1
-            l.shadowColor = NSColor.black.cgColor
-            l.shadowRadius = 24
-            l.shadowOffset = CGSize(width: 0, height: -10)
             innerLine.borderWidth = 1
             innerLine.cornerRadius = M.cornerRadius - 1
             innerLine.cornerCurve = .continuous
@@ -79,8 +69,7 @@ final class TabSwitcherView: NSView {
         if let l = panel.layer {
             // The native dark card has a neutral #1B1B1B panel below its two rims.
             l.backgroundColor = NSColor(white: dark ? 27.0 / 255 : 0.97, alpha: 1).cgColor
-            l.borderColor = NSColor.black.withAlphaComponent(dark ? 0.92 : 0.12).cgColor
-            l.shadowOpacity = dark ? 0.3 : 0.18
+            l.borderColor = NSColor.black.withAlphaComponent(dark ? 0.90 : 0.12).cgColor
             innerLine.borderColor = NSColor.white.withAlphaComponent(dark ? 0.23 : 0.8).cgColor
         }
         while cards.count < items.count {
@@ -112,8 +101,7 @@ final class TabSwitcherView: NSView {
 
     override func layout() {
         super.layout()
-        let p = bounds.insetBy(dx: M.shadowMargin, dy: M.shadowMargin)
-        panel.frame = p
+        panel.frame = bounds
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         panel.layer?.borderWidth = 1 / (window?.backingScaleFactor ?? 2)

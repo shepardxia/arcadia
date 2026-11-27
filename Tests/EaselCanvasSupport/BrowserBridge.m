@@ -15,5 +15,8 @@
 - (void)browser:(CraBrowser *)browser didChangeURL:(NSString *)url {}
 - (void)browser:(CraBrowser *)browser didChangeLoading:(BOOL)loading canGoBack:(BOOL)back canGoForward:(BOOL)forward {}
 - (void)browser:(CraBrowser *)browser didFinishLoadingURL:(NSString *)url title:(NSString *)title statusCode:(NSInteger)code {}
+- (void)browser:(CraBrowser *)browser requestsNewTabWithURL:(NSString *)url inBackground:(BOOL)background {
+    if (!background) self.openedURL = url;
+}
 - (void)browserDidClose:(CraBrowser *)browser {}
 @end

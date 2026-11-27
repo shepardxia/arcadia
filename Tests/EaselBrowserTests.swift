@@ -17,9 +17,14 @@ enum EaselBrowserTests {
         precondition(peek.background == "clear" && peek.theme == "#1E1E1E", "a newly opened Easel reports its colours")
         browser.usePeekLook()
         precondition(canvas.layer!.backgroundColor!.alpha == 1, "Peek keeps its opaque dark canvas")
+        canvas.sheetView.openURL("https://example.org/peek")
+        precondition(peek.openedURL == "https://example.org/peek", "links reach the Peek's owner")
         let page = EaselColorObserver()
         browser.usePageLook()
         browser.delegate = page
+        canvas.sheetView.openURL("https://example.org/tab")
+        precondition(page.openedURL == "https://example.org/tab" && peek.openedURL == "https://example.org/peek",
+                     "promotion routes future links through the tab")
         browser.probeBackgroundColor()
         precondition(page.background == "clear", "the promoted Easel lets the space gradient through its page card")
         precondition(page.theme == "#1E1E1E", "the promoted Easel reports its toolbar colour to the new owner")
@@ -28,6 +33,8 @@ enum EaselBrowserTests {
         browser.usePeekLook()
         precondition(canvas.layer!.backgroundColor!.alpha == 1, "returning to Peek restores its opaque background")
         browser.close()
+        canvas.sheetView.openURL("https://example.org/late")
+        precondition(page.openedURL == "https://example.org/tab", "a closed board cannot open late links")
 
         let fresh = Easel()
         func openedTitlePill() -> Bool {

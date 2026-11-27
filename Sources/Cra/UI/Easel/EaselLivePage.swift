@@ -12,7 +12,7 @@ final class EaselLivePage {
     private var browser: CraBrowser?
     private let capture: Easel.Capture
     private var timer: Timer?
-    private var started = Date()
+    private var lastFrameTime = ProcessInfo.processInfo.systemUptime
     private var prepared = false
     private var inFlight = false
     /// Each new picture of the captured area.
@@ -36,36 +36,52 @@ final class EaselLivePage {
 
     private func tick() {
         guard let b = browser else { return }
-        if !prepared {
-            if Date().timeIntervalSince(started) > Self.giveUp { fail(); return }
-            guard b.isCreated, b.hasCommittedLoad, !b.isLoading else { return }
-            prepare(b)
-            return
-        }
+        if ProcessInfo.processInfo.systemUptime - lastFrameTime > Self.giveUp { fail(); return }
         guard !inFlight else { return }
-        inFlight = true
-        shoot(b)
+        if prepared {
+            inFlight = true
+            shoot(b)
+        } else if b.isCreated, b.hasCommittedLoad, !b.isLoading {
+            inFlight = true
+            prepare(b)
+        }
     }
 
-    /// The captured viewport, and the captured scroll position.
+    /// Apply the viewport before scrolling: resizing can change where the document ends.
     private func prepare(_ b: CraBrowser) {
-        prepared = true
-        timer?.invalidate()
-        guard let vp = capture.viewport else { fail(); return }
-        let metrics: [String: Any] = ["width": Int(vp.width), "height": Int(vp.height), "deviceScaleFactor": 2, "mobile": false]
-        b.sendDevToolsMethod("Emulation.setDeviceMetricsOverride", params: Self.json(metrics)) { _, _ in }
+        guard let vp = capture.viewport,
+              let width = Int32(exactly: vp.width.rounded(.towardZero)), width > 0,
+              let height = Int32(exactly: vp.height.rounded(.towardZero)), height > 0 else { fail(); return }
+        let metrics: [String: Any] = ["width": width, "height": height, "deviceScaleFactor": 2, "mobile": false]
+        b.sendDevToolsMethod("Emulation.setDeviceMetricsOverride", params: Self.json(metrics)) { [weak self] _, error in
+            guard let self, let browser = self.browser else { return }
+            guard error == nil else { self.fail(); return }
+            self.restoreScroll(browser)
+        }
+    }
+
+    private func restoreScroll(_ b: CraBrowser) {
         let s = capture.scroll ?? Easel.Point(0, 0)
         // Arc's live card doesn't scroll (its EaselWebCardView disables wheel and arrow keys).
         let script = """
-        window.scrollTo(\(s.x), \(s.y));
+        window.scrollTo({left: \(s.x), top: \(s.y), behavior: "instant"});
         addEventListener('wheel', e => e.preventDefault(), {passive: false, capture: true});
         addEventListener('keydown', e => { if ([32, 33, 34, 35, 36, 37, 38, 39, 40].includes(e.keyCode)) e.preventDefault(); }, true);
         """
-        b.sendDevToolsMethod("Runtime.evaluate", params: Self.json(["expression": script])) { _, _ in }
-        let t = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
-        tick()
+        b.sendDevToolsMethod("Runtime.evaluate", params: Self.json(["expression": script])) { [weak self] result, _ in
+            guard let self, self.browser != nil else { return }
+            guard let result, let payload = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any],
+                  payload["exceptionDetails"] == nil else { self.fail(); return }
+            self.prepared = true
+            self.inFlight = false
+            self.timer?.invalidate()
+            let timer = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tick() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
+            self.tick()
+        }
     }
 
     private func shoot(_ b: CraBrowser) {
@@ -82,9 +98,11 @@ final class EaselLivePage {
                 let digest = data.map { $0.hashValue }
                 let image = data.flatMap { d in digest == previous ? nil : Self.decoded(d) }
                 DispatchQueue.main.async {
-                    guard let self else { return }
+                    guard let self, self.browser != nil else { return }
                     self.inFlight = false
-                    guard let image, let digest else { return }
+                    guard let digest, image != nil || digest == previous else { return }
+                    self.lastFrameTime = ProcessInfo.processInfo.systemUptime
+                    guard let image else { return }
                     self.last = digest
                     let picture = NSImage(cgImage: image, size: NSSize(width: area.width, height: area.height))
                     self.onFrame(picture)
@@ -114,8 +132,9 @@ final class EaselLivePage {
             let href = result.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
                 .flatMap { ($0["result"] as? [String: Any])?["value"] as? String } ?? ""
             DispatchQueue.main.async {
+                guard let self, self.browser != nil else { return }
                 if let url = Easel.webAddress(href) { open(url); return }
-                self?.press(x: x, y: y)
+                self.press(x: x, y: y)
             }
         }
     }

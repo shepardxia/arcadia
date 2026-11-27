@@ -72,6 +72,7 @@ final class EaselCanvasView: NSView {
         wantsLayer = true
         layer?.backgroundColor = NSColor(white: 0, alpha: 0.5).cgColor
         scroll.contentView = EaselClipView()
+        scroll.automaticallyAdjustsContentInsets = false
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.scrollerStyle = .overlay
@@ -208,6 +209,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     private(set) var document: Easel
     var tool: Easel.Tool = .pointer { didSet { window?.invalidateCursorRects(for: self); placeColorPicker() } }
     var onChange: (Easel) -> Void = { _ in }
+    var openURL: (String) -> Void = { EaselHooks.openURL?($0) }
     var onToolDone: () -> Void = {}
     /// Items moved under a drag: the canvas grows to take them in (#580).
     var onDragged: () -> Void = {}
@@ -592,13 +594,13 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             }
             // A capture's ↗ chip opens its page (Arc's hover bar).
             if let hit, case .capture(let c) = hit.kind, hovered == hit.id, EaselCards.chipRect(in: rect(hit.frame)).contains(NSPoint(x: p.x, y: p.y)) {
-                EaselHooks.openURL?(c.url)
+                openURL(c.url)
                 dragStart = nil
                 return
             }
             // A link card's ↗ opens the page.
             if let hit, case .link(let l) = hit.kind, EaselCards.linkChipRect(in: rect(hit.frame)).contains(NSPoint(x: p.x, y: p.y)) {
-                EaselHooks.openURL?(l.url)
+                openURL(l.url)
                 dragStart = nil
                 return
             }
@@ -607,7 +609,10 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
                 let f = hit.frame
                 if case .capture(let c) = hit.kind, let area = c.area, f.width > 0 {
                     let k = area.width / f.width
-                    live.click(at: .init((p.x - f.x) * k, (p.y - f.y) * k)) { EaselHooks.openURL?($0) }
+                    live.click(at: .init((p.x - f.x) * k, (p.y - f.y) * k)) { [weak self, weak live] url in
+                        guard let self, let live, self.lives[hit.id] === live else { return }
+                        self.openURL(url)
+                    }
                 }
             }
             // A click on an item of a picked group keeps the group, to drag it; let go without a drag
@@ -621,8 +626,8 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
                 if let field = texts[hit.id] { field.selectText(nil) }
                 // A double click opens a link or a capture's page in a tab.
                 switch hit.kind {
-                case .link(let l): EaselHooks.openURL?(l.url)
-                case .capture(let c): EaselHooks.openURL?(c.url)
+                case .link(let l): openURL(l.url)
+                case .capture(let c): openURL(c.url)
                 default: break
                 }
             }

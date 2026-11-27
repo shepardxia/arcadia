@@ -27,6 +27,10 @@ final class EaselBrowser: NativeBrowser {
             canvas.frame = container.bounds
             canvas.autoresizingMask = [.width, .height]
             container.addSubview(canvas)
+            canvas.sheetView.openURL = { [weak self] url in
+                guard let self, !self.isClosed, let address = Easel.webAddress(url) else { return }
+                self.delegate?.browser(self, requestsNewTabWithURL: address, inBackground: false)
+            }
             canvas.onTitle = { [weak self] title in
                 guard let self else { return }
                 self.delegate?.browser(self, didChangeTitle: title)

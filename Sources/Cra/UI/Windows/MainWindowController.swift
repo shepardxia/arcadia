@@ -830,6 +830,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         if CGFloat(store.prefs.sidebarWidth) != lastSidebarWidth {
             lastSidebarWidth = CGFloat(store.prefs.sidebarWidth)
             shell.sidebarWidth = sidebarUI.libraryPage.map { libraryWidth($0) } ?? lastSidebarWidth
+        } else if sidebarUI.libraryPage == .spaces, sidebarUI.libraryReveal == nil {
+            // Adding or deleting a Space changes the card strip even at a fixed window size.
+            let width = libraryWidth(.spaces)
+            if shell.sidebarWidth != width { shell.sidebarWidth = width }
         }
     }
 

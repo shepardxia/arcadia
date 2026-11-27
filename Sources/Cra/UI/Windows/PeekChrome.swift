@@ -536,7 +536,7 @@ final class PeekTransition {
         shadow.shadowRadius = 14
         shadow.shadowOffset = CGSize(width: 0, height: -6)
         clip.cornerRadius = PeekLayout.cornerRadius
-        clip.cornerCurve = .continuous
+        clip.cornerCurve = .circular
         clip.masksToBounds = true
         card.contents = cardImage
         card.contentsGravity = .resize

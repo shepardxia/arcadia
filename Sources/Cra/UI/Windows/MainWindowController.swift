@@ -2870,7 +2870,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     func peekArea() -> NSRect { window?.convertToScreen(peekAreaInWindow()) ?? .zero }
 
     /// Arc's Peek card (screen coordinates).
-    func peekFrame() -> NSRect { window?.convertToScreen(PeekLayout.card(in: peekAreaInWindow())) ?? .zero }
+    func peekFrame() -> NSRect {
+        guard let window else { return .zero }
+        let card = PeekLayout.card(in: peekAreaInWindow())
+        return window.convertToScreen(window.backingAlignedRect(card, options: .alignAllEdgesNearest))
+    }
 
     /// Close, Expand and Add To Split beside the card, top first (screen coordinates).
     func peekButtonFrames() -> [NSRect] {
@@ -2990,7 +2994,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         }
     }
 
-    /// Arc fades the page under a Peek to 28 % over the window's background, its sidebar as it is;
+    /// Arc fades the page under a Peek to 30 % over the window's background, its sidebar as it is;
     /// Cra also draws it back a little unless it fills the window edge to edge (PR #221).
     /// `PeekVeil` says which Peek it is veiled for, so a Peek that ended early never veils it and
     /// one whose close already fades it back doesn't snap that fade.

@@ -303,7 +303,14 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         window.title = "Little Window"
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = LittlePalette.barNS
-        window.contentView = shell
+        if parent != nil {
+            // A Peek can be centered on a half point. Keep the card inside the window's
+            // integral frame so its page, hit targets and rounded corners move together.
+            shell.autoresizingMask = [.width, .height]
+            window.contentView?.addSubview(shell)
+        } else {
+            window.contentView = shell
+        }
         // Tab (with Full Keyboard Access) reaches a Peek's bar buttons as they are now (ToolbarKeyboard).
         window.autorecalculatesKeyViewLoop = true
         if parent != nil {
@@ -518,7 +525,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         guard let cv = w.contentView else { return }
         cv.wantsLayer = true
         guard let layer = cv.layer else { return }
-        if layer.cornerCurve != .continuous { layer.cornerCurve = .continuous }
+        let curve: CALayerCornerCurve = isPeek ? .circular : .continuous
+        if layer.cornerCurve != curve { layer.cornerCurve = curve }
         if !layer.masksToBounds { layer.masksToBounds = true }
         if layer.cornerRadius != shell.pageCornerRadius { layer.cornerRadius = shell.pageCornerRadius }
         // Chromium's content view is flipped, so its layer's MaxY edge is the bottom.
@@ -974,7 +982,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
 
     /// Arc's Peek: the card grows out of the link clicked in `tabID`'s page (without one, from the
     /// whole area right of the sidebar) to its own frame, its buttons riding its corner, while the
-    /// page behind fades to 28 % (GitHub #204). The motion is PeekTransition's pictures on Core
+    /// page behind fades to 30 % (GitHub #204). The motion is PeekTransition's pictures on Core
     /// Animation; the real card and buttons wait at their places, invisible, and take over when it
     /// lands.
     func showAsPeek(fromTab tabID: UUID?) {
@@ -1005,7 +1013,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         controls.place(parent.peekButtonFrames(), theme: parent.focusedSpace.theme)
         controls.alphaValue = 0
         window.alphaValue = 0
-        window.setFrame(parent.peekFrame(), display: false)
+        placePeekCard(parent.peekFrame(), in: window)
         shell.layoutSubtreeIfNeeded()
         pw.addChildWindow(window, ordered: .above)
         pw.addChildWindow(controls, ordered: .above)
@@ -1023,9 +1031,9 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         // The card waits, invisible at its place, for the link it grows out of (at most
         // PeekSource.wait); a close meanwhile ends it unseen (closePeekAnimated).
         parent.peekSource(fromTab: tabID) { [weak self] source in
-            guard let self, let window = self.window, let controls = self.controls, self.openingPeek, !self.closingPeek else { return }
+            guard let self, let controls = self.controls, self.openingPeek, !self.closingPeek else { return }
             self.peekSource = source
-            let t = PeekTransition(over: pw, card: pw.convertFromScreen(window.frame), cardImage: PeekTransition.picture(of: self.shell),
+            let t = PeekTransition(over: pw, card: pw.convertFromScreen(parent.peekFrame()), cardImage: PeekTransition.picture(of: self.shell),
                                    column: pw.convertFromScreen(controls.frame), columnImage: controls.contentView.flatMap { PeekTransition.picture(of: $0) },
                                    source: source?.rect ?? pw.convertFromScreen(parent.peekArea()), sourceImage: source?.image)
             self.transition = t
@@ -1163,10 +1171,16 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         window.close()
     }
 
+    private func placePeekCard(_ card: NSRect, in window: NSWindow) {
+        let frame = card.integral
+        window.setFrame(frame, display: false)
+        shell.frame = card.offsetBy(dx: -frame.minX, dy: -frame.minY)
+    }
+
     func repositionPeek() {
         guard let window, let parent = peekParent, let pw = parent.window, !closingPeek else { return }
         dim?.reposition(covering: parent.peekDismissArea(), of: pw)
-        window.setFrame(parent.peekFrame(), display: true)
+        placePeekCard(parent.peekFrame(), in: window)
         controls?.place(parent.peekButtonFrames(), theme: parent.focusedSpace.theme)
     }
 
@@ -1194,7 +1208,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         let start: (CGImage?) -> Void = { [weak self] page in
             guard let self, self.dim != nil, !self.promoted, !started else { return }
             started = true
-            let card = pw.convertFromScreen(window.frame)
+            let card = pw.convertFromScreen(parent.peekFrame())
             // Into the link where the page has it now; where it was when Chromium is late or its
             // script fails; out to the whole area, fading, only when it's gone (#682).
             let area = pw.convertFromScreen(parent.peekArea())
@@ -2760,7 +2774,7 @@ final class LittleShellView: NSView {
     var isPeek = false {
         didSet {
             layer?.cornerRadius = isPeek ? PeekLayout.cornerRadius : 0
-            layer?.cornerCurve = .continuous
+            layer?.cornerCurve = isPeek ? .circular : .continuous
             layer?.masksToBounds = isPeek
             needsLayout = true
         }
@@ -2948,7 +2962,9 @@ final class LittleShellView: NSView {
         // A floating bar takes no room: the page reaches the rim at the top as on the other sides.
         let top = floatsBar ? inset : barHeight
         page.frame = NSRect(x: inset, y: b.minY + inset, width: max(0, b.width - 2 * inset), height: max(0, b.height - top - inset))
-        page.layer?.cornerRadius = pageCornerRadius
+        // The Peek shell clips its embedded page and toolbar together. A second mask
+        // here would blend the lower corners with the strip behind the page.
+        page.layer?.cornerRadius = isPeek ? 0 : pageCornerRadius
         let corners: CACornerMask = floatsBar ? [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
             : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         if page.layer?.maskedCorners != corners { page.layer?.maskedCorners = corners }

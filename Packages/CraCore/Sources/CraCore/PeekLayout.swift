@@ -7,7 +7,7 @@ import Foundation
 /// card is centred on the area right of the sidebar (sidebar edge to the window's edge, not the page
 /// card's), 80 % of its width (1105 of 1381 pt), 12 pt in from the window's top and bottom. Close,
 /// Expand and Add To Split are 34 × 33 pt round buttons in a column 13 pt right of the card, the
-/// first 7 pt below its top, 43.5 pt apart. The page behind fades to 28 %, the card has 8 pt corners
+/// first 7 pt below its top, 43.5 pt apart. The page behind fades to 30 %, the card has 8 pt corners
 /// and a 32 pt bar.
 ///
 /// The motion (Arc 1.171, offline Arc, small links in two corners, 60 fps recordings, 6 Nov 2026,
@@ -25,11 +25,12 @@ public enum PeekLayout {
     public static let buttonTop: CGFloat = 7.5
     public static let buttonPitch: CGFloat = 43.5
     public static let buttonCount = 3
-    /// The page under a Peek (Arc: 233/240/254 → 178/172/151 over the window's background).
-    public static let pageAlpha: CGFloat = 0.28
+    /// Arc 1.174 composites the page at 30% over the window. Measured on adjacent white and ochre areas.
+    public static let pageAlpha: CGFloat = 0.30
     /// The page under a Peek also draws back a little, its margins widening, unless pages fill the
     /// window edge to edge (no margins to widen) (PR #221).
-    public static let pageScale: CGFloat = 0.985
+    /// At 2× in a 1040 × 720 pt window, the 753 × 700 pt page retreats about 9 pt on each edge.
+    public static let pageScale: CGFloat = 0.975
 
     /// Arc's Peek is a card inside the browser window, so the window's own resize band beats the click
     /// that closes it. Arc 1.172.1 (offline Arc, HID clicks on a 1100 × 760 pt window, 6 Nov 2026, PR

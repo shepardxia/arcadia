@@ -1108,8 +1108,9 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
             case .pinnedExtension(let id):
                 // Arc's pinned extension buttons have no tooltip (#106), unless they can't run here.
                 b.configure(symbol: nil, image: pins[id]?.image, help: protectedMedia.map(ExtensionStore.offOnProtectedMedia) ?? "",
-                            enabled: protectedMedia == nil, width: 28, iconSize: 16, tint: colors.textSecondary,
+                            enabled: protectedMedia == nil, width: 30, iconSize: 16, tint: colors.textSecondary,
                             accessibilityName: pins[id]?.name ?? id)
+                b.iconRowHeight = 30
                 b.action = { actions.runExtension(id) }
                 // Arc's menu for the pinned extension (#695).
                 b.menuProvider = { [weak self] in
@@ -1161,7 +1162,7 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
     private func configureAccessory(_ button: ToolbarGlyphButton, symbol: String, image: NSImage?, size: CGFloat, help: String, active: Bool) {
         let ink = colors.isDark ? NSColor.white.withAlphaComponent(active ? 0.59 : 0.55)
                                 : NSColor.black.withAlphaComponent(active ? 0.59 : 0.24)
-        button.configure(symbol: symbol, image: image, help: help, enabled: true, width: 28,
+        button.configure(symbol: symbol, image: image, help: help, enabled: true, width: 30,
                          iconSize: size, tint: ink, hover: colors.hoverFill)
     }
 
@@ -1172,11 +1173,11 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
             refreshAccessories(animated: false)
         }
         let h = bounds.height
-        // Arc 1.171 (4 Nov): one every 28 pt, the last centred 19 pt in from the end.
+        // Arc’s accessory frames overlap by 2 pt, with the last centre 19 pt from the edge.
         var right = bounds.width - 5
         for v in accessories.reversed() {
             right -= 28
-            v.frame = NSRect(x: right, y: (h - 28) / 2, width: 28, height: 28)
+            v.frame = NSRect(x: right - 1, y: (h - 30) / 2, width: 30, height: 30)
         }
         search.frame = NSRect(x: 6, y: (h - 24) / 2, width: 24, height: 24)
         let x: CGFloat = search.isHidden ? 13 : 33

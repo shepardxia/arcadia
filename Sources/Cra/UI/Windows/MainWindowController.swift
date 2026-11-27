@@ -1516,6 +1516,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                         guard isCurrent(), let frame = rt?.pageScreenFrame, let value, let href = value["href"] as? String,
                               let foundURL = URL(string: href) else { done(nil); return }
                         let rect = PeekLayout.fraction(fromScript: value).flatMap { PeekLayout.source(fraction: $0, in: frame) }
+                        guard frame.contains(NSEvent.mouseLocation), rect?.contains(NSEvent.mouseLocation) != false else { done(nil); return }
                         done(.init(rect: rect, arcLink: value["arc"] as? Bool ?? false, link: foundURL))
                     }
                 }

@@ -59,6 +59,10 @@ final class LinkSummaryPreviewController {
         validate(windowID: new.context.windowID)
         guard new.isCurrent() else { return }
         if new.context == hover?.context { return }
+        if new.context == shown?.context, let panel, panel.isOpen, panel.anchor?.contains(NSEvent.mouseLocation) == true {
+            hover = new
+            return
+        }
         resting?.cancel()
         hide()
         hover = new
@@ -236,8 +240,10 @@ final class LinkSummaryPanel: NSPanel {
         let size = cardView.fittingCardSize()
         // The screen the window is on; a window on none (moved off every display) keeps its card
         // around it. NSWindow.screen answers the main screen for such a window.
-        let screen = parent.map { w in NSScreen.screens.first { $0.frame.intersects(w.frame) }?.visibleFrame ?? w.frame.insetBy(dx: -2000, dy: -2000) }
-            ?? NSScreen.main?.visibleFrame ?? .zero
+        let display = NSScreen.screens.first { $0.frame.contains(pointer) && parent?.frame.contains(pointer) == true }
+            ?? anchor.flatMap { link in NSScreen.screens.first { $0.frame.contains(NSPoint(x: link.midX, y: link.midY)) } }
+            ?? parent.flatMap { window in window.screen.flatMap { $0.frame.intersects(window.frame) ? $0 : nil } }
+        let screen = display?.visibleFrame ?? parent?.frame.insetBy(dx: -2000, dy: -2000) ?? NSScreen.main?.visibleFrame ?? .zero
         let card = NSRect(origin: LinkSummaryCardLayout.origin(size: size, link: anchor, pointer: pointer, screen: screen), size: size)
         let link = anchor ?? NSRect(x: pointer.x, y: pointer.y, width: 0, height: 0)
         let below = card.maxY <= link.minY + 0.5

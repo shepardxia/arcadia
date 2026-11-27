@@ -30,7 +30,7 @@ struct LinkSummaryTests {
         #expect(!LinkSummaryPolicy.selectors(for: .google).contains { $0.contains("rhs") })
         let script = LinkSummaryPolicy.hoverScript(pointer: CGPoint(x: 0.25, y: 0.5), site: .hackerNews)
         #expect(script.contains(#"[".title .titleline > a"]"#))
-        #expect(script.contains("linkAt(0.25 * vv.width"))
+        #expect(script.contains("0.25 * vv.width + vv.offsetLeft"))
         #expect(LinkSummaryPolicy.hoverScript(pointer: .zero, site: nil).contains("const arc = [].some"))
     }
 

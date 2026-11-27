@@ -9,6 +9,7 @@ enum PortraitCapture {
     private static let artwork = Bundle.main.url(forResource: "CaptureArtwork", withExtension: "bundle").flatMap(Bundle.init(url:))
     static let toolbarIcon: NSImage? = {
         let icon = artwork?.image(forResource: "window-screenshot-icon")
+        icon?.size = NSSize(width: 18, height: 14)
         icon?.isTemplate = true
         return icon
     }()

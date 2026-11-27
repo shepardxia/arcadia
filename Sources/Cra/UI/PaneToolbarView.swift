@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import SwiftUI
 
 /// Arc's toolbar above the page, in AppKit: nav buttons, the friendly URL (or the full URL in
@@ -252,9 +253,9 @@ final class PaneToolbarView: NSView {
             // a white 10% rule along the bottom and a white 8% hover.
             let theme = store.focusedSpace(window: ui.windowID).theme
             m.fill = theme.developerBarColor
-            let ink = NSColor.white.blended(withFraction: 0.07, of: m.fill) ?? .white
-            m.fg = ink
-            m.fgDim = ink
+            let primary = ArcThemeData.color(.foregroundPrimary, theme: theme, dark: true)
+            m.fg = NSColor.white.withAlphaComponent(0.8)
+            m.fgDim = NSColor(primary.rgb, alpha: primary.alpha)
             m.hairline = NSColor.white.withAlphaComponent(0.1)
             m.dividerColor = theme.developerSecondaryColor.withAlphaComponent(0.45)
             m.selection = theme.developerSecondaryColor.withAlphaComponent(0.6)
@@ -347,11 +348,23 @@ final class PaneToolbarView: NSView {
         return b
     }
 
-    private func glyph(_ key: String, _ symbol: String, help: String, enabled: Bool = true, width: CGFloat = 26, iconSize: CGFloat = 13,
+    private static let developerImageOffsets: [String: NSPoint] = [
+        "copy": NSPoint(x: 0.5, y: 0), "network": NSPoint(x: -0.5, y: 0),
+        "inspect": NSPoint(x: -1, y: -0.5), "console": NSPoint(x: 0, y: -0.5),
+        "split": NSPoint(x: 0, y: -0.5),
+    ]
+    private static let developerExtensionsIcon: NSImage? = {
+        let bundle = Bundle.main.url(forResource: "CaptureArtwork", withExtension: "bundle").flatMap(Bundle.init(url:))
+        let image = bundle?.image(forResource: "extensions-icon")
+        image?.isTemplate = true
+        return image
+    }()
+
+    private func glyph(_ key: String, _ symbol: String, image: NSImage? = nil, help: String, enabled: Bool = true, width: CGFloat = 26, iconSize: CGFloat = 13,
                        tint: NSColor? = nil, animated: Bool = false, history: BackForwardMenu.Direction? = nil,
                        action: @escaping (PaneToolbarView) -> Void) -> ToolbarGlyphButton {
         let b = button(key) { ToolbarGlyphButton() }
-        b.configure(symbol: symbol, image: nil, help: help, enabled: enabled, width: width, iconSize: iconSize, tint: tint ?? model.fgDim,
+        b.configure(symbol: image == nil ? symbol : nil, image: image, help: help, enabled: enabled, width: width, iconSize: iconSize, tint: tint ?? model.fgDim,
                     hover: model.hover, animated: animated)
         b.action = { [weak self] in if let self { action(self) } }
         b.secondaryAction = history.map { direction in
@@ -413,7 +426,7 @@ final class PaneToolbarView: NSView {
                 } : nil
                 return b
             case .copyURL:
-                return glyph("copy", "link", help: "Copy URL (⇧⌘C)", width: 28) { $0.actions.performAction("copyURL") }
+                return glyph("copy", "link", help: "Copy URL (⇧⌘C)", width: 28, iconSize: 14) { $0.actions.performAction("copyURL") }
             case .divider:
                 return devDivider
             case .portraitCapture:
@@ -427,18 +440,18 @@ final class PaneToolbarView: NSView {
                 }
                 return button
             case .capture:
-                return glyph("capture", "camera", help: "Capture", width: 28) { bar in
+                return glyph("capture", "camera", help: "Capture", width: 28, iconSize: 14) { bar in
                     if let id = bar.paneTabID { bar.actions.focusPane(id) }
                     bar.actions.performAction("capturePage")
                 }
             case .captureDivider:
                 return captureDivider
             case .console:
-                return glyph("console", "terminal", help: "Toggle Console (⌥⌘J)", width: 28) { $0.actions.performAction("jsConsole") }
+                return glyph("console", "terminal", help: "Toggle Console (⌥⌘J)", width: 28, iconSize: 14) { $0.actions.performAction("jsConsole") }
             case .network:
-                return glyph("network", "globe", help: "Toggle Network Panel", width: 28) { $0.actions.performAction("networkPanel") }
+                return glyph("network", "network", help: "Toggle Network Panel", width: 28, iconSize: 14) { $0.actions.performAction("networkPanel") }
             case .inspect:
-                return glyph("inspect", "scope", help: "Inspect Element (⌥⌘C)", width: 28) { $0.actions.performAction("inspectElement") }
+                return glyph("inspect", "scope", help: "Inspect Element (⌥⌘C)", width: 28, iconSize: 14) { $0.actions.performAction("inspectElement") }
             case .pinnedExtension(let id):
                 let e = m.pinned.first { $0.id == id }
                 let b = button("ext:" + id) { ToolbarGlyphButton() }
@@ -476,12 +489,14 @@ final class PaneToolbarView: NSView {
                     bar.actions.showTranslate(tab, bar.buttonFrameOnScreen("translate"))
                 }
             case .extensions:
-                return glyph("extensions", "slider.horizontal.2.square", help: "Extensions", width: rightBox, iconSize: 16) {
+                let image = m.kind == .developer ? Self.developerExtensionsIcon : nil
+                return glyph("extensions", "slider.horizontal.2.square", image: image, help: "Extensions",
+                             width: rightBox, iconSize: image == nil ? 16 : 28) {
                     if let pane = $0.paneTabID { $0.actions.paneExtensionsMenu(pane) } else { $0.actions.showExtensionsMenu() }
                 }
             case .addSplit, .splitOptions:
-                return glyph("split", "rectangle.split.2x1", help: "Split View Menu", enabled: m.tabID != nil,
-                             width: rightBox, iconSize: 16) { $0.showSplitMenu(from: $0.buttons["split"]) }
+                return glyph("split", m.kind == .developer ? "square.split.2x1" : "rectangle.split.2x1", help: "Split View Menu", enabled: m.tabID != nil,
+                             width: rightBox, iconSize: m.kind == .developer ? 14 : 16) { $0.showSplitMenu(from: $0.buttons["split"]) }
             case .closePane:
                 let id = paneTabID
                 return glyph("close", "xmark", help: "Close Split View Pane (⌃⇧-)", width: rightBox, iconSize: 14, tint: m.closeTint) {
@@ -534,7 +549,9 @@ final class PaneToolbarView: NSView {
         editVeil.frame = bounds
         // Buttons are 26 pt boxes on the 32 pt bar, 28 pt on the 40 pt developer bar (Arc).
         let bh: CGFloat = m.kind == .developer ? 28 : 26
-        for b in buttons.values {
+        for (key, b) in buttons {
+            // The developer strip optically centers the symbols inside their 28 pt hit targets.
+            b.imageOffset = m.kind == .developer ? Self.developerImageOffsets[key] ?? .zero : .zero
             b.cornerRadius = m.kind == .developer ? 6 : 7
             b.iconRowHeight = bh
         }
@@ -614,13 +631,13 @@ final class PaneToolbarView: NSView {
             // Capture Window. The rule before Console has 8 pt on both sides.
             if !trailing.isEmpty {
                 rx -= 8 + 1
-                devTrailingDivider.frame = NSRect(x: rx, y: (h - 14) / 2, width: 1, height: 14)
+                devTrailingDivider.frame = NSRect(x: rx + 0.5, y: (h - 20) / 2, width: 1, height: 20)
                 rx -= 7
             }
             for v in devGroup.reversed() {
                 if v === devDivider || v === captureDivider {
                     rx -= (v === devDivider ? 13 : 8) + 1
-                    v.frame = NSRect(x: rx, y: (h - 14) / 2, width: 1, height: 14)
+                    v.frame = NSRect(x: rx - (v === devDivider ? 0.5 : 0), y: (h - 20) / 2, width: 1, height: 20)
                     rx -= v === devDivider ? 14 : 8
                 } else {
                     let bw = (v as? ToolbarGlyphButton)?.width ?? 26
@@ -797,6 +814,7 @@ final class ToolbarGlyphButton: NSView {
     private var hovering = false { didSet { if hovering != oldValue { refreshFill() } } }
     private var shown: (String?, NSImage?, CGFloat, NSColor, Bool)?
     private var hover = NSColor.white.withAlphaComponent(0.1)
+    var imageOffset: NSPoint = .zero
     private var iconBox: NSSize?
     var cornerRadius: CGFloat = 7 { didSet { layer?.cornerRadius = cornerRadius } }
     /// The fill while not hovered (the sidebar's pinned extension grid draws its cells like tiles).
@@ -892,7 +910,7 @@ final class ToolbarGlyphButton: NSView {
         noteFocusRingMaskChanged()
         let h = bounds.height
         imageView.frame = iconBox.map { NSRect(x: (bounds.width - $0.width) / 2, y: (iconRowHeight - $0.height) / 2, width: $0.width, height: $0.height) }
-            ?? NSRect(x: 0, y: 0, width: width, height: h)
+            ?? NSRect(x: imageOffset.x, y: imageOffset.y, width: width, height: h)
     }
 
     private func refreshFill() {
@@ -940,6 +958,14 @@ final class ToolbarGlyphButton: NSView {
 /// The URL in the middle of the bar: Arc's Copy Current URL glyph and the host (the dimmer path
 /// after it with Show Full URL; the full URL in monospace after a lock in developer mode).
 final class ToolbarURLButton: NSView, NSTextFieldDelegate {
+    private static let developerFont: NSFont = {
+        if let url = Bundle.main.url(forResource: "Inconsolata-Medium", withExtension: "ttf", subdirectory: "fonts"),
+           let provider = CGDataProvider(url: url as CFURL), let face = CGFont(provider) {
+            return CTFontCreateWithGraphicsFont(face, 13, nil, nil) as NSFont
+        }
+        return .monospacedSystemFont(ofSize: 11, weight: .medium)
+    }()
+
     var action: () -> Void = {}
     /// The link glyph's own click (Copy Current URL) and the address's right-click menu.
     var onCopy: () -> Void = {}
@@ -1085,9 +1111,9 @@ final class ToolbarURLButton: NSView, NSTextFieldDelegate {
         refreshFill()
         tip.text = url
         if developer {
-            icon.image = SidebarSymbols.image(url.hasPrefix("https://") ? "lock.fill" : "globe", size: 11, weight: .semibold)
+            icon.image = SidebarSymbols.image(url.hasPrefix("https://") ? "lock.fill" : "info", size: 14, weight: .semibold)
             icon.contentTintColor = fgDim
-            label.attributedStringValue = NSAttributedString(string: url, attributes: [.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: fg])
+            label.attributedStringValue = NSAttributedString(string: url, attributes: [.font: Self.developerFont, .foregroundColor: fg])
         } else {
             icon.image = SidebarSymbols.image("link", size: 12, weight: .medium)
             icon.contentTintColor = fgDim
@@ -1120,13 +1146,14 @@ final class ToolbarURLButton: NSView, NSTextFieldDelegate {
             return
         }
         tip.frame = bounds
-        let pad: CGFloat = developer ? 6 : 10
+        let pad: CGFloat = developer ? 7 : 10
         let iconW = iconWidth
         let gap: CGFloat = developer ? 12 : 7
-        icon.frame = NSRect(x: pad, y: 0, width: iconW, height: h)
+        icon.frame = NSRect(x: pad - (developer ? 0.5 : 0), y: 0, width: iconW, height: h)
         let lh = label.intrinsicContentSize.height
         let lx = pad + iconW + gap
-        label.frame = NSRect(x: lx - SidebarText.inset, y: (h - lh) / 2, width: max(0, bounds.width - lx - pad) + 2 * SidebarText.inset, height: lh)
+        // NSTextField includes Inconsolata’s descender in its intrinsic height.
+        label.frame = NSRect(x: lx - SidebarText.inset, y: (h - lh) / 2 + (developer ? 2 : 0), width: max(0, bounds.width - lx - pad) + 2 * SidebarText.inset, height: lh)
         field?.frame = label.frame
     }
 
@@ -1149,7 +1176,7 @@ final class ToolbarURLButton: NSView, NSTextFieldDelegate {
         f.isBordered = false
         f.drawsBackground = false
         f.focusRingType = .none
-        f.font = developer ? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular) : NSFont.systemFont(ofSize: 13)
+        f.font = developer ? Self.developerFont : NSFont.systemFont(ofSize: 13)
         f.textColor = ink
         f.cell?.isScrollable = true
         f.cell?.wraps = false

@@ -58,6 +58,14 @@ enum FloatingSidebarTests {
         edge?.onResize?(20, 15)
         expect(began && got.map { $0 == 20 && $1 == 15 } == true && shell.sidebarHost.frame.width == 348,
                "the floating edge hands the drag's start, translation and speed to the shell")
+        edge?.dragging = true
+        sidebar.setCollapsedDuringResize(true)
+        sidebar.requestAutomaticHide()
+        expect(sidebar.isShown && shell.sidebarHost.superview?.layer?.opacity == 0,
+               "crossing the collapse boundary hides the tile surface while keeping the pan attached")
+        sidebar.setCollapsedDuringResize(false)
+        edge?.dragging = false
+        expect(shell.sidebarHost.superview?.layer?.opacity == 1, "reversing the drag restores the same sidebar")
         // Double-click restores Arc's default (228 pt snap) width through the shell (#819).
         var reset = false
         shell.resizeHandle.onDoubleClick = {
@@ -275,8 +283,8 @@ enum FloatingSidebarTests {
         // Nonzero bounds also check that both paths use shell-local geometry.
         let bounds = CGRect(x: 20, y: 10, width: 1400, height: 880)
         expect(FloatingSidebarGeometry.shouldReveal(at: CGPoint(x: 20, y: 100), in: bounds), "left edge reveals")
-        expect(FloatingSidebarGeometry.shouldReveal(at: CGPoint(x: 30, y: 100), in: bounds), "the whole 10 pt margin reveals")
-        expect(!FloatingSidebarGeometry.shouldReveal(at: CGPoint(x: 30.1, y: 100), in: bounds), "page content does not reveal")
+        expect(FloatingSidebarGeometry.shouldReveal(at: CGPoint(x: 25, y: 100), in: bounds), "the first 5 pt inside the edge reveal")
+        expect(!FloatingSidebarGeometry.shouldReveal(at: CGPoint(x: 25.1, y: 100), in: bounds), "the inner half of the margin does not reveal")
         expect(FloatingSidebarGeometry.shouldReveal(at: CGPoint(x: 16, y: 100), in: bounds), "just outside the window reveals, as in Arc")
         expect(!FloatingSidebarGeometry.shouldReveal(at: CGPoint(x: 15.9, y: 100), in: bounds), "further outside does not reveal")
         expect(!FloatingSidebarGeometry.shouldReveal(at: CGPoint(x: 22, y: 9.9), in: bounds), "above the window does not reveal")
@@ -321,7 +329,7 @@ enum FloatingSidebarTests {
         expect(off(15.9) && off(-80) && off(-230), "beside the window, left of it, is off the edge")
         expect(off(-236) && !off(-236.1), "as far out as the sidebar is wide, less its margin (256 pt for 264)")
         expect(!off(16) && !off(20) && !off(300), "the strip and the window are not")
-        expect(!off(-80, 9.9) && !off(-80, 890.1), "nor is anything above or below the window")
+        expect(off(-80, -7) && !off(-80, -7.1) && off(-80, 858) && !off(-80, 858.1), "Arc’s off-edge band extends below the window and clears the traffic lights")
         expect(!FloatingSidebarGeometry.shouldHide(at: CGPoint(x: -80, y: 100), in: bounds, sidebarWidth: 264, pressedMouseButtons: 0),
                "a sidebar that is out stays out with the pointer beside the window")
         expect(FloatingSidebarGeometry.shouldHide(at: CGPoint(x: -236.1, y: 100), in: bounds, sidebarWidth: 264, pressedMouseButtons: 0),
@@ -821,6 +829,7 @@ final class CraTuning {
 }
 
 final class ResizeHandleView: NSView {
+    var dragging = false
     var onDrag: ((CGFloat) -> Void)?
     var onBegin: (() -> Void)?
     var onResize: ((_ translation: CGFloat, _ speed: CGFloat) -> Void)?

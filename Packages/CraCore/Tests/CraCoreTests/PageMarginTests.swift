@@ -46,9 +46,8 @@ struct PageMarginTests {
         #expect(PageMargin.titleStrip(margin: 3, edgeToEdge: true) == 4)
     }
 
-    /// The hidden sidebar comes out over the whole margin, as before at 10 pt, and never reaches more than
-    /// Arc's 5 pt into the page at a narrow one.
-    @Test func theRevealStripTakesTheMarginButReachesNoFurtherIntoThePage() {
+    /// The standard margin takes Arc’s 5 pt strip. Custom margins keep their hit area.
+    @Test func theRevealStripFollowsArcAtTheDefaultMargin() {
         #expect(PageMargin.revealInside(margin: 10, fillsWindow: false) == Double(FloatingSidebarGeometry.revealInside))
         #expect(PageMargin.revealInside(margin: 8, fillsWindow: false) == 8)
         #expect(PageMargin.revealInside(margin: 2, fillsWindow: false) == 5)

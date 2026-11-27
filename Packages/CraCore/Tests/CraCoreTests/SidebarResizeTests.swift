@@ -24,6 +24,14 @@ struct SidebarResizeTests {
                 [201, 214, 215, 227, 228, 228, 228, 242, 250].map { .width($0) })
     }
 
+    @Test func floatingDragCanCrossTheCollapseBoundaryWithoutChangingWindowMode() {
+        var floating = SidebarResize(startWidth: 310, startedDocked: false)
+        #expect(floating.update(translation: -229, speed: -90) == .hidden)
+        #expect(!floating.collapsesOnRelease(translation: -229))
+        #expect(floating.update(translation: -228, speed: 90) == .width(164))
+        #expect(!floating.collapsesOnRelease(translation: -228))
+    }
+
     @Test func startsDisarmedAndTicksOnALateDeparture() {
         var resize = SidebarResize(startWidth: 225)
         func move(_ width: Double, _ speed: Double, _ time: Double) -> SidebarResize.Outcome {

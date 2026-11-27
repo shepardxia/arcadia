@@ -38,11 +38,12 @@ public enum PageMargin {
         (edgeToEdge ? 0 : clamped(margin)) + 4
     }
 
-    /// How far into the window, on the sidebar's side, the pointer brings the hidden sidebar out. Arc's own
-    /// strip is 5 pt; Cra takes the whole margin when it is wider, so it never reaches into the page further
-    /// than that 5 pt, and at Arc's margin it is the 10 pt it always was (`FloatingSidebarGeometry`).
+    /// Arc's standard and edge-to-edge layouts reveal within 5 pt. A custom margin can
+    /// still use its full width as a target, as configured in the fork's page settings.
     public static func revealInside(margin: Double, fillsWindow: Bool) -> Double {
-        max(Double(FloatingSidebarGeometry.revealInsideEdgeToEdge), inset(margin: margin, fillsWindow: fillsWindow))
+        let reach = Double(FloatingSidebarGeometry.revealInside)
+        let pageInset = inset(margin: margin, fillsWindow: fillsWindow)
+        return pageInset == arc ? reach : max(reach, pageInset)
     }
 
     /// Whether the card's leading edge stands where the sidebar puts it rather than where the margin does:

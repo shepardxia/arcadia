@@ -288,7 +288,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         // comes back at 164 if the drag returns before letting go.
         shell.resizeHandle.onBegin = { [weak self] in
             guard let self else { return }
-            sidebarResize = SidebarResize(startWidth: Double(shell.sidebarWidth))
+            sidebarResize = SidebarResize(startWidth: Double(shell.sidebarWidth), startedDocked: sidebarDocked)
         }
         shell.resizeHandle.onResize = { [weak self] translation, speed in
             guard let self, var resize = sidebarResize else { return }
@@ -296,14 +296,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             sidebarResize = resize
             switch outcome {
             case .hidden:
-                if sidebarDocked {
-                    shell.sidebarVisible = false
-                } else {
-                    shell.sidebarWidth = CGFloat(SidebarWidth.minimum)
-                }
+                shell.sidebarWidth = CGFloat(SidebarWidth.minimum)
+                if resize.startedDocked { shell.sidebarVisible = false }
+                else { floatingSidebar?.setCollapsedDuringResize(true) }
             case .width(let width):
                 shell.sidebarWidth = CGFloat(width)
-                if sidebarDocked { shell.sidebarVisible = true }
+                if resize.startedDocked { shell.sidebarVisible = true }
+                else { floatingSidebar?.setCollapsedDuringResize(false) }
             }
             shell.layoutSubtreeIfNeeded()
             if resize.haptic { NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now) }
@@ -312,7 +311,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             guard let self, let resize = sidebarResize else { return }
             sidebarResize = nil
             shell.sidebarWidth = CGFloat(resize.startWidth)
-            if sidebarDocked { shell.sidebarVisible = true }
+            if resize.startedDocked { shell.sidebarVisible = true }
+            else { floatingSidebar?.setCollapsedDuringResize(false) }
             shell.layoutSubtreeIfNeeded()
         }
         shell.resizeHandle.onEnd = { [weak self] translation in
@@ -320,18 +320,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             sidebarResize = nil
             if resize.collapsesOnRelease(translation: Double(translation)) {
                 shell.sidebarWidth = CGFloat(resize.startWidth)
-                if sidebarVisible {
-                    store.chooseSidebar(visible: false, window: windowID)
-                    if !UserDefaults.standard.bool(forKey: Self.hiddenSidebarByDragKey) {
-                        UserDefaults.standard.set(true, forKey: Self.hiddenSidebarByDragKey)
-                        let keys = KeyBindingRegistry.shared.action("toggleSidebar")?.primary?.display ?? "⌘S"
-                        showToast("You can use", keyCap: (keys, "to easily show and hide your Sidebar!"))
-                    }
-                } else {
-                    floatingSidebar?.hide(animated: true)
+                store.chooseSidebar(visible: false, window: windowID)
+                if !UserDefaults.standard.bool(forKey: Self.hiddenSidebarByDragKey) {
+                    UserDefaults.standard.set(true, forKey: Self.hiddenSidebarByDragKey)
+                    let keys = KeyBindingRegistry.shared.action("toggleSidebar")?.primary?.display ?? "⌘S"
+                    showToast("You can use", keyCap: (keys, "to easily show and hide your Sidebar!"))
                 }
             } else {
-                if sidebarDocked { shell.sidebarVisible = true }
+                if resize.startedDocked { shell.sidebarVisible = true }
+                else { floatingSidebar?.setCollapsedDuringResize(false) }
                 store.prefs.sidebarWidth = Double(shell.sidebarWidth)
                 lastSidebarWidth = shell.sidebarWidth
             }

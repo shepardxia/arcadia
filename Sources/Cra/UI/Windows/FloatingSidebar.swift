@@ -211,7 +211,7 @@ final class FloatingSidebarController {
     /// another app came to the front. It goes unless something keeps it out. The sidebar button and the
     /// window's own actions call `hide` and don't ask.
     func requestAutomaticHide() {
-        guard isShown, !staysShown(), !heldOut else { return }
+        guard isShown, !resizeHandle.dragging, !staysShown(), !heldOut else { return }
         hide(animated: true)
     }
 
@@ -576,6 +576,7 @@ final class FloatingSidebarController {
     }
 
     private func detachPanels() {
+        setCollapsedDuringResize(false)
         for w in [panel, shadowPanel].compactMap({ $0 }) {
             window.removeChildWindow(w)
             w.orderOut(nil)
@@ -851,6 +852,17 @@ final class FloatingSidebarController {
         let d = [cast.minX - body.minX, cast.minY - body.minY, cast.maxX - body.maxX, cast.maxY - body.maxY]
         return d.map { String(format: "%g", ($0 * 2).rounded() / 2) }.joined(separator: ",")
             + String(format: " top %g", ((window.frame.maxY - body.maxY) * 2).rounded() / 2)
+    }
+
+    /// At a live width of zero the pan must still receive a reversal or mouse-up in this panel.
+    func setCollapsedDuringResize(_ collapsed: Bool) {
+        let opacity: Float = collapsed ? 0 : 1
+        guard slider.layer?.opacity != opacity else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        slider.layer?.opacity = opacity
+        shadowView.layer?.opacity = opacity
+        CATransaction.commit()
     }
 
     /// Window moved or resized while floating.

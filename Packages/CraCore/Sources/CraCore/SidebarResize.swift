@@ -23,16 +23,20 @@ public struct SidebarResize: Equatable {
     }
 
     public let startWidth: Double
+    public let startedDocked: Bool
     private var canSnap = false
     private var snapTime: TimeInterval?
     public private(set) var haptic = false
 
-    public init(startWidth: Double) { self.startWidth = startWidth }
+    public init(startWidth: Double, startedDocked: Bool = true) {
+        self.startWidth = startWidth
+        self.startedDocked = startedDocked
+    }
 
     /// The last live frame and the release use different thresholds. At exactly 82 pt the
-    /// live sidebar is still 164 pt wide, but releasing there collapses it.
+    /// live sidebar is still 164 pt wide. Only a drag begun docked can switch the window to hidden.
     public func collapsesOnRelease(translation: Double) -> Bool {
-        (startWidth + translation).rounded() <= Self.hideBelow
+        startedDocked && (startWidth + translation).rounded() <= Self.hideBelow
     }
 
     public mutating func update(translation: Double, speed: Double,

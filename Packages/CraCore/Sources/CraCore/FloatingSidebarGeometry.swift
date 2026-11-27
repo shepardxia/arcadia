@@ -4,12 +4,9 @@ import Foundation
 /// Where the pointer brings the hidden sidebar out and where it lets it go. Both the shell's
 /// tracking area and the floating panel's pointer poll use the same window-local boundaries.
 public enum FloatingSidebarGeometry {
-    /// The hidden sidebar comes out over the whole 10 pt margin left of the page and from just
-    /// outside the window (2–4 pt, as in Arc). Arc 1.170's own strip is 5 pt (measured 29 Oct:
-    /// out at 1–5 pt, not at 6 or 9 pt); the full margin is a deliberate choice, easier to hit.
-    public static let revealInside: CGFloat = 10
-    /// Edge to edge there is no margin: the strip over the page is Arc's 5 pt.
-    public static let revealInsideEdgeToEdge: CGFloat = 5
+    /// Arc 1.170 revealed at 1–5 pt inside the edge and stayed hidden at 6 and 9 pt.
+    public static let revealInside: CGFloat = 5
+    public static let revealInsideEdgeToEdge = revealInside
     public static let revealOutside: CGFloat = 4
     /// How far inside the window the floating sidebar rests, on every side. Arc 1.172.2 (11 Nov 2026,
     /// GitHub #350, 1x frames): a 264 pt sidebar from x 5.5 to 269.5, its top at 5.5; 5 pt in full screen
@@ -52,7 +49,6 @@ public enum FloatingSidebarGeometry {
 
     /// The strip at the window's edge on the sidebar's side (the left one in Arc).
     /// On the right everything below sees the point in a mirror (SidebarSide, #464).
-    /// The strip takes the page margin (Ideas #366, `PageMargin.revealInside`): Arc's 10 pt by default.
     public static func shouldReveal(at point: CGPoint, in bounds: CGRect, edgeToEdge: Bool = false, side: SidebarSide = .left,
                                     pageMargin: Double = PageMargin.arc) -> Bool {
         let point = side.place(point, in: bounds)
@@ -64,11 +60,11 @@ public enum FloatingSidebarGeometry {
     /// Beside the window, left of its edge: where a pointer thrown past the edge lands (GitHub #350).
     /// Arc 1.172.2 (11 Nov 2026, a 264 pt sidebar): out with the pointer 250 pt left of the window, not
     /// at 270, and a sidebar that is out leaves at 252–257, so the zone is ~8 pt narrower than the
-    /// sidebar. Arc's zone sits ~24 pt lower than its window (from ~32 pt under the top to
-    /// ~17 pt under the bottom); Cra's is the window's own height.
+    /// sidebar. In the measured window the zone began about 32 pt below its top and ended
+    /// 17 pt below its bottom. The AppKit shell's y axis runs upward.
     public static func isOffLeftEdge(_ point: CGPoint, in bounds: CGRect, sidebarWidth: CGFloat, side: SidebarSide = .left) -> Bool {
         let point = side.place(point, in: bounds)
-        return point.y >= bounds.minY && point.y <= bounds.maxY
+        return point.y >= bounds.minY - 17 && point.y <= bounds.maxY - 32
             && point.x < bounds.minX - revealOutside && point.x >= bounds.minX - (sidebarWidth - offEdgeShortfall)
     }
 

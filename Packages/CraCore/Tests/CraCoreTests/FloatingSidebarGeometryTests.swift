@@ -8,8 +8,8 @@ struct FloatingSidebarGeometryTests {
     /// The shell's bounds, away from zero so window-local and shell-local can't be mixed up.
     let bounds = CGRect(x: 20, y: 10, width: 1400, height: 880)
 
-    @Test(arguments: [(20.0, true), (30.0, true), (30.1, false), (16.0, true), (15.9, false)])
-    func theStripIsTheMarginAndFourPointsOutside(x: Double, reveals: Bool) {
+    @Test(arguments: [(20.0, true), (25.0, true), (25.1, false), (30.0, false), (16.0, true), (15.9, false)])
+    func theStripIsFivePointsInsideAndFourPointsOutside(x: Double, reveals: Bool) {
         #expect(FloatingSidebarGeometry.shouldReveal(at: CGPoint(x: x, y: 100), in: bounds) == reveals)
     }
 
@@ -30,7 +30,7 @@ struct FloatingSidebarGeometryTests {
     /// and a sidebar that is out leaves at 252–257.
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/350"),
           arguments: [(15.9, 100.0, true), (16.0, 100.0, false), (-80.0, 100.0, true), (-236.0, 100.0, true),
-                      (-236.1, 100.0, false), (-80.0, 9.9, false), (-80.0, 890.1, false), (300.0, 100.0, false)])
+                      (-236.1, 100.0, false), (-80.0, -7.0, true), (-80.0, -7.1, false), (-80.0, 858.0, true), (-80.0, 858.1, false), (300.0, 100.0, false)])
     func besideTheWindowIsOffTheEdge(x: Double, y: Double, off: Bool) {
         #expect(FloatingSidebarGeometry.isOffLeftEdge(CGPoint(x: x, y: y), in: bounds, sidebarWidth: 264) == off)
     }
@@ -43,7 +43,7 @@ struct FloatingSidebarGeometryTests {
         #expect(!hides(-80, 100))
         #expect(!hides(18, 100), "the strip's 4 pt outside the window keep it too")
         #expect(hides(-236.1, 100), "further left than the sidebar is wide")
-        #expect(hides(-80, 890.1) && hides(-80, 9.9), "above and below the window")
+        #expect(hides(-80, 890.1) && hides(-80, -7.1), "above and below the off-edge band")
         #expect(!hides(-80, 890.1, buttons: 1), "a held button keeps it wherever the pointer is")
         #expect(!hides(365, 100) && hides(365.1, 100), "over the window: 81 pt past the sidebar (#293)")
     }

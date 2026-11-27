@@ -80,7 +80,7 @@ struct SidebarSideTests {
 
     // MARK: The hidden sidebar
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/464"), arguments: [(1420.0, true), (1410.0, true), (1409.9, false), (1424.0, true), (1424.1, false), (25.0, false)])
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/464"), arguments: [(1420.0, true), (1415.0, true), (1414.9, false), (1424.0, true), (1424.1, false), (25.0, false)])
     func theRevealStripIsAtTheRightEdge(x: Double, reveals: Bool) {
         #expect(FloatingSidebarGeometry.shouldReveal(at: CGPoint(x: x, y: 100), in: bounds, side: .right) == reveals)
     }

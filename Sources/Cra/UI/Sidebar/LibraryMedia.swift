@@ -27,13 +27,12 @@ final class MediaScanner {
         }
     }
 
-    @ObservationIgnored private var pending: [MediaLibrary.Folder]?
+    @ObservationIgnored private var pending: [URL]?
 
-    func rescan(_ folders: [MediaLibrary.Folder]) {
+    func rescan(_ urls: [URL]) {
         // One scan at a time; the folders asked for meanwhile are read next.
-        guard !scanning else { pending = folders; return }
+        guard !scanning else { pending = urls; return }
         scanning = true
-        let urls = [CaptureLibrary.directory] + folders.compactMap(Self.url)
         Task.detached(priority: .utility) {
             var found: [MediaLibrary.File] = []
             let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey]

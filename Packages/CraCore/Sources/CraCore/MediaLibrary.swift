@@ -4,8 +4,7 @@ import Foundation
 /// of the Mac's folders, newest first, in a two-column grid, searched by file name. Arc reads the
 /// folders itself (no Spotlight) and shows nothing until "Show Media" is pressed, since reading
 /// Desktop and Documents asks macOS for access. The right-click menu on the Library button picks
-/// the folders ("Show media": Documents, Desktop, Screenshots, Arc Captures, Downloads; Cra saves
-/// captures where you choose, so it has no captures folder).
+/// the folders ("Show media": Documents, Desktop, Screenshots, Arc Captures, Downloads).
 public enum MediaLibrary {
     public enum Folder: String, Codable, CaseIterable, Sendable {
         case documents, desktop, screenshots, downloads

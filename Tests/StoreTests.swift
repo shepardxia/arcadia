@@ -170,7 +170,7 @@ enum StoreTests {
         expect(work.pinned.isEmpty && work.today.count == 1 && work.today[0].isFolder && work.today[0].children.count == 2,
                "a split view is flattened into a folder of its tabs")
         expect(plan.archive.map(\.pageTitle) == ["Old two", "Old one"], "archived tabs are newest first, about:blank and blob: ones left out")
-        expect(plan.archive.map(\.reason) == [.manual, .auto] && plan.archive.map(\.spaceTitle) == ["Work", "Home"],
+        expect(plan.archive.map(\.reason) == [.manual, .auto] && plan.archive.map(\.origin) == [.spaceID("work"), .spaceID("home")],
                "archive entries keep their reason and space")
         expect(plan.settings.sidebarWidth == 280, "the sidebar width comes from StorableWindows.json")
 
@@ -183,6 +183,32 @@ enum StoreTests {
         arcLinkRoutes(store: composition.store)
         arcProfiles(plan: plan, store: composition.store)
         arcSiteProfiles(plan: plan, store: composition.store)
+
+        let priorArchive = composition.store.archive
+        var duplicateNames = plan
+        duplicateNames.spaces = plan.spaces.map { ImportedSpace(sourceID: $0.sourceID, title: "Work", emoji: "", theme: nil) }
+        let repeatedURL = "https://example.com/old/1"
+        var second = plan.archive[0]
+        second.arcItemID = "another-work-tab"
+        second.url = repeatedURL
+        var little = second
+        little.arcItemID = "little-arc-tab"
+        little.origin = .littleArc
+        duplicateNames.archive = [second, little]
+        let added = composition.store.apply(duplicateNames, includeArchive: true, includeSettings: false)
+        expect(added.archived == 2, "different Arc item IDs at an existing address each reach the archive")
+        var filter = ArchiveFilter()
+        filter.places = [.space(added.spaceIDs[1])]
+        expect(composition.store.archive.filter(filter.shows).map(\.importedArcItemID) == [second.arcItemID],
+               "the archive keeps the second of two Spaces with the same name")
+        filter.places = [.littleWindow]
+        expect(composition.store.archive.filter(filter.shows).map(\.importedArcItemID) == [little.arcItemID],
+               "the imported Little Arc appears under its Library filter")
+        duplicateNames.spaces = []
+        expect(composition.store.apply(duplicateNames, includeArchive: true, includeSettings: false).archived == 0,
+               "a repeated archive import recognizes the same Arc records")
+        for id in added.spaceIDs { composition.store.deleteSpace(id) }
+        composition.store.replaceImportedArchive(priorArchive)
     }
 
     // promise: #742
@@ -2227,6 +2253,12 @@ enum StoreTests {
         expect(store.history["https://example.com/a"]?.lastVisit == clock.now, "history visits use the clock")
         store.archiveLittleWindowPage(url: "https://example.com/little", title: "Little")
         expect(store.archive.first?.archivedAt == clock.now, "a Little Window's page is archived at the clock's time")
+        var filter = ArchiveFilter()
+        filter.places = [.littleWindow]
+        filter.closed = [.auto]
+        expect(!filter.shows(store.archive[0]), "a manual Little Window close stays out of Auto-Closed")
+        store.archiveLittleWindowPage(url: "https://example.com/idle", title: "Idle", reason: .auto)
+        expect(filter.shows(store.archive[0]), "an idle Little Window appears under Auto-Closed and Little Arc")
         let incognito = store.addIncognitoWindow(frame: nil)
         expect(incognito.focusedSpaceID.flatMap { store.spaces[$0] }?.createdAt == clock.now, "an incognito space is made at the clock's time")
         expect(store.integrityProblems().isEmpty, "and the sidebar stays sound")

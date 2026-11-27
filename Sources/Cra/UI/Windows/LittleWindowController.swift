@@ -1777,10 +1777,10 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
 
     /// Archive the page to the Library (Arc keeps closed Little Arcs there too).
-    func archivePage() {
+    func archivePage(reason: ArchiveReason = .manual) {
         // A Peek is a look at a link, not a page to keep.
         guard hasPage, !promoted, !isPeek else { return }
-        store.archiveLittleWindowPage(url: currentURL, title: browser?.currentTitle ?? state.title)
+        store.archiveLittleWindowPage(url: currentURL, title: browser?.currentTitle ?? state.title, reason: reason)
         if let favicon, let key = FaviconKey.key(for: currentURL) { app.favicons.store(favicon, forKey: key) }
         promoted = true  // archived once; a later close must not archive again
     }
@@ -1941,7 +1941,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
 
     /// ⌘W / Close Window: the same path as the close button. (performClose is
     /// skipped: it refuses to act while the standard buttons are dimmed.)
-    func closeWindow() {
+    func closeWindow(archiveReason: ArchiveReason = .manual) {
         guard let window, window.isVisible || isParked else { return }
         if isPeek, !closingPeek {
             if hasPage, !promoted, let parent = peekParent {
@@ -1955,7 +1955,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
                 return
             }
         }
-        guard windowShouldClose(window) else { return }
+        prepareForClose(archiveReason: archiveReason)
         window.close()
     }
 
@@ -1963,20 +1963,25 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard sender === window else { return true }
+        prepareForClose(archiveReason: .manual)
+        return true
+    }
+
+    private func prepareForClose(archiveReason: ArchiveReason) {
+        guard let sender = window else { return }
         // Before the page and its windows go: one of them may have the keyboard.
         handBackFocus()
         tooltipTimer?.invalidate(); hideTooltip()
         closePopup()
         commandBar.close()
         finder.close()
-        archivePage()
+        archivePage(reason: archiveReason)
         if let b = browser {
             b.containerView.isHidden = true
             // Its DevTools close with the page, an undocked window of theirs too.
             for w in pageWindows { sender.removeChildWindow(w); w.orderOut(nil) }
             b.close()  // -browserDidClose: drops the controller
         }
-        return true
     }
 
     func windowWillClose(_ notification: Notification) {

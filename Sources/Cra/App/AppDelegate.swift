@@ -1226,7 +1226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             if isKey || littleWindowLastUsed[id] == nil { littleWindowLastUsed[id] = now; continue }
             if rule.expired(lastUsed: littleWindowLastUsed[id]!, now: now, isKey: isKey) {
                 CraLog.note("archiving a Little Window left alone for \(rule.label)")
-                w.closeWindow()
+                w.closeWindow(archiveReason: .auto)
             }
         }
     }

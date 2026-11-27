@@ -1039,16 +1039,16 @@ final class SidebarStore {
     /// A Little Window closed: its page goes to the Library like a closed tab
     /// (Arc archives Little Arcs with source `littleArc`). It never had a
     /// sidebar slot, so `sourceSpaceID` is nil and restore uses the focused space.
-    func archiveLittleWindowPage(url: String, title: String) {
+    func archiveLittleWindowPage(url: String, title: String, reason: ArchiveReason = .manual) {
         let it = SidebarItem.tab(url, title: title, parent: nil)
-        archive.insert(ArchivedItem(archivedAt: clock.now, reason: .manual, sourceSpaceID: nil, wasPinned: false, item: it, fromLittleWindow: true), at: 0)
+        archive.insert(ArchivedItem(archivedAt: clock.now, reason: reason, sourceSpaceID: nil, wasPinned: false, item: it, fromLittleWindow: true), at: 0)
         if ArchiveLimit.overflow(archive.count) > 0 { archive.removeLast(ArchiveLimit.overflow(archive.count)) }
         touch()
     }
 
-    func appendArchived(_ entry: ArchivedItem) {
-        archive.append(entry)
-        archive.sort { $0.archivedAt > $1.archivedAt }
+    func replaceImportedArchive(_ entries: [ArchivedItem]) {
+        guard entries != archive else { return }
+        archive = entries.sorted { $0.archivedAt > $1.archivedAt }
     }
 
     func touchAfterImport() { touch() }
@@ -3040,12 +3040,13 @@ final class SidebarStore {
 
     @discardableResult
     func createSpace(title: String, emoji: String, symbol: String? = nil, iconImage: Data? = nil, theme: SpaceTheme? = nil,
-                     profileID: UUID? = nil, focus: Bool = true) -> Space {
+                     profileID: UUID? = nil, focus: Bool = true, importedArcSpaceID: String? = nil) -> Space {
         let t = theme ?? SpaceTheme.presets[spaceOrder.count % SpaceTheme.presets.count]
         let id = UUID()
-        let space = Space(id: id, title: title, emoji: emoji, theme: t, favoritesContainerID: UUID(),
+        var space = Space(id: id, title: title, emoji: emoji, theme: t, favoritesContainerID: UUID(),
                           pinnedContainerID: UUID(), todayContainerID: UUID(), createdAt: clock.now,
                           profileID: profileID, symbol: symbol, iconImage: iconImage)
+        space.importedArcSpaceID = importedArcSpaceID
         insertEmptySpace(space, at: spaceOrder.count)
         if focus, !isStandalone(window: nil) { updateWindow(nil) { $0.focusedSpaceID = id } }
         touch()

@@ -1305,7 +1305,7 @@ final class SpaceDockView: NSView {
         self.store = store
         self.ui = ui
         self.actions = actions
-        library = LibraryButtonView(ui: ui, actions: actions)
+        library = LibraryButtonView(store: store, ui: ui, actions: actions)
         // Arc 1.172.1: a 32 pt button (sidebarPlusButton) with no tooltip.
         plus = SidebarGlyphButton(symbol: "plus", size: 32, height: 32, iconSize: 14, help: "", colors: SidebarColors(), action: {})
         super.init(frame: .zero)
@@ -1874,6 +1874,7 @@ final class SpaceCellView: NSView, ArcTooltipTarget {
 /// the file's thumbnail, 32 pt with 8 pt corners, up and to the right of the glyph. It drops in from 6 pt above, overshoots 12 pt
 /// below and settles (Arc 1.170 at 60 fps), and is faint while the window is in the background.
 final class LibraryButtonView: NSView {
+    private let store: SidebarStore
     private let ui: SidebarUIState
     private let actions: SidebarActions
     private let glyph = LibraryGlyphView()
@@ -1890,7 +1891,8 @@ final class LibraryButtonView: NSView {
     /// The download bin's frame, for Tidy Downloads' card to point at.
     var binFrame: NSRect { bin.frame }
 
-    init(ui: SidebarUIState, actions: SidebarActions) {
+    init(store: SidebarStore, ui: SidebarUIState, actions: SidebarActions) {
+        self.store = store
         self.ui = ui
         self.actions = actions
         tip = ArcTooltipAnchorView(frame: .zero)
@@ -2034,6 +2036,8 @@ final class LibraryButtonView: NSView {
         actions.toggleLibrary()
         return true
     }
+
+    override func menu(for event: NSEvent) -> NSMenu? { LibraryView.mediaSourcesMenu(store) }
 
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {

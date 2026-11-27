@@ -24,6 +24,7 @@ struct ImportedItem {
 }
 
 struct ImportedSpace {
+    var sourceID: String? = nil
     var title: String
     var emoji: String
     /// An SF Symbol shown instead of `emoji` (then empty): Arc's Icon-tab glyphs.
@@ -48,13 +49,18 @@ struct ImportedProfile: Hashable {
     var name: String
 }
 
+enum ImportedArchiveOrigin: Equatable {
+    case spaceID(String), spaceTitle(String), littleArc, unassigned
+}
+
 struct ImportedArchiveEntry {
+    var arcItemID: String? = nil
     var customTitle: String?
     var pageTitle: String
     var url: String
     var archivedAt: Date
     var reason: ArchiveReason
-    var spaceTitle: String?
+    var origin: ImportedArchiveOrigin
     /// Cached favicon file in the source browser, if any.
     var faviconPath: String? = nil
 }
@@ -309,7 +315,7 @@ enum ArcImporter {
             }
             // A space without a theme is Arc's default dark purple, close to Ink. Not the next
             // preset: that shifted every later space onto another colour (issue #30).
-            var sp = ImportedSpace(title: title, emoji: icon.emoji, symbol: icon.symbol, theme: ArcThemeImport.theme(from: space) ?? SpaceTheme.presets[0])
+            var sp = ImportedSpace(sourceID: sid, title: title, emoji: icon.emoji, symbol: icon.symbol, theme: ArcThemeImport.theme(from: space) ?? SpaceTheme.presets[0])
             let profile = space["profile"] as? NSDictionary
             let own = favoritesByProfile.first { $0.profile.isEqual(profile) }
             sp.favorites = own?.items ?? allFavorites
@@ -334,11 +340,22 @@ enum ArcImporter {
                     ImportSkip.leftOut(tab["savedURL"] as? String, title: title, kind: .archive).map { plan.archiveSkipped.append($0) }
                     continue
                 }
-                let reason = (e["reason"] as? String) == "auto" ? ArchiveReason.auto : .manual
-                var spaceTitle: String?
-                if let src = e["source"] as? [String: Any], let sp = src["space"] as? [String: Any], let id = sp["_0"] as? String { spaceTitle = spaceTitleByID[id] }
-                plan.archive.append(ImportedArchiveEntry(customTitle: si["title"] as? String, pageTitle: tab["savedTitle"] as? String ?? "",
-                                                         url: u, archivedAt: refDate(e["archivedAt"]), reason: reason, spaceTitle: spaceTitle,
+                let reason: ArchiveReason
+                switch e["reason"] as? String {
+                case "auto": reason = .auto
+                case "clearButton", "clearTabGroup": reason = .clear
+                default: reason = .manual
+                }
+                let src = e["source"] as? [String: Any]
+                let origin: ImportedArchiveOrigin
+                if let id = tagged(src, "space") as String? ?? (src == nil ? e["spaceID_legacy"] as? String : nil) {
+                    origin = .spaceID(id)
+                } else {
+                    origin = src?["littleArc"] != nil ? .littleArc : .unassigned
+                }
+                plan.archive.append(ImportedArchiveEntry(arcItemID: si["id"] as? String, customTitle: si["title"] as? String,
+                                                         pageTitle: tab["savedTitle"] as? String ?? "", url: u,
+                                                         archivedAt: refDate(e["archivedAt"]), reason: reason, origin: origin,
                                                          faviconPath: (si["id"] as? String).flatMap { faviconFile(forItemID: $0, in: "ArchiveItemsFaviconCache") }))
             }
             plan.archive.sort { $0.archivedAt > $1.archivedAt }
@@ -550,7 +567,7 @@ enum DiaImporter {
                 for t in c["archivedTabs"] as? [[String: Any]] ?? [] {
                     if let (url, title) = firstURL(in: t) {
                         plan.archive.append(ImportedArchiveEntry(customTitle: nil, pageTitle: title, url: url,
-                                                                 archivedAt: refDate(t["archivedAt"] ?? t["archiveDate"] ?? t["date"]), reason: .auto, spaceTitle: "Dia"))
+                                                                 archivedAt: refDate(t["archivedAt"] ?? t["archiveDate"] ?? t["date"]), reason: .auto, origin: .spaceTitle("Dia")))
                     } else if let (url, title) = anyURL(in: t), let skip = ImportSkip.notAWebPage(url, title: title, kind: .archive) {
                         plan.archiveSkipped.append(skip)
                     }
@@ -694,7 +711,11 @@ extension SidebarStore {
         let current = (space ?? focusedSpace).favoritesContainerID
         insert(plan.favorites, into: current, skip: existingURLs(under: current), pinned: true)
 
-        // Archive entries and link routes name spaces by title: point them at this import's spaces.
+        // Arc archive entries refer to the original space ID, even when titles repeat.
+        var importedIDs: [String: UUID] = [:]
+        for space in orderedSpaces where !replacing.contains(space.id) {
+            if let id = space.importedArcSpaceID { importedIDs[id] = space.id }
+        }
         var imported: [String: UUID] = [:]
         func spaceID(titled title: String) -> UUID? {
             imported[title.lowercased()] ?? orderedSpaces.first { $0.title.caseInsensitiveCompare(title) == .orderedSame }?.id
@@ -709,7 +730,7 @@ extension SidebarStore {
 
         // A source profile's spaces go on the Cra profile of its name; the rest stay on Default.
         for sp in plan.spaces {
-            let space = createSpace(title: freeTitle(sp.title), emoji: sp.emoji, symbol: sp.symbol, theme: sp.theme, focus: false)
+            let space = createSpace(title: freeTitle(sp.title), emoji: sp.emoji, symbol: sp.symbol, theme: sp.theme, focus: false, importedArcSpaceID: sp.sourceID)
             if let source = sp.profile {
                 let folder = result.profiles.folders[source.folder] ?? importedProfile(named: source.name).directoryName
                 result.profiles.folders[source.folder] = folder
@@ -719,6 +740,7 @@ extension SidebarStore {
             }
             result.spaces += 1
             result.spaceIDs.append(space.id)
+            if let id = sp.sourceID { importedIDs[id] = space.id }
             if imported[sp.title.lowercased()] == nil { imported[sp.title.lowercased()] = space.id }
             // With shared favorites (#154) the profile picks which list the space shows.
             let favorites = self.space(space.id)?.favoritesContainerID ?? space.favoritesContainerID
@@ -729,18 +751,63 @@ extension SidebarStore {
         for id in replacing { deleteSpace(id) }
 
         if includeArchive {
-            let known = Set(archive.compactMap { $0.item.tab?.url })
-            for e in plan.archive where !known.contains(e.url) {
+            var merged = archive
+            var arcIDs: [String: Int] = [:]
+            // Older imports only retained URL and timestamp. Disk persistence rounds to seconds.
+            struct LegacyEvent: Hashable {
+                var url: String
+                var second: Double
+                init(_ url: String, _ date: Date) {
+                    self.url = url
+                    self.second = date.timeIntervalSinceReferenceDate.rounded(.down)
+                }
+            }
+            var legacyEvents: [LegacyEvent: [Int]] = [:]
+            for (index, entry) in archive.enumerated() {
+                if let id = entry.importedArcItemID {
+                    arcIDs[id] = index
+                } else if let url = entry.item.tab?.url {
+                    legacyEvents[LegacyEvent(url, entry.archivedAt), default: []].append(index)
+                }
+            }
+            let knownURLs = Set(archive.compactMap { $0.item.tab?.url })
+            for e in plan.archive {
+                let sid: UUID?
+                switch e.origin {
+                case .spaceID(let id): sid = importedIDs[id]
+                case .spaceTitle(let title): sid = spaceID(titled: title)
+                case .littleArc, .unassigned: sid = nil
+                }
+                let little: Bool? = e.origin == .littleArc ? true : nil
+                if let id = e.arcItemID {
+                    if let index = arcIDs[id] ?? legacyEvents[LegacyEvent(e.url, e.archivedAt)]?.popLast() {
+                        let legacy = merged[index].importedArcItemID == nil
+                        merged[index].importedArcItemID = id
+                        merged[index].fromLittleWindow = little
+                        merged[index].reason = e.reason
+                        if legacy || merged[index].sourceSpaceID.flatMap({ self.spaces[$0] }) == nil {
+                            merged[index].sourceSpaceID = sid
+                        }
+                        arcIDs[id] = index
+                        continue
+                    }
+                    arcIDs[id] = merged.count
+                } else if knownURLs.contains(e.url) {
+                    continue
+                }
                 var item = SidebarItem.tab(e.url, title: e.pageTitle, parent: nil)
                 item.title = e.customTitle
                 if var t = item.tab, let key = ownIconKey(e.faviconPath, url: e.url, tabID: item.id) {
                     t.faviconKey = key
                     item.data = .tab(t)
                 }
-                let sid = e.spaceTitle.flatMap(spaceID(titled:))
-                appendArchived(ArchivedItem(archivedAt: e.archivedAt, reason: e.reason, sourceSpaceID: sid, wasPinned: false, item: item))
+                var entry = ArchivedItem(archivedAt: e.archivedAt, reason: e.reason, sourceSpaceID: sid,
+                                         wasPinned: false, item: item, fromLittleWindow: little)
+                entry.importedArcItemID = e.arcItemID
+                merged.append(entry)
                 result.archived += 1
             }
+            replaceImportedArchive(merged)
         }
 
         if includeSettings {

@@ -171,6 +171,27 @@ final class LibraryView: NSView {
     func focusSearch() { list.focusSearch() }
 
     override var acceptsFirstResponder: Bool { true }
+    static func mediaSourcesMenu(_ store: SidebarStore) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let sources = MenuItems.submenu(menu, "Show media")
+        for folder in MediaLibrary.Folder.allCases {
+            if folder == .downloads {
+                MenuItems.add(sources, "Arc Captures", on: store.settings.showLibraryCaptures) {
+                    store.settings.showLibraryCaptures.toggle()
+                }
+            }
+            MenuItems.add(sources, folder.title, on: store.settings.mediaFolders.contains(folder)) {
+                if store.settings.mediaFolders.contains(folder) {
+                    store.settings.mediaFolders.removeAll { $0 == folder }
+                } else {
+                    store.settings.mediaFolders.append(folder)
+                }
+            }
+        }
+        return menu
+    }
+
     override func cancelOperation(_ sender: Any?) { actions.closeLibrary() }
 
     override func layout() {
@@ -548,6 +569,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             // changing, when a tab closed, that brought a new easel onto the page).
             _ = EaselFiles.Changes.shared.count
             _ = store.settings.mediaLibraryEnabled
+            _ = store.settings.showLibraryCaptures
             _ = store.settings.mediaFolders
         } onChange: { [weak self] in
             Task { @MainActor in self?.observe() }
@@ -563,9 +585,12 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         switch page {
         case .media:
             let external = store.settings.mediaLibraryEnabled
-            MediaScanner.shared.rescan(external ? store.settings.mediaFolders : [])
-            let all = external ? MediaScanner.shared.files : MediaScanner.shared.files.filter {
-                URL(fileURLWithPath: $0.path).deletingLastPathComponent().standardizedFileURL.path == CaptureLibrary.directory.standardizedFileURL.path
+            var directories = external ? store.settings.mediaFolders.compactMap(MediaScanner.url) : []
+            if store.settings.showLibraryCaptures { directories.append(CaptureLibrary.directory) }
+            MediaScanner.shared.rescan(directories)
+            let visibleDirectories = Set(directories.map { $0.standardizedFileURL.path })
+            let all = MediaScanner.shared.files.filter {
+                visibleDirectories.contains(URL(fileURLWithPath: $0.path).deletingLastPathComponent().standardizedFileURL.path)
             }
             if !external && all.isEmpty {
                 showMediaCard()
@@ -762,30 +787,16 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
 
     // MARK: ⋯ menu (Arc's Filter button; Cra's holds the page's actions)
 
-    /// Arc's "Show media" folders (its Library button's right-click menu; Cra's Media button).
-    static func mediaFoldersMenu(_ store: SidebarStore) -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        let header = NSMenuItem(title: "Show media", action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        menu.addItem(header)
-        for f in MediaLibrary.Folder.allCases {
-            let on = store.settings.mediaFolders.contains(f)
-            MenuItems.add(menu, f.title, on: on) {
-                if on { store.settings.mediaFolders.removeAll { $0 == f } } else { store.settings.mediaFolders.append(f) }
-            }
-        }
-        menu.addItem(.separator())
-        let enabled = store.settings.mediaLibraryEnabled
-        MenuItems.add(menu, enabled ? "Hide Media" : "Show Media") { store.settings.mediaLibraryEnabled = !enabled }
-        return menu
-    }
-
     /// A rail button's right-click: Media's folders (Arc's Library button menu), and what Cra's ⋯
     /// held before Arc's Filter took its place (Open Downloads Folder, Clear Archive).
     static func pageMenu(_ page: LibraryPage, store: SidebarStore, profile: String?) -> NSMenu? {
         switch page {
-        case .media: return mediaFoldersMenu(store)
+        case .media:
+            let menu = LibraryView.mediaSourcesMenu(store)
+            menu.addItem(.separator())
+            let enabled = store.settings.mediaLibraryEnabled
+            MenuItems.add(menu, enabled ? "Hide Media" : "Show Media") { store.settings.mediaLibraryEnabled = !enabled }
+            return menu
         case .downloads:
             let m = NSMenu()
             MenuItems.add(m, "Open Downloads Folder") {

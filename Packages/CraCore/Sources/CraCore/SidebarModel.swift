@@ -329,6 +329,7 @@ public struct Space: Identifiable, Codable, Equatable {
     public var pinnedContainerID: UUID
     public var todayContainerID: UUID
     public var createdAt: Date
+    public var importedArcSpaceID: String? = nil
     /// The profile its pages load in (Arc: SpaceModel.profile); nil is the Default profile.
     public var profileID: UUID?
     /// An SF Symbol from the Icon tab of Arc's icon picker, shown instead of `emoji` (then empty).
@@ -446,6 +447,8 @@ public struct ArchivedItem: Codable, Identifiable, Equatable {
     public var sourceSpaceID: UUID?
     public var wasPinned: Bool
     public var item: SidebarItem
+    /// Arc keys its imported archive records by the original sidebar item's ID.
+    public var importedArcItemID: String? = nil
     /// Closed from a Little Window (Arc: archive source `littleArc`); never
     /// had a place in the sidebar, so restoring puts it in the focused space.
     public var fromLittleWindow: Bool? = nil
@@ -724,6 +727,8 @@ public struct AppSettings: Codable, Equatable {
     /// asks macOS for access), then the folders the Library button's "Show media" menu ticks.
     public var mediaLibraryEnabled: Bool = false
     public var mediaFolders: [MediaLibrary.Folder] = MediaLibrary.Folder.allCases
+    /// App-owned captures are available even before access to external media is enabled.
+    public var showLibraryCaptures: Bool = true
     /// Files taken off Library ▸ Media with Arc's "Hide from Arc" (the file stays on disk).
     public var mediaHidden: [String] = []
     /// Arc's Settings ▸ Links ▸ "Archive Little Arcs after:".
@@ -1117,6 +1122,7 @@ extension AppSettings {
         soundEffects = try c.decodeIfPresent(Bool.self, forKey: .soundEffects) ?? true
         mediaLibraryEnabled = try c.decodeIfPresent(Bool.self, forKey: .mediaLibraryEnabled) ?? false
         mediaFolders = (try? c.decodeIfPresent([MediaLibrary.Folder].self, forKey: .mediaFolders)) ?? MediaLibrary.Folder.allCases
+        showLibraryCaptures = try c.decodeIfPresent(Bool.self, forKey: .showLibraryCaptures) ?? true
         mediaHidden = (try? c.decodeIfPresent([String].self, forKey: .mediaHidden)) ?? []
         littleWindowArchiveAfter = (try? c.decodeIfPresent(LittleWindowArchive.self, forKey: .littleWindowArchiveAfter)) ?? .sixHours
         restoreWindows = try c.decodeIfPresent(Bool.self, forKey: .restoreWindows) ?? true

@@ -85,14 +85,10 @@ final class ImportFlowModel {
     /// The Cra profiles the import put the source's profiles on (Arc, GitHub #131).
     private var importedProfiles = ImportProfileMap()
 
-    // Default browser step: Dia's NewDefaultBrowserViewModel options.
+    var setAsDefault = true
+    private(set) var applyingSystemOptions = false
     private(set) var applyingMax = false
     private(set) var maxError: String?
-    var setAsDefault = true
-    var addToDock = true
-    var launchAtLogin = false
-    private(set) var applyingSystemOptions = false
-    private(set) var systemError: String?
     let system = SystemIntegration.shared
 
     // Unlock step (Dia's ImportProfilePickerView): profiles whose passwords and cookies come over.
@@ -136,11 +132,10 @@ final class ImportFlowModel {
     let onClose: () -> Void
     private let onFinish: (ImportOutcome) -> Void
 
-    /// Nothing to offer once Cra already opens links and sits in the Dock.
     static var offersDefaultBrowserStep: Bool {
         let s = SystemIntegration.shared
         s.refresh()
-        return !(s.isDefaultBrowser && s.isInDock)
+        return !s.isDefaultBrowser
     }
 
     init(store: SidebarStore, favicons: FaviconCache, firstRun: Bool, onClose: @escaping () -> Void,
@@ -153,8 +148,6 @@ final class ImportFlowModel {
         self.onFinish = onFinish
         step = firstRun ? .cover : .source
         setAsDefault = !system.isDefaultBrowser
-        addToDock = !system.isInDock
-        launchAtLogin = system.launchesAtLogin
     }
 
     func finish() {
@@ -171,46 +164,28 @@ final class ImportFlowModel {
 
     func continueFromCover() { go(.source) }
 
-    /// Applies the ticked options in Dia's order (the default browser prompt
-    /// first, then Dock and login item), then moves on.
-    func continueFromDefaultBrowser(applying: Bool = true) {
+    func continueFromDefaultBrowser() {
         guard !applyingSystemOptions else { return }
+        guard setAsDefault, !system.isDefaultBrowser else { go(.outro); return }
+        applyingSystemOptions = true
         Task { @MainActor in
-            // After a refusal has been shown, Continue moves on instead of asking again.
-            if applying && systemError == nil {
-                applyingSystemOptions = true
-                systemError = nil
-                if setAsDefault && !system.isDefaultBrowser { await system.makeDefaultBrowser() }
-                if addToDock && !system.isInDock && !system.addToDock() { systemError = "Cra could not be added to the Dock." }
-                if launchAtLogin != system.launchesAtLogin, let err = system.setLaunchAtLogin(launchAtLogin) { systemError = err }
-                applyingSystemOptions = false
-                // A refusal is worth reading before the step goes away.
-                if systemError != nil { return }
-            }
+            await system.makeDefaultBrowser()
+            applyingSystemOptions = false
             go(.outro)
         }
     }
 
-    var adAwayEnabled: Bool {
-        get { store.settings.adAwayEnabled }
-        set { store.settings.adAwayEnabled = newValue }
+    var setupTheme: SpaceTheme { chosenTheme ?? setupSpace?.theme ?? SpaceThemeVariants.defaultSpace }
+
+    var blockAds: Bool {
+        get { store.settings.blockAdsAndTrackers }
+        set {
+            if newValue != blockAds { store.settings.blockAdsAndTrackers = newValue }
+        }
     }
 
-    var anudeepEnabled: Bool {
-        get { store.settings.anudeepEnabled }
-        set { store.settings.anudeepEnabled = newValue }
-    }
-
-    /// Dia's disclosure step, its other checkbox ("Help improve Dia by sharing content data"):
-    /// usage stats and crash reports together, off until ticked (CraCore Sharing).
-    var sharesToImproveCra: Bool {
-        get { store.settings.sharesToImproveCra }
-        set { store.settings.setSharesToImproveCra(newValue) }
-    }
-
-    /// Ticked or not, the row was the question: the sidebar's sharing card doesn't ask again.
     func continueFromPrivacy() {
-        store.settings.askedToShare = true
+        applySelectedPins()
         go(.max)
     }
 
@@ -674,8 +649,9 @@ final class ImportFlowModel {
         if selectedPins.contains(host) { selectedPins.remove(host) } else { selectedPins.insert(host) }
     }
 
-    /// Adds the picked sites to the favorites grid and moves on.
-    func continueFromPinnedTabs() {
+    func continueFromPinnedTabs() { go(.privacy) }
+
+    private func applySelectedPins() {
         let picked = pinCandidates.filter { selectedPins.contains($0.host) }
         if let space = setupSpace, !picked.isEmpty {
             var plan = ImportPlan(source: "Onboarding")
@@ -685,7 +661,6 @@ final class ImportFlowModel {
                 if let icon = pinIcons[p.host], let key = FaviconKey.key(for: p.url) { favicons.store(icon, forKey: key) }
             }
         }
-        go(.privacy)
     }
 
     func chooseTheme(_ theme: SpaceTheme) { chosenTheme = theme }
@@ -711,12 +686,13 @@ final class ImportWindowController: NSWindowController, NSWindowDelegate {
     init(store: SidebarStore, favicons: FaviconCache, firstRun: Bool,
          onFinish: @escaping (ImportOutcome) -> Void, onClosed: @escaping () -> Void) {
         self.onClosed = onClosed
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.size),
+        let windowSize = firstRun ? NSSize(width: 928, height: 580) : Self.size
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: windowSize),
                               styleMask: firstRun ? [.titled, .fullSizeContentView] : [.titled, .closable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
-        window.title = firstRun ? "Welcome to Cra" : "Import"
+        window.title = firstRun ? "Welcome to Arc" : "Import"
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(b)?.isHidden = true }
@@ -731,7 +707,7 @@ final class ImportWindowController: NSWindowController, NSWindowDelegate {
         host.sizingOptions = []
         window.contentView = host
         // A titled window adds the title bar to the content rect; Dia's is 544 pt overall.
-        window.setFrame(NSRect(origin: .zero, size: Self.size), display: false)
+        window.setFrame(NSRect(origin: .zero, size: windowSize), display: false)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -740,7 +716,7 @@ final class ImportWindowController: NSWindowController, NSWindowDelegate {
         guard let window else { return }
         if let p = parent {
             let f = p.frame
-            window.setFrameOrigin(NSPoint(x: f.midX - Self.size.width / 2, y: f.midY - Self.size.height / 2))
+            window.setFrameOrigin(NSPoint(x: f.midX - window.frame.width / 2, y: f.midY - window.frame.height / 2))
         } else {
             window.centerOnTestScreen()
         }

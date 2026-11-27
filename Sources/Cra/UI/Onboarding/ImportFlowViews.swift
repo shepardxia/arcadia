@@ -23,6 +23,22 @@ struct ImportFlowView: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        Group {
+            switch model.step {
+            case .cover:
+                SetupWelcomePage(start: model.continueFromCover)
+            case .privacy, .defaultBrowser:
+                SetupChoicePage(model: model)
+            default:
+                importContent
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(ImportColors(dark: scheme == .dark, firstRun: model.firstRun).background)
+        .ignoresSafeArea()
+    }
+
+    @ViewBuilder private var importContent: some View {
         let c = ImportColors(dark: scheme == .dark, firstRun: model.firstRun)
         ZStack(alignment: .topLeading) {
             c.background
@@ -36,9 +52,7 @@ struct ImportFlowView: View {
                     .transition(.opacity)
                 Group {
                     switch model.step {
-                    case .cover: CoverStep(model: model, c: c)
-                    case .defaultBrowser: DefaultBrowserStep(model: model, c: c)
-                    case .privacy: PrivacyStep(model: model, c: c)
+                    case .cover, .defaultBrowser, .privacy: EmptyView()
                     case .max: OnboardingMaxStep(model: model, c: c)
                     case .source: SourceStep(model: model, c: c)
                     case .safariExport, .passwordsFile: ExportedFileStep(model: model, c: c)
@@ -93,50 +107,6 @@ struct StepHeader: View {
             .foregroundStyle(c.body)
             .frame(width: 431, height: 46, alignment: .topLeading)
             .offset(y: ImportMetrics.subtitleTop)
-    }
-}
-
-/// Dia's NewDefaultBrowserView: three DefaultBrowserCheckboxRows (title and
-/// subtitle over the rebrand row background) under a two-line title.
-private struct DefaultBrowserStep: View {
-    @Bindable var model: ImportFlowModel
-    let c: ImportColors
-    var body: some View {
-        let system = model.system
-        ZStack(alignment: .topLeading) {
-            StepHeader(title: "Go steady with Arc?",
-                       subtitle: "Make Arc your default browser so links open here.", c: c)
-            VStack(alignment: .leading, spacing: 8) {
-                SelectableRow(c: c, checked: system.isDefaultBrowser || model.setAsDefault, disabled: system.isDefaultBrowser,
-                              toggle: { model.setAsDefault.toggle() }) {
-                    RowTitle(title: "Set Cra as default browser",
-                             caption: system.isDefaultBrowser ? "Cra already opens your links" : "Open links and web pages in Cra by default", c: c)
-                }
-                SelectableRow(c: c, checked: system.isInDock || model.addToDock, disabled: system.isInDock,
-                              toggle: { model.addToDock.toggle() }) {
-                    RowTitle(title: "Add Cra to Dock",
-                             caption: system.isInDock ? "Cra is already in your Dock" : "Quick access to Cra whenever you need it", c: c)
-                }
-                SelectableRow(c: c, checked: model.launchAtLogin, toggle: { model.launchAtLogin.toggle() }) {
-                    RowTitle(title: "Open Cra at login", caption: "Automatically open Cra when you sign in", c: c)
-                }
-            }
-            .frame(width: ImportMetrics.columnWidth)
-            .offset(y: ImportMetrics.listTop)
-            if let err = model.systemError {
-                Text(err).font(.system(size: 12)).foregroundStyle(.red.opacity(0.8))
-                    .frame(width: ImportMetrics.columnWidth, alignment: .leading)
-                    .offset(y: ImportMetrics.buttonTop - 28)
-            }
-            HStack(spacing: 6) {
-                SecondaryButton(title: "Skip", c: c) { model.continueFromDefaultBrowser(applying: false) }
-                    .frame(width: 146)
-                PrimaryButton(title: system.isPromptingDefault ? "Confirm in the macOS dialog" : "Continue",
-                              c: c, enabled: !model.applyingSystemOptions, width: 290) { model.continueFromDefaultBrowser() }
-            }
-            .frame(width: ImportMetrics.columnWidth + 2)
-            .offset(x: -1, y: ImportMetrics.buttonTop)
-        }
     }
 }
 

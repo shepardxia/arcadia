@@ -11,16 +11,11 @@ struct ImportArtPanel: View {
     let colors: ImportColors
 
     var body: some View {
-        // Dia paints the default browser step warm (RebrandDefaultBrowserScreenshot).
-        let theme = model.step == .defaultBrowser
-            ? SpaceTheme(colors: colors.dark ? ["#8A5038", "#5C2A1C"] : ["#E2A585", "#F1D9C8"], intensity: 1, noise: 0.2, appearance: colors.dark ? "dark" : "light")
-            : model.previewTheme ?? SpaceTheme(colors: colors.dark ? ["#2A3440", "#151A20"] : ["#DCE6F0", "#C4D3E2"],
-                                               intensity: 1, noise: 0.2, appearance: colors.dark ? "dark" : "light")
+        let theme = model.previewTheme ?? SpaceTheme(colors: colors.dark ? ["#2A3440", "#151A20"] : ["#DCE6F0", "#C4D3E2"],
+                                                     intensity: 1, noise: 0.2, appearance: colors.dark ? "dark" : "light")
         ZStack(alignment: .topLeading) {
             ArtBackdrop(theme: theme, dark: colors.dark)
             switch model.step {
-            case .defaultBrowser:
-                DockArt(model: model, colors: colors)
             case .source:
                 BadgeRing(model: model, colors: colors, accent: accent(model.previewTheme))
             case .spaces:
@@ -38,17 +33,11 @@ struct ImportArtPanel: View {
                 }
             case .progress:
                 BadgeRing(model: model, colors: colors, accent: accent(model.previewTheme))
-            case .cover:
-                if let url = ImportColors.artwork?.url(forResource: "static-bg", withExtension: "png"),
-                   let image = NSImage(contentsOf: url) {
-                    Image(nsImage: image).resizable().scaledToFill().frame(width: 477, height: 544).clipped()
-                }
             case .max:
                 Image(systemName: MaxPane.glyph).font(.system(size: 96, weight: .medium))
                     .foregroundStyle(colors.title).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityHidden(true)
-            case .privacy:
-                // Cover and privacy show only the painted backdrop.
+            case .cover, .defaultBrowser, .privacy:
                 EmptyView()
             case .personalization:
                 // A live preview of a Cra window in the picked theme colour and layout.
@@ -113,81 +102,7 @@ private struct ArtBackdrop: View {
     }
 }
 
-// MARK: - Dock
-
-/// After Dia's RebrandDefaultBrowserScreenshot (476×544 pt): the app's tile
-/// lifted out of a glass Dock between two neighbours, a running dot under it.
-/// The left neighbour is the current default browser, where Cra's tile lands.
-private struct DockArt: View {
-    let model: ImportFlowModel
-    let colors: ImportColors
-
-    var body: some View {
-        let system = model.system
-        let docked = system.isInDock || model.addToDock
-        let glass = Color.white.opacity(colors.dark ? 0.16 : 0.32)
-        ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 30, style: .continuous)
-                .fill(glass)
-                .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(.white.opacity(colors.dark ? 0.18 : 0.45), lineWidth: 1))
-                .frame(width: 420, height: 167)
-                .offset(x: 88, y: 205)
-            // Left: the default browser (never Cra itself); right: Arc, or Dia when Arc is on the left.
-            let neighbours = Self.neighbours(defaultBrowser: system.defaultBrowserURL)
-            NeighbourTile(icon: neighbours.left.flatMap(Self.icon(bundleID:)), dark: colors.dark)
-                .offset(x: 64, y: 235)
-            NeighbourTile(icon: neighbours.right.flatMap(Self.icon(bundleID:)), dark: colors.dark)
-                .offset(x: 368, y: 235)
-            // A macOS icon's artwork fills 824 of its 1024 pt canvas; Dia's tile is 144 pt.
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable().interpolation(.high)
-                .frame(width: 144 * 1024 / 824, height: 144 * 1024 / 824)
-                .shadow(color: .black.opacity(0.22), radius: 16, y: 8)
-                .scaleEffect(docked ? 1 : 0.86)
-                .opacity(docked ? 1 : 0.45)
-                .position(x: 269, y: docked ? 199.5 : 228)
-            Circle().fill(Color(white: 0.12))
-                .frame(width: 10, height: 10)
-                .position(x: 269, y: 338)
-                .opacity(docked ? 1 : 0)
-        }
-        .frame(width: 477, height: 544, alignment: .topLeading)
-        .animation(.spring(response: 0.4, dampingFraction: 0.75), value: docked)
-    }
-
-    /// ImportSourceList.dockNeighbours over the browsers installed here.
-    private static func neighbours(defaultBrowser: URL?) -> (left: String?, right: String?) {
-        let fallbacks = ImportSource.allCases.map(\.bundleID)  // Arc, Dia, then the rest
-        let defaultID = defaultBrowser.flatMap { Bundle(url: $0)?.bundleIdentifier }
-        let installed = Set((fallbacks + [defaultID].compactMap { $0 }).filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil })
-        let own = Bundle.main.bundleIdentifier ?? "dk.kildahl.cra"
-        return ImportSourceList.dockNeighbours(defaultBrowser: defaultID, installed: installed,
-                                               isCra: { $0 == own || $0.hasPrefix("dk.kildahl.cra") }, fallbacks: fallbacks)
-    }
-
-    private static func icon(bundleID: String) -> NSImage? {
-        NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).map { NSWorkspace.shared.icon(forFile: $0.path) }
-    }
-}
-
-private struct NeighbourTile: View {
-    let icon: NSImage?
-    let dark: Bool
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        ZStack {
-            if let icon {
-                Image(nsImage: icon).resizable().interpolation(.high)
-                    .frame(width: 106 * 1024 / 824, height: 106 * 1024 / 824)
-                    .opacity(0.85)
-            } else {
-                shape.fill(LinearGradient(colors: [.white.opacity(dark ? 0.22 : 0.6), .white.opacity(dark ? 0.1 : 0.3)], startPoint: .top, endPoint: .bottom))
-                shape.strokeBorder(.white.opacity(dark ? 0.25 : 0.7), lineWidth: 1)
-            }
-        }
-        .frame(width: 106, height: 106)
-    }
-}
+// MARK: - Credentials
 
 /// The unlock and passwords steps: a key over the same two rings as the badge ring.
 private struct KeyArt: View {

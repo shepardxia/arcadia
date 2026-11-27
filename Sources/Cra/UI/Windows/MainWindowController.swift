@@ -6393,12 +6393,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     }
 
     // The sidebar header's toggle moves into the traffic lights' place while they are gone (Arc).
+    private var changingFullScreen = false
+
     func windowWillEnterFullScreen(_ notification: Notification) {
+        changingFullScreen = true
         sidebarUI.windowFullscreen = true; shell.windowFullscreen = true
         (window as? CraWindow)?.fullScreenChanged()
     }
-    func windowWillExitFullScreen(_ notification: Notification) { sidebarUI.windowFullscreen = false; shell.windowFullscreen = false }
+    func windowWillExitFullScreen(_ notification: Notification) {
+        changingFullScreen = true
+        sidebarUI.windowFullscreen = false
+        shell.windowFullscreen = false
+    }
     func windowDidEnterFullScreen(_ notification: Notification) {
+        changingFullScreen = false
         (window as? CraWindow)?.fullScreenChanged()
         shell.needsLayout = true
         // Remembered for the next launch (#426), unless a page's video took the window there.
@@ -6409,11 +6417,32 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         }
         runAfterFullScreen()
     }
-    func windowDidFailToEnterFullScreen(_ window: NSWindow) { runAfterFullScreen() }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        restoreFullScreenChrome(window)
+        runAfterFullScreen()
+    }
+
+    func windowDidFailToExitFullScreen(_ window: NSWindow) {
+        restoreFullScreenChrome(window)
+        exitingFullScreenForMenuBar = false
+        if isPutAway { window.orderOut(nil) }
+    }
+
+    private func restoreFullScreenChrome(_ window: NSWindow) {
+        changingFullScreen = false
+        let fullScreen = window.styleMask.contains(.fullScreen)
+        sidebarUI.windowFullscreen = fullScreen
+        shell.windowFullscreen = fullScreen
+        (window as? CraWindow)?.fullScreenChanged()
+        shell.needsLayout = true
+    }
     func windowDidExitFullScreen(_ notification: Notification) {
+        changingFullScreen = false
         (window as? CraWindow)?.fullScreenChanged()
         // Put away into the menu bar, it leaves full screen only to order out: it comes back in it.
-        if !isPutAway { store.updateWindow(windowID) { $0.fullScreen = false } }
+        let menuBarExit = exitingFullScreenForMenuBar
+        exitingFullScreenForMenuBar = false
+        if !menuBarExit { store.updateWindow(windowID) { $0.fullScreen = false } }
         // Left with the green button or ⌃⌘F while a video was fullscreen: the page leaves too.
         if let id = contentFullscreenTab { browsers.runtime(for: id)?.browser.exitFullscreen() }
         contentFullscreenTab = nil
@@ -6421,6 +6450,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         floatingSidebar?.sidebarVisibilityChanged()
         pageFullscreenWindow.windowLeftFullScreen()
         shell.needsLayout = true
+        if menuBarExit {
+            if isPutAway { window?.orderOut(nil) }
+            else { DispatchQueue.main.async { [weak self] in self?.enterSavedFullScreen() } }
+        }
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
@@ -6619,7 +6652,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     func saveFrameNow() {
         frameSaveWork?.cancel()
         frameSaveWork = nil
-        guard let window, !window.styleMask.contains(.fullScreen) else { return }
+        guard let window, !changingFullScreen, !window.styleMask.contains(.fullScreen) else { return }
         store.updateWindow(windowID) { $0.frame = NSStringFromRect(window.frame) }
     }
 
@@ -6676,23 +6709,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         guard let window else { return }
         // Out of full screen first: a full-screen window ordered out leaves its Space behind.
         if window.styleMask.contains(.fullScreen) {
-            fullScreenExit = NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window,
-                                                                    queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.orderOutPutAway() }
-            }
+            exitingFullScreenForMenuBar = true
             window.toggleFullScreen(nil)
         } else {
             window.orderOut(nil)
         }
     }
 
-    private var fullScreenExit: NSObjectProtocol?
-
-    private func orderOutPutAway() {
-        if let fullScreenExit { NotificationCenter.default.removeObserver(fullScreenExit) }
-        fullScreenExit = nil
-        if isPutAway { window?.orderOut(nil) }
-    }
+    private var exitingFullScreenForMenuBar = false
 
     /// Back from the menu bar: the open tab's page loads again, as after a launch.
     func bringBack() {
@@ -6708,7 +6732,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// `then` runs once the window is on its full-screen Space (a new window's command bar, #528),
     /// or right away when it doesn't go there.
     func enterSavedFullScreen(then: (() -> Void)? = nil) {
-        guard let window, window.isVisible, store.window(windowID).fullScreen,
+        guard let window, !isPutAway, !changingFullScreen, window.isVisible, store.window(windowID).fullScreen,
               !window.styleMask.contains(.fullScreen) else { then?(); return }
         afterFullScreen = then
         window.toggleFullScreen(nil)

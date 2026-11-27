@@ -887,10 +887,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let plan = MenuBarMode.windowsOnQuit(store.prefs.windows.map { .init(id: $0.id, kind: $0.isIncognito ? .incognito : store.isStandalone(window: $0.id) ? .blank : .normal) },
                                             active: store.activeWindowID, restoreWindows: store.settings.restoreWindows)
         for c in mainWindows where plan.close.contains(c.windowID) { c.window?.close() }
-        for c in mainWindows {
+        // Hide the front window last so ordering out the others cannot promote a different one.
+        let kept = plan.keep.compactMap { id in mainWindows.first { $0.windowID == id } }
+        for c in kept.reversed() {
             c.saveFrameNow()
             c.putAway()
         }
+        if let front = kept.first { store.windowBecameFront(front.windowID) }
         store.saveAll()
         inMenuBar = true
         settleDockIcon()
@@ -900,9 +903,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func browserWindowWillShow(_ c: MainWindowController) {
         guard inMenuBar else { return c.bringBack() }
         inMenuBar = false
+        let savedOrder = store.prefs.windows.compactMap { session in mainWindows.first { $0.windowID == session.id } }
         leaveMenuBarForWindow()
         CraLog.note("menu bar: browser windows back")
-        for w in mainWindows {
+        for w in savedOrder.reversed() {
             w.bringBack()
             if w !== c { w.window?.orderFront(nil) }
         }

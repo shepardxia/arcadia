@@ -65,26 +65,22 @@ final class EaselCanvasView: NSView {
         // A new easel is on disk from the start, so Library ▸ Easels lists it.
         let isNew = !FileManager.default.fileExists(atPath: store.url.path)
         if isNew { store.saveNow(document) }
-        sheet = EaselSheetView(document: document)
+        sheet = EaselSheetView(document: document, selectTitle: isNew && document.items.isEmpty)
         super.init(frame: .zero)
         EaselFiles.opened(self)
         if isNew { EaselFiles.listChanged() }
         wantsLayer = true
         layer?.backgroundColor = NSColor(white: 0, alpha: 0.5).cgColor
+        scroll.contentView = EaselClipView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
-        // Endless in every direction, and zoomable (#580; Arc: fixed width, grows down).
+        scroll.scrollerStyle = .overlay
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
         scroll.allowsMagnification = true
         scroll.minMagnification = Easel.zoomRange.lowerBound
         scroll.maxMagnification = Easel.zoomRange.upperBound
         scroll.documentView = sheet
-        scroll.contentView.postsBoundsChangedNotifications = true
-        let center = NotificationCenter.default
-        center.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
-        center.addObserver(self, selector: #selector(settleNow), name: NSScrollView.didEndLiveScrollNotification, object: scroll)
-        center.addObserver(self, selector: #selector(settleNow), name: NSScrollView.didEndLiveMagnifyNotification, object: scroll)
         addSubview(scroll)
         addSubview(toolbar)
         shareButton.isBordered = false
@@ -105,7 +101,7 @@ final class EaselCanvasView: NSView {
             shareButton?.contentTintColor = ink.glyph
         }
         sheet.onChange = { [weak self] doc in self?.changed(doc) }
-        sheet.onDragged = { [weak self] in self?.updateExtent(shrink: false) }
+        sheet.onDragged = { [weak self] in self?.fitPage(dragging: true) }
         toolbar.bind(to: sheet)
     }
 
@@ -123,7 +119,7 @@ final class EaselCanvasView: NSView {
     private func changed(_ doc: Easel) {
         let renamed = doc.title != document.title
         document = doc
-        settle()
+        fitPage()
         guard !EaselFiles.deleted.contains(doc.id) else { return }
         store.save(doc)
         if renamed {
@@ -151,7 +147,7 @@ final class EaselCanvasView: NSView {
     override func layout() {
         super.layout()
         scroll.frame = bounds
-        updateExtent(shrink: true)
+        fitPage()
         shareButton.frame = NSRect(x: bounds.maxX - 52, y: bounds.maxY - 52, width: 36, height: 36)
         let width = max(1, min(EaselToolbarLayout.width, shareButton.frame.minX - 24))
         let height = EaselToolbarLayout.height * width / EaselToolbarLayout.width
@@ -159,63 +155,50 @@ final class EaselCanvasView: NSView {
         toolbar.bounds = NSRect(x: 0, y: 0, width: EaselToolbarLayout.width, height: EaselToolbarLayout.height)
     }
 
-    // MARK: The endless canvas (#580)
-
-    /// The sheet's bounds are the part of the endless canvas that exists now (`Easel.extent`), in the
-    /// items' own points, so an item can sit anywhere, left of or above the home sheet too.
-    private var adjusting = false
-    private var placed = false
-
-    @objc private func scrolled() { updateExtent(shrink: false) }
-    @objc private func settleNow() { settle() }
-
-    /// Fit the canvas round what is there now, once a scroll, zoom or edit is over.
-    func settle() { updateExtent(shrink: true) }
-
-    /// Grow (or, with `shrink`, fit) the canvas to the home sheet, the items and the view, with a
-    /// view's room past them. When its top or left edge moves, the view moves by as much, so the
-    /// canvas under it stays put.
-    func updateExtent(shrink: Bool) {
-        guard !adjusting, bounds.width > 0, bounds.height > 0 else { return }
+    /// Keep object frames in document points while the page follows the pane's width.
+    /// Scrolling changes only the clip origin. Moving an object can extend the page below it.
+    private func fitPage(dragging: Bool = false) {
+        let width = scroll.contentView.frame.width
+        guard width > 0 else { return }
+        let page = Easel.pageBounds(items: sheet.document.items)
+        var extent = NSRect(x: page.x, y: page.y, width: page.width, height: page.height)
+        if dragging {
+            // Keep the point under the pointer stable until the edit is committed.
+            extent.origin = sheet.bounds.origin
+            extent.size.width = sheet.bounds.width
+            extent.size.height = max(sheet.bounds.height, page.y + page.height - extent.minY)
+        }
+        guard extent.width > 0 else { return }
+        let size = NSSize(width: width, height: extent.height * width / extent.width)
+        guard sheet.bounds != extent || sheet.frame.size != size else { return }
         let clip = scroll.contentView
-        let home = Easel.home(width: max(Double(bounds.width), 300))
-        sheet.home = NSRect(x: home.x, y: home.y, width: home.width, height: home.height)
-        // Before the first fit the view is on the home sheet's top left.
-        let visible = placed ? sheet.visibleRect : NSRect(origin: .zero, size: clip.bounds.size)
-        let current = sheet.bounds
-        let e = Easel.extent(home: home, items: sheet.document.items.map(\.frame),
-                             visible: .init(x: visible.minX, y: visible.minY, width: visible.width, height: visible.height),
-                             keeping: shrink || !placed ? nil : .init(x: current.minX, y: current.minY, width: current.width, height: current.height))
-        let extent = NSRect(x: e.x, y: e.y, width: e.width, height: e.height)
-        if placed, extent == current { return }
-        adjusting = true
-        defer { adjusting = false }
-        sheet.setFrameSize(extent.size)
-        sheet.setBoundsOrigin(extent.origin)
-        clip.scroll(to: NSPoint(x: visible.minX - extent.minX, y: visible.minY - extent.minY))
+        let anchor = sheet.frame.width > 0 ? sheet.visibleRect.origin : extent.origin
+        sheet.setFrameSize(size)
+        sheet.bounds = extent
+        sheet.home = NSRect(x: 0, y: 0, width: Easel.pageWidth, height: Easel.canvasHeight)
+        let desired = NSRect(origin: sheet.convert(anchor, to: clip), size: clip.bounds.size)
+        clip.scroll(to: clip.constrainBoundsRect(desired).origin)
         scroll.reflectScrolledClipView(clip)
-        placed = true
     }
 
-    /// View ▸ Zoom In, Zoom Out and Actual Size (⌘+ ⌘− ⌘0) on an easel: its magnification, in a
-    /// page's zoom steps, round the middle of the view.
     var zoomLevel: Double {
         get { Easel.zoomLevel(magnification: Double(scroll.magnification)) }
         set {
-            let visible = sheet.visibleRect
-            let middle = NSPoint(x: visible.midX, y: visible.midY)
-            adjusting = true
-            scroll.magnification = CGFloat(Easel.magnification(zoomLevel: newValue))
-            adjusting = false
-            // Grow the canvas round the new view first, then put the same canvas point back in its middle,
-            // measured on the view as it is (insets and scrollers included).
-            updateExtent(shrink: false)
             let clip = scroll.contentView
-            let now = sheet.visibleRect
-            clip.scroll(to: NSPoint(x: clip.bounds.minX + middle.x - now.midX, y: clip.bounds.minY + middle.y - now.midY))
-            scroll.reflectScrolledClipView(clip)
-            settle()
+            scroll.setMagnification(CGFloat(Easel.magnification(zoomLevel: newValue)),
+                                    centeredAt: NSPoint(x: clip.bounds.midX, y: clip.bounds.midY))
         }
+    }
+}
+
+/// At less than Actual Size the page stays centred horizontally in the pane.
+private final class EaselClipView: NSClipView {
+    override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
+        var result = super.constrainBoundsRect(proposedBounds)
+        if let documentView, result.width > documentView.frame.width {
+            result.origin.x = documentView.frame.midX - result.width / 2
+        }
+        return result
     }
 }
 
@@ -228,7 +211,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     var onToolDone: () -> Void = {}
     /// Items moved under a drag: the canvas grows to take them in (#580).
     var onDragged: () -> Void = {}
-    /// The home sheet the title is centred over (#580: the canvas around it has no edge). Unset, the bounds.
+    /// The title stays centred on the original page, including in a legacy board with an overhang.
     var home: NSRect? { didSet { if home != oldValue { needsLayout = true } } }
     /// A tool's key was pressed (Arc: V, I, T, O, R, A, P), or Escape with a tool in hand.
     var onToolKey: (Easel.Tool) -> Void = { _ in }
@@ -257,7 +240,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     /// A corner of the picked item being dragged (Arc's AspectRatioControlPoints).
     private var resizing: (corner: Easel.Corner, from: Easel.Rect)?
     /// The title box is being typed in: the pill acts on it.
-    private var titlePicked = false { didSet { placeSizePill() } }
+    private var titlePicked = false { didSet { needsDisplay = true; placeSizePill() } }
     /// Arc's black pill beside a picked text box: +, Aa, − (text size).
     private let sizePill = EaselSizePill()
     /// Arc's colour picker over a picked shape.
@@ -296,7 +279,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     private let backdrop: NSImage?
     private(set) var transientPictures: [String: Data]?
 
-    init(document: Easel, backdrop: NSImage? = nil, transientPictures: [String: Data]? = nil) {
+    init(document: Easel, backdrop: NSImage? = nil, transientPictures: [String: Data]? = nil, selectTitle: Bool = false) {
         self.backdrop = backdrop
         self.transientPictures = transientPictures
         self.document = document
@@ -317,6 +300,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         sizePill.onStep = { [weak self] step in self?.resizeSelectedText(by: step) }
         sizePill.onStyle = { [weak self] in self?.cycleSelectedStyle() }
         addSubview(sizePill)
+        titlePicked = selectTitle
         colorPicker.isHidden = true
         colorPicker.onPick = { [weak self] shade in self?.setShade(shade) }
         addSubview(colorPicker)
@@ -347,8 +331,9 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         super.layout()
         let area = home ?? bounds
         let w = min(CGFloat(Easel.titleWidth), area.width - 40)
-        title.frame = NSRect(x: area.minX + (area.width - w) / 2, y: CGFloat(Easel.titleTop) + 24, width: w, height: 48)
+        title.frame = NSRect(x: area.minX + (area.width - w) / 2, y: CGFloat(Easel.titleTop), width: w, height: 48)
         for item in document.items { texts[item.id]?.frame = rect(item.frame) }
+        if titlePicked { placeSizePill() }
     }
 
     private func rect(_ r: Easel.Rect) -> NSRect { NSRect(x: r.x, y: r.y, width: r.width, height: r.height) }
@@ -405,6 +390,9 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         backdrop?.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         for item in document.items + [preview].compactMap({ $0 }) { draw(item) }
         if stroke.count > 1, let s = Easel.freehand(stroke) { draw(s) }
+        if titlePicked {
+            drawSelection(title.frame.insetBy(dx: -4, dy: -4), text: true, handles: true)
+        }
         for item in document.items where picked.contains(item.id) {
             if Easel.resizes(item.kind) {
                 // Arc 1.172.1: a square 2 pt outline on the item's edge (#7FB8D6) and, at each corner,
@@ -412,25 +400,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
                 // outline, with the same four dots at its corners and none on its edges (Arc 1.174.1, #680).
                 let isText: Bool = { if case .text = item.kind { return true }; return false }()
                 let r = isText ? rect(item.frame).insetBy(dx: -4, dy: -4) : rect(item.frame)
-                if isText {
-                    Self.selection.setStroke()
-                    let path = NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6)
-                    path.lineWidth = 2
-                    path.stroke()
-                } else {
-                    Self.arcSelection.setStroke()
-                    let path = NSBezierPath(rect: r.insetBy(dx: -1, dy: -1))
-                    path.lineWidth = 2
-                    path.stroke()
-                }
-                // Handles only when it is picked alone: a group doesn't resize.
-                guard picked.count == 1 else { continue }
-                for c in [NSPoint(x: r.minX, y: r.minY), NSPoint(x: r.maxX, y: r.minY), NSPoint(x: r.minX, y: r.maxY), NSPoint(x: r.maxX, y: r.maxY)] {
-                    Self.arcSelection.setFill()
-                    NSBezierPath(ovalIn: NSRect(x: c.x - 3.75, y: c.y - 3.75, width: 7.5, height: 7.5)).fill()
-                    NSColor.black.setFill()
-                    NSBezierPath(ovalIn: NSRect(x: c.x - 1.5, y: c.y - 1.5, width: 3, height: 3)).fill()
-                }
+                drawSelection(r, text: isText, handles: picked.count == 1)
             } else if case .link = item.kind {
                 // Arc: the card's own rounded edge, in the selection blue, no handles.
                 Self.arcSelection.setStroke()
@@ -463,6 +433,23 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             else { p.move(to: NSPoint(x: g.from, y: g.position)); p.line(to: NSPoint(x: g.to, y: g.position)) }
             p.lineWidth = 1
             p.stroke()
+        }
+    }
+
+    private func drawSelection(_ rect: NSRect, text: Bool, handles: Bool) {
+        let path = text ? NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+                        : NSBezierPath(rect: rect.insetBy(dx: -1, dy: -1))
+        (text ? Self.selection : Self.arcSelection).setStroke()
+        path.lineWidth = 2
+        path.stroke()
+        guard handles else { return }
+        for x in [rect.minX, rect.maxX] {
+            for y in [rect.minY, rect.maxY] {
+                Self.arcSelection.setFill()
+                NSBezierPath(ovalIn: NSRect(x: x - 3.75, y: y - 3.75, width: 7.5, height: 7.5)).fill()
+                NSColor.black.setFill()
+                NSBezierPath(ovalIn: NSRect(x: x - 1.5, y: y - 1.5, width: 3, height: 3)).fill()
+            }
         }
     }
 
@@ -655,7 +642,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
 
     override func mouseDragged(with event: NSEvent) {
         guard let start = dragStart, let last = dragLast else { return }
-        // A drag past the view's edge scrolls on: the canvas has no edge (#580).
+        // An edit near the edge scrolls the visible page.
         autoscroll(with: event)
         defer { onDragged() }
         let p = point(event)

@@ -30,3 +30,13 @@ final class JSONStore<T: Codable> {
 extension EaselFiles {
     static var deleted: Set<UUID> = []
 }
+
+// The standalone browser fixture snapshots open pages without launching the export service.
+enum EaselWebExport {
+    struct Source {
+        let directory: URL
+        let open: [UUID: Easel]
+        let deleted: Set<UUID>
+        let selected: UUID?
+    }
+}

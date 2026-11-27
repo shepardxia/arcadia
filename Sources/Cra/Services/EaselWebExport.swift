@@ -191,20 +191,19 @@ enum EaselWebExport {
 
     private static func objects(in doc: Easel, image: (String?) throws -> String?) throws -> [[String: Any]] {
         typealias JSON = [String: Any]
-        let left = min(0, doc.items.map(\.frame.x).min() ?? 0)
-        let top = min(0, doc.items.map(\.frame.y).min() ?? 0)
-        let width = max(1000, doc.items.map { $0.frame.x + $0.frame.width }.max() ?? 0) - left
+        let page = Easel.pageBounds(items: doc.items)
+        let left = page.x, top = page.y, width = page.width
         func text(_ string: String, style: Easel.FontStyle?, size: Double, title: Bool = false) -> JSON {
             let family = switch style { case .mono: "mono"; case .wide: "hip"; case .serif: "fancy"; default: "clean" }
             let paragraph = size >= 70 ? "ultra" : size >= 52 ? "h0" : size >= 34 ? "h1" : size >= 22 || title ? "h2" : "body"
             return ["type": "text", "string": string, "paragraphStyle": paragraph, "fontFamily": family,
-                    "pointSize": size * 1000 / width, "alignment": title ? "center" : "left"]
+                    "pointSize": size * Easel.pageWidth / width, "alignment": title ? "center" : "left"]
         }
         func object(_ id: UUID, _ frame: Easel.Rect, _ z: Int, _ content: JSON) -> JSON {
             ["id": id.uuidString, "zIndex": z, "content": content,
              "frame": ["x": (frame.x - left) / width, "y": (frame.y - top) / width, "width": frame.width / width, "height": frame.height / width]]
         }
-        let heading = Easel.Rect(x: (1000 - Easel.titleWidth) / 2, y: Easel.titleTop + 24, width: Easel.titleWidth, height: 48)
+        let heading = Easel.Rect(x: (Easel.pageWidth - Easel.titleWidth) / 2, y: Easel.titleTop, width: Easel.titleWidth, height: 48)
         var out = [object(doc.id, heading, 0, text(doc.title, style: doc.titleStyle, size: doc.titleSize ?? 34, title: true))]
         for (i, item) in doc.items.enumerated() {
             try Task.checkCancellation()

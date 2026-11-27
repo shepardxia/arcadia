@@ -29,6 +29,21 @@ enum EaselBrowserTests {
         precondition(canvas.layer!.backgroundColor!.alpha == 1, "returning to Peek restores its opaque background")
         browser.close()
 
+        let fresh = Easel()
+        func openedTitlePill() -> Bool {
+            let page = EaselBrowser(frame: NSRect(x: 0, y: 0, width: 800, height: 600), url: fresh.url, delegate: nil)
+            defer { page.close() }
+            page.canvasView.layoutSubtreeIfNeeded()
+            let sheet = page.canvasView.sheetView
+            guard let title = sheet.subviews.compactMap({ $0 as? NSTextField }).first,
+                  let pill = sheet.subviews.compactMap({ $0 as? EaselSizePill }).first else { fatalError("missing Easel title") }
+            precondition(title.frame.minY == 52)
+            if !pill.isHidden { precondition(pill.frame.minY == title.frame.minY) }
+            return !pill.isHidden
+        }
+        precondition(openedTitlePill(), "a new Easel opens with its title selected")
+        precondition(!openedTitlePill(), "reopening the saved page does not select the title")
+
         // The capture menu's New Easel and Send To…: a capture that knows its page becomes a card
         // that can go live, as big as it was on the page (at most 640 pt); without it, a picture.
         let shot = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 800, pixelsHigh: 400, bitsPerSample: 8, samplesPerPixel: 4,

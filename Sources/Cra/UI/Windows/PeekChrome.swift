@@ -444,6 +444,8 @@ struct PeekSource {
     let rect: NSRect
     let image: CGImage?
     let fromLink: Bool
+    var id: UUID?
+    var href: String?
     /// How long a Peek waits for Chromium's answers before it opens or closes without them.
     static let wait: TimeInterval = 0.09
 
@@ -501,6 +503,7 @@ final class PeekTransition {
     private let columnFrame: NSRect
     private let source: NSRect
     private let hasLinkPicture: Bool
+    private var openingBeganAt: CFTimeInterval?
     static let easeOutCubic = CAMediaTimingFunction(controlPoints: 0.215, 0.61, 0.355, 1)
 
     /// `card`, `column` and `source` (the link, or the whole area) in `window`'s coordinates; the
@@ -555,8 +558,10 @@ final class PeekTransition {
         group.opacity = 0
         buttons.opacity = 0
         CATransaction.commit()
-        window.addChildWindow(panel, ordered: .above)
-        panel.orderFront(nil)
+        if window.isVisible {
+            window.addChildWindow(panel, ordered: .above)
+            panel.orderFront(nil)
+        }
     }
 
     /// The layers' places at one moment, without animation.
@@ -583,8 +588,7 @@ final class PeekTransition {
     }
 
     /// Runs `moments` (sampled every 1/120 s over `duration`) on every layer, starting `lead` ahead.
-    private func run(_ moments: [PeekLayout.Moment], duration: Double, keepEnd: Bool, done: @escaping () -> Void) {
-        let begin = CACurrentMediaTime() + Self.lead
+    private func run(_ moments: [PeekLayout.Moment], duration: Double, begin: CFTimeInterval, keepEnd: Bool, done: @escaping () -> Void) {
         let times = moments.indices.map { NSNumber(value: Double($0) / Double(max(1, moments.count - 1))) }
         let all = moments.map(values)
         func animate(_ layer: CALayer, _ keyPath: String, _ vals: [Any]) {
@@ -663,10 +667,32 @@ final class PeekTransition {
         CATransaction.commit()
     }
 
+    func updateCardImage(_ image: CGImage) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        card.contents = image
+        CATransaction.commit()
+    }
+
     /// Out of the link (or the area) to the card's frame; `done` once it has landed.
     func open(done: @escaping () -> Void) {
         let d = PeekLayout.openDuration
-        run(Self.samples(d) { PeekLayout.opening(from: self.source, to: self.cardFrame, at: $0) }, duration: d, keepEnd: false, done: done)
+        let begin = CACurrentMediaTime() + Self.lead
+        openingBeganAt = begin
+        run(Self.samples(d) { PeekLayout.opening(from: self.source, to: self.cardFrame, at: $0) },
+            duration: d, begin: begin, keepEnd: false, done: done)
+    }
+
+    /// Retrace only the part of the opening that was displayed. The same panel still has both
+    /// pictures, so the real page can remain hidden until the close finishes.
+    func retractOpening(done: @escaping () -> Void) {
+        let now = CACurrentMediaTime()
+        guard let begin = openingBeganAt, now > begin else { done(); return }
+        let elapsed = min(now - begin, PeekLayout.openDuration)
+        let frames = Self.samples(elapsed) { t in
+            PeekLayout.opening(from: self.source, to: self.cardFrame, at: elapsed - t)
+        }
+        run(frames, duration: elapsed, begin: now, keepEnd: true, done: done)
     }
 
     /// Back into the link (or out to the area, fading); `done` once it is gone.
@@ -676,7 +702,7 @@ final class PeekTransition {
         let d = PeekLayout.closeDuration(scale: scale)
         // The panel goes at the end, and the real link is under the picture.
         run(Self.samples(d) { PeekLayout.closing(from: self.cardFrame, to: target, at: $0, duration: scale) },
-            duration: d, keepEnd: true, done: done)
+            duration: d, begin: CACurrentMediaTime() + Self.lead, keepEnd: true, done: done)
     }
 
     func remove() {
@@ -685,8 +711,8 @@ final class PeekTransition {
     }
 
     /// A view's own drawing at its window's scale (the layer tree: Cra's views, not a page
-    /// window), with `page` drawn over `pageRect` (the view's coordinates, y up) when given.
-    static func picture(of view: NSView, page: CGImage? = nil, pageRect: NSRect = .zero) -> CGImage? {
+    /// window). A Chromium viewport occupies its page layer, below any floating toolbar.
+    static func picture(of view: NSView, page: CGImage? = nil, in pageView: NSView? = nil) -> CGImage? {
         view.layoutSubtreeIfNeeded()
         // AppKit hangs the subviews' layers under the view's only when the window displays;
         // before that render(in:) drew the card's navy background alone, without its bar or page.
@@ -703,9 +729,21 @@ final class PeekTransition {
             ctx.translateBy(x: 0, y: view.bounds.height)
             ctx.scaleBy(x: 1, y: -1)
         }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        var viewport: CALayer?
+        if let page, let parent = pageView?.layer {
+            let image = CALayer()
+            image.frame = parent.bounds
+            image.contents = page
+            image.contentsGravity = .resize
+            parent.addSublayer(image)
+            viewport = image
+        }
         layer.render(in: ctx)
+        viewport?.removeFromSuperlayer()
+        CATransaction.commit()
         ctx.restoreGState()
-        if let page { ctx.draw(page, in: pageRect) }
         return ctx.makeImage()
     }
 }

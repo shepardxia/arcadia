@@ -2885,6 +2885,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         let clickAge = sinceMouseDown ?? CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
         let fractionPointer = pageFrame.contains(m)
             ? CGPoint(x: (m.x - pageFrame.minX) / pageFrame.width, y: (pageFrame.maxY - m.y) / pageFrame.height) : nil
+        let id = UUID()
+        var href: String?
         var fraction: CGRect??
         var picture: CGImage??
         var answered = false
@@ -2900,19 +2902,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             switch PeekLayout.origin(link: link, pointer: window.convertPoint(fromScreen: m), sinceMouseDown: clickAge, page: page) {
             case .link(let rect)?:
                 let image = (found.flatMap { f in (picture ?? nil).flatMap { PeekSource.crop($0, to: f) } })
-                completion(PeekSource(tabID: tabID, rect: rect, image: image, fromLink: true))
+                completion(PeekSource(tabID: tabID, rect: rect, image: image, fromLink: true, id: id, href: href))
             case .click(let rect)?:
                 completion(PeekSource(tabID: tabID, rect: rect, image: nil, fromLink: false))
             case nil:
                 completion(nil)
             }
         }
-        let script = PeekLayout.sourceScript(pointer: fractionPointer)
+        let script = PeekLayout.sourceScript(pointer: fractionPointer, id: id)
         let params = (try? JSONSerialization.data(withJSONObject: ["expression": script, "returnByValue": true]))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         rt.browser.evaluate(inIsolatedWorld: PageScript.world, params: params) { result, _ in
-            let found = PeekSource.value(result).flatMap(PeekLayout.fraction(fromScript:))
-            DispatchQueue.main.async { if fraction == nil { fraction = .some(found) }; finish(false) }
+            let value = PeekSource.value(result)
+            DispatchQueue.main.async {
+                guard !answered else { return }
+                href = value?["href"] as? String
+                fraction = .some(value.flatMap(PeekLayout.fraction(fromScript:)))
+                finish(false)
+            }
         }
         rt.browser.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"png","optimizeForSpeed":true}"#) { shot, _ in
             let image = PeekSource.image(fromScreenshot: shot)
@@ -2941,7 +2948,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         // Where it grew from, as the page measures it: a link to the same address there stands in for one the page
         // re-rendered meanwhile (X's timeline).
         let near = PeekLayout.fraction(of: source.rect, in: window.convertFromScreen(pageFrame))
-        let params = (try? JSONSerialization.data(withJSONObject: ["expression": PeekLayout.sourceAgainScript(near: near), "returnByValue": true]))
+        let params = (try? JSONSerialization.data(withJSONObject: ["expression": PeekLayout.sourceAgainScript(near: near, id: source.id, href: source.href), "returnByValue": true]))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         rt.browser.evaluate(inIsolatedWorld: PageScript.world, params: params) { [weak window, weak rt] result, _ in
             let answer = PeekSource.answer(result)
@@ -3044,7 +3051,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     private var peeks: [LittleWindowController] { app.littleWindows.filter { $0.peekParent === self } }
 
     /// The Peek on screen over this window: not waiting behind another tab, not on its way out.
-    private var frontPeek: LittleWindowController? {
+    var frontPeek: LittleWindowController? {
         peeks.first { !$0.isParked && !$0.closingPeek && $0.window?.isVisible == true }
     }
 

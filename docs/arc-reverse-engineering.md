@@ -4241,6 +4241,13 @@ links, A near the top left and B near the bottom right, real HID Shift-clicks (`
   .77, .84, .91, .93, .98 of the way a frame apart (Arc .60, .77, .85, .91, .95, .97), its bottom edge .34,
   .59, .71, .80, .87, .91 (Arc .31, .54, .73, .82, .89, .94), and it closed back into the link.
 
+On the private branch, a close during the opening retraces the elapsed part of that opening
+with the same pictures. The ordinary settled close still looks up the link's current position.
+The isolated-world lookup associates the address with the Peek that opened it and searches open
+shadow roots if a page replaces the link. Opening and closing snapshots composite the Chromium
+viewport inside the native page layer, below the floating toolbar. Retracing is an implementation
+choice. The cited Arc recordings measure completed opens and closes.
+
 ### Peek, the window's shadow and its edges (Arc 1.172.1, 6 Nov 2026, PR #222, offline Arc)
 Offline Arc (fake home, network blocked) in a 1100 × 760 pt window at 100,80, a Peek opened by a HID
 Shift-click on a lab page's link, then HID clicks and drags; Peek open or closed read from AX (its Close button,

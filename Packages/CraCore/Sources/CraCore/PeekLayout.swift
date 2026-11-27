@@ -238,7 +238,7 @@ public enum PeekLayout {
     /// (Reddit's posts, GitHub #359). Its answer is the link's rect in fractions of the visual
     /// viewport, or null. It keeps the link for `sourceAgainScript`. Runs in Cra's isolated world,
     /// where the page can't replace the DOM's functions.
-    public static func sourceScript(pointer: CGPoint?) -> String {
+    public static func sourceScript(pointer: CGPoint?, id: UUID? = nil) -> String {
         let x = pointer.map { "\(Double($0.x))" } ?? "NaN", y = pointer.map { "\(Double($0.y))" } ?? "NaN"
         return """
         (() => {
@@ -249,9 +249,10 @@ public enum PeekLayout {
           const px = \(x) * vv.width + vv.offsetLeft, py = \(y) * vv.height + vv.offsetTop;
           let a = isFinite(px) ? link(deep(r => r.elementFromPoint(px, py))) : null;
           if (!a) a = link(deep(r => r.activeElement));
-          window.__craPeekSource = a || null;
-          window.__craPeekHref = a ? a.href : null;
-          return a ? \(sourceRectJS) : null;
+          window.__craPeekSource = a ? new WeakRef(a) : null;
+          window.__craPeekID = "\(id?.uuidString ?? "")";
+          window.__craPeekHref = a ? (typeof a.href === 'string' ? a.href : new URL(a.href.baseVal, a.baseURI).href) : null;
+          return a ? {...\(sourceRectJS), href: window.__craPeekHref} : null;
         })()
         """
     }
@@ -260,33 +261,45 @@ public enum PeekLayout {
     /// re-renders while the Peek is open (X's timeline, #682) swaps the link's element for a new one; then a link
     /// to the same address at the place the Peek grew from (`near`, fractions of the view, y down) stands in for
     /// it, else the nearest link to that address on the page.
-    public static func sourceAgainScript(near: CGRect?) -> String {
+    public static func sourceAgainScript(near: CGRect?, id: UUID? = nil, href: String? = nil) -> String {
         let x = near.map { "\(Double($0.midX))" } ?? "NaN", y = near.map { "\(Double($0.midY))" } ?? "NaN"
+        let address = href.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) } ?? "null"
         return """
         (() => {
           const vv = visualViewport;
-          let a = window.__craPeekSource;
-          if (!(a && a.isConnected)) {
+          const samePeek = window.__craPeekID === "\(id?.uuidString ?? "")";
+          const href = \(address) ?? (samePeek ? window.__craPeekHref : null);
+          const addressOf = e => typeof e.href === 'string' ? e.href : new URL(e.href.baseVal, e.baseURI).href;
+          let a = samePeek ? window.__craPeekSource?.deref() : null;
+          if (!(a && a.isConnected && a.matches('a[href], area[href]') && addressOf(a) === href)) {
             a = null;
-            const href = window.__craPeekHref;
             if (href) {
-              const up = e => e.parentElement || (e.parentNode && e.parentNode.host) || null;
-              const link = e => { for (; e; e = up(e)) if (e.matches && e.matches('a[href], area[href]')) return e; return null; };
-              const deep = find => { let e = find(document); while (e && e.shadowRoot) { const i = find(e.shadowRoot); if (!i || i === e) break; e = i; } return e; };
               const px = \(x) * vv.width + vv.offsetLeft, py = \(y) * vv.height + vv.offsetTop;
-              const here = isFinite(px) ? link(deep(r => r.elementFromPoint(px, py))) : null;
-              if (here && here.href === href) a = here;
-              else {
+              let here = Number.isFinite(px) ? document.elementFromPoint(px, py) : null;
+              while (here?.shadowRoot) {
+                const inner = here.shadowRoot.elementFromPoint(px, py);
+                if (!inner || inner === here) break;
+                here = inner;
+              }
+              for (; here; here = here.parentElement || here.getRootNode().host) {
+                if (here.matches('a[href], area[href]') && addressOf(here) === href) { a = here; break; }
+              }
+              if (!a) {
                 let best = Infinity;
-                for (const c of document.querySelectorAll('a[href], area[href]')) {
-                  if (c.href !== href) continue;
-                  const r = c.getBoundingClientRect();
-                  if (!r.width || !r.height) continue;
-                  const d = isFinite(px) ? Math.hypot(r.left + r.width / 2 - px, r.top + r.height / 2 - py) : 0;
-                  if (d < best) { best = d; a = c; }
+                const roots = [document];
+                while (roots.length) {
+                  const root = roots.pop();
+                  for (const e of root.querySelectorAll('*')) {
+                    if (e.shadowRoot) roots.push(e.shadowRoot);
+                    if (!e.matches('a[href], area[href]') || addressOf(e) !== href) continue;
+                    const r = e.getBoundingClientRect();
+                    if (!r.width || !r.height || r.right <= vv.offsetLeft || r.bottom <= vv.offsetTop ||
+                        r.left >= vv.offsetLeft + vv.width || r.top >= vv.offsetTop + vv.height) continue;
+                    const d = Number.isFinite(px) ? Math.hypot(r.left + r.width / 2 - px, r.top + r.height / 2 - py) : 0;
+                    if (d < best) { best = d; a = e; }
+                  }
                 }
               }
-              window.__craPeekSource = a;
             }
           }
           return a ? \(sourceRectJS) : null;

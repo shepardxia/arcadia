@@ -195,6 +195,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     private var openingPeek = false
     /// The pictures moving while the Peek opens or closes.
     private var transition: PeekTransition?
+    private var openingPictureNavigation: Int?
     /// The link the Peek grew out of, which it closes back into (nil: the whole area).
     private var peekSource: PeekSource?
     private var commandPanel: CommandBarPanel!
@@ -441,7 +442,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         // CEF hands the page window over at its own small frame: shown during a Peek's open it
         // flashed as a black block in the corner.
         // A Peek waiting on its tab shows it when it is back (unparkPeek).
-        if openingPeek || isParked || isCard { w.contentView?.isHidden = true }
+        if openingPeek || closingPeek || isParked || isCard { w.contentView?.isHidden = true }
         w.ignoresMouseEvents = isParked || isCard
         window.addChildWindow(w, ordered: .above)
         syncFloatingBar()
@@ -1016,14 +1017,15 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
                                    column: pw.convertFromScreen(controls.frame), columnImage: controls.contentView.flatMap { PeekTransition.picture(of: $0) },
                                    source: source?.rect ?? pw.convertFromScreen(parent.peekArea()), sourceImage: source?.image)
             self.transition = t
+            self.captureOpeningPage()
             // Next turn, with the panel on its way to the screen.
             DispatchQueue.main.async { [weak self, weak t] in
                 guard let self, let t, self.transition === t, !self.closingPeek else { return }
                 // A Peek gone by then (Expand, Add To Split, a close) never veils the page, nor
                 // one waiting on its tab.
                 let peek = self.peekID
-                DispatchQueue.main.asyncAfter(deadline: .now() + PeekTransition.lead) { [weak self, weak parent] in
-                    guard self?.isParked != true else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + PeekTransition.lead) { [weak self, weak parent, weak t] in
+                    guard let self, let t, self.transition === t, !self.isParked, !self.closingPeek else { return }
                     parent?.showPeekVeil(for: peek)
                 }
                 self.landPeek(t)
@@ -1031,17 +1033,44 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         }
     }
 
+    /// Chromium draws in a separate window. Its first committed viewport can join the moving
+    /// card while that window is hidden, without delaying the animation for a slow navigation.
+    private func captureOpeningPage() {
+        guard openingPeek, !closingPeek, !isParked, let t = transition, let browser,
+              browser.isCreated, browser.hasCommittedLoad, hasPage,
+              openingPictureNavigation != browser.navigationStarts else { return }
+        let navigation = browser.navigationStarts
+        openingPictureNavigation = navigation
+        capturePeekPage(browser) { [weak self, weak t, weak browser] page in
+            guard let self, let t, self.transition === t, self.openingPeek, !self.closingPeek,
+                  !self.isParked, let browser, self.browser === browser, browser.navigationStarts == navigation,
+                  let page else { return }
+            if let image = PeekTransition.picture(of: self.shell, page: page, in: self.shell.page) {
+                t.updateCardImage(image)
+            }
+        }
+    }
+
+    private func capturePeekPage(_ browser: CraBrowser, completion: @escaping (CGImage?) -> Void) {
+        browser.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"png","optimizeForSpeed":true,"captureBeyondViewport":false}"#) { result, _ in
+            let image = PeekSource.image(fromScreenshot: result)
+            DispatchQueue.main.async { completion(image) }
+        }
+    }
+
     private func landPeek(_ t: PeekTransition) {
         t.open { [weak self, weak t] in
-            guard let self, let window = self.window, !self.closingPeek else { return }
+            guard let self, let t, self.transition === t, self.openingPeek, !self.isParked,
+                  !self.closingPeek, let window = self.window else { return }
             self.openingPeek = false
             window.alphaValue = 1
             for w in self.pageWindows { w.contentView?.isHidden = false }
             self.controls?.alphaValue = 1
             // The real card is on screen a frame later; the picture goes after it.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                t?.remove()
-                if self.transition === t { self.transition = nil }
+                guard self.transition === t else { return }
+                t.remove()
+                self.transition = nil
             }
         }
     }
@@ -1135,23 +1164,25 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// takes over from the real one. Expand and Add To Split don't animate.
     private func closePeekAnimated(then finish: @escaping () -> Void) {
         guard let window, let parent = peekParent, let pw = parent.window else { finish(); return }
-        let neverShown = openingPeek && transition == nil
         closingPeek = true
         parent.closeCapture(in: self)
+        if openingPeek {
+            parent.hidePeekVeil(for: peekID)
+            if let transition { transition.retractOpening(done: finish) }
+            else { finish() }
+            return
+        }
         transition?.remove()
         transition = nil
-        // Closed while it was still finding its link: it goes without having been seen.
-        if neverShown { finish(); return }
         var started = false
         // The card's screenshot and the link's place now, asked together.
         var shot: CGImage??
         // No link to look for again: the area, or the place the Peek was clicked open (#359).
         var linkNow: PeekLayout.SourceAnswer? = peekSource.map { $0.fromLink ? nil : .found($0.rect) } ?? .gone
         let start: (CGImage?) -> Void = { [weak self] page in
-            guard let self, !started else { return }
+            guard let self, self.dim != nil, !self.promoted, !started else { return }
             started = true
             let card = pw.convertFromScreen(window.frame)
-            let pageRect = self.shell.page.frame
             // Into the link where the page has it now; where it was when Chromium is late or its
             // script fails; out to the whole area, fading, only when it's gone (#682).
             let area = pw.convertFromScreen(parent.peekArea())
@@ -1168,17 +1199,18 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             }
             CraLog.note("peek closes \(how)")
             let t = PeekTransition(over: pw, card: card,
-                                   cardImage: PeekTransition.picture(of: self.shell, page: page, pageRect: pageRect),
+                                   cardImage: PeekTransition.picture(of: self.shell, page: page, in: self.shell.page),
                                    column: self.controls.map { pw.convertFromScreen($0.frame) } ?? .zero,
                                    columnImage: self.controls?.contentView.flatMap { PeekTransition.picture(of: $0) },
                                    source: back.rect, sourceImage: back.image)
             self.transition = t
-            t.close {
+            t.close { [weak self, weak t] in
+                guard let self, let t, self.transition === t else { return }
                 finish()
-                t.remove()
             }
             // The picture is on screen (the same pixels) before the real card goes, so nothing blinks.
-            DispatchQueue.main.asyncAfter(deadline: .now() + PeekTransition.lead) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + PeekTransition.lead) { [weak self, weak t] in
+                guard let self, let t, self.transition === t else { return }
                 window.alphaValue = 0
                 for w in self.pageWindows { w.alphaValue = 0 }
                 self.controls?.alphaValue = 0
@@ -1197,12 +1229,9 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { ready(true) }
         guard let b = browser, hasPage else { shot = .some(nil); ready(false); return }
-        b.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"jpeg","quality":85,"optimizeForSpeed":true}"#) { result, _ in
-            let image = PeekSource.image(fromScreenshot: result)
-            DispatchQueue.main.async {
-                if shot == nil { shot = .some(image) }
-                ready(false)
-            }
+        capturePeekPage(b) { image in
+            shot = .some(image)
+            ready(false)
         }
     }
 
@@ -1225,12 +1254,14 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         // windowWillClose, with its window still visible. Unmarked, it stayed the Peek in front, and the
         // sidebar's address field kept its page for every tab after (#706). The flag syncs the field.
         if closingPeek { peekParent?.syncPeekAddress() } else { closingPeek = true }
-        if !promoted, let pw = peekParent?.window, NSApp.isActive { pw.makeKeyAndOrderFront(nil) }
+        if !promoted, !isParked, let parent = peekParent, parent.frontPeek == nil,
+           let pw = parent.window, pw.isMainWindow, NSApp.isActive { pw.makeKey() }
     }
 
     /// The Expand button: the page becomes a new tab, or with ⌘ held and Settings ▸ Links ▸ "⌘-click
     /// Expand opens in the tab" on, loads in the tab the Peek came from (PeekExpand, GitHub #380).
     func expandPeek(commandClick: Bool) {
+        guard !closingPeek else { return }
         let source = peekSourceTab.flatMap { store.item($0) != nil ? $0 : nil }
         switch PeekExpand.target(commandClick: commandClick, hasSourceTab: source != nil, settings: store.settings) {
         case .newTab: promote(to: nil)
@@ -1252,7 +1283,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// Add To Split: the peeked page becomes a tab and joins the tab under the Peek as a split
     /// pane, live as it is (Arc's openInSplit).
     func promoteToSplit() {
-        guard let b = browser, hasPage, let parent = peekParent, let source = parent.selectedTabID else { return }
+        guard !closingPeek, let b = browser, hasPage, let parent = peekParent, let source = parent.selectedTabID else { return }
         guard parent.canAddPane(to: source) else {
             parent.showToast("Cannot Add New Pane")
             return
@@ -1672,7 +1703,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// tab, in the window already showing that space if there is one (Arc). The
     /// live browser goes with it, so history, scroll position and logins stay.
     func promote(to spaceID: UUID?) {
-        guard let b = browser, hasPage else { return }
+        guard !closingPeek, let b = browser, hasPage else { return }
         (b as? EaselBrowser)?.usePageLook()
         closePopup()
         commandBar.close()
@@ -1894,7 +1925,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// a call holds the first one: Close becomes Arc's red Confirm pill and the next close goes through
     /// (PeekCloseHold, GitHub #425). Everything else closes as before.
     func attemptPeekClose(_ attempt: PeekCloseAttempt) {
-        guard isPeek, !closingPeek else { closeWindow(); return }
+        guard isPeek else { closeWindow(); return }
+        guard !closingPeek else { return }
         let next = PeekCloseHold.after(attempt, holding: closeHold, capturingMedia: browser?.isCapturingMedia == true)
         closeHoldReset?.cancel()
         closeHoldReset = nil
@@ -1946,7 +1978,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// skipped: it refuses to act while the standard buttons are dimmed.)
     func closeWindow(archiveReason: ArchiveReason = .manual) {
         guard let window, window.isVisible || isParked else { return }
-        if isPeek, !closingPeek {
+        if isPeek {
+            guard !closingPeek else { return }
             if hasPage, !promoted, let parent = peekParent {
                 parent.closedPeek = (currentURL, peekSourceTab, store.clock.now)
             }
@@ -1954,7 +1987,11 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             if isParked {
                 closingPeek = true
             } else {
-                closePeekAnimated { [weak self] in self?.closeWindow() }
+                closePeekAnimated { [weak self] in
+                    guard let self, self.dim != nil else { return }
+                    self.prepareForClose(archiveReason: archiveReason)
+                    window.close()
+                }
                 return
             }
         }
@@ -2190,7 +2227,10 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
 
     func browser(_ browser: CraBrowser, didChangeCommittedLoad committed: Bool) {
-        if committed, browser === self.browser { stripColor.committed() }
+        if committed, browser === self.browser {
+            stripColor.committed()
+            captureOpeningPage()
+        }
         if committed { AppLinkPrompt.pageLoaded(browser) }
         syncSlowResponse(browser)
     }
@@ -2498,7 +2538,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         if dev.parent !== window {
             DevToolsWindowChrome.dock(dev)
             // As the page's window: out of sight while a Peek opens or waits on its tab.
-            if openingPeek || isParked || isCard { dev.contentView?.isHidden = true }
+            if openingPeek || closingPeek || isParked || isCard { dev.contentView?.isHidden = true }
             dev.ignoresMouseEvents = isParked || isCard
             window.addChildWindow(dev, ordered: .above)
             browser?.executeJavaScript(DevToolsWindowChrome.titleBarInsetScript(for: nil), inDevTools: true)

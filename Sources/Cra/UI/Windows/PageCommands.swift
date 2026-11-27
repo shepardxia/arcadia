@@ -7,6 +7,7 @@ import ImageIO
 /// and that window's toast.
 @MainActor
 protocol PageCommandHost: AnyObject {
+    var pageCapture: PageCaptureSession { get }
     var commandBrowser: CraBrowser? { get }
     /// The page's address and title; nil when the window shows no page.
     var commandPage: (url: String, title: String)? { get }
@@ -94,16 +95,14 @@ enum PageCommands {
         }
     }
 
-    // Each window owns its current request. A later capture supersedes a slow renderer reply.
-    private static let fullPageRequests = NSMapTable<AnyObject, NSUUID>.weakToStrongObjects()
-
     static func captureFullPage(_ host: PageCommandHost) {
+        host.pageCapture.cancel()
         guard let browser = host.commandBrowser else { return }
         let url = host.commandPage?.url
-        let request = NSUUID()
-        fullPageRequests.setObject(request, forKey: host)
+        let generation = host.pageCapture.generation
+        let navigation = browser.navigationStarts
         @MainActor func current() -> Bool {
-            fullPageRequests.object(forKey: host) === request && host.commandWindow?.isVisible == true
+            host.pageCapture.generation == generation && browser.navigationStarts == navigation && host.commandWindow?.isVisible == true
                 && host.commandBrowser === browser && host.commandPage?.url == url
         }
         // Arc's FullPageCaptureDelay is half a second. Fast screenshots go straight to the result.
@@ -112,10 +111,7 @@ enum PageCommands {
             if current() { host.showCommandToast("Capture in Progress", action: nil) }
         }
         Task { @MainActor in
-            defer {
-                progress.cancel()
-                if fullPageRequests.object(forKey: host) === request { fullPageRequests.removeObject(forKey: host) }
-            }
+            defer { progress.cancel() }
             let metrics = await captureReply(browser, "Page.getLayoutMetrics", params: "{}")
             guard current() else { return }
             guard let metrics, let layout = try? JSONSerialization.jsonObject(with: Data(metrics.utf8)) as? [String: Any],
@@ -163,17 +159,22 @@ enum PageCommands {
 
     /// Decorate the visible tab at its current viewport and scroll position.
     static func capturePortrait(_ host: PageCommandHost, anchor: NSView? = nil, quick: Bool = false) {
+        host.pageCapture.cancel()
         guard let browser = host.commandBrowser, let window = host.commandWindow else { return }
+        let generation = host.pageCapture.generation
+        let navigation = browser.navigationStarts
         let url = host.commandPage?.url
         browser.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"png","captureBeyondViewport":false}"#) { [weak browser, weak host, weak window, weak anchor] shot, _ in
             MainActor.assumeIsolated {
-                guard let host, let window, window.isVisible, let browser, browser === host.commandBrowser, host.commandPage?.url == url else { return }
+                guard let host, host.pageCapture.generation == generation, let window, window.isVisible,
+                      let browser, browser === host.commandBrowser, browser.navigationStarts == navigation, host.commandPage?.url == url else { return }
                 guard let image = MainWindowController.screenshotImage(shot) else {
                     host.showCommandToast("Capture Failed", action: nil)
                     return
                 }
-                PortraitCapture.show(image, in: window, anchor: anchor, page: host.commandPageScreenRect, quick: quick) { [weak host] png in
-                    guard let host else { return }
+                PortraitCapture.show(image, in: window, anchor: anchor, page: host.commandPageScreenRect, quick: quick) { [weak host, weak browser] png in
+                    guard let host, host.pageCapture.generation == generation, let browser,
+                          host.commandBrowser === browser, browser.navigationStarts == navigation else { return }
                     deliverCapture(png, to: host)
                 }
             }

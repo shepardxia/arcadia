@@ -246,6 +246,8 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
 
     override var containerView: NSView { container }
     override var hostWindow: NSWindow? { nil }
+    private var navigationCount = 0
+    override var navigationStarts: Int { navigationCount }
     override var currentURL: String {
         MainActor.assumeIsolated { failedURL ?? webView?.url?.absoluteString ?? pendingURL }
     }
@@ -395,6 +397,7 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        navigationCount += 1
         failedURL = nil
         setCommitted(false)
     }

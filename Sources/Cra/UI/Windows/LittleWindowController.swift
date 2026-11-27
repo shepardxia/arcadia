@@ -1936,10 +1936,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         case "copyURLQuote": PageCommands.copyURLAsQuote(self)
         case "savePageAs": PageCommands.savePageAs(self)
         case "captureFullPage":
-            pageCapture.cancel()
             PageCommands.captureFullPage(self)
         case "capturePortrait":
-            pageCapture.cancel()
             PageCommands.capturePortrait(self)
         case "jumpToSelection": PageCommands.jumpToSelection(browser)
         case "pictureInPicture": browser?.requestPictureInPicture(automatic: false)

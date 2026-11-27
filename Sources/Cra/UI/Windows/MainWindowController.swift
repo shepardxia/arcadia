@@ -792,6 +792,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         // browsers.show, so the old page stops finding) and comes back when you return.
         let findReturns = findParked && !overlay.findVisible && selected != nil && selected == findTabID
         if overlay.findVisible, selected != findTabID { hideFindBar(); findParked = true }
+        if liveFocus != browsers.visibleTabID { pageCapture.cancel() }
         if live != browsers.visibleTabIDs || liveFocus != browsers.visibleTabID
             || live.contains(where: { browsers.runtime(for: $0) == nil && store.item($0)?.isEmptyTab == false })
             || live.contains(where: browsers.waitsForItsPane) {
@@ -5431,12 +5432,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     func savePageAs() { PageCommands.savePageAs(self) }
 
     func captureFullPage() {
-        pageCapture.cancel()
         PageCommands.captureFullPage(self)
     }
 
     func capturePortrait(anchor: NSView? = nil, quick: Bool = false) {
-        pageCapture.cancel()
         PageCommands.capturePortrait(self, anchor: anchor, quick: quick)
     }
 

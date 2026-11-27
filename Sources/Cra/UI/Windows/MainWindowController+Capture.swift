@@ -4,10 +4,12 @@ import ImageIO
 
 @MainActor
 final class PageCaptureSession {
+    private(set) var generation: UInt64 = 0
     var request: UUID?
     var overlay: CaptureOverlay?
 
     func cancel() {
+        generation &+= 1
         request = nil
         // The source is going away. Dismiss without restoring focus to it.
         overlay?.onFinish = nil
@@ -63,7 +65,9 @@ extension MainWindowController {
             if point == nil && drag == nil { return }
         }
         guard session.request == nil, let source = captureSource(in: little) else { return }
+        session.cancel()
         let b = source.browser
+        let navigation = b.navigationStarts
         let request = UUID()
         session.request = request
         guard let point else { takeCapture(b, liftImageAt: nil, in: little, request: request, drag: drag); return }
@@ -78,7 +82,7 @@ extension MainWindowController {
                 guard let self, let b else { session.request = nil; return }
                 let value = result.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
                     .flatMap { ($0["result"] as? [String: Any])?["value"] as? [String: Any] }
-                guard let value, let source = self.captureSource(in: little), source.browser === b,
+                guard let value, let source = self.captureSource(in: little), source.browser === b, b.navigationStarts == navigation,
                       let rect = ContentCapture.elementRect(fromPicker: value, scale: scale, pageBounds: CGRect(origin: .zero, size: source.rect.size))
                 else { session.request = nil; return }
                 self.takeCapture(b, liftImageAt: rect, in: little, request: request)
@@ -132,12 +136,13 @@ extension MainWindowController {
     private func takeCapture(_ b: CraBrowser, liftImageAt image: CGRect?, in little: LittleWindowController?, request: UUID,
                              staysWithoutKeys: Bool = false, drag: CaptureDrag? = nil) {
         let session = little?.pageCapture ?? pageCapture
+        let navigation = b.navigationStarts
         let lift = image
         b.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"png","captureBeyondViewport":false}"#) { [weak self, weak b] shot, error in
             MainActor.assumeIsolated {
                 guard session.request == request else { return }
                 session.request = nil
-                guard drag?.cancelled != true, let self, let b, let source = self.captureSource(in: little), source.browser === b else { return }
+                guard drag?.cancelled != true, let self, let b, let source = self.captureSource(in: little), source.browser === b, b.navigationStarts == navigation else { return }
                 guard let image = Self.screenshotImage(shot) else {
                     NSLog("Cra: capture failed: %@", error ?? "no data")
                     if let little { little.showToast("Capture Failed") } else { self.showToast("Capture Failed") }

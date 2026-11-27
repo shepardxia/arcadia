@@ -127,7 +127,9 @@ final class FindBarView: NSView, NSTextFieldDelegate {
     private let overlay: OverlayState
     private let onFind: (String, Bool) -> Void   // query, forward
     private let onClose: () -> Void
-    private let card = MaterialCardView(radius: 10)
+    // Arc's BaseAssets PopoverBackground and FindInPageError, sampled in sRGB.
+    private static let errorInk = NSColor(srgbRed: 0.8584, green: 0.0994, blue: 0.1613, alpha: 1)
+    private let card = NSView()
     private let glyph = NSImageView()
     private let field = NSTextField()
     private let count = NSTextField.sidebarLabel(size: 11)
@@ -140,16 +142,26 @@ final class FindBarView: NSView, NSTextFieldDelegate {
         self.onFind = onFind
         self.onClose = onClose
         super.init(frame: .zero)
+        card.wantsLayer = true
+        card.layer?.cornerRadius = 5
         addSubview(card)
-        glyph.image = SidebarSymbols.image("magnifyingglass", size: 13)
+        updateCardColor()
+        glyph.image = IcoMoonSymbols.findSearch
         glyph.contentTintColor = .secondaryLabelColor
         glyph.imageScaling = .scaleNone
         addSubview(glyph)
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: 13)
-        field.placeholderString = "Find in page"
+        let findFont = NSFont.systemFont(ofSize: 13)
+        field.font = findFont
+        let placeholderInk = NSColor(name: nil) { appearance in
+            let ink: NSColor = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .white : .black
+            return ink.withAlphaComponent(0.25)
+        }
+        field.placeholderAttributedString = NSAttributedString(string: "Find in page...",
+            attributes: [.font: findFont, .foregroundColor: placeholderInk])
+        field.setAccessibilityLabel("Find in page")
         field.usesSingleLineMode = true
         field.cell?.isScrollable = true
         field.delegate = self
@@ -157,17 +169,37 @@ final class FindBarView: NSView, NSTextFieldDelegate {
         count.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         count.textColor = .secondaryLabelColor
         addSubview(count)
-        for (symbol, run) in [("chevron.up", { [weak self] in self.map { $0.onFind($0.overlay.findQuery, false) } }),
-                              ("chevron.down", { [weak self] in self.map { $0.onFind($0.overlay.findQuery, true) } }),
-                              ("xmark", { [weak self] in self?.onClose() })] as [(String, () -> Void)] {
-            let b = ClosureButton(symbol: symbol, size: 13, onPress: run)
-            buttons.append(b)
-            addSubview(b)
+        let controls: [(String, String, () -> Void)] = [
+            ("chevron.up", "Previous match", { [weak self] in self?.step(forward: false) }),
+            ("chevron.down", "Next match", { [weak self] in self?.step(forward: true) }),
+            ("xmark", "Close", { [weak self] in self?.onClose() })
+        ]
+        for (symbol, label, action) in controls {
+            let button = ClosureButton(symbol: symbol, size: 12, weight: .semibold, onPress: action)
+            button.setAccessibilityLabel(label)
+            buttons.append(button)
+            addSubview(button)
         }
         observe()
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateCardColor()
+    }
+
+    private func updateCardColor() {
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        card.layer?.backgroundColor = (dark
+            ? NSColor(srgbRed: 0.0745, green: 0.1110, blue: 0.1942, alpha: 1)
+            : NSColor(srgbRed: 0.9791, green: 0.9842, blue: 1, alpha: 1)).cgColor
+    }
+
+    private func step(forward: Bool) {
+        onFind(overlay.findQuery, forward)
+    }
 
     private func observe() {
         let (visible, query, matches, active, token) = withObservationTracking {
@@ -177,8 +209,10 @@ final class FindBarView: NSView, NSTextFieldDelegate {
         }
         for v in subviews { v.isHidden = !visible }
         if field.stringValue != query { field.stringValue = query }
+        for button in buttons.dropLast() { button.isHidden = !visible || query.isEmpty || (matches ?? 0) == 0 }
         if let matches, !query.isEmpty {
-            count.stringValue = "\(matches == 0 ? 0 : active)/\(matches)"
+            count.stringValue = matches == 0 ? "NOT FOUND" : "\(active)/\(matches)"
+            count.textColor = matches == 0 ? Self.errorInk : .secondaryLabelColor
             count.isHidden = !visible
         } else {
             count.stringValue = ""
@@ -217,21 +251,19 @@ final class FindBarView: NSView, NSTextFieldDelegate {
         super.layout()
         card.frame = bounds
         let h = bounds.height
-        // padding 10, glyph, 6, field (flexible), 6, count, 6, ▲, 6, ▼, 6, ✕, padding 10.
-        var x = bounds.width - 10
-        for b in buttons.reversed() {
-            let s = b.image?.size ?? .zero
-            b.frame = NSRect(x: x - s.width, y: (h - s.height) / 2, width: s.width, height: s.height)
-            x -= s.width + 6
+        var x = bounds.width - 3
+        for button in buttons.reversed() where !button.isHidden {
+            x -= 26
+            button.frame = NSRect(x: x, y: (h - 26) / 2, width: 26, height: 26)
         }
+        x -= 4
         if !count.isHidden {
             let w = ceil(count.attributedStringValue.size().width)
             count.frame = NSRect(x: x - w - SidebarText.inset, y: (h - 14) / 2, width: w + 2 * SidebarText.inset, height: 14)
             x -= w + 6
         }
-        let gw = glyph.image?.size.width ?? 14
-        glyph.frame = NSRect(x: 10, y: 0, width: gw, height: h)
-        let fx = 10 + gw + 6
+        glyph.frame = NSRect(x: 3, y: (h - 26) / 2, width: 26, height: 26)
+        let fx: CGFloat = 32
         let fh = ceil(field.intrinsicContentSize.height)
         field.frame = NSRect(x: fx - SidebarText.inset, y: (h - fh) / 2, width: max(0, x - fx + 2 * SidebarText.inset), height: fh)
     }
@@ -248,7 +280,7 @@ final class FindBarPanel: NSPanel {
                    styleMask: [.borderless], backing: .buffered, defer: false)
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = false
+        hasShadow = true
         isMovable = false
         hidesOnDeactivate = false
     }

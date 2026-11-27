@@ -6113,6 +6113,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             if !enabled { askOnPage.reset() }
         }
         shell.findHost.isHidden = enabled
+        findPanel?.hasShadow = !enabled
         askOnPage.view.isHidden = !enabled
         let theme = focusedSpace.theme.shown
         // Not theme.isDark: the card follows macOS, so it makes a question for each appearance (#408).

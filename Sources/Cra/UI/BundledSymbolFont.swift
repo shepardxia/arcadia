@@ -30,6 +30,7 @@ enum IcoMoonSymbols {
     private static let font = BundledSymbolFont(named: "IcoMoon")
     private static let search = font.image("\u{e9cc}", points: 14)
     private static let globe = font.image("\u{e978}", points: 14)
+    static let findSearch = font.image("\u{e9cc}", points: 15)
     static let littleToolbarSearch = font.image("\u{e9cc}", points: 16)
     static let littleToolbarCopy = font.image("\u{e98a}", points: 16)
 

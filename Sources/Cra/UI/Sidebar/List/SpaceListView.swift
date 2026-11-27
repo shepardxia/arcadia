@@ -1202,6 +1202,9 @@ final class SpaceListView: NSView, NSDraggingSource {
     func beginDrag(_ id: UUID, from row: SidebarRowView, event: NSEvent) {
         hoverAt(nil)
         ui.draggingID = id
+        if store.item(id)?.isTab == true, store.selectedTabID(window: ui.windowID) != id {
+            store.selectTab(id, window: ui.windowID)
+        }
         let pb = NSPasteboardItem()
         if let data = try? JSONEncoder().encode(SidebarDragItem(id: id)) { pb.setData(data, forType: .craSidebarItem) }
         let item = NSDraggingItem(pasteboardWriter: pb)

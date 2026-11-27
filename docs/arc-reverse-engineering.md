@@ -4864,7 +4864,7 @@ Read from the arm64 slice's Swift field metadata (`__swift5_fieldmd`, case and f
   Charlie: the dropped tab goes in FIRST.
 - Cra (#266): `SidebarStore.dropIntoFolder` inserts at index 0 in the picks' order, leaves the folder's open state
   alone and peeks an open tab it took; the 0.6 s spring-loaded opening in `SpaceListView.dragUpdated` is gone.
-  Not changed: Cra still doesn't open the tab a drag picks up (only a split drop does).
+  Picking up a tab now selects it in the source window as soon as the drag starts.
 
 ### Back closes a link's tab, and history outlasts a relaunch (Arc 1.172.1, 9 Nov 2026, GitHub #273)
 - [O data] StorableSidebar.json: a tab a link opened keeps `referrerID` (the tab it came from, always equal to its

@@ -49,6 +49,8 @@ final class SidebarUIState {
     var isCompact = false
     /// The window is in macOS fullscreen (no traffic lights), not a page's element fullscreen.
     var windowFullscreen = false
+    /// Material and texture activity of the browser window, including its child panels.
+    var windowActive = true
     /// Cra is the frontmost app (Arc darkens the sidebar header's glyphs then).
     var appActive = true
     /// Page theme colour of the visible tab ("#RRGGBB" or "").

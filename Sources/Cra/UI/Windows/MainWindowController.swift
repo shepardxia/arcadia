@@ -405,12 +405,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// moving between this window and one of its page windows resigns one before the other takes it,
     /// and the sidebar must not flash its flat fill in between.
     private func refreshMaterialActive() {
-        if materialActiveNow() { shell.windowActive = true; return }
+        if materialActiveNow() { setMaterialActive(true); return }
         guard shell.windowActive else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.materialActiveNow() else { return }
-            self.shell.windowActive = false
+            self.setMaterialActive(false)
         }
+    }
+
+    private func setMaterialActive(_ active: Bool) {
+        shell.windowActive = active
+        if sidebarUI.windowActive != active { sidebarUI.windowActive = active }
     }
 
     private func materialActiveNow() -> Bool {

@@ -398,6 +398,7 @@ final class PagedGradientView: NSView {
 
     private func observe() {
         withObservationTracking {
+            noise.ownerActive = ui.windowActive
             _ = store.pagedSpaces(window: ui.windowID).map(\.theme)
             _ = store.focusedSpaceID(window: ui.windowID)
             _ = CraTuning.shared.gradientAlphaScale

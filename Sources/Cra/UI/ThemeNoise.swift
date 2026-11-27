@@ -22,6 +22,8 @@ enum NoiseTexture {
 
 /// The backdrop tiles are small Core Animation patterns, including while the window resizes.
 final class ThemeNoiseView: NSView {
+    /// The docked and floating backdrops both belong to the same browser window.
+    var ownerActive: Bool? { didSet { activityChanged() } }
     private var patterns: [SpaceThemeTexture: CALayer] = [:]
 
     override init(frame: NSRect) {
@@ -46,7 +48,8 @@ final class ThemeNoiseView: NSView {
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); activityChanged() }
 
     @objc private func activityChanged() {
-        alphaValue = window.map { $0.isKeyWindow || $0.isMainWindow ? 1 : 0.25 } ?? 1
+        let active = ownerActive ?? window.map { $0.isKeyWindow || $0.isMainWindow } ?? true
+        alphaValue = active ? 1 : 0.25
     }
 
     func apply(_ opacities: [SpaceThemeTexture: Double], spring: CASpringAnimation? = nil, preserveSettle: Bool = false) {

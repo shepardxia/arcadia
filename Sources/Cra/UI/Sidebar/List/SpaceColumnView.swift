@@ -125,6 +125,13 @@ private final class SpaceHeaderMenuTarget: NSView {
     }
 }
 
+private final class SpaceHeaderButton: NSButton {
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled, !isHiddenOrHasHiddenAncestor else { return false }
+        return sendAction(action, to: target)
+    }
+}
+
 final class SpaceHeaderView: NSView, NSTextFieldDelegate {
     private let spaceID: UUID
     private let store: SidebarStore
@@ -138,12 +145,13 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
     /// Holds the chevron at a fixed 20 pt frame, so it turns about its own centre while layout
     /// moves the box.
     private let chevronBox = NSView()
+    private let expansionButton = SpaceHeaderButton()
     private let moreTarget = SpaceHeaderMenuTarget()
     private lazy var more = SidebarGlyphButton(symbol: "ellipsis", size: 24, height: 24, iconSize: 13, weight: .semibold, help: "", colors: colors) { [weak self] in
         self?.showMenu(NSApp.currentEvent)
     }
     /// Rename Space…: the name turns into a field and the ••• into Arc's "Done".
-    private let done = NSTextField.sidebarLabel(size: 10, weight: .semibold)
+    private let done = SpaceHeaderButton()
     private var renameField: NSTextField?
     /// A Blank Window's header (Arc 1.172, #220): "This Window" with no icon or chevron, and
     /// "Move to…" at its end while the pointer is over the sidebar, which sends the window's tabs
@@ -177,7 +185,21 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
         chevron.wantsLayer = true
         chevron.frame = NSRect(x: 0, y: 0, width: 20, height: 20)
         chevronBox.addSubview(chevron)
-        done.stringValue = "Done"
+        expansionButton.title = ""
+        expansionButton.isTransparent = true
+        expansionButton.target = self
+        expansionButton.action = #selector(pressExpansion)
+        expansionButton.setAccessibilityIdentifier("sidebarSpacePinnedTabsExpansionToggler")
+        done.title = "Done"
+        done.setAccessibilityLabel(done.title)
+        for button in [expansionButton, done] {
+            button.setAccessibilityElement(true)
+            button.setAccessibilityRole(.button)
+        }
+        done.isBordered = false
+        done.font = .systemFont(ofSize: 10, weight: .semibold)
+        done.target = self
+        done.action = #selector(commitRename)
         done.isHidden = true
         symbol.imageScaling = .scaleNone
         moveTo.stringValue = "Move to…"
@@ -195,7 +217,7 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
         moreTarget.showMenu = { [weak self] event in self?.showMenu(event) }
         more.setAccessibilityElement(false)
         moreTarget.addSubview(more)
-        for v in [emoji, symbol, title, chevronBox, moreTarget, done, moveToPill, moveTo] { addSubview(v) }
+        for v in [emoji, symbol, title, chevronBox, expansionButton, moreTarget, done, moveToPill, moveTo] { addSubview(v) }
         sync()
     }
 
@@ -225,12 +247,15 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
         let wasCollapsed = collapsed
         withObservationTracking {
             guard let space = store.space(spaceID) else { return }
-            emoji.stringValue = space.emoji
-            symbol.image = SpaceIconImage.glyph(for: space, points: 13)
+            let icon = space.icon
+            emoji.stringValue = icon.emoji
+            symbol.image = SpaceIconImage.glyph(for: space, points: icon.image == nil ? 16 : 13)
             title.stringValue = space.title
             setAccessibilityLabel(space.title)
             blank = space.standaloneWindowID != nil
-            colors = SidebarColors(space.theme.palette)
+            let palette = space.theme.palette
+            colors = SidebarColors(palette)
+            symbol.contentTintColor = symbol.image?.isTemplate == true ? NSColor(palette.folderTint) : nil
             collapsed = store.isPinnedCollapsed(spaceID, window: ui.windowID)
             hide = store.hidesSpaceHeader(spaceID)
             _ = ui.renamingSpaceID
@@ -266,14 +291,16 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
     private func refresh() {
         let lit = hovering || menuOpen || renameField != nil
         title.textColor = colors.sectionTitle
-        done.textColor = colors.textTertiary
+        done.contentTintColor = colors.textTertiary
         chevron.contentTintColor = colors.textSecondary
         more.tint = colors.textSecondary
         let showsChevron = lit || collapsed
         chevron.alphaValue = showsChevron ? 1 : 0
         emoji.alphaValue = showsChevron ? 0 : 1
         symbol.alphaValue = showsChevron ? 0 : 1
-        symbol.contentTintColor = colors.textSecondary
+        expansionButton.isHidden = blank || renameField != nil
+        expansionButton.setAccessibilityLabel(collapsed ? "Expand Pinned Tabs" : "Collapse Pinned Tabs")
+        expansionButton.setAccessibilityExpanded(!collapsed)
         more.colors = colors
         moreTarget.isHidden = renameField != nil || blank
         more.isHidden = !lit
@@ -321,15 +348,14 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
         emoji.frame = emoji.frameHoldingInk(NSRect(x: 18.25 - ew / 2 - SidebarText.inset, y: (h - es.height) / 2 - 1.25,
                                                    width: ew + 2 * SidebarText.inset, height: es.height))
         symbol.frame = iconRect
+        expansionButton.frame = iconRect
         // Turned right, Arc's chevron sits a little higher than chevron.down turned about its centre.
         let (cx, cy): (CGFloat, CGFloat) = collapsed ? (18.5, h / 2 - 0.25) : (18.25, h / 2 + 0.5)
         chevronBox.frame = NSRect(x: cx - 10, y: cy - 10, width: 20, height: 20)
         let targetWidth: CGFloat = more.isHidden ? 2 : 26
         moreTarget.frame = NSRect(x: w - 5.5 - targetWidth, y: (h - 26) / 2 + 0.5, width: targetWidth, height: 26)
         more.frame = NSRect(x: 1, y: 1, width: 24, height: 24)
-        let dw = ceil(done.attributedStringValue.size().width) + 2 * SidebarText.inset
-        let dh = done.intrinsicContentSize.height
-        done.frame = NSRect(x: w - 5.5 - dw + SidebarText.inset, y: (h - dh) / 2, width: dw, height: dh)
+        done.frame = NSRect(x: w - 5.5 - 32, y: (h - 26) / 2, width: 32, height: 26)
         let mw = ceil(moveTo.attributedStringValue.size().width) + 2 * SidebarText.inset
         let mh = moveTo.intrinsicContentSize.height
         moveTo.frame = NSRect(x: w - BlankHeader.moveToEnd - mw + SidebarText.inset, y: (h - mh) / 2, width: mw, height: mh)
@@ -368,12 +394,10 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
             if !moveTo.isHidden, moveTo.frame.insetBy(dx: -6, dy: -6).contains(p) { showMenu(event) }
             return
         }
-        if renameField != nil {
-            if done.frame.insetBy(dx: -6, dy: -6).contains(p) { commitRename() }
-            return
-        }
-        _ = accessibilityPerformPress()
+        if renameField == nil { pressExpansion() }
     }
+
+    @objc private func pressExpansion() { _ = accessibilityPerformPress() }
 
     override func accessibilityPerformPress() -> Bool {
         guard !blank, renameField == nil else { return false }
@@ -468,7 +492,7 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
         refresh()
     }
 
-    private func commitRename() {
+    @objc private func commitRename() {
         guard let f = renameField, var space = store.space(spaceID) else { return }
         let name = f.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         endRename()

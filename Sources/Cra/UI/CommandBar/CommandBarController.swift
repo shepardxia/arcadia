@@ -79,6 +79,15 @@ final class CommandBarController {
         self.store = store
     }
 
+    private var currentTabID: UUID? {
+        window == .browser ? store.selectedTabID(window: engine.ownerWindowID) : nil
+    }
+
+    private func unscopedRows() -> SuggestionResult {
+        listed(engine.suggestions(for: query, mode: mode, currentTabID: currentTabID, spaceShown: spaceShown,
+                                  folderSpace: window == .browser ? focusedSpaceID : nil))
+    }
+
     var placeholder: String {
         if scope != nil { return "Search…" }
         switch mode {
@@ -103,7 +112,7 @@ final class CommandBarController {
         previewText = nil
         noticePressed = false
         observeSearchProfile()
-        result = listed(engine.suggestions(for: query, mode: mode, currentTabID: store.selectedTabID, spaceShown: spaceShown, folderSpace: window == .browser ? focusedSpaceID : nil))
+        result = unscopedRows()
         isOpen = true
         if onInstantLinks != nil { InstantLinksService.shared.prewarm(store) }
     }
@@ -120,8 +129,7 @@ final class CommandBarController {
             observeSearchProfile()
             if changedProfile, case .site = scope { cancelScope(); return }
         }
-        engine.spaceChanged()
-        if scope == .tabs { update(query: query, allowCompletion: allowCompletion) } else { relist() }
+        if scope != nil { update(query: query, allowCompletion: allowCompletion) } else { relist() }
     }
 
     private func observeSearchProfile() {
@@ -157,9 +165,9 @@ final class CommandBarController {
             case .site(let site):
                 result = listed(engine.suggestions(for: newQuery, in: site))
             case .tabs:
-                result = listed(engine.suggestions(for: newQuery, inTabsOf: focusedSpaceID ?? store.focusedSpaceID, currentTabID: store.selectedTabID))
+                result = listed(engine.suggestions(for: newQuery, inTabsOf: engine.searchSpace, currentTabID: currentTabID))
             case .actions:
-                result = listed(engine.suggestions(forActionsMatching: newQuery, currentTabID: store.selectedTabID, spaceShown: spaceShown))
+                result = listed(engine.suggestions(forActionsMatching: newQuery, currentTabID: currentTabID, spaceShown: spaceShown))
             }
             selectedIndex = 0
             previewText = nil
@@ -175,7 +183,7 @@ final class CommandBarController {
             guard let self, self.isOpen, self.query == typed else { return }
             self.relist()
         }
-        result = listed(engine.suggestions(for: newQuery, mode: mode, currentTabID: store.selectedTabID, spaceShown: spaceShown, folderSpace: window == .browser ? focusedSpaceID : nil))
+        result = unscopedRows()
         if !allowCompletion { result.inlineCompletion = nil }
         selectedIndex = 0
         previewText = nil
@@ -185,7 +193,7 @@ final class CommandBarController {
     private func relist() {
         guard scope == nil else { return }
         let selectedID = result.items.indices.contains(selectedIndex) ? result.items[selectedIndex].id : nil
-        result = listed(engine.suggestions(for: query, mode: mode, currentTabID: store.selectedTabID, spaceShown: spaceShown, folderSpace: window == .browser ? focusedSpaceID : nil))
+        result = unscopedRows()
         if !allowCompletion { result.inlineCompletion = nil }
         if let i = result.items.firstIndex(where: { $0.id == selectedID }) {
             selectedIndex = i
@@ -381,7 +389,7 @@ final class CommandBarController {
 
     /// Whether row `index` is a visited page's, which Arc's ✕ and ⌥⌘⌫ delete (#779).
     func canDelete(row index: Int) -> Bool {
-        guard scope == nil, result.items.indices.contains(index), !store.window().isIncognito else { return false }
+        guard scope == nil, result.items.indices.contains(index), !engine.incognito else { return false }
         return SuggestionDeletion.page(rowID: result.items[index].id) != nil
     }
 
@@ -392,7 +400,7 @@ final class CommandBarController {
         let i = index ?? selectedIndex
         guard canDelete(row: i), engine.delete(result.items[i]) else { return false }
         let selectedID = i == selectedIndex ? nil : result.items.indices.contains(selectedIndex) ? result.items[selectedIndex].id : nil
-        result = listed(engine.suggestions(for: query, mode: mode, currentTabID: store.selectedTabID, spaceShown: spaceShown))
+        result = unscopedRows()
         if !allowCompletion { result.inlineCompletion = nil }
         selectedIndex = result.items.firstIndex { $0.id == selectedID }
             ?? SuggestionDeletion.selection(afterDeleting: i, count: result.items.count)

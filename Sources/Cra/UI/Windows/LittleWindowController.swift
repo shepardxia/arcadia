@@ -1285,10 +1285,11 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         let prefill = hasPage ? currentURL : nil
         // Suggestions come from the normal profile even when an incognito window was in front.
         app.useNormalWindow()
-        commandBar.theme = store.focusedSpace.theme.shown
-        commandBar.focusedSpaceID = store.focusedSpaceID
+        commandBar.theme = store.space(state.targetSpaceID)?.theme.shown
+        commandBar.focusedSpaceID = state.targetSpaceID
         commandBar.spaceShown = isPeek ? nil : state.targetSpaceID
-        commandBar.engine.context = (state.targetSpaceID, state.profileID, false)
+        commandBar.engine.canPromotePage = hasPage
+        commandBar.engine.context = (state.targetSpaceID, state.profileID, peekParent?.isIncognito == true)
         commandBar.window = isPeek ? .peek : .littleWindow
         commandBar.open(mode: hasPage ? .editURL : .newTab, prefill: prefill)
         commandBar.attached = false
@@ -1402,6 +1403,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
 
     private func handleCommit(_ s: Suggestion?, typed: String, mode: CommandBarMode) {
         let query = commandBar.query
+        let historyWindow = peekParent?.windowID ?? store.lastNormalWindowID
         // address: what opens is an address entered, not a search; counted for the completion (#667).
         func open(_ url: String, address: Bool = false) {
             var url = url, entered = address
@@ -1411,8 +1413,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             case .openApp, .refuse: return
             case .search: url = commandBar.engine.searchURL(typed); entered = false
             }
-            store.recordQuerySelection(query: query, url: url)
-            if entered { store.recordTyped(url: url, profile: state.profileID) }
+            store.recordQuerySelection(query: query, url: url, window: historyWindow)
+            if entered { store.recordTyped(url: url, profile: state.profileID, window: historyWindow) }
             navigate(url)
         }
         guard let s else {
@@ -1423,7 +1425,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         }
         switch s.kind {
         case .switchToTab(let id):
-            store.recordQuerySelection(query: query, url: s.url ?? "")
+            store.recordQuerySelection(query: query, url: s.url ?? "", window: historyWindow)
             app.useNormalWindow()
             store.selectTab(id)
             app.main.showWindow(nil)

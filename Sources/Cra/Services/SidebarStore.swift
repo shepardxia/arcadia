@@ -489,7 +489,10 @@ final class SidebarStore {
     /// The tabs a window may show and the command bar may offer there: an incognito or Blank
     /// Window's own tabs, or every tab of the spaces.
     func profileTabs(window id: UUID?) -> [SidebarItem] {
-        let sid = focusedSpaceID(window: id)
+        profileTabs(fromSpace: focusedSpaceID(window: id))
+    }
+
+    func profileTabs(fromSpace sid: UUID) -> [SidebarItem] {
         if isStandalone(space: sid), let s = spaces[sid] {
             return tabs(under: s.favoritesContainerID) + tabs(under: s.pinnedContainerID) + tabs(under: s.todayContainerID)
         }
@@ -3387,8 +3390,8 @@ final class SidebarStore {
     /// An address entered in the command bar in `profile` (typed, or an Open URL or visited-page row picked;
     /// not a search): counted on its page, as Chromium's typed_count, so ⌘T completes the site's name to it
     /// (TypedCompletion, #667). A page not visited yet gets its entry now; its visit comes as it loads.
-    func recordTyped(url: String, profile: UUID?) {
-        guard url.hasPrefix("http"), !window().isIncognito else { return }
+    func recordTyped(url: String, profile: UUID?, window id: UUID? = nil) {
+        guard url.hasPrefix("http"), !window(id).isIncognito else { return }
         let key = TypedCompletion.key(url)
         var e = history[key] ?? HistoryEntry(url: key, title: "", lastVisit: clock.now, visitCount: 0)
         e.visited(in: profile)
@@ -3397,9 +3400,9 @@ final class SidebarStore {
         historyFile.save(Array(history.values), delay: 5)
     }
 
-    func recordQuerySelection(query: String, url: String) {
+    func recordQuerySelection(query: String, url: String, window id: UUID? = nil) {
         let q = query.lowercased().trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty, !window().isIncognito else { return }
+        guard !q.isEmpty, !window(id).isIncognito else { return }
         ranking.queriesToSelected[q] = url
         if ranking.queriesToSelected.count > 500 {
             if let k = ranking.queriesToSelected.keys.first { ranking.queriesToSelected[k] = nil }

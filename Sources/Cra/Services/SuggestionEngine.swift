@@ -27,6 +27,7 @@ struct Suggestion: Identifiable, Equatable {
     let trailing: String?
     var score: Double
     var spaceID: UUID? = nil
+    var destinationName: String? = nil
     /// Matched only as scattered letters ("pota" in "grænselandsPOrTAl"): listed after the
     /// search engine's suggestions, which Arc shows instead of such matches.
     var loose = false
@@ -65,6 +66,9 @@ struct SuggestionResult {
 final class SuggestionEngine {
     unowned let store: SidebarStore
     unowned let bindings: KeyBindingRegistry
+    let ownerWindowID: UUID?
+    /// A Little Arc or Peek has a page to move even though it has no selected sidebar tab.
+    var canPromotePage = false
     private let remote = SearchSuggestions()
     /// The profile's whole Chromium history, beyond history.json's newest 5,000 pages (#730).
     private let chromium = ChromiumHistory()
@@ -73,7 +77,8 @@ final class SuggestionEngine {
     /// More rows than that scroll behind them (CraCore CommandBarRowWindow, #805).
     static let maxRows = CommandBarRowWindow.visibleRows
 
-    init(store: SidebarStore, bindings: KeyBindingRegistry) {
+    init(store: SidebarStore, bindings: KeyBindingRegistry, ownerWindowID: UUID? = nil) {
+        self.ownerWindowID = ownerWindowID
         self.store = store
         self.bindings = bindings
     }
@@ -108,7 +113,7 @@ final class SuggestionEngine {
         items.append(contentsOf: commandSuggestions(q, currentTabID: currentTabID, spaceShown: spaceShown))
 
         // Learned: the user picked this URL for this query before.
-        if let learned = store.ranking.queriesToSelected[q] {
+        if !incognito, let learned = store.ranking.queriesToSelected[q] {
             for i in items.indices where items[i].url == learned { items[i].score += 150 }
         }
 
@@ -138,12 +143,15 @@ final class SuggestionEngine {
         if case .newTab = mode, let folderSpace, let space = store.space(folderSpace) {
             // The bar shows `maxRows` rows: a folder named as typed comes first, and otherwise at most one
             // whose name has a word starting with the query, so a letter or two never pushes the tabs out.
-            let folders = searchableFolders(in: space)
-            let named = folders.filter { $0.title.lowercased() == q }
+            let folders = folders(in: space)
+            let named = folders.filter { $0.displayTitle.lowercased() == q }
             let begins = folders.filter { f in
-                f.title.lowercased() != q && f.title.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains { $0.hasPrefix(q) }
+                f.displayTitle.lowercased() != q && f.displayTitle.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains { $0.hasPrefix(q) }
             }
-            let ranked = named + begins.prefix(1)
+            let ranked = (named + begins.prefix(1)).map { folder in
+                Suggestion(id: "reveal:\(folder.id)", kind: .revealFolder(folder.id), title: folder.displayTitle,
+                           subtitle: "Folder", url: nil, symbol: "folder", trailing: "Show in Sidebar", score: 0)
+            }
             let exact = !named.isEmpty
             items.insert(contentsOf: ranked, at: exact ? 0 : min(items.count, 2))
             if exact { completion = nil }
@@ -243,16 +251,14 @@ final class SuggestionEngine {
         var typedEntries: [String: HistoryEntry] = [:]
     }
 
-    private var folderRows: (space: UUID, rows: [Suggestion])?
+    private var folderRows: (space: UUID, rows: [SidebarItem])?
 
-    private func searchableFolders(in space: Space) -> [Suggestion] {
+    private func folders(in space: Space) -> [SidebarItem] {
         if let folderRows, folderRows.space == space.id { return folderRows.rows }
-        var rows: [Suggestion] = []
+        var rows: [SidebarItem] = []
         func collect(in parent: UUID) {
             for folder in store.children(of: parent) where folder.isFolder && !folder.isTabGroup {
-                rows.append(Suggestion(id: "reveal:\(folder.id)", kind: .revealFolder(folder.id),
-                                       title: folder.displayTitle, subtitle: "Folder", url: nil, symbol: "folder",
-                                       trailing: "Show in Sidebar", score: 0))
+                rows.append(folder)
                 collect(in: folder.id)
             }
         }
@@ -267,15 +273,25 @@ final class SuggestionEngine {
     /// A Little Window keeps its own profile when its destination Space changes.
     var context: (space: UUID, profile: UUID?, incognito: Bool)? {
         didSet {
-            if oldValue?.profile != context?.profile { remote.reset() }
-            enginesRead = nil
+            if oldValue?.profile != context?.profile || oldValue?.incognito != context?.incognito {
+                resetIndex()
+            } else if oldValue?.space != context?.space {
+                spaceChanged()
+                enginesRead = nil
+            }
         }
     }
     private var barProfile: UUID?
 
+    var searchSpace: UUID { context?.space ?? store.focusedSpaceID(window: ownerWindowID) }
+
+    private func displayedSpace(of tab: UUID) -> UUID? {
+        store.isInSpace(tab, searchSpace) ? searchSpace : store.spaceID(ofItem: tab, window: ownerWindowID)
+    }
+
     private func profile(spaceShown: UUID?) -> UUID? {
         if let context { return context.profile }
-        return store.profileID(space: spaceShown ?? store.focusedSpaceID)
+        return store.profileID(space: spaceShown ?? searchSpace)
     }
 
     /// What the index is made of, read on the main thread: the rows and the text their keys come from.
@@ -289,8 +305,8 @@ final class SuggestionEngine {
 
     private func indexRows(profile: UUID?) -> IndexRows {
         let tabs = commandBarTabs().filter { $0.tab != nil }
-        let archive = Array(store.archive.filter { $0.item.tab != nil && suggests($0, on: profile) })
-        let history = store.history.values.filter { CommandBarProfileScope.suggests($0, on: profile) }
+        let archive = incognito ? [] : Array(store.archive.filter { $0.item.tab != nil && suggests($0, on: profile) })
+        let history = incognito ? [] : store.history.values.filter { CommandBarProfileScope.suggests($0, on: profile) }
         return IndexRows(tabs: tabs, archive: archive, history: history, profile: profile,
                          text: tabs.map { ($0.displayTitle, $0.tab!.url) } + archive.map { ($0.item.displayTitle, $0.item.tab!.url) }
                                + history.map { ($0.title, $0.url) },
@@ -413,7 +429,7 @@ final class SuggestionEngine {
     /// cached while the bar is open. The default is the space's own engine where it has one (#306).
     private var engines: (default: ChromiumSearchEngine, keywords: [ChromiumSearchEngine]) {
         if let enginesRead { return enginesRead }
-        let space = context?.space ?? store.focusedSpaceID
+        let space = searchSpace
         let profile = store.profilePath(profile: profile(spaceShown: space))
         let keywords = SearchEngines.shared.keywords(profilePath: profile)
         let fallback = SearchEngines.shared.defaultEngine(profilePath: profile, legacy: store.settings.searchEngine)
@@ -488,11 +504,11 @@ final class SuggestionEngine {
     // MARK: Sources
 
     /// The command bar is open in an incognito window (it acts on the window in use).
-    private var incognito: Bool { context?.incognito ?? store.window().isIncognito }
+    var incognito: Bool { context?.incognito ?? store.window(ownerWindowID).isIncognito }
 
     /// The "New …" command the bar offers: the focused space's profile's choice (#375).
     var newDocumentApp: NewDocumentApp? {
-        store.settings.newDocumentCommand(profileID: store.profileID(space: store.focusedSpaceID), incognito: incognito)
+        store.settings.newDocumentCommand(profileID: profile(spaceShown: nil), incognito: incognito)
     }
 
     private func tabSuggestions(_ q: String, excluding current: UUID?) -> [Suggestion] {
@@ -561,13 +577,13 @@ final class SuggestionEngine {
     private func topDomainSuggestions(_ q: String) -> [Suggestion] {
         guard !q.contains(" ") else { return [] }
         var out: [Suggestion] = []
-        for (i, d) in PopularDomains.list.enumerated() {
-            let bare = d.hasPrefix("www.") ? String(d.dropFirst(4)) : d
-            guard bare.hasPrefix(q) || d.hasPrefix(q) else { continue }
+        for (rank, site) in PopularDomains.list.enumerated() {
+            let d = site.domain
+            guard d.hasPrefix(q) || site.siteName.lowercased().hasPrefix(q) else { continue }
             let url = "https://\(d)/"
-            out.append(Suggestion(id: "top:\(d)", kind: .topDomain, title: bare, subtitle: "Open URL", url: url,
+            out.append(Suggestion(id: "top:\(d)", kind: .topDomain, title: site.siteName, subtitle: "Open URL", url: url,
                                   faviconKey: FaviconKey.key(for: url), symbol: "globe", trailing: nil,
-                                  score: 72 - Double(i) * 0.1))
+                                  score: 72 - Double(rank) * 0.1))
         }
         return out
     }
@@ -610,22 +626,27 @@ final class SuggestionEngine {
                             store.ranking.commandUsage[id] ?? 0))
             }
         }
+        let movePrefix: String
+        if let currentTabID, store.isFavorite(currentTabID) { movePrefix = "Move Tab to" }
+        else if let currentTabID, store.isPinned(currentTabID) { movePrefix = "Move to Pinned in" }
+        else { movePrefix = "Move to Today in" }
         for space in incognito ? [] : store.orderedSpaces {
             let s = nameScore("Switch to \(space.title)", triggers: [space.title.lowercased()])
-            if s > 0 && space.id != (spaceShown ?? store.focusedSpaceID) {
+            if s > 0 && space.id != (spaceShown ?? searchSpace) {
                 out.append((Suggestion(id: "space:\(space.id)", kind: .switchSpace(space.id), title: "Switch to \(space.title)",
                                        subtitle: "Space", url: nil, faviconKey: nil, symbol: nil, trailing: space.emoji, score: s), 0))
             }
-            if currentTabID != nil, space.id != store.focusedSpaceID {
-                let m = nameScore("Move Tab to \(space.title)", triggers: ["move"])
+            if (currentTabID != nil || canPromotePage), space.id != (spaceShown ?? searchSpace) {
+                let title = "\(movePrefix) \(space.title)"
+                let m = nameScore(title, triggers: ["move tab to " + space.title.lowercased()])
                 if m > 0 {
-                    out.append((Suggestion(id: "move:\(space.id)", kind: .moveToSpace(space.id), title: "Move Tab to \(space.title)",
-                                           subtitle: "Space", url: nil, faviconKey: nil, symbol: "arrow.right.square", trailing: space.emoji, score: m - 5), 0))
+                    out.append((Suggestion(id: "move:\(space.id)", kind: .moveToSpace(space.id), title: title,
+                                           subtitle: "Space", url: nil, faviconKey: nil, symbol: "arrow.right.square", trailing: nil, score: m - 5, destinationName: space.title), 0))
                 }
             }
         }
-        if currentTabID != nil {
-            for f in store.children(of: store.focusedSpace.pinnedContainerID) where f.isFolder && !f.isLiveFolder {
+        if currentTabID != nil, let space = store.space(searchSpace) {
+            for f in folders(in: space) where store.isPinned(f.id) && !f.isLiveFolder {
                 let name = f.title ?? "Folder"
                 let m = nameScore("Move Tab to Folder \(name)", triggers: [name.lowercased()])
                 if m > 0 {
@@ -641,8 +662,8 @@ final class SuggestionEngine {
     /// "Search only the current space’s tabs" (#307). A tab open in another space
     /// then doesn't hide its history row either.
     private func commandBarTabs() -> [SidebarItem] {
-        TabSearchScope.commandBarTabs(store.profileTabs(window: nil), space: { self.store.spaceID(ofItem: $0.id) },
-                                      windowSpace: store.focusedSpaceID, currentSpaceOnly: store.settings.commandBarCurrentSpaceOnly)
+        if store.settings.commandBarCurrentSpaceOnly { return store.visibleTabs(in: searchSpace) }
+        return store.profileTabs(fromSpace: searchSpace)
     }
 
     private func recentSuggestions(excluding current: UUID?) -> [Suggestion] {
@@ -651,7 +672,7 @@ final class SuggestionEngine {
             $0.tab?.timeLastActiveAt ?? .distantPast
         }
         var out: [Suggestion] = tabs.map { tab in
-            let sid = store.spaceID(ofItem: tab.id)
+            let sid = displayedSpace(of: tab.id)
             return Suggestion(id: "tab:\(tab.id)", kind: .switchToTab(tab.id), title: tab.displayTitle,
                               subtitle: [sid.flatMap { store.space($0)?.title } ?? "", Self.humanURL(tab.tab?.url ?? "")].filter { !$0.isEmpty }.joined(separator: " · "),
                               url: tab.tab?.url, faviconKey: tab.tab?.faviconKey, symbol: nil, trailing: "Switch to Tab", score: 0, spaceID: sid)
@@ -710,7 +731,7 @@ final class SuggestionEngine {
         var s = s
         switch s.kind {
         case .switchToTab(let id) where s.id.hasPrefix("tab:"):
-            let sid = store.spaceID(ofItem: id)
+            let sid = displayedSpace(of: id)
             let spaceName = sid.flatMap { store.space($0)?.title } ?? ""
             s.spaceID = sid
             s.subtitle = [spaceName, store.isPinned(id) ? "Pinned" : "", Self.humanURL(s.url ?? "")].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -823,17 +844,14 @@ enum CommandBarScope: Equatable {
 }
 
 enum PopularDomains {
-    static let list: [String] = [
-        "google.com", "youtube.com", "github.com", "gmail.com", "mail.google.com", "docs.google.com", "drive.google.com",
-        "calendar.google.com", "maps.google.com", "chatgpt.com", "claude.ai", "x.com", "twitter.com", "reddit.com",
-        "wikipedia.org", "en.wikipedia.org", "amazon.com", "apple.com", "developer.apple.com", "netflix.com", "linkedin.com",
-        "facebook.com", "instagram.com", "notion.so", "figma.com", "slack.com", "app.slack.com", "discord.com", "zoom.us",
-        "vercel.com", "stackoverflow.com", "npmjs.com", "medium.com", "nytimes.com", "bbc.com", "spotify.com",
-        "open.spotify.com", "dr.dk", "tv2.dk", "jysk.com", "jysk.dk", "stripe.com", "dashboard.stripe.com", "cloudflare.com",
-        "aws.amazon.com", "console.cloud.google.com", "linear.app", "trello.com", "asana.com", "dropbox.com",
-        "icloud.com", "twitch.tv", "pinterest.com", "ebay.com", "booking.com", "airbnb.com", "paypal.com",
-        "convex.dev", "supabase.com", "openai.com", "platform.openai.com", "anthropic.com", "huggingface.co",
-        "producthunt.com", "news.ycombinator.com", "arc.net", "tryspook.com", "kildahl.dk", "localhost:3000",
-    ]
+    struct Site: Decodable {
+        let domain: String
+        let siteName: String
+    }
+    static let list: [Site] = {
+        guard let url = Bundle.main.url(forResource: "TopDomains", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let sites = try? JSONDecoder().decode([Site].self, from: data) else { return [] }
+        return sites
+    }()
 }
-

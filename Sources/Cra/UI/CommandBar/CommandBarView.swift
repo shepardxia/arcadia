@@ -343,7 +343,7 @@ final class CommandBarView: NSView {
             let s = items[i]
             let icon = s.faviconKey.flatMap { favicons.image(forKey: $0) }
             if icon == nil, s.kind != .askChatGPT, let url = s.url {
-                let incognito = c.store.window().isIncognito || s.tabID.map(c.store.isIncognito(item:)) == true
+                let incognito = c.engine.incognito || s.tabID.map(c.store.isIncognito(item:)) == true
                 SiteIconLoader.shared.want(.init(url: url, iconKey: s.faviconKey, preset: s.isPresetSite, incognito: incognito), into: favicons)
             }
             r.show(s, icon: icon, selected: i == c.selectedIndex, highlight: highlight,
@@ -649,6 +649,8 @@ final class CommandBarRowView: NSView {
     private let icon = NSImageView()
     private let emoji = NSTextField.sidebarLabel(size: 16)
     private let label = NSTextField.sidebarLabel(size: 14)
+    private let destination = NSTextField.sidebarLabel(size: 13, weight: .semibold)
+    private let destinationBox = NSView()
     private let trailing = NSTextField.sidebarLabel(size: 14, weight: .semibold)
     private let arrowBox = NSView()
     private let arrow = NSImageView()
@@ -683,7 +685,12 @@ final class CommandBarRowView: NSView {
         deleteTile.isHidden = true
         deleteTile.onPress = { [weak self] in self?.onDelete() }
         _ = ArcTooltipAnchorView.attach(to: deleteTile, help: SuggestionDeletion.tooltip)
-        for v in [iconBox, icon, emoji, label, trailing, arrowBox, arrow, deleteTile] as [NSView] { addSubview(v) }
+        destination.lineBreakMode = .byTruncatingTail
+        destinationBox.wantsLayer = true
+        destinationBox.layer?.cornerRadius = 5
+        destinationBox.layer?.cornerCurve = .continuous
+        destinationBox.addSubview(destination)
+        for v in [iconBox, icon, emoji, label, destinationBox, trailing, arrowBox, arrow, deleteTile] as [NSView] { addSubview(v) }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -744,7 +751,12 @@ final class CommandBarRowView: NSView {
             icon.contentTintColor = selected ? .white : ink
         }
         let size: CGFloat = compact ? CGFloat(SidebarAddressPanel.fontSize) : 14
-        let t = NSMutableAttributedString(string: s.title, attributes: [.font: NSFont.systemFont(ofSize: size, weight: .semibold), .foregroundColor: ink])
+        let title = s.destinationName.map { String(s.title.dropLast($0.count)).trimmingCharacters(in: .whitespaces) } ?? s.title
+        destinationBox.isHidden = s.destinationName == nil
+        destinationBox.layer?.backgroundColor = (selected ? NSColor.white : inks.accessoryBackground).cgColor
+        destination.textColor = selected ? highlight.withAlphaComponent(1) : ink
+        destination.stringValue = s.destinationName ?? ""
+        let t = NSMutableAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: size, weight: .semibold), .foregroundColor: ink])
         if !compact {
             t.append(NSAttributedString(string: Self.detail(s), attributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: secondaryInk]))
         }
@@ -768,7 +780,7 @@ final class CommandBarRowView: NSView {
         // unselected look on a hovered row), so on the selected row it takes the arrow's selected look.
         deleteTile.contentTintColor = highlight.withAlphaComponent(1)
         deleteTile.layer?.backgroundColor = NSColor.white.cgColor
-        setAccessibilityLabel([label.stringValue, trailing.stringValue].filter { !$0.isEmpty }.joined(separator: ", "))
+        setAccessibilityLabel([s.destinationName == nil ? label.stringValue : s.title, trailing.stringValue].filter { !$0.isEmpty }.joined(separator: ", "))
         setAccessibilitySelected(selected)
 
         needsLayout = true
@@ -821,7 +833,16 @@ final class CommandBarRowView: NSView {
         }
         let x: CGFloat = 10 + 24 + 8
         let ls = label.intrinsicContentSize
-        label.frame = NSRect(x: x - SidebarText.inset, y: (h - ls.height) / 2, width: max(0, right - 8 - x) + 2 * SidebarText.inset, height: ls.height)
+        let available = max(0, right - 8 - x)
+        let width = destinationBox.isHidden ? available : min(ls.width, available * 0.65)
+        label.frame = NSRect(x: x - SidebarText.inset, y: (h - ls.height) / 2, width: width + 2 * SidebarText.inset, height: ls.height)
+        if !destinationBox.isHidden {
+            let chipWidth = min(ceil(destination.intrinsicContentSize.width) + 12, max(0, available - width - 5))
+            destinationBox.frame = NSRect(x: x + width + 5, y: (h - 22) / 2, width: chipWidth, height: 22)
+            let height = destination.intrinsicContentSize.height
+            destination.frame = NSRect(x: 6 - SidebarText.inset, y: (22 - height) / 2,
+                                       width: max(0, chipWidth - 12 + 2 * SidebarText.inset), height: height)
+        }
     }
 
     override func updateTrackingAreas() {

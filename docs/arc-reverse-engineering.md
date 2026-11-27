@@ -94,7 +94,7 @@ Legend: [O] observed in shipped artifact or data file, [I] inference, [U] unknow
   Cra: SpaceListDocument.mouseDown, scenario sidebar-empty-double-click.
 - [O] Result archetypes: tab (switch to open tab; carries customTitle), chromiumHistory, chromiumSearchWhatYouTyped,
   chromiumSearchSuggestion, chromiumNavigateWhatYouTyped, chromiumSearchHistory, chromiumNavigateSuggestion, chromiumBookmark,
-  chromiumSearchOtherEngine, chromiumSearchCalculatorAnswer, topDomain (bundled popularDomains.json), typeTravel
+  chromiumSearchOtherEngine, chromiumSearchCalculatorAnswer, topDomain (Arc 1.174 build 91305 ships 458 domain/siteName records in ARC_TopDomains.bundle, TopDomains.json), typeTravel
   (menuItem:<id>, focusSpace:<id>, moveToFolder:<id>, openFolder<id>, webContentExtension:<name>), askGPTWhatYouTyped,
   siteSearch (scoped pill), staticQuerySuggestions.
 - [O] Ranking signals: recentlySwitchedToTabs (last 10 switch times per tab), queriesToSelectedArchetype (typed prefix ->
@@ -3413,7 +3413,7 @@ Two new Arc windows, both with View ▸ Hide Sidebar and a tab selected, capture
 - [O] What the space the tab left selects afterwards: nothing (measured for #105, see "The tab shown after ⌘W").
 - [U] What Move to ▸ does on a tab that isn't open: other sessions were driving Arc at the time and a posted ⌃2
   never reached the window.
-- Cra: `SidebarStore.moveTabAndFollow` for the command bar's Move Tab to <space> and the new Move Tab to Space N
+- Cra: `SidebarStore.moveTabAndFollow` for the command bar's destination Space chip and the new Move Tab to Space N
   (⌃⌘1–9, Cra's own: ⌘ added to Go to Space N; neither Arc nor macOS binds ⌃⌘ + a digit). A pane brings its split.
   The sidebar menu's Move to Space follows when it moves the open tab or its split; another tab moves on its own. The window that follows leaves nothing selected in
   the old space; another window that had it open there opens the next tab, picked as on close.

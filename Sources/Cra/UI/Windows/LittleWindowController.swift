@@ -89,6 +89,10 @@ enum LittleMetrics {
 /// The Little Window's fixed colours: its tips, toast and ⌥⌘N's card, and the padlock. The strip and the
 /// "Open in" menu take theirs from the page and the Mac's appearance (CraCore LittleChromeTones).
 enum LittlePalette {
+    static func toolbarIcon(_ tones: LittleChromeTones) -> NSColor {
+        tones.light ? NSColor(tones.icon) : .white.withAlphaComponent(0.31)
+    }
+
     /// Display P3 renditions of LittleBrowserCommandBarPlaceholderBackground and its hover state.
     static func addressFill(light: Bool, hovered: Bool) -> NSColor {
         if light { return NSColor(displayP3Red: 0.055, green: 0.059, blue: 0.063, alpha: hovered ? 0.10 : 0.06) }
@@ -3359,14 +3363,14 @@ final class LittleToolbarView: NSView {
     var onStrip: ((LittleChromeTones) -> Void)? { didSet { if let tones { onStrip?(tones) } } }
     private let urlLabel = NSTextField.sidebarLabel(size: 13)
     var extensionsButton: NSView { puzzle }
-    private let puzzle = LittleIconView(symbol: "puzzlepiece.extension", size: 15)
+    private let puzzle = LittleIconView(symbol: "puzzlepiece.extension", size: 16)
     private let link = LittleIconView(symbol: "link", size: 14)
     private let profileChip = LittleProfileChip()
     private let openButton = NSView()
     private let openPart = LittleToolbarActionView()
     private let openLabel = NSTextField.sidebarLabel(size: 13, weight: .medium)
     private let badge = NSView()
-    private let badgeLabel = NSTextField.sidebarLabel(size: 12, weight: .semibold)
+    private let badgeLabel = NSTextField.sidebarLabel(size: 12.5, weight: .semibold)
     private let divider = NSView()
     private let chevronPart = LittleToolbarActionView()
     private let chevron = NSImageView()
@@ -3462,7 +3466,7 @@ final class LittleToolbarView: NSView {
         let openTitle = SpaceMenuTitle.named(space.title, prefix: "Open in ")
         let text = NSMutableAttributedString(string: "Open in ", attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium),
                                                                              .foregroundColor: NSColor(tones.label)])
-        text.append(NSAttributedString(string: openTitle.displayedName, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .bold),
+        text.append(NSAttributedString(string: openTitle.displayedName, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold),
                                                                          .foregroundColor: NSColor(tones.spaceName)]))
         openLabel.attributedStringValue = text
         openPart.setAccessibilityLabel(text.string)
@@ -3502,7 +3506,7 @@ final class LittleToolbarView: NSView {
         let padlock = tones.map { NSColor($0.padlock) } ?? LittlePalette.insecure
         search.layer?.backgroundColor = insecure ? padlock.withAlphaComponent(0.10).cgColor : nil
         search.image = SidebarSymbols.image(insecure ? "lock.open" : "magnifyingglass", size: 13, weight: .medium)
-        search.contentTintColor = insecure ? padlock : tones.map { NSColor($0.icon) }
+        search.contentTintColor = insecure ? padlock : tones.map(LittlePalette.toolbarIcon)
     }
 
     override func layout() {
@@ -3514,33 +3518,33 @@ final class LittleToolbarView: NSView {
         let w = bounds.width, ch = LittleMetrics.controlHeight, y = (bounds.height - ch) / 2
         let tw = openLabel.attributedStringValue.size().width.rounded(.up)
         let bw = badgeLabel.attributedStringValue.size().width.rounded(.up) + 8
-        let partW = 6 + tw + 4 + bw + 5
-        let line: CGFloat = 1 / (window?.backingScaleFactor ?? 2)
+        let partW = 6 + tw + 4 + bw + 4
+        let line: CGFloat = 1.5
         let openW = partW + (state.showsChevron ? line + LittleMetrics.chevronWidth : 0)
         if state.openButtonWidth != openW { state.openButtonWidth = openW }
         openButton.frame = NSRect(x: w - LittleMetrics.rightMargin - openW, y: y, width: openW, height: ch)
         openPart.frame = NSRect(x: 0, y: 0, width: partW, height: ch)
-        openLabel.frame = NSRect(x: 6 - SidebarText.inset, y: (ch - 16) / 2, width: tw + 2 * SidebarText.inset, height: 16)
-        badge.frame = NSRect(x: 6 + tw + 4, y: (ch - 16) / 2, width: bw, height: 16)
-        badgeLabel.frame = NSRect(x: 4 - SidebarText.inset, y: 0, width: bw - 8 + 2 * SidebarText.inset, height: 16)
-        divider.frame = NSRect(x: partW, y: 5, width: line, height: ch - 10)
+        openLabel.frame = NSRect(x: 6 - SidebarText.inset, y: (ch - 16) / 2 + 0.5, width: tw + 2 * SidebarText.inset, height: 16)
+        badge.frame = NSRect(x: 6 + tw + 4, y: (ch - 17) / 2, width: bw, height: 17)
+        badgeLabel.frame = NSRect(x: 4 - SidebarText.inset, y: 0.5, width: bw - 8 + 2 * SidebarText.inset, height: 16)
+        divider.frame = NSRect(x: partW, y: 6, width: line, height: ch - 13)
         chevronPart.frame = NSRect(x: partW + line, y: 0, width: LittleMetrics.chevronWidth, height: ch)
-        chevron.frame = chevronPart.bounds
+        chevron.frame = chevronPart.bounds.offsetBy(dx: 0.5, dy: 0)
         // The pill fills the rest from x 83.
         let pillW = max(0, openButton.frame.minX - LittleMetrics.pillGap - LittleMetrics.pillLeft)
         pill.frame = NSRect(x: LittleMetrics.pillLeft, y: y, width: pillW, height: ch)
         // The padlock's tile sits 4 pt in from the pill's left and top, 22 pt square.
         search.frame = isInsecure ? NSRect(x: 4, y: (ch - 22) / 2, width: 22, height: 22) : NSRect(x: 0, y: 0, width: 32, height: ch)
         // Trailing controls share their hit areas with the shell’s hover handling.
-        link.frame = NSRect(x: pillW - 2 - 26, y: (ch - 26) / 2, width: 26, height: 26)
-        puzzle.frame = NSRect(x: pillW - 2 - 26 - 5 - 26, y: (ch - 26) / 2, width: 26, height: 26)
+        link.frame = NSRect(x: pillW - 2.5 - 26, y: (ch - 26) / 2, width: 26, height: 26)
+        puzzle.frame = NSRect(x: link.frame.minX - 5.5 - 26, y: (ch - 26) / 2 - 0.5, width: 26, height: 26)
         let chipW = profileChip.isHidden ? 0 : profileChip.fittingWidth
         profileChip.frame = NSRect(x: pillW - LittleMetrics.profileChipTrailing - chipW, y: (ch - LittleProfileChip.height) / 2,
                                    width: chipW, height: LittleProfileChip.height)
         if state.profileChipWidth != chipW { state.profileChipWidth = chipW }
         // Arc centres the hostname in the space between the magnifier and the trailing actions.
         let addressStart = search.frame.maxX
-        let addressEnd = (profileChip.isHidden ? puzzle.frame.minX : profileChip.frame.minX) - 11
+        let addressEnd = (profileChip.isHidden ? puzzle.frame.minX : profileChip.frame.minX) - 10
         let room = max(0, addressEnd - addressStart)
         urlLabel.frame = NSRect(x: addressStart, y: (ch - 16) / 2, width: room, height: 16)
     }
@@ -3683,7 +3687,7 @@ private final class LittleIconView: LittleToolbarActionView {
 
     private func paint() {
         guard let tones else { return }
-        glyph.contentTintColor = NSColor(hovered ? tones.iconHot : tones.icon)
+        glyph.contentTintColor = hovered ? NSColor(tones.iconHot) : LittlePalette.toolbarIcon(tones)
         layer?.backgroundColor = hovered ? NSColor(tones.iconHover).cgColor : nil
     }
 
@@ -3692,7 +3696,7 @@ private final class LittleIconView: LittleToolbarActionView {
         wantsLayer = true
         layer?.cornerRadius = 6
         layer?.cornerCurve = .continuous
-        glyph.image = SidebarSymbols.image(symbol, size: size)
+        glyph.image = SidebarSymbols.image(symbol, size: size, weight: .medium)
         glyph.imageScaling = .scaleNone
         glyph.frame = bounds
         glyph.autoresizingMask = [.width, .height]

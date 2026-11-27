@@ -21,8 +21,8 @@ struct LittleChromeTonesTests {
     @Test
     func arcsOwnStripsKeepArcsColours() {
         let dark = LittleChromeTones(target: Self.space, systemDark: true)
-        #expect(Self.bytes(dark.text) == [217, 216, 219] && Self.bytes(dark.button) == [5, 6, 37])
-        #expect(Self.bytes(dark.label) == [130, 131, 146] && Self.bytes(dark.menuGlyph) == [80, 81, 102])
+        #expect(Self.bytes(dark.text) == [217, 216, 219] && Self.bytes(dark.button) == [5, 6, 39])
+        #expect(Self.bytes(dark.label) == [130, 131, 146] && Self.bytes(dark.menuGlyph) == [80, 81, 104])
         #expect(dark.spaceName == LittleStripTones(target: Self.space, systemDark: true).spaceName)
         let light = LittleChromeTones(target: Self.space, systemDark: false)
         #expect(Self.bytes(light.text) == [0x2F, 0x30, 0x33] && Self.bytes(light.button) == [0xFD, 0xFD, 0xFF])

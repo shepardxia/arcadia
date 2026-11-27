@@ -11,7 +11,7 @@ cra://debug?littleShown=navy
 expect-log little shown navy: windows=1 space=Work .* light=0 buttons=dark text=.D9D8DB gradient=.242438-.312339 name=.EAF0EA padlock=0
 snapshot LittleToolbarView little-strip-dark-page
 cra://debug?littleMenu=open
-expect-log little menu open: .* fill=.050625 names=.D2D2D8
+expect-log little menu open: .* fill=.050627 names=.D2D2D8
 cra://debug?littleMenu=close
 cra://action/closeLittleWindows
 

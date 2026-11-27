@@ -134,10 +134,9 @@ final class LibraryView: NSView {
                 addSubview(v)
                 spaces = v
             }
-        } else {
-            list.page = page
         }
         list.isHidden = page == .spaces
+        list.page = page
         spaces?.isHidden = page != .spaces
         needsLayout = true
     }
@@ -452,7 +451,16 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
     private let actions: SidebarActions
     private let favicons: FaviconCache
     var exportEasels: (UUID?) -> Void = { _ in }
-    var page: LibraryPage { didSet { if page != oldValue { field.stringValue = ""; query = ""; field.placeholderString = page.searchPrompt; if filtering { filtering = false }; reload(); needsLayout = true } } }
+    var page: LibraryPage {
+        didSet {
+            guard page != oldValue else { return }
+            if filtering { filtering = false }
+            field.stringValue = ""
+            query = ""
+            field.placeholderString = page.searchPrompt
+            reload()
+        }
+    }
     var colors = SidebarColors() { didSet { if colors != oldValue { refresh(); table.reloadData() } } }
     /// A boost's switch (Arc: the theme's dark shade, a light knob).
     var switchTint = NSColor.controlAccentColor
@@ -555,7 +563,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
 
     func focusSearch() {
         DispatchQueue.main.async { [weak self] in
-            guard let self, let w = self.window else { return }
+            guard let self, !self.searchBox.isHiddenOrHasHiddenAncestor, let w = self.window else { return }
             w.makeFirstResponder(self.field)
         }
     }
@@ -849,7 +857,10 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         }
         return LibraryFilterPanel(title: page == .archive ? "Filter Archived Tabs" : "Filter Downloads…", sections: sections, width: max(200, bounds.width),
                                   dark: colors.isDark, toggle: { [weak self] id in self?.toggleChip(id) },
-                                  done: { [weak self] in self?.filtering = false })
+                                  done: { [weak self] in
+                                      self?.filtering = false
+                                      self?.focusSearch()
+                                  })
     }
 
     private func toggleChip(_ id: String) {
@@ -878,7 +889,6 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         } else {
             filterHost?.removeFromSuperview()
             filterHost = nil
-            window?.makeFirstResponder(field)
         }
         searchBox.isHidden = filtering
         menuButton.isHidden = filtering || !hasFilter

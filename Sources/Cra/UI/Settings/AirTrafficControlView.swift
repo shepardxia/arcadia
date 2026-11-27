@@ -15,19 +15,21 @@ struct AirTrafficControlView: View {
         @Bindable var store = store
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                Text("Air Traffic Control").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                Text("Air Traffic Control").font(.system(size: 14, weight: .medium)).foregroundStyle(.white)
                 Spacer(minLength: 8)
-                Button { addRoute() } label: { Text("New Route").frame(width: 94) }
-                    .controlSize(.large)
-                    .buttonBorderShape(.roundedRectangle(radius: 6))
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 15, weight: .light)).frame(width: 32, height: 32).contentShape(Rectangle())
+                HStack(spacing: 24) {
+                    Button { addRoute() } label: { Text("New Route").frame(width: 94) }
+                        .controlSize(.large)
+                        .buttonBorderShape(.roundedRectangle(radius: 6))
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark").font(.system(size: 16, weight: .regular)).frame(width: 32, height: 32).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.white.opacity(0.7))
+                    .help("Close")
+                    .keyboardShortcut(.cancelAction)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help("Close")
-                .keyboardShortcut(.cancelAction)
-                .padding(.leading, 24)
+                .offset(y: 0.5)
             }
             .frame(height: 76)
             .padding(.top, 8)

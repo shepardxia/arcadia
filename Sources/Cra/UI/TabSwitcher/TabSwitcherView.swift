@@ -77,8 +77,8 @@ final class TabSwitcherView: NSView {
         }
         appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         if let l = panel.layer {
-            // Arc: #1C1B1A inside a near-black outer line and a 23% white inner line.
-            l.backgroundColor = (dark ? NSColor(red: 28 / 255, green: 27 / 255, blue: 26 / 255, alpha: 1) : NSColor(white: 0.97, alpha: 1)).cgColor
+            // The native dark card has a neutral #1B1B1B panel below its two rims.
+            l.backgroundColor = NSColor(white: dark ? 27.0 / 255 : 0.97, alpha: 1).cgColor
             l.borderColor = NSColor.black.withAlphaComponent(dark ? 0.92 : 0.12).cgColor
             l.shadowOpacity = dark ? 0.3 : 0.18
             innerLine.borderColor = NSColor.white.withAlphaComponent(dark ? 0.23 : 0.8).cgColor
@@ -116,6 +116,7 @@ final class TabSwitcherView: NSView {
         panel.frame = p
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        panel.layer?.borderWidth = 1 / (window?.backingScaleFactor ?? 2)
         innerLine.frame = panel.bounds.insetBy(dx: 1, dy: 1)
         CATransaction.commit()
         for (i, c) in cards.enumerated() {
@@ -147,6 +148,7 @@ private final class TabSwitcherCardView: NSView {
     private var paneThumbs: [CALayer] = []
     private var paneIcons: [(icon: NSImageView, placeholder: NSView)] = []
     private var paneWidths: [CGFloat] = []
+    private var orientation: SplitOrientation = .horizontal
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -215,6 +217,7 @@ private final class TabSwitcherCardView: NSView {
             l.backgroundColor = pane.snapshot == nil ? empty : nil
         }
         CATransaction.commit()
+        orientation = item.orientation
         paneWidths = item.panes.map(\.width)
         while paneIcons.count < item.panes.count {
             let (i, p) = (NSImageView(), NSView())
@@ -294,7 +297,7 @@ private final class TabSwitcherCardView: NSView {
                               width: M.thumbnail.width, height: M.thumbnail.height)
         lift.shadowPath = CGPath(roundedRect: lift.bounds, cornerWidth: M.thumbnailCornerRadius, cornerHeight: M.thumbnailCornerRadius, transform: nil)
         thumb.frame = lift.bounds
-        let panes = SwitcherSplitLayout.paneFrames(in: M.thumbnail, widths: paneWidths)
+        let panes = SwitcherSplitLayout.paneFrames(in: M.thumbnail, widths: paneWidths, orientation: orientation)
         for (l, f) in zip(paneThumbs, panes) {
             l.frame = CGRect(x: f.minX, y: M.thumbnail.height - f.maxY, width: f.width, height: f.height)
         }
@@ -305,8 +308,9 @@ private final class TabSwitcherCardView: NSView {
         let f = NSRect(x: 13.5, y: mid - M.favicon / 2, width: M.favicon, height: M.favicon)
         favicon.frame = f
         placeholder.frame = f
-        // Under a split, each pane's favicon centred under its thumbnail.
-        for (views, p) in zip(paneIcons, panes) {
+        // Favicons read left to right below the card, including for stacked pages.
+        let iconColumns = orientation == .horizontal ? panes : SwitcherSplitLayout.paneFrames(in: M.thumbnail, widths: Array(repeating: 1, count: panes.count))
+        for (views, p) in zip(paneIcons, iconColumns) {
             let r = NSRect(x: M.thumbnailOrigin.x + p.midX - M.favicon / 2, y: f.minY, width: M.favicon, height: M.favicon)
             views.icon.frame = r
             views.placeholder.frame = r

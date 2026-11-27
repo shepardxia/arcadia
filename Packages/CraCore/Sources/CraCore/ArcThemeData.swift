@@ -41,7 +41,14 @@ public enum ArcThemeData {
             case .foregroundSecondary: return Color(midTone())
             case .foregroundTertiary: return Color(dark ? shaded() : tintedLight())
             case .focus: return Color(RGB.white.mixed(with: shadedDark(), dark ? 0.842 : 0.523), dark ? 0.81 : 1)
-            case .hover: return Color(RGB.white.mixed(with: shadedDark(), dark ? 0.762 : 0.209), dark ? 0.48 : 1)
+            case .hover:
+                let base = shadedDark()
+                // Older default Spaces saved only the primary palette and focus. Arc's
+                // default dark hover mixes 35/48 of its extended-sRGB primary with white.
+                if dark, base == SpaceTheme.defaultPrimaryColors["shadedDark"]?.rgb {
+                    return Color(RGB.white.mixed(with: base, 35.0 / 48), 0.48)
+                }
+                return Color(RGB.white.mixed(with: base, dark ? 0.762 : 0.209), dark ? 0.48 : 1)
             case .cutoutColor, .minContrastColor: return Color(dark ? shadedDark() : tintedLight())
             case .maxContrastColor: return Color(dark ? tintedLight() : shadedDark())
             }

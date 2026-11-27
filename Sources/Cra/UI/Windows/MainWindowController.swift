@@ -217,7 +217,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             guard let self, let split = self.store.item(id)?.parentID.flatMap(self.store.item), split.isSplit,
                   let pane = split.children.firstIndex(of: id) else { return nil }
             let factors = SplitPaneLayout.normalizedFactors(ids: split.children, stored: split.split?.widthFactors ?? [:])
-            return SwitcherSplitLayout.paneAspect(in: TabSwitcherMetrics.thumbnail, widths: split.children.map { factors[$0] ?? 0 }, pane: pane)
+            return SwitcherSplitLayout.paneAspect(in: TabSwitcherMetrics.thumbnail, widths: split.children.map { factors[$0] ?? 0 },
+                                                   pane: pane, orientation: split.split?.orientation ?? .horizontal)
         }
         overlay.onFindQueryChange = { [weak self] query in
             guard let self else { return }
@@ -260,6 +261,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             self.pageWindowsFollowLive = false
             if let sel = self.selectedTabID, let split = self.store.splitContaining(sel) {
                 self.store.setSplitWidthFactors(split.id, factors.mapValues { Double($0) })
+                self.browsers.splitSnapshotLayoutChanged(for: split.children)
             }
         }
 
@@ -752,7 +754,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         // them a switch between loaded tabs drew one frame with Back greyed out, on a white bar when
         // the tab had no saved colour (incognito, or any tab before 0.1.26) (#84).
         syncNavStates(panes)
-        shell.setPanes(panes, factors: factors, orientation: split?.split?.orientation ?? .horizontal, focused: selected, empty: empty, animated: true)
+        let orientation = split?.split?.orientation ?? .horizontal
+        let splitLayoutChanged = shell.splitOrientation != orientation || shell.paneFactors != factors || shell.paneIDs != panes
+        shell.setPanes(panes, factors: factors, orientation: orientation, focused: selected, empty: empty, animated: true)
+        if splitLayoutChanged { browsers.splitSnapshotLayoutChanged(for: panes) }
         // A page is on screen in one window at a time. Arc keeps the tab selected in every window
         // that has it open: the window in use holds the page, the others show a blurred snapshot
         // until they are used again (windowDidBecomeKey takes the page back).
@@ -761,7 +766,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         let liveFocus = selected.flatMap { elsewhere.contains($0) ? nil : $0 }
         for c in shell.paneCards {
             c.showsElsewhere = elsewhere.contains(c.tabID)
-            c.elsewhereSnapshot = c.showsElsewhere ? app.runtime(for: c.tabID)?.snapshot : nil
+            c.elsewhereSnapshot = c.showsElsewhere ? app.runtime(for: c.tabID)?.snapshot?.page : nil
         }
         sidebarUI.splitPaneIDs = panes.count > 1 ? panes : []
         // Arc keeps the find bar with the tab it was opened on: it goes when you switch away (before
@@ -5424,7 +5429,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         for current in browsers.visibleTabIDs {
             browsers.captureSnapshot(current) { [weak self] in
                 guard let self else { return }
-                self.tabSwitcher.updateSnapshot(current, self.browsers.runtime(for: current)?.snapshot)
+                self.tabSwitcher.updateSnapshot(current, self.browsers.runtime(for: current)?.snapshot?.switcher)
             }
         }
     }
@@ -5434,13 +5439,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             let id = card.opens
             guard let it = store.item(id), let tab = it.tab else { return nil }
             let space = allSpaces ? store.spaceID(ofItem: id, window: windowID).flatMap(store.space) : nil
-            var item = TabSwitcher.Item(id: id, title: it.displayTitle, iconKey: tab.iconKey, snapshot: browsers.runtime(for: id)?.snapshot,
+            var item = TabSwitcher.Item(id: id, title: it.displayTitle, iconKey: tab.iconKey, snapshot: browsers.runtime(for: id)?.snapshot?.switcher,
                                         space: space.map { TabSwitcher.SpaceLabel(title: $0.title, icon: SpaceMenuIcon.image(for: $0)) })
             if card.isSplit {
-                let factors = SplitPaneLayout.normalizedFactors(ids: card.panes, stored: store.item(card.id)?.split?.widthFactors ?? [:])
+                let split = store.item(card.id)?.split
+                item.orientation = split?.orientation ?? .horizontal
+                let factors = SplitPaneLayout.normalizedFactors(ids: card.panes, stored: split?.widthFactors ?? [:])
                 item.panes = card.panes.compactMap { pid in
                     guard let p = store.item(pid), let t = p.tab else { return nil }
-                    return TabSwitcher.Pane(id: pid, title: p.displayTitle, iconKey: t.iconKey, snapshot: browsers.runtime(for: pid)?.snapshot,
+                    return TabSwitcher.Pane(id: pid, title: p.displayTitle, iconKey: t.iconKey, snapshot: browsers.runtime(for: pid)?.snapshot?.switcher,
                                             width: factors[pid] ?? 1 / CGFloat(card.panes.count))
                 }
             }

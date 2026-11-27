@@ -26,7 +26,8 @@ final class TabRuntime {
     /// Google Meet call opens its Document Picture in Picture window); coming back closes it.
     var sessionPictureInPictureAt: Date?
     /// The tab switcher's thumbnail, taken while the page was last on screen.
-    var snapshot: NSImage?
+    var snapshot: (page: NSImage, switcher: NSImage)?
+    var snapshotRequest = 0
     var snapshotWork: DispatchWorkItem?
     /// The page's back and forward list saved after it settles (PageHistory, #273).
     var historyWork: ScheduledWork?
@@ -590,6 +591,12 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
+    func splitSnapshotLayoutChanged(for panes: [UUID]) {
+        for id in panes where visibleTabIDs.contains(id) && runtimes[id]?.browser.isLoading == false {
+            scheduleSnapshot(id, after: 0.3)
+        }
+    }
+
     /// The width-to-height ratio a tab's thumbnail is taken at: the switcher's card, or a split
     /// pane's place on its split's card (#554). The window sets it.
     var snapshotAspect: (UUID) -> CGFloat? = { _ in nil }
@@ -603,12 +610,15 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         guard let rt = runtimes[id], visibleTabIDs.contains(id) else { completion?(); return }
         let thumb = TabSwitcherMetrics.thumbnail
         let aspect = snapshotAspect(id) ?? thumb.width / thumb.height
+        let display = rt.pageWindow?.screen?.colorSpace?.cgColorSpace
+        rt.snapshotRequest &+= 1
+        let request = rt.snapshotRequest
         rt.browser.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"jpeg","quality":80,"optimizeForSpeed":true}"#) { [weak self, weak rt] shot, _ in
             DispatchQueue.global(qos: .utility).async {
                 let image = shot.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
-                    .flatMap { $0["data"] as? String }.flatMap { Data(base64Encoded: $0) }.flatMap { Self.thumbnail(fromViewport: $0, aspect: aspect) }
+                    .flatMap { $0["data"] as? String }.flatMap { Data(base64Encoded: $0) }.flatMap { Self.thumbnail(fromViewport: $0, aspect: aspect, display: display) }
                 DispatchQueue.main.async {
-                    if let image, let rt, self?.runtimes[id] === rt { rt.snapshot = image }
+                    if let image, let rt, self?.runtimes[id] === rt, rt.snapshotRequest == request { rt.snapshot = image }
                     completion?()
                 }
             }
@@ -617,7 +627,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
 
     /// The top of the viewport at `aspect` (width to height), centred horizontally, at most
     /// twice the thumbnail's width and height in pixels.
-    nonisolated private static func thumbnail(fromViewport data: Data, aspect: CGFloat) -> NSImage? {
+    nonisolated private static func thumbnail(fromViewport data: Data, aspect: CGFloat, display: CGColorSpace?) -> (page: NSImage, switcher: NSImage)? {
         guard aspect > 0, let source = CGImageSourceCreateWithData(data as CFData, nil),
               let full = CGImageSourceCreateImageAtIndex(source, 0, nil), full.width > 0, full.height > 0 else { return nil }
         let thumb = TabSwitcherMetrics.thumbnail
@@ -625,12 +635,20 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         let cw = min(w, h * aspect), ch = cw / aspect
         guard let crop = full.cropping(to: CGRect(x: ((w - cw) / 2).rounded(), y: 0, width: cw.rounded(), height: ch.rounded())) else { return nil }
         let outW = Int(min(cw, thumb.width * 2, thumb.height * 2 * aspect).rounded()), outH = Int((CGFloat(outW) / aspect).rounded())
+        guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let space = display.flatMap { $0.model == .rgb ? $0 : nil } ?? sRGB
         guard outW > 0, outH > 0,
               let ctx = CGContext(data: nil, width: outW, height: outH, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+                                  space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         ctx.interpolationQuality = .high
         ctx.draw(crop, in: CGRect(x: 0, y: 0, width: outW, height: outH))
-        return ctx.makeImage().map { NSImage(cgImage: $0, size: NSSize(width: outW, height: outH)) }
+        guard let colorManaged = ctx.makeImage() else { return nil }
+        let size = NSSize(width: outW, height: outH)
+        let page = NSImage(cgImage: colorManaged, size: size)
+        // Arc's switcher displays the screen's RGB samples as sRGB. A live blue page
+        // measured (53,127,189) and its card (73,125,183) on the reference P3 screen.
+        let card = colorManaged.copy(colorSpace: sRGB).map { NSImage(cgImage: $0, size: size) } ?? page
+        return (page, card)
     }
 
     func browser(_ browser: CraBrowser, didCreateHostWindow window: NSWindow) {

@@ -20,6 +20,7 @@ final class TabSwitcher {
         var space: SpaceLabel? = nil
         /// A split's panes, in pane order (#554); empty for a tab.
         var panes: [Pane] = []
+        var orientation: SplitOrientation = .horizontal
     }
 
     /// One pane of a split's card: its page and its share of the split's width.

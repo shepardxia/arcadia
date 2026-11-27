@@ -28,6 +28,12 @@ struct SwitcherSplitLayoutTests {
         #expect(three.allSatisfy { ($0.minX * 2).rounded() == $0.minX * 2 }, "on half points")
     }
 
+    @Test func stackedPanesUseTheCardHeightAndTheirOwnCaptureAspect() {
+        let frames = SwitcherSplitLayout.paneFrames(in: thumb, widths: [1, 2], orientation: .vertical)
+        #expect(frames == [CGRect(x: 4, y: 4, width: 150, height: 31), CGRect(x: 4, y: 39, width: 150, height: 62)])
+        #expect(SwitcherSplitLayout.paneAspect(in: thumb, widths: [1, 2], pane: 1, orientation: .vertical) == 150.0 / 62)
+    }
+
     @Test func aspectIsThePanesShape() {
         let a = SwitcherSplitLayout.paneAspect(in: thumb, widths: [0.5, 0.5], pane: 0)
         #expect(a == CGFloat(73) / CGFloat(97))

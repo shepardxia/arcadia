@@ -38,7 +38,16 @@ struct ImportArtPanel: View {
                 }
             case .progress:
                 BadgeRing(model: model, colors: colors, accent: accent(model.previewTheme))
-            case .cover, .privacy:
+            case .cover:
+                if let url = ImportColors.artwork?.url(forResource: "static-bg", withExtension: "png"),
+                   let image = NSImage(contentsOf: url) {
+                    Image(nsImage: image).resizable().scaledToFill().frame(width: 477, height: 544).clipped()
+                }
+            case .max:
+                Image(systemName: MaxPane.glyph).font(.system(size: 96, weight: .medium))
+                    .foregroundStyle(colors.title).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityHidden(true)
+            case .privacy:
                 // Cover and privacy show only the painted backdrop.
                 EmptyView()
             case .personalization:

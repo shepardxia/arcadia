@@ -38,14 +38,7 @@ struct MaxPane: View {
                             } trailing: {
                                 Button(MaxMasterSwitch.title(features)) {
                                     let on = MaxMasterSwitch.pressTurnsOn(features)
-                                    if available {
-                                        store.settings.tidyTabs = on
-                                        store.settings.instantLinks = on
-                                        store.settings.fiveSecondPreviews = on
-                                        store.settings.tidyTabTitles = on
-                                        store.settings.tidyDownloads = on
-                                    }
-                                    setChat(on, profile: profile)
+                                    Task { await store.setMaxFeatures(on, profile: profile) }
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .tint(MaxMasterSwitch.isEmphasised(features) ? Color.blue : .gray)
@@ -123,6 +116,19 @@ struct MaxPane: View {
 
     private func setChat(_ on: Bool, profile: UUID?) {
         Task { await search.set(on, profile: profile, store: store) }
+    }
+}
+
+extension SidebarStore {
+    func setMaxFeatures(_ on: Bool, profile: UUID?) async {
+        if TidyTabsService.shared.currentModelAvailable {
+            settings.tidyTabs = on
+            settings.instantLinks = on
+            settings.fiveSecondPreviews = on
+            settings.tidyTabTitles = on
+            settings.tidyDownloads = on
+        }
+        await ChatGPTCommandSearch.shared.set(on, profile: profile, store: self)
     }
 }
 

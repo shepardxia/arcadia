@@ -2,12 +2,20 @@ import SwiftUI
 
 /// The import window's colours, from Dia 1.54's asset catalogs (see ImportMetrics).
 struct ImportColors {
+    static let artwork = Bundle.main.url(forResource: "SetupArtwork", withExtension: "bundle").flatMap(Bundle.init(url:))
     let dark: Bool
-    var background: Color { dark ? .black : .white }
+    var firstRun = false
+
+    private func setupColor(_ name: String, fallback: Color) -> Color {
+        guard firstRun, let bundle = Self.artwork, let ink = NSColor(named: name, bundle: bundle) else { return fallback }
+        return Color(nsColor: ink)
+    }
+
+    var background: Color { setupColor("SplitViewLeftBackground", fallback: dark ? .black : .white) }
     /// RebrandAppTitleText
-    var title: Color { dark ? .white.opacity(0.85) : .black.opacity(0.85) }
+    var title: Color { setupColor("Title", fallback: dark ? .white.opacity(0.85) : .black.opacity(0.85)) }
     /// RebrandBodyText
-    var body: Color { dark ? .white.opacity(0.55) : .black.opacity(0.55) }
+    var body: Color { setupColor("AuthPrimaryText", fallback: dark ? .white.opacity(0.55) : .black.opacity(0.55)) }
     var ink: Color { dark ? .white : .black }
     /// Browser card hairline: #5E5E5E / #9D9D9D over black.
     var cardBorder: Color { dark ? .white.opacity(0.37) : .black.opacity(0.14) }
@@ -21,11 +29,11 @@ struct ImportColors {
     var rowFillHover: Color { dark ? .white.opacity(0.11) : .black.opacity(0.04) }
     var rowBorder: Color { dark ? .white.opacity(0.16) : .black.opacity(0.08) }
     /// ImportSelectionCaption
-    var caption: Color { dark ? .white.opacity(0.4) : .black.opacity(0.3) }
+    var caption: Color { setupColor("AuthSecondaryText", fallback: dark ? .white.opacity(0.4) : .black.opacity(0.3)) }
     /// ButtonPrimaryBackground: #E0E0E0 over black.
-    var primaryFill: Color { dark ? Color(white: 0.878) : .black.opacity(0.85) }
-    var primaryFillHover: Color { dark ? Color(white: 0.92) : .black.opacity(0.9) }
-    var primaryText: Color { dark ? .black : .white }
+    var primaryFill: Color { setupColor("ButtonBackground", fallback: dark ? Color(white: 0.878) : .black.opacity(0.85)) }
+    var primaryFillHover: Color { firstRun ? primaryFill.opacity(0.88) : dark ? Color(white: 0.92) : .black.opacity(0.9) }
+    var primaryText: Color { setupColor("ButtonText", fallback: dark ? .black : .white) }
     var primaryTextDisabled: Color { dark ? Color(white: 0.5) : .white.opacity(0.5) }
     /// ButtonDefaultBackground
     var secondaryFill: Color { dark ? .white.opacity(0.08) : .black.opacity(0.08) }

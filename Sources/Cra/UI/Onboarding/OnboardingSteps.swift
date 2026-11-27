@@ -41,13 +41,17 @@ struct CoverStep: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             VStack(alignment: .leading, spacing: 18) {
-                BrandMark(size: 56)
-                Text("A calmer way\nto browse")
+                if let logo = ImportColors.artwork?.image(forResource: "WelcomeLogo") {
+                    Image(nsImage: logo).resizable().scaledToFit().frame(width: 72, height: 62)
+                } else {
+                    BrandMark(size: 56)
+                }
+                Text("Welcome to Arc")
                     .font(.system(size: 40, weight: .regular, design: .serif))
                     .tracking(-0.8)
                     .foregroundStyle(c.title)
                     .lineSpacing(2)
-                Text("Cra is a native macOS browser with a sidebar instead of a tab strip. Spaces, pinned tabs, a command bar that learns, and an archive that tidies up after you.")
+                Text("Let’s set up your first Space.")
                     .font(.system(size: 15))
                     .lineSpacing(3)
                     .foregroundStyle(c.body)
@@ -71,8 +75,8 @@ struct PrivacyStep: View {
     let c: ImportColors
     var body: some View {
         ZStack(alignment: .topLeading) {
-            TwoLineHeader(title: "Privacy in Cra,\nyou're in control",
-                          subtitle: "Cra works fully signed out. Your spaces, tabs and archive are plain files on your Mac.", c: c)
+            StepHeader(title: "No more ads or trackers.",
+                       subtitle: "We can include our built-in ad blocker so you don’t need to worry about invasive trackers or intrusive pop-ups.", c: c)
             VStack(alignment: .leading, spacing: 8) {
                 SelectableRow(c: c, checked: model.adAwayEnabled, toggle: { model.adAwayEnabled.toggle() }) {
                     RowSymbol(name: "hand.raised.fill", c: c)
@@ -101,6 +105,34 @@ struct PrivacyStep: View {
             .offset(y: ImportMetrics.listTop)
             PrimaryButton(title: "Continue", c: c, enabled: true) { model.continueFromPrivacy() }
                 .offset(x: -1, y: ImportMetrics.buttonTop)
+        }
+    }
+}
+
+struct OnboardingMaxStep: View {
+    let model: ImportFlowModel
+    let c: ImportColors
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            StepHeader(title: "Move faster with AI in Arc?",
+                       subtitle: "Turn on Arc Max to power up your browser and save time online.", c: c)
+            VStack(alignment: .leading, spacing: 12) {
+                Text(TidyTabsService.shared.status.explanation)
+                Text("ChatGPT opens searches you submit in the Command Bar on chatgpt.com.")
+                if let message = model.maxError { Text(message).foregroundStyle(.red) }
+            }
+            .font(.system(size: 14)).foregroundStyle(c.body)
+            .frame(width: ImportMetrics.columnWidth, alignment: .leading)
+            .offset(y: ImportMetrics.listTop)
+            HStack(spacing: 6) {
+                SecondaryButton(title: model.maxError == nil ? "Not now" : "Continue", c: c) { model.continueFromMax(enabling: false) }
+                PrimaryButton(title: model.applyingMax ? "Turning on…" : "Turn on Max", c: c,
+                              enabled: !model.applyingMax, width: 290) { model.continueFromMax(enabling: true) }
+            }
+            .disabled(model.applyingMax)
+            .frame(width: ImportMetrics.columnWidth)
+            .offset(y: ImportMetrics.buttonTop)
         }
     }
 }

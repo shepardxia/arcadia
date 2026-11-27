@@ -112,6 +112,13 @@ if [ "${CRA_RELEASE:-}" != 1 ] && [ "${CRA_SIGN_IDENTITY:--}" = - ] && [ -d "$AR
   if [ -d "$ARC_REFERENCE/Contents/Resources/ARC_MembershipCard.bundle" ]; then
     cp -R "$ARC_REFERENCE/Contents/Resources/ARC_MembershipCard.bundle" "$APP/Contents/Resources/"
   fi
+  ARC_SETUP="$ARC_REFERENCE/Contents/Resources/ARC_AuthFeature.bundle/Contents"
+  if [ -f "$ARC_SETUP/Resources/Assets.car" ]; then
+    SETUP_ART="$APP/Contents/Resources/SetupArtwork.bundle/Contents"
+    mkdir -p "$SETUP_ART/Resources"
+    cp "$ARC_SETUP/Info.plist" "$SETUP_ART/"
+    cp "$ARC_SETUP/Resources/Assets.car" "$ARC_SETUP/Resources/static-bg.png" "$SETUP_ART/Resources/"
+  fi
   ARC_TOUR="$ARC_REFERENCE/Contents/Resources/ARC_WelcomeToArcFeature.bundle"
   if [ -d "$ARC_TOUR" ]; then
     cp -R "$ARC_TOUR" "$APP/Contents/Resources/"

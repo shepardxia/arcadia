@@ -23,7 +23,7 @@ struct ImportFlowView: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let c = ImportColors(dark: scheme == .dark)
+        let c = ImportColors(dark: scheme == .dark, firstRun: model.firstRun)
         ZStack(alignment: .topLeading) {
             c.background
             if model.step == .outro {
@@ -39,6 +39,7 @@ struct ImportFlowView: View {
                     case .cover: CoverStep(model: model, c: c)
                     case .defaultBrowser: DefaultBrowserStep(model: model, c: c)
                     case .privacy: PrivacyStep(model: model, c: c)
+                    case .max: OnboardingMaxStep(model: model, c: c)
                     case .source: SourceStep(model: model, c: c)
                     case .safariExport, .passwordsFile: ExportedFileStep(model: model, c: c)
                     case .unlock: UnlockStep(model: model, c: c)

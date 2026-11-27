@@ -2,17 +2,12 @@ import AppKit
 import Observation
 import SwiftUI
 
-// The onboarding and import flow, after Dia 1.54's Onboarding module (see
-// docs/arc-reverse-engineering.md, "Dia import onboarding" and "Dia onboarding
-// steps"). First launch runs Dia's order: cover page, default browser, privacy,
-// import (browser → Safari export / unlock passwords → spaces → extensions →
-// progress → passwords result), Space theme, favorite apps and membership card. Import
-// from the menu runs only the import part.
-
+// Arc setup places import before the Space editor, Favorites, ad blocking, Max and the default
+// browser choice. The standalone importer starts at source and ends after the import result.
 enum ImportStep: Int, Comparable {
-    case cover, defaultBrowser, privacy
+    case cover
     case source, safariExport, passwordsFile, unlock, spaces, extensions, progress, credentialsResult
-    case personalization, pinnedTabs, outro
+    case personalization, pinnedTabs, privacy, max, defaultBrowser, outro
     static func < (a: ImportStep, b: ImportStep) -> Bool { a.rawValue < b.rawValue }
 }
 
@@ -91,6 +86,8 @@ final class ImportFlowModel {
     private var importedProfiles = ImportProfileMap()
 
     // Default browser step: Dia's NewDefaultBrowserViewModel options.
+    private(set) var applyingMax = false
+    private(set) var maxError: String?
     var setAsDefault = true
     var addToDock = true
     var launchAtLogin = false
@@ -168,7 +165,7 @@ final class ImportFlowModel {
 
     // MARK: Onboarding steps
 
-    func continueFromCover() { go(Self.offersDefaultBrowserStep ? .defaultBrowser : .privacy) }
+    func continueFromCover() { go(.source) }
 
     /// Applies the ticked options in Dia's order (the default browser prompt
     /// first, then Dock and login item), then moves on.
@@ -186,7 +183,7 @@ final class ImportFlowModel {
                 // A refusal is worth reading before the step goes away.
                 if systemError != nil { return }
             }
-            go(.privacy)
+            go(.outro)
         }
     }
 
@@ -210,7 +207,24 @@ final class ImportFlowModel {
     /// Ticked or not, the row was the question: the sidebar's sharing card doesn't ask again.
     func continueFromPrivacy() {
         store.settings.askedToShare = true
-        go(.source)
+        go(.max)
+    }
+
+    func continueFromMax(enabling: Bool) {
+        guard step == .max, !applyingMax else { return }
+        guard enabling else {
+            go(Self.offersDefaultBrowserStep ? .defaultBrowser : .outro)
+            return
+        }
+        applyingMax = true
+        maxError = nil
+        Task {
+            let profile = setupSpace?.profileID
+            await store.setMaxFeatures(true, profile: profile)
+            applyingMax = false
+            maxError = ChatGPTCommandSearch.shared.errors[DownloadLocation.key(profileID: profile)]
+            if maxError == nil { go(Self.offersDefaultBrowserStep ? .defaultBrowser : .outro) }
+        }
     }
 
     /// Skipping the import on first launch still shows the rest of the onboarding.
@@ -667,7 +681,7 @@ final class ImportFlowModel {
                 if let icon = pinIcons[p.host], let key = FaviconKey.key(for: p.url) { favicons.store(icon, forKey: key) }
             }
         }
-        go(.outro)
+        go(.privacy)
     }
 
     func chooseTheme(_ theme: SpaceTheme) { chosenTheme = theme }
@@ -679,7 +693,7 @@ final class ImportFlowModel {
             space.theme = chosenTheme
             store.updateSpace(space)
         }
-        go(offersPinnedTabs ? .pinnedTabs : .outro)
+        go(offersPinnedTabs ? .pinnedTabs : .privacy)
     }
 }
 

@@ -65,9 +65,9 @@ final class LittleWindowActions {
 /// Arc's Little Arc chrome, measured at 2x (window 1688×1010, profile "default").
 enum LittleMetrics {
     static let barHeight: CGFloat = 47
-    static let controlHeight: CGFloat = 30      // pill and button: y 8…38
+    static let controlHeight: CGFloat = 31      // y 8…39 in the 47 pt toolbar
     static let pillLeft: CGFloat = 83
-    static let pillGap: CGFloat = 10            // pill → button
+    static let pillGap: CGFloat = 8             // pill → button
     static let rightMargin: CGFloat = 7
     static let chevronWidth: CGFloat = 29
     /// From the pill's right end to the profile chip's: past the link and puzzle buttons, 5 pt clear.
@@ -89,6 +89,12 @@ enum LittleMetrics {
 /// The Little Window's fixed colours: its tips, toast and ⌥⌘N's card, and the padlock. The strip and the
 /// "Open in" menu take theirs from the page and the Mac's appearance (CraCore LittleChromeTones).
 enum LittlePalette {
+    /// Display P3 renditions of LittleBrowserCommandBarPlaceholderBackground and its hover state.
+    static func addressFill(light: Bool, hovered: Bool) -> NSColor {
+        if light { return NSColor(displayP3Red: 0.055, green: 0.059, blue: 0.063, alpha: hovered ? 0.10 : 0.06) }
+        return NSColor(displayP3Red: 0.98, green: 0.984, blue: 1, alpha: hovered ? 0.15 : 0.10)
+    }
+
     /// The open padlock for an http page (Arc's `hasInsecureContext`): orange on a pale orange wash.
     /// From the capture attached to #330: strokes about #E93700, and a tile that reads #4B3B45 over the
     /// pill's #3A3A4B, which is that orange at about 10 %.
@@ -2885,7 +2891,7 @@ final class LittleShellView: NSView {
         onPointer?(p)
     }
 
-    /// Mirrors LittleToolbarView's layout (pill from x 83, 10pt gap, button, 7pt margin).
+    /// Mirrors LittleToolbarView's layout (pill from x 83, 8pt gap, button, 7pt margin).
     private func hoverTarget(x: CGFloat, y: CGFloat) -> LittleHover {
         guard y >= 8, y <= 8 + LittleMetrics.controlHeight else { return .none }
         let w = bounds.width
@@ -3002,17 +3008,46 @@ struct BrowserWindowsBehind {
     }
 }
 
-/// Traffic lights at Arc's spots (x 17/39/61, centred on the strip), grey until the pointer is
-/// over them.
+/// Resting face of a standard window button. The native button handles presses, keyboard
+/// access and its hover symbols, and hides or fades this face along with itself.
+private final class LittleWindowButtonFace: NSView {
+    let tint: NSColor
+
+    init(button: NSButton, tint: NSColor) {
+        self.tint = tint
+        super.init(frame: button.bounds)
+        autoresizingMask = [.width, .height]
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let base = NSColor(dark ? LittleStripTones.stripLeft : LittleChromeTones.lightStripLeft)
+        let rim = base.blended(withFraction: 0.33, of: tint) ?? base
+        let face = dark ? NSColor(hex: "#6A6A74") : base.blended(withFraction: 0.24, of: .black) ?? base
+        let disc = NSRect(x: bounds.midX - 7, y: bounds.midY - 7, width: 14, height: 14)
+        rim.setFill()
+        NSBezierPath(ovalIn: disc).fill()
+        face.setFill()
+        NSBezierPath(ovalIn: disc.insetBy(dx: 0.75, dy: 0.75)).fill()
+    }
+}
+
 /// A panel like Little Arc's, so it can open on another app's full-screen Space (#186), that
 /// otherwise acts as the window it was: main when titled, Escape left to the page and the app.
 final class LittleWindow: NSPanel {
-    /// The traffic lights are grey until the pointer is over them (Arc 1.172.1, 10 Nov 2026: three grey
-    /// discs at rest, red ×, yellow − and green over the group, even with the window in front). Reporting
-    /// them inactive draws the grey; AppKit colours the group while the pointer is on it (#329). The
-    /// browser window keeps its lights coloured (see CraWindow).
-    @objc(_hasActiveAppearanceForStandardWindowButton:)
-    func hasActiveAppearance(forStandardWindowButton type: UInt) -> Bool { false }
+    private var lightFaces: [NSWindow.ButtonType: LittleWindowButtonFace] = [:]
+    private weak var lightTrackingHost: NSView?
+    private var lightTracking: NSTrackingArea?
     /// Arc's open animation: ~120 ms from a small rectangle to the full frame.
     override func animationResizeTime(_ newFrame: NSRect) -> TimeInterval { LittleMetrics.openDuration }
     /// A Peek is borderless (Arc's card has no title bar) but still takes the keyboard, unless it
@@ -3101,13 +3136,49 @@ final class LittleWindow: NSPanel {
     }
 
     private func positionTrafficLights() {
-        guard !styleMask.contains(.fullScreen) else { return }
-        for (i, type) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
+        guard styleMask.contains(.titled), let host = contentView?.superview else { return }
+        if styleMask.contains(.fullScreen) {
+            lightFaces.values.forEach { $0.isHidden = true }
+            if let lightTracking { lightTrackingHost?.removeTrackingArea(lightTracking) }
+            lightTracking = nil
+            return
+        }
+        let controls: [(NSWindow.ButtonType, NSColor)] = [(.closeButton, .systemRed), (.miniaturizeButton, .systemYellow), (.zoomButton, .systemGreen)]
+        var group = NSRect.null
+        for (i, control) in controls.enumerated() {
+            let (type, tint) = control
             guard let b = standardWindowButton(type), let sv = b.superview else { continue }
             let target = NSPoint(x: 17 + CGFloat(i) * 23 - b.frame.width / 2, y: sv.bounds.height - LittleMetrics.barHeight / 2 - b.frame.height / 2)
             if abs(b.frame.origin.x - target.x) >= 0.5 || abs(b.frame.origin.y - target.y) >= 0.5 { b.setFrameOrigin(target) }
+            if lightFaces[type]?.superview !== b {
+                let face = LittleWindowButtonFace(button: b, tint: tint)
+                b.addSubview(face)
+                lightFaces[type] = face
+            }
+            group = group.union(host.convert(b.bounds, from: b))
+        }
+        guard !group.isNull else { return }
+        if lightTrackingHost !== host || lightTracking?.rect != group {
+            if let lightTracking { lightTrackingHost?.removeTrackingArea(lightTracking) }
+            let area = NSTrackingArea(rect: group, options: [.activeAlways, .mouseEnteredAndExited], owner: self, userInfo: nil)
+            host.addTrackingArea(area)
+            lightTrackingHost = host
+            lightTracking = area
+            let over = group.contains(host.convert(mouseLocationOutsideOfEventStream, from: nil))
+            lightFaces.values.forEach { $0.isHidden = over }
         }
     }
+
+    override func mouseEntered(with event: NSEvent) {
+        if let lightTracking, event.trackingArea === lightTracking { lightFaces.values.forEach { $0.isHidden = true } }
+        else { super.mouseEntered(with: event) }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if let lightTracking, event.trackingArea === lightTracking { lightFaces.values.forEach { $0.isHidden = false } }
+        else { super.mouseExited(with: event) }
+    }
+
 }
 
 /// Borderless, non-activating tooltip panel (never takes key status).
@@ -3292,12 +3363,12 @@ final class LittleToolbarView: NSView {
     private let link = LittleIconView(symbol: "link", size: 14)
     private let profileChip = LittleProfileChip()
     private let openButton = NSView()
-    private let openPart = NSView()
+    private let openPart = LittleToolbarActionView()
     private let openLabel = NSTextField.sidebarLabel(size: 13, weight: .medium)
     private let badge = NSView()
-    private let badgeLabel = NSTextField.sidebarLabel(size: 11, weight: .medium)
+    private let badgeLabel = NSTextField.sidebarLabel(size: 12, weight: .semibold)
     private let divider = NSView()
-    private let chevronPart = NSView()
+    private let chevronPart = LittleToolbarActionView()
     private let chevron = NSImageView()
     /// Asked by the shell: does a press here hit a control (else it moves the window)?
     var isOverControl: ((NSPoint) -> Bool)?
@@ -3336,6 +3407,11 @@ final class LittleToolbarView: NSView {
         openButton.layer?.masksToBounds = true
         openButton.layer?.borderWidth = 1
         addSubview(openButton)
+        openPart.configure(label: "Open in Space") { [weak self] in
+            guard let self, !self.state.url.isEmpty else { return }
+            self.actions.promote(nil)
+        }
+        chevronPart.configure(label: "Choose Space") { [weak self] in self?.actions.togglePopup() }
         openPart.wantsLayer = true
         openButton.addSubview(openPart)
         openPart.addSubview(openLabel)
@@ -3377,7 +3453,7 @@ final class LittleToolbarView: NSView {
         // Arc keeps the magnifier while a first response is awaited.
         showSecurity(insecure: !waiting && LittleAddress.isInsecure(url))
         pill.toolTip = url
-        pill.layer?.backgroundColor = NSColor(hover == .pill ? tones.pillHover : tones.pill).cgColor
+        pill.layer?.backgroundColor = LittlePalette.addressFill(light: tones.light, hovered: hover == .pill).cgColor
         puzzle.hovered = hover == .puzzle
         link.hovered = hover == .link
         profileChip.isHidden = profile == nil
@@ -3389,6 +3465,8 @@ final class LittleToolbarView: NSView {
         text.append(NSAttributedString(string: openTitle.displayedName, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .bold),
                                                                          .foregroundColor: NSColor(tones.spaceName)]))
         openLabel.attributedStringValue = text
+        openPart.setAccessibilityLabel(text.string)
+        openPart.setAccessibilityEnabled(!url.isEmpty)
         openButton.toolTip = "Open this page in \(space.title) as a tab (⌘O)"
         openPart.layer?.backgroundColor = hover == .open ? NSColor(tones.buttonHover).cgColor : nil
         chevronPart.layer?.backgroundColor = hover == .chevron ? NSColor(tones.buttonHover).cgColor : nil
@@ -3396,8 +3474,7 @@ final class LittleToolbarView: NSView {
         needsLayout = true
     }
 
-    /// Draws the strip and its controls in `tones`: the page's colour, or Arc's strip for the Mac's
-    /// appearance before the page has one.
+    /// Applies the toolbar palette for the effective appearance.
     private func paint(_ tones: LittleChromeTones) {
         self.tones = tones
         CATransaction.begin()
@@ -3410,7 +3487,7 @@ final class LittleToolbarView: NSView {
         CATransaction.commit()
         urlLabel.textColor = NSColor(tones.text)
         badgeLabel.textColor = NSColor(tones.badgeText)
-        chevron.contentTintColor = NSColor(tones.label)
+        chevron.contentTintColor = NSColor(tones.light ? tones.icon : tones.menuGlyph)
         showSecurity(insecure: isInsecure)
         puzzle.tones = tones
         link.tones = tones
@@ -3435,35 +3512,37 @@ final class LittleToolbarView: NSView {
         gradient.frame = bounds
         CATransaction.commit()
         let w = bounds.width, ch = LittleMetrics.controlHeight, y = (bounds.height - ch) / 2
-        // Open button: 10 + "Open in <space>" + 6 + ⌘O (5 + text + 5) + 8 | 1 | 29 (no ⌄ with one space).
-        let tw = ceil(openLabel.attributedStringValue.size().width)
-        let bw = ceil(badgeLabel.attributedStringValue.size().width) + 10
-        let partW = 10 + tw + 6 + bw + 8
-        let openW = partW + (state.showsChevron ? 1 + LittleMetrics.chevronWidth : 0)
+        let tw = openLabel.attributedStringValue.size().width.rounded(.up)
+        let bw = badgeLabel.attributedStringValue.size().width.rounded(.up) + 8
+        let partW = 6 + tw + 4 + bw + 5
+        let line: CGFloat = 1 / (window?.backingScaleFactor ?? 2)
+        let openW = partW + (state.showsChevron ? line + LittleMetrics.chevronWidth : 0)
         if state.openButtonWidth != openW { state.openButtonWidth = openW }
         openButton.frame = NSRect(x: w - LittleMetrics.rightMargin - openW, y: y, width: openW, height: ch)
         openPart.frame = NSRect(x: 0, y: 0, width: partW, height: ch)
-        openLabel.frame = NSRect(x: 10 - SidebarText.inset, y: (ch - 16) / 2, width: tw + 2 * SidebarText.inset, height: 16)
-        badge.frame = NSRect(x: 10 + tw + 6, y: (ch - 16) / 2, width: bw, height: 16)
-        badgeLabel.frame = NSRect(x: 5 - SidebarText.inset, y: (16 - 14) / 2, width: bw - 10 + 2 * SidebarText.inset, height: 14)
-        divider.frame = NSRect(x: partW, y: 0, width: 1, height: ch)
-        chevronPart.frame = NSRect(x: partW + 1, y: 0, width: LittleMetrics.chevronWidth, height: ch)
+        openLabel.frame = NSRect(x: 6 - SidebarText.inset, y: (ch - 16) / 2, width: tw + 2 * SidebarText.inset, height: 16)
+        badge.frame = NSRect(x: 6 + tw + 4, y: (ch - 16) / 2, width: bw, height: 16)
+        badgeLabel.frame = NSRect(x: 4 - SidebarText.inset, y: 0, width: bw - 8 + 2 * SidebarText.inset, height: 16)
+        divider.frame = NSRect(x: partW, y: 5, width: line, height: ch - 10)
+        chevronPart.frame = NSRect(x: partW + line, y: 0, width: LittleMetrics.chevronWidth, height: ch)
         chevron.frame = chevronPart.bounds
         // The pill fills the rest from x 83.
         let pillW = max(0, openButton.frame.minX - LittleMetrics.pillGap - LittleMetrics.pillLeft)
         pill.frame = NSRect(x: LittleMetrics.pillLeft, y: y, width: pillW, height: ch)
         // The padlock's tile sits 4 pt in from the pill's left and top, 22 pt square.
-        search.frame = isInsecure ? NSRect(x: 4, y: 4, width: 22, height: ch - 8) : NSRect(x: 0, y: 0, width: 34, height: ch)
-        // The URL is centred over the whole pill, 80 pt clear of each end.
-        link.frame = NSRect(x: pillW - 2 - 26, y: 2, width: 26, height: 26)
-        puzzle.frame = NSRect(x: pillW - 2 - 26 - 5 - 26, y: 2, width: 26, height: 26)
+        search.frame = isInsecure ? NSRect(x: 4, y: (ch - 22) / 2, width: 22, height: 22) : NSRect(x: 0, y: 0, width: 32, height: ch)
+        // Trailing controls share their hit areas with the shell’s hover handling.
+        link.frame = NSRect(x: pillW - 2 - 26, y: (ch - 26) / 2, width: 26, height: 26)
+        puzzle.frame = NSRect(x: pillW - 2 - 26 - 5 - 26, y: (ch - 26) / 2, width: 26, height: 26)
         let chipW = profileChip.isHidden ? 0 : profileChip.fittingWidth
         profileChip.frame = NSRect(x: pillW - LittleMetrics.profileChipTrailing - chipW, y: (ch - LittleProfileChip.height) / 2,
                                    width: chipW, height: LittleProfileChip.height)
         if state.profileChipWidth != chipW { state.profileChipWidth = chipW }
-        // The URL stays centred, clear of the chip on both sides.
-        let clear = max(80, chipW > 0 ? LittleMetrics.profileChipTrailing + chipW + 8 : 80)
-        urlLabel.frame = NSRect(x: clear - SidebarText.inset, y: (ch - 16) / 2, width: max(0, pillW - 2 * clear) + 2 * SidebarText.inset, height: 16)
+        // Arc centres the hostname in the space between the magnifier and the trailing actions.
+        let addressStart = search.frame.maxX
+        let addressEnd = (profileChip.isHidden ? puzzle.frame.minX : profileChip.frame.minX) - 11
+        let room = max(0, addressEnd - addressStart)
+        urlLabel.frame = NSRect(x: addressStart, y: (ch - 16) / 2, width: room, height: 16)
     }
 
     // MARK: Swipes
@@ -3578,8 +3657,26 @@ final class LittleProfileChip: NSView {
     }
 }
 
+/// The toolbar handles pointer events as a group. VoiceOver presses the individual control.
+private class LittleToolbarActionView: NSView {
+    private var press: (() -> Void)?
+
+    func configure(label: String, action: @escaping () -> Void) {
+        press = action
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(label)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard isAccessibilityEnabled(), let press else { return false }
+        press()
+        return true
+    }
+}
+
 /// Icon in the pill: 26pt hover square, brighter glyph.
-private final class LittleIconView: NSView {
+private final class LittleIconView: LittleToolbarActionView {
     private let glyph = NSImageView()
     var hovered = false { didSet { paint() } }
     var tones: LittleChromeTones? { didSet { paint() } }
@@ -3603,17 +3700,6 @@ private final class LittleIconView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
-
-    private var press: (() -> Void)?
-
-    func configure(label: String, action: @escaping () -> Void) {
-        press = action
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        setAccessibilityLabel(label)
-    }
-
-    override func accessibilityPerformPress() -> Bool { press?(); return press != nil }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

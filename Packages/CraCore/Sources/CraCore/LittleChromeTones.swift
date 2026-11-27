@@ -14,8 +14,6 @@ public struct LittleChromeTones: Equatable, Sendable {
     public var right: RGB
     /// Whether the strip is light: dark ink on it, and the light "Open in" button and menu.
     public var light: Bool
-    public var pill: Wash
-    public var pillHover: Wash
     /// The address and the profile chip's name.
     public var text: RGB
     public var icon: RGB
@@ -45,8 +43,6 @@ public struct LittleChromeTones: Equatable, Sendable {
         left = systemDark ? dark.left : Self.lightStripLeft
         right = systemDark ? dark.right : Self.lightStripRight
         guard light else {
-            pill = Wash(white: 1, alpha: 0.09)
-            pillHover = Wash(white: 1, alpha: 0.14)
             text = Self.rgb(217, 216, 219)
             icon = Self.rgb(110, 111, 128)
             iconHot = Self.rgb(170, 168, 180)
@@ -69,8 +65,6 @@ public struct LittleChromeTones: Equatable, Sendable {
         // Arc 1.174.3, light Mac: the pill a faint grey over the strip, #2F3033 text, the button #FDFDFF with "Open in"
         // #919191, a #EEEEF0 badge with #888889 text and a #BFBEBF chevron; the menu #FDFDFF with a #F6F6F8
         // highlight, #313334 names, a #BFBFC0 magnifier and a #919192 placeholder. The hovers weren't measured.
-        pill = Wash(white: 0, alpha: 0.04)
-        pillHover = Wash(white: 0, alpha: 0.07)
         text = Self.rgb(0x2F, 0x30, 0x33)
         icon = Self.rgb(0xB3, 0xAD, 0xB0)
         iconHot = text

@@ -20,6 +20,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     private(set) var browsers: BrowserManager!
     private(set) var shell: ShellView!
     private var commandPanel: CommandBarPanel!
+    private lazy var commandShadow = CommandBarShadow()
     /// The ⌘T bar's panel while it is open: where a scripted key press goes (cra://debug?key=…).
     var openCommandPanel: NSWindow? { commandBar.isOpen ? commandPanel : nil }
     private var commandHost: CommandBarView!
@@ -5484,6 +5485,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         let devBar = (shell.focusedCard?.toolbarHost as? PaneToolbarView)?.developerBarOnScreen
         commandBarOverDeveloperBar = DeveloperBarPanel.opens(editingURL: effectiveMode == .editURL && !fromSidebarAddress && prefill != nil,
                                                             barIsDeveloper: devBar != nil, barShown: devBar != nil)
+        commandPanel.hasShadow = commandBarOverDeveloperBar || commandBar.compact
+        if commandPanel.hasShadow { commandShadow.dismiss() }
         commandBar.developer = commandBarOverDeveloperBar ? devBar.map {
             CommandBarDeveloperInput(glyphCenterX: $0.glyphCenterX - $0.bar.minX, textX: $0.textX - $0.bar.minX, glyph: $0.glyph,
                                      glyphTint: $0.tint, topRadius: $0.cardRadius)
@@ -5498,14 +5501,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         // Centred in the window, also when opened from the toolbar; from the sidebar's address, Arc's
         // panel over the top of the sidebar, as wide as the address (#663).
         commandBar.attached = false
-        if commandBarOverDeveloperBar, let devBar {
-            commandBar.panelWidth = devBar.bar.width
-        } else if let anchor = commandBarAnchor {
+        if let anchor = commandBarAnchor {
             let address = (prefill ?? "") as NSString
             let textWidth = address.size(withAttributes: [.font: NSFont.systemFont(ofSize: CGFloat(SidebarAddressPanel.fontSize), weight: .medium)]).width
             commandBar.panelWidth = CGFloat(SidebarAddressPanel.width(textWidth: Double(textWidth), available: Double(window.frame.maxX - anchor.minX)))
-        } else {
-            commandBar.panelWidth = min(CraMetrics.commandBarWidth, window.frame.width - 80)
         }
         // The panel keeps no appearance of its own, so it follows macOS like the menus, sheets and
         // popovers (#171): Arc's bar is dark over a light space while the Mac runs dark (#187).
@@ -5550,9 +5549,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             return
         }
         let h = CommandBarView.height(forRows: commandBar.rowPlaces)
-        let w = commandBar.panelWidth
         let wf = window.frame
         if let id = commandBarPaneID, let card = shell.card(for: id) {
+            let w = min(CraMetrics.commandBarWidth, wf.width - 80)
             let pane = window.convertToScreen(card.convert(card.bounds, to: nil))
             let margin = min(80, max(0, (wf.width - w) / 2))
             let x = min(max(wf.minX + margin, pane.midX - w / 2), wf.maxX - w - margin)
@@ -5565,18 +5564,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                 let slotMidY = card.frame.midY - divider / 2
                 centerY = wf.minY + (slotMidY - area.minY) / area.height * wf.height
             }
-            let top = min(wf.maxY - 10, max(wf.minY + h + 10, centerY + 173))
+            let top = min(wf.maxY - 10, max(wf.minY + h + 10, centerY + 174.5))
             commandPanel.setFrame(NSRect(x: x, y: top - h, width: w, height: h), display: true)
+            commandShadow.place(under: commandPanel, inside: window)
             return
         }
-        // The field stays put and rows hang below it: centred as a full bar would be, so a
-        // shorter list while typing doesn't move what you type into.
-        let top = wf.midY + CommandBarView.height(forRows: SuggestionEngine.maxRows) / 2 + 40
+        // Arc switches from 10 pt to 80 pt side margins at a window width of 766 pt.
+        // Results hang below a fixed field as their count changes.
+        let margin: CGFloat = wf.width < CraMetrics.commandBarWidth ? 10 : 80
+        let w = min(CraMetrics.commandBarWidth, wf.width - 2 * margin)
+        let top = wf.midY + 169
         commandPanel.setFrame(NSRect(x: wf.midX - w / 2, y: top - h, width: w, height: h), display: true)
+        commandShadow.place(under: commandPanel, inside: window)
     }
 
     private func hideCommandPanel() {
         commandBarPaneID = nil
+        commandShadow.dismiss()
         if let pending = pendingSplitPane {
             pendingSplitPane = nil
             // Return closes the panel before committing its selection. Let navigation or an

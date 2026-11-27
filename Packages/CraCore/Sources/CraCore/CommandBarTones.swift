@@ -17,8 +17,11 @@ public struct CommandBarTones: Equatable, Sendable {
     /// neutral 26 grey at 0.85 over `.hudWindow` (27 over black, 169 over white) comes to 26 and 47, and
     /// keeps the ≈ 28 panel the selected row was fitted on over dark pages. Before, (46,45,45) at 0.97 held
     /// the bar at 45–50 over anything, which put the darkest theme's selected row below the bar.
-    public static func panel(dark: Bool) -> ArcThemeData.Color {
-        dark ? ArcThemeData.Color(RGB(26 / 255, 26 / 255, 26 / 255), 0.85) : ArcThemeData.Color(.white, 0.94)
+    public static func panel(dark: Bool, centeredBrowser: Bool = false) -> ArcThemeData.Color {
+        guard dark else { return ArcThemeData.Color(.white, 0.94) }
+        // Arc 1.174's full browser bar over black, middle grey and white reads 19, 33 and 48.
+        let gray = centeredBrowser ? 17.0 / 255 : 26.0 / 255
+        return ArcThemeData.Color(RGB(gray, gray, gray), centeredBrowser ? 0.80 : 0.85)
     }
 
     public init(selection: ArcThemeData.Color, badge: RGB) { (self.selection, self.badge) = (selection, badge) }

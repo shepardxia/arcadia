@@ -95,6 +95,7 @@ build() {
     fi
   done
   cp "$bin/Cra" "$APP/Contents/MacOS/$NAME" || return 1
+  cp resources/TopDomains.json resources/RegistrySuffixes.txt "$APP/Contents/Resources/" || return 1
   cp "$bin/CraPluginHost" "$APP/Contents/MacOS/CraPluginHost" || return 1
   codesign --force --sign - "$APP/Contents/MacOS/CraPluginHost" || return 1
   for d in web brand blocklist browsers app-icons licenses fonts live-folder-plugins; do

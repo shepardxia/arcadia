@@ -109,7 +109,8 @@ final class SuggestionEngine {
         }
 
         var items: [Suggestion] = []
-        let typed = typedRow(query: query)
+        let literal = typedRows(query: query)
+        let typed = literal.primary
         // One clock reading for the keystroke, not two per matching row (#617).
         now = Date()
         items.append(contentsOf: tabSuggestions(q, excluding: currentTabID))
@@ -148,6 +149,9 @@ final class SuggestionEngine {
             items.insert(typed, at: 1)
         } else {
             items.insert(typed, at: 0)
+        }
+        if let alternate = literal.alternate, let index = items.firstIndex(where: { $0.id == typed.id }) {
+            items.insert(alternate, at: index + 1)
         }
         if case .newTab = mode, let folderSpace, let space = store.space(folderSpace) {
             // The bar shows `maxRows` rows: a folder named as typed comes first, and otherwise at most one
@@ -506,15 +510,17 @@ final class SuggestionEngine {
 
     static func urlFromInput(_ s: String) -> String { TypedURL.fromInput(s) }
 
-    private func typedRow(query: String) -> Suggestion {
-        if Self.looksLikeURL(query) {
-            let url = Self.urlFromInput(query)
-            return Suggestion(id: "typed", kind: .navigate, title: query, subtitle: "Open URL", url: url,
-                              faviconKey: FaviconKey.key(for: url), symbol: "globe", trailing: nil, score: 1000)
-        }
+    private func typedRows(query: String) -> (primary: Suggestion, alternate: Suggestion?) {
+        let address = Self.looksLikeURL(query)
+        let searchFirst = !address || TypedURL.prefersSearch(forAddress: query, registrySuffixes: PopularDomains.registrySuffixes)
         let engine = searchEngine
-        return Suggestion(id: "typed", kind: .search, title: query, subtitle: "Search \(engine.name)",
-                          url: engine.searchURL(query), faviconKey: nil, symbol: "magnifyingglass", trailing: nil, score: 1000)
+        let search = Suggestion(id: searchFirst ? "typed" : "typedSearch", kind: .search, title: query, subtitle: "Search \(engine.name)",
+                                url: engine.searchURL(query), symbol: "magnifyingglass", trailing: nil, score: 1000)
+        guard address else { return (search, nil) }
+        let url = Self.urlFromInput(query)
+        let navigate = Suggestion(id: searchFirst ? "typedAddress" : "typed", kind: .navigate, title: query, subtitle: "Open URL", url: url,
+                                  faviconKey: FaviconKey.key(for: url), symbol: "globe", trailing: nil, score: 1000)
+        return searchFirst ? (search, navigate) : (navigate, search)
     }
 
     // MARK: Sources
@@ -881,6 +887,13 @@ enum CommandBarScope: Equatable {
 }
 
 enum PopularDomains {
+    /// Top-level labels from the public suffix list in Arc 1.174's DomainParser bundle.
+    static let registrySuffixes: Set<String> = {
+        guard let file = Bundle.main.url(forResource: "RegistrySuffixes", withExtension: "txt"),
+              let text = try? String(contentsOf: file, encoding: .utf8) else { return [] }
+        return Set(text.split(whereSeparator: \.isNewline).map(String.init))
+    }()
+
     struct Site: Decodable {
         let domain: String
         let siteName: String

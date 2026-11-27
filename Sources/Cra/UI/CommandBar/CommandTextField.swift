@@ -81,6 +81,10 @@ final class CommandTextField {
             DispatchQueue.main.async {
                 field.window?.makeFirstResponder(field)
                 guard let editor = field.currentEditor() else { return }
+                if let container = (editor as? NSTextView)?.textContainer {
+                    // The full browser field's first glyph aligns with the result titles.
+                    container.lineFragmentPadding = controller.window == .browser && !controller.compact && controller.developer == nil ? 0 : 2
+                }
                 coord.undo?.adopt(editor)
                 if selected { editor.selectAllShowingStart() } else { editor.selectedRange = NSRange(location: (field.stringValue as NSString).length, length: 0) }
             }

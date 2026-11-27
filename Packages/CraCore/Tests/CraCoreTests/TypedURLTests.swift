@@ -6,6 +6,9 @@ struct TypedURLTests {
         ("example.org/new?q=1", "https://example.org/new?q=1" as String?),
         ("  https://Example.com/a#b  ", "https://Example.com/a#b"),
         ("localhost:3000", "http://localhost:3000"),
+        ("example.org:8443/path", "https://example.org:8443/path"),
+        ("example.org?q=1", "https://example.org?q=1"),
+        ("localhosting", nil),
         ("192.168.1.1/admin", "http://192.168.1.1/admin"),
         ("file:///tmp/a.html", "file:///tmp/a.html"),
         ("about:blank", "about:blank"),
@@ -42,6 +45,15 @@ struct TypedURLTests {
     ])
     func aTopLevelDomainHasALetter(input: String, isAddress: Bool) {
         #expect(TypedURL.looksLikeURL(input) == isAddress)
+    }
+
+    @Test(arguments: [
+        ("fixture.com", false), ("fixture.example.test", false), ("fixture.local", false),
+        ("fixture.example.invalid", true), ("fixture.lan/path", true),
+        ("https://fixture.invalid", false), ("localhost:2947", false), ("127.0.0.1", false)
+    ])
+    func initialCommandBarChoice(input: String, searchFirst: Bool) {
+        #expect(TypedURL.prefersSearch(forAddress: input, registrySuffixes: ["com"]) == searchFirst)
     }
 
     @Test func searchesAreNotAddresses() {

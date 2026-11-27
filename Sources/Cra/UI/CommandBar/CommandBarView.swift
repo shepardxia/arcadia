@@ -17,6 +17,68 @@ private struct CommandBarInk {
     }
 }
 
+/// Arc casts a wide shadow onto its browser window. Keep its centre clear so the
+/// command bar samples the page under it, and let clicks pass through to the page.
+@MainActor
+final class CommandBarShadow: NSPanel {
+    private let blur = CALayer()
+    private let cutout = CAShapeLayer()
+    private var drawnRect = NSRect.zero
+
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        backgroundColor = .clear
+        isOpaque = false
+        hasShadow = false
+        ignoresMouseEvents = true
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        let host = NSView()
+        host.wantsLayer = true
+        blur.shadowColor = NSColor.black.cgColor
+        blur.shadowOpacity = 0.5
+        blur.shadowRadius = 50
+        blur.shadowOffset = CGSize(width: 0, height: -25)
+        host.layer?.addSublayer(blur)
+        cutout.fillRule = .evenOdd
+        host.layer?.mask = cutout
+        contentView = host
+    }
+
+    func place(under panel: NSPanel, inside browser: NSWindow) {
+        let body = panel.frame
+        let extent = body.insetBy(dx: -180, dy: -180).intersection(browser.frame)
+        guard !extent.isEmpty else { dismiss(); return }
+        let local = body.offsetBy(dx: -extent.minX, dy: -extent.minY)
+        if extent != frame || local != drawnRect {
+            setFrame(extent, display: false)
+            drawnRect = local
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let bounds = NSRect(origin: .zero, size: extent.size)
+            let outline = CGPath(roundedRect: local, cornerWidth: 12, cornerHeight: 12, transform: nil)
+            blur.frame = bounds
+            blur.shadowPath = outline
+            let mask = CGMutablePath()
+            mask.addRect(bounds)
+            mask.addPath(outline)
+            cutout.frame = bounds
+            cutout.path = mask
+            CATransaction.commit()
+        }
+        if parent !== panel {
+            collectionBehavior = panel.collectionBehavior
+            panel.addChildWindow(self, ordered: .below)
+        }
+    }
+
+    func dismiss() {
+        guard let parent else { return }
+        parent.removeChildWindow(self)
+        orderOut(nil)
+    }
+}
+
 /// Arc's command bar: a wide translucent panel, input row with the top match's favicon,
 /// single-line rows "Title — url", the selected row tinted with the space color, "Switch to
 /// Tab" + arrow for open tabs. AppKit: the rows are reused views that change only what changed,
@@ -213,9 +275,9 @@ final class CommandBarView: NSView {
         compact = c.compact && card == nil
         developer = card == nil && !compact ? c.developer : nil
         text.setCompact(compact, developer: developer != nil)
-        // Arc's dark bar shows the page through it: 26 over black, ≈ 47 over white (CraCore CommandBarTones.panel, #502).
         material.material = dark ? .hudWindow : .popover
-        let panel = CommandBarTones.panel(dark: dark)
+        let centeredBrowser = c.window == .browser && !compact && developer == nil
+        let panel = CommandBarTones.panel(dark: dark, centeredBrowser: centeredBrowser)
         tint.layer?.backgroundColor = Self.ink(panel.rgb, panel.alpha).cgColor
         // Arc 1.172.1 live: the badge is the space's backgroundExtra, its glyph (148,146,140) on a gold space.
         let tones = self.tones(dark: dark)
@@ -375,7 +437,8 @@ final class CommandBarView: NSView {
         let icon = leadingIcon.frame.size
         let iconX = developer.map { $0.glyphCenterX - icon.width / 2 } ?? 21 + (22 - icon.width) / 2
         leadingIcon.frame = NSRect(x: iconX, y: mid - icon.height / 2, width: icon.width, height: icon.height)
-        var right = b.width - 22
+        let browserField = controller.window == .browser && !compact && developer == nil
+        var right = b.width - (browserField ? 14 : 22)
         var end = b.width
         if let card {
             let s = LittleCard.closeSize
@@ -414,6 +477,8 @@ final class CommandBarView: NSView {
         } else if compact {
             let th = ceil(text.field.intrinsicContentSize.height)
             text.field.frame = NSRect(x: x - 1.5, y: mid - th / 2, width: max(0, right - x), height: th)
+        } else if browserField {
+            text.field.frame = NSRect(x: x, y: mid - 10.5, width: max(0, right - x), height: 21)
         } else {
             text.field.frame = NSRect(x: x - 1.5, y: (fh - 30) / 2 + 3, width: max(0, right - x), height: 30)
         }
@@ -424,6 +489,9 @@ final class CommandBarView: NSView {
         } else if developer != nil {
             // Arc: a hairline the panel's whole width under the bar's row.
             divider.frame = NSRect(x: 0, y: fh - 0.5, width: b.width, height: 0.5)
+        } else if browserField {
+            let pixel = 1 / (window?.backingScaleFactor ?? 2)
+            divider.frame = NSRect(x: 12, y: fh, width: max(0, b.width - 24), height: pixel)
         } else {
             divider.frame = NSRect(x: 16, y: fh, width: max(0, b.width - 32), height: 1)
         }
@@ -756,7 +824,9 @@ final class CommandBarRowView: NSView {
         destinationBox.layer?.backgroundColor = (selected ? NSColor.white : inks.accessoryBackground).cgColor
         destination.textColor = selected ? highlight.withAlphaComponent(1) : ink
         destination.stringValue = s.destinationName ?? ""
-        let t = NSMutableAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: size, weight: .semibold), .foregroundColor: ink])
+        let literal = !compact && (s.kind == .navigate || s.kind == .search)
+        let font = NSFont.systemFont(ofSize: literal ? 13 : size, weight: literal ? .medium : .semibold)
+        let t = NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: ink])
         if !compact {
             t.append(NSAttributedString(string: Self.detail(s), attributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: secondaryInk]))
         }

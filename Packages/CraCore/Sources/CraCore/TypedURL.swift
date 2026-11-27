@@ -7,13 +7,13 @@ public enum TypedURL {
         let t = s.trimmingCharacters(in: .whitespaces)
         if t.isEmpty || t.contains(" ") { return false }
         if t.range(of: #"^[a-zA-Z][a-zA-Z0-9+.\-]*://"#, options: .regularExpression) != nil { return true }
-        if t.hasPrefix("localhost") || t.hasPrefix("about:") || t.hasPrefix("view-source:") || t.hasPrefix("data:") || t.hasPrefix("file:") { return true }
-        if t.range(of: #"^(\d{1,3}\.){3}\d{1,3}(:\d+)?(/.*)?$"#, options: .regularExpression) != nil { return true }
+        if isLocalhost(t) || t.hasPrefix("about:") || t.hasPrefix("view-source:") || t.hasPrefix("data:") || t.hasPrefix("file:") { return true }
+        if t.range(of: #"^(\d{1,3}\.){3}\d{1,3}(:\d+)?([/?#]\S*)?$"#, options: .regularExpression) != nil { return true }
         // host.tld[:port][/path]
-        guard t.range(of: #"^[\w\-]+(\.[\w\-]+)+(:\d+)?(/\S*)?$"#, options: .regularExpression) != nil else { return false }
+        guard t.range(of: #"^[\w\-]+(\.[\w\-]+)+(:\d+)?([/?#]\S*)?$"#, options: .regularExpression) != nil else { return false }
         // A top-level domain is never all digits: "3.14" or "chapter-2.16" is a search, as in Chrome (#545).
         // IPv4 addresses matched above.
-        let host = t.prefix { $0 != "/" && $0 != ":" }
+        let host = t.prefix { !"/:?#".contains($0) }
         let tld = host.split(separator: ".").last ?? ""
         return tld.contains { $0.isLetter }
     }
@@ -22,11 +22,31 @@ public enum TypedURL {
         let t = s.trimmingCharacters(in: .whitespaces)
         if t.range(of: #"^[a-zA-Z][a-zA-Z0-9+.\-]*://"#, options: .regularExpression) != nil { return t }
         // Before the bare-scheme check: "localhost:3000" is a host and port, not a "localhost:" URL.
-        if t.hasPrefix("localhost") || t.range(of: #"^(\d{1,3}\.){3}\d{1,3}"#, options: .regularExpression) != nil {
+        if isLocalhost(t) || t.range(of: #"^(\d{1,3}\.){3}\d{1,3}(?:[:/?#]|$)"#, options: .regularExpression) != nil {
             return "http://" + t
         }
+        // A dotted hostname followed by a port also matches the URL-scheme grammar.
+        if t.range(of: #"^[\w-]+(\.[\w-]+)+:\d+(?:[/?#]|$)"#, options: .regularExpression) != nil { return "https://" + t }
         if t.range(of: #"^[a-zA-Z][a-zA-Z0-9+.\-]*:"#, options: .regularExpression) != nil { return t }
         return "https://" + t
+    }
+
+    private static func isLocalhost(_ input: String) -> Bool {
+        input.prefix { !":/?#".contains($0) }.lowercased() == "localhost"
+    }
+
+    /// Both choices are available in Arc. An unqualified dotted address with an
+    /// unknown suffix starts on Search, unless the user supplied a URL scheme.
+    public static func prefersSearch(forAddress input: String, registrySuffixes: Set<String>) -> Bool {
+        let typedHost = input.prefix { !":/?#".contains($0) }
+        guard typedHost.contains("."), !input.dropFirst(typedHost.count).hasPrefix("://"),
+              let host = URL(string: "https://" + input)?.host,
+              let suffix = host.lowercased().split(separator: ".").last, suffix.contains(where: \.isLetter)
+        else { return false }
+        switch suffix {
+        case "test", "example", "internal", "local", "localhost": return false
+        default: return !registrySuffixes.contains(String(suffix))
+        }
     }
 
     /// The page a command bar "go to" row opens on Return. While the typed text is still what the

@@ -12,17 +12,16 @@ cra://action/newSpace
 expect-log space creation opens
 reject-log space editor opens
 cra://debug?spaceCreation=state
-expect-log space creation state: name="" keys=1 icon=plus profile=Default engine=Default \(Google\) layout=wide searchGlyph=18 create=off field=14,189,301x35 rows=14,230,301x36,14,273,301x36 button=14,681,301x36 dock=🏠@28 💼@28 dot8@28 buttons=00 space=Home spaces=2 pages=0 pull=0\.00
+expect-log space creation state: name="" keys=1 icon=plus profile=Default layout=wide create=off field=14,189,301x35 rows=14,230,301x36,14,273,301x36 button=14,681,301x36 dock=🏠@28 💼@28 dot8@28 buttons=00 space=Home spaces=2 pages=0 pull=0\.00
 # The page area shows the new space's empty page while the form is up, as Arc's does.
 reject-log space creation state: .* pages=1
-# Each (i) shows what the sheet said under that choice, in Arc's own bubble as the pointer arrives,
-# not the system's tooltip.
+# The profile help bubble appears when the pointer arrives.
 cra://debug?spaceCreation=tip:profile
-expect-log space creation tip profile: "Profiles make your Spaces truly separate with their own logins, cookies and site data\. Spaces with the same Profile share them\." wait=0\.05 bubble=[0-9]+x[0-9]+ native=0
+expect-log space creation tip profile: "You can use a Profile to give this Space its own logins, history, and browsing data\." wait=0\.05 bubble=[0-9]+x[0-9]+ native=0
 cra://debug?tooltipShown=profile
 expect-log tooltip profile: shown=1
 cra://debug?spaceCreation=tip:search
-expect-log space creation tip search: "Searches from the command bar in this space go here\. Default follows Settings\." wait=0\.05 bubble=[0-9]+x[0-9]+ native=0
+expect-log space creation tip search: none
 # A swipe back takes the page out under the fingers, and its tip goes. Let go short of half way and
 # the page goes back in; past half way it leaves, as Cancel.
 cra://debug?spaceCreation=swipe:100
@@ -54,14 +53,11 @@ cra://debug?spaceCreation=icon:🧳
 expect-log space creation icon:🧳: name="Travel" keys=1 icon=🧳 .* dock=🏠@28 💼@28 dot8@28 buttons=00
 cra://debug?spaceCreation=theme:3
 expect-log space creation theme:3: .* dock=🏠@28 💼@28 🧳@28 buttons=00
-# Cra's own row: the space's search engine, which Arc's page doesn't have (#306).
-cra://debug?spaceCreation=engine:duckduckgo.com
-expect-log space creation engine:duckduckgo.com: .* engine=DuckDuckGo layout=wide searchGlyph=18 create=on
 cra://debug?spaceCreation=create
 # The picture drops to the card's place on Arc's spring and turns over on the way.
 expect-log space creation plays: the cards drop [0-9]+ pt and turn over, 236 frames, card=🧳
 wait 3
-expect-log space creation made "Travel" on Default, theme chosen, search duckduckgo\.com
+expect-log space creation made "Travel" on Default, theme chosen, search default
 cra://debug?spaceCreation=state
 expect-log space creation state: none dock=🏠@34 💼@34 🧳@34 buttons=11 space=Travel spaces=3
 # Another space brought to the front leaves the page too.

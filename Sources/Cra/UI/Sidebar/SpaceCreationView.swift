@@ -3,8 +3,7 @@ import SwiftUI
 
 /// Arc's "Create a Space" page in the sidebar (CraCore's SpaceCreationDraft, SpaceCreationLayout and
 /// SpaceCreationAnimation; docs/arc-parity.md, "Create a Space"): a picture, a title, the name
-/// field with its icon button, the Profile and Choose a Theme rows, Cra's own Search Engine row
-/// (#306), and Create Space and Cancel at the bottom. It edits the window's draft and makes
+/// field with its icon button, the Profile and Choose a Theme rows, and Create Space and Cancel. It edits the window's draft and makes
 /// nothing itself.
 @MainActor
 final class SpaceCreationView: NSView, NSTextFieldDelegate, NSPopoverDelegate {
@@ -17,17 +16,18 @@ final class SpaceCreationView: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     private let fieldBox = NSView()
     private let iconButton = SpaceCreationIconButton()
     private let name = NSTextField()
-    private let profileRow = SpaceCreationRow(symbol: "face.smiling", label: "Profile")
+    private let profileRow = SpaceCreationRow(symbol: "face.smiling", label: "Profile", artwork: SpaceCreationView.profileArtwork)
     private let pill = SpaceCreationPill()
     private let info = NSImageView()
-    private let themeRow = SpaceCreationRow(symbol: "paintbrush.fill", label: "Choose a Theme")
-    /// Cra's own row (#306): the command bar's search engine in this space.
-    private let searchRow = SpaceCreationRow(symbol: "magnifyingglass", label: "Search Engine")
-    private let enginePill = SpaceCreationPill()
-    private let searchInfo = NSImageView()
-    /// What the sheet said under each choice, in Arc's own tip on the row's (i).
-    static let profileNote = "Profiles make your Spaces truly separate with their own logins, cookies and site data. Spaces with the same Profile share them."
-    static let searchNote = "Searches from the command bar in this space go here. Default follows Settings."
+    private let themeRow = SpaceCreationRow(symbol: "paintbrush.pointed.fill", label: "Choose a Theme")
+    private static let profileArtwork: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "ARC_SpaceCreation", withExtension: "bundle"),
+              let image = Bundle(url: url)?.image(forResource: "smiley")?.copy() as? NSImage else { return nil }
+        image.size = NSSize(width: 9.5, height: 11)
+        image.isTemplate = true
+        return image
+    }()
+    static let profileNote = "You can use a Profile to give\nthis Space its own logins,\nhistory, and browsing data."
     private let create = SpaceCreationButton()
     private let cancel = NSButton(title: "Cancel", target: nil, action: nil)
     private let card = NSView()
@@ -48,7 +48,7 @@ final class SpaceCreationView: NSView, NSTextFieldDelegate, NSPopoverDelegate {
         wantsLayer = true
         title.font = .systemFont(ofSize: SpaceCreationLayout.titleFont, weight: .bold)
         title.alignment = .center
-        subtitle.font = .systemFont(ofSize: SpaceCreationLayout.textFont)
+        subtitle.font = .systemFont(ofSize: 13.75)
         subtitle.alignment = .center
         subtitle.maximumNumberOfLines = 2
         fieldBox.wantsLayer = true
@@ -58,7 +58,8 @@ final class SpaceCreationView: NSView, NSTextFieldDelegate, NSPopoverDelegate {
         name.drawsBackground = false
         name.focusRingType = .none
         name.font = .systemFont(ofSize: SpaceCreationLayout.textFont, weight: .semibold)
-        name.placeholderString = "Space name..."
+        name.placeholderString = "Space name…"
+        name.setAccessibilityIdentifier("spaceCreationSpaceNameTextField")
         name.delegate = self
         name.lineBreakMode = .byTruncatingTail
         name.cell?.usesSingleLineMode = true
@@ -66,16 +67,17 @@ final class SpaceCreationView: NSView, NSTextFieldDelegate, NSPopoverDelegate {
         iconButton.onClick = { [weak self] in self?.showIconPicker() }
         fieldBox.addSubview(iconButton)
         fieldBox.addSubview(name)
-        // Arc's (i) shows its tip as the pointer arrives, in its own bubble; the words are the sheet's.
-        for (view, note, label) in [(info, Self.profileNote, "About Profiles"), (searchInfo, Self.searchNote, "About the search engine")] {
-            view.image = NSImage(systemSymbolName: "info.circle", accessibilityDescription: label)
-            view.symbolConfiguration = .init(pointSize: 12, weight: .semibold)
-            let tip = ArcTooltipAnchorView(frame: view.bounds)
-            tip.autoresizingMask = [.width, .height]
-            tip.text = note
-            tip.delay = 0.05
-            view.addSubview(tip)
-        }
+        info.image = NSImage(systemSymbolName: "info.circle", accessibilityDescription: "About Profiles")
+        info.symbolConfiguration = .init(pointSize: 10, weight: .semibold)
+        let tip = ArcTooltipAnchorView(frame: info.bounds)
+        tip.autoresizingMask = [.width, .height]
+        tip.text = Self.profileNote
+        tip.delay = 0.05
+        info.addSubview(tip)
+        profileRow.setAccessibilityIdentifier("spaceCreationProfileButton")
+        themeRow.setAccessibilityIdentifier("spaceCreationThemeButton")
+        create.setAccessibilityIdentifier("spaceCreationCreateSpaceButton")
+        cancel.setAccessibilityIdentifier("spaceCreationCancelButton")
         pill.onClick = { [weak self] in self?.showProfileMenu() }
         profileRow.addSubview(pill)
         profileRow.addSubview(info)
@@ -84,10 +86,6 @@ final class SpaceCreationView: NSView, NSTextFieldDelegate, NSPopoverDelegate {
             guard let self, let window = self.window else { return }
             self.actions.chooseCreationTheme(window.convertToScreen(self.themeRow.convert(self.themeRow.bounds, to: nil)))
         }
-        enginePill.onClick = { [weak self] in self?.showEngineMenu() }
-        searchRow.addSubview(enginePill)
-        searchRow.addSubview(searchInfo)
-        searchRow.onClick = { [weak self] in self?.showEngineMenu() }
         create.title = "Create Space"
         create.onClick = { [weak self] in self?.actions.commitSpaceCreation() }
         cancel.isBordered = false
@@ -111,7 +109,7 @@ final class SpaceCreationView: NSView, NSTextFieldDelegate, NSPopoverDelegate {
         glow.endPoint = CGPoint(x: 1, y: 1)
         glow.opacity = 0
         layer?.addSublayer(glow)
-        for v in [picture, title, subtitle, fieldBox, profileRow, themeRow, searchRow, create, cancel, card] as [NSView] { addSubview(v) }
+        for v in [picture, title, subtitle, fieldBox, profileRow, themeRow, create, cancel, card] as [NSView] { addSubview(v) }
         applyColors()
         observe()
     }
@@ -133,46 +131,34 @@ final class SpaceCreationView: NSView, NSTextFieldDelegate, NSPopoverDelegate {
         if name.stringValue != draft.title, name.currentEditor() == nil { name.stringValue = draft.title }
         iconButton.icon = draft.icon
         create.isOn = draft.canCreate
+        create.fill = NSColor(draft.theme.shown.shadedDark)
         pill.title = store.profileName(draft.profile)
-        let engines = engineChoices(for: draft)
-        enginePill.title = draft.searchEngine.flatMap { k in engines.choices.first { $0.keyword == k }?.name } ?? "Default (\(engines.defaultName))"
+        profileRow.setAccessibilityValue(pill.title)
         needsLayout = true
     }
 
     private func applyColors() {
         let c = SidebarColors(palette)
         let dark = palette.isDark
-        title.textColor = c.textPrimary
-        subtitle.textColor = c.textPrimary.withAlphaComponent(0.92)
+        let ink = dark ? c.textPrimary : .black
+        title.textColor = ink
+        subtitle.textColor = ink.withAlphaComponent(dark ? 0.92 : 1)
         // Arc's field is white at 6 % on a dark sidebar and at 60 % on a light one; its rows are
-        // white at 8 %, or black at 5.5 %.
+        // white at 8 %, or black at 4 %.
         fieldBox.layer?.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.6).cgColor
         name.textColor = dark ? c.textPrimary : NSColor.black.withAlphaComponent(0.85)
-        let placeholder = (dark ? NSColor.white : NSColor.black).withAlphaComponent(dark ? 0.55 : 0.4)
-        name.placeholderAttributedString = NSAttributedString(string: "Space name...", attributes: [
+        let placeholder = (dark ? NSColor.white : NSColor.black).withAlphaComponent(dark ? 0.55 : 0.24)
+        name.placeholderAttributedString = NSAttributedString(string: "Space name…", attributes: [
             .foregroundColor: placeholder, .font: NSFont.systemFont(ofSize: SpaceCreationLayout.textFont, weight: .semibold)])
         iconButton.ink = placeholder
-        for row in [profileRow, themeRow, searchRow] { row.apply(colors: c, dark: dark) }
+        for row in [profileRow, themeRow] { row.apply(colors: c, dark: dark) }
         pill.apply(colors: c, dark: dark)
-        enginePill.apply(colors: c, dark: dark)
         info.contentTintColor = c.textPrimary.withAlphaComponent(0.85)
-        searchInfo.contentTintColor = info.contentTintColor
         cancel.contentTintColor = c.textPrimary.withAlphaComponent(0.6)
         cancel.attributedTitle = NSAttributedString(string: "Cancel", attributes: [
             .foregroundColor: c.textPrimary.withAlphaComponent(0.6), .font: NSFont.systemFont(ofSize: SpaceCreationLayout.textFont, weight: .medium)])
-        create.fill = Self.buttonColor(palette)
         let tint = NSColor(palette.gradientColors.first ?? .white)
         glow.colors = [tint.withAlphaComponent(0.9).cgColor, tint.withAlphaComponent(0).cgColor]
-    }
-
-    /// Create Space is a deep, full shade of the theme (Arc: #A3164B on a pink #B8718A sidebar,
-    /// #1C25FF on its dark navy).
-    static func buttonColor(_ palette: SpacePalette) -> NSColor {
-        let base = NSColor(palette.gradientColors.first ?? .gray).usingColorSpace(.sRGB) ?? .gray
-        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        base.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
-        guard s > 0.08 else { return NSColor(white: palette.isDark ? 0.92 : 0.12, alpha: 1) }
-        return NSColor(hue: h, saturation: min(1, s * 1.6 + 0.2), brightness: b < 0.4 ? 0.9 : 0.62, alpha: 1)
     }
 
     override func layout() {
@@ -184,22 +170,15 @@ final class SpaceCreationView: NSView, NSTextFieldDelegate, NSPopoverDelegate {
         let room = NSRect(x: 0, y: 0, width: max(0, bounds.width - 2 * SpaceCreationLayout.inset), height: 400)
         let tall = subtitle.cell?.cellSize(forBounds: room).height ?? 2 * SpaceCreationLayout.subtitleLine
         let lines = max(1, min(4, Int((tall / SpaceCreationLayout.subtitleLine).rounded())))
-        // Cra's Search Engine names are long: its pill goes under the label when it has no room beside it.
-        let rowWidth = max(0, bounds.width - 2 * SpaceCreationLayout.inset)
-        let infoSide = SpaceCreationLayout.infoSide + 4
-        let infoRoom = SpaceCreationLayout.infoInset + infoSide + 4
-        let searchStacked = density.stacksPills || !SpaceCreationLayout.pillFits(
-            rowWidth: rowWidth, labelEnd: density.rowLabelInset + searchRow.labelWidth, fits: enginePill.fittingWidth, trailing: infoRoom)
-        let f = SpaceCreationLayout.frames(in: bounds.size, subtitleLines: lines, searchStacked: searchStacked)
+        let f = SpaceCreationLayout.frames(in: bounds.size, subtitleLines: lines)
         picture.frame = f.picture
-        title.frame = f.title
-        subtitle.frame = f.subtitle
-        for row in [profileRow, themeRow, searchRow] {
+        title.frame = f.title.offsetBy(dx: 0, dy: -4)
+        subtitle.frame = f.subtitle.offsetBy(dx: 0, dy: -3)
+        for row in [profileRow, themeRow] {
             row.showsGlyph = density.showsRowGlyphs
             row.labelInset = density.rowLabelInset
         }
         profileRow.labelCentre = density.stacksPills ? SpaceCreationLayout.stackedLabelCentre : nil
-        searchRow.labelCentre = searchStacked ? SpaceCreationLayout.stackedLabelCentre : nil
         fieldBox.frame = f.field
         iconButton.frame = f.icon.offsetBy(dx: -f.field.minX, dy: -f.field.minY)
         let x = SpaceCreationLayout.textInset
@@ -215,15 +194,6 @@ final class SpaceCreationView: NSView, NSTextFieldDelegate, NSPopoverDelegate {
         pill.fills = density.stacksPills
         pill.frame = SpaceCreationLayout.pillFrame(row: f.profile.size, labelEnd: profileRow.labelEnd, fits: pill.fittingWidth,
                                                    trailing: SpaceCreationLayout.infoInset + side + 4, stacked: density.stacksPills)
-        searchRow.frame = f.search
-        searchRow.layoutSubtreeIfNeeded()
-        // Its (i) ends the row, or follows the label when the pill is under it, like the Profile row's.
-        let searchInfoX = searchStacked ? searchRow.labelEnd + 5 : f.search.width - SpaceCreationLayout.infoInset - infoSide + 2
-        let searchInfoY = (searchStacked ? SpaceCreationLayout.stackedLabelCentre : f.search.height / 2) - infoSide / 2
-        searchInfo.frame = NSRect(x: searchInfoX, y: searchInfoY, width: infoSide, height: infoSide)
-        enginePill.fills = searchStacked
-        enginePill.frame = SpaceCreationLayout.pillFrame(row: f.search.size, labelEnd: searchRow.labelEnd, fits: enginePill.fittingWidth,
-                                                         trailing: infoRoom, stacked: searchStacked)
         create.frame = f.create
         cancel.frame = f.cancel
         if !creating {
@@ -321,38 +291,6 @@ final class SpaceCreationView: NSView, NSTextFieldDelegate, NSPopoverDelegate {
 
     @objc private func newProfile() { actions.newProfileForCreation() }
 
-    // MARK: The search engine (Cra's own, #306)
-
-    /// The engines the draft's profile knows, and the name of the one Settings uses.
-    private func engineChoices(for draft: SpaceCreationDraft) -> (choices: [ChromiumSearchEngine], defaultName: String) {
-        let path = store.profilePath(profile: draft.profile)
-        let name = SearchEngines.shared.defaultEngine(profilePath: path, legacy: store.settings.searchEngine).name
-        return (ChromiumSearchEngine.spaceChoices(among: SearchEngines.shared.keywords(profilePath: path)), name)
-    }
-
-    /// The rows of the sheet's picker: Default (the one Settings uses), a line, the engines.
-    private func showEngineMenu() {
-        guard let draft = ui.spaceCreation else { return }
-        actions.closeCreationPanels()
-        let engines = engineChoices(for: draft)
-        let menu = NSMenu()
-        func item(_ title: String, _ keyword: String?) -> NSMenuItem {
-            let i = NSMenuItem(title: title, action: #selector(pickEngine(_:)), keyEquivalent: "")
-            i.target = self
-            i.representedObject = keyword
-            i.state = keyword == draft.searchEngine ? .on : .off
-            return i
-        }
-        menu.addItem(item("Default (\(engines.defaultName))", nil))
-        menu.addItem(.separator())
-        for e in engines.choices { menu.addItem(item(e.name, e.keyword)) }
-        menu.popUp(positioning: nil, at: NSPoint(x: enginePill.frame.minX, y: enginePill.frame.maxY + 4), in: searchRow)
-    }
-
-    @objc private func pickEngine(_ sender: NSMenuItem) {
-        ui.spaceCreation?.searchEngine = sender.representedObject as? String
-    }
-
     // MARK: Creating
 
     /// Arc's animation from Create Space to the space: the controls fade out from the bottom up, the
@@ -387,7 +325,7 @@ final class SpaceCreationView: NSView, NSTextFieldDelegate, NSPopoverDelegate {
             }
         }
         leave([create, cancel], from: A.buttonsFade.lowerBound, slides: false)
-        leave([searchRow, themeRow], from: A.themeRowStart)
+        leave([themeRow], from: A.themeRowStart)
         leave([profileRow], from: A.profileRowStart)
         leave([fieldBox], from: A.fieldStart)
         leave([subtitle], from: A.subtitleStart)
@@ -479,16 +417,16 @@ final class SpaceCreationView: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     /// What the page shows, for a scenario.
     var debugLine: String {
         func r(_ f: NSRect) -> String { "\(Int(f.minX.rounded())),\(Int(f.minY.rounded())),\(Int(f.width.rounded()))x\(Int(f.height.rounded()))" }
-        return "name=\"\(name.stringValue)\" keys=\(nameHasKeys ? 1 : 0) icon=\(iconButton.label) profile=\(pill.title) engine=\(enginePill.title)"
-            + " layout=\(SpaceCreationLayout.Density(sidebarWidth: bounds.width)) searchGlyph=\(searchRow.debugGlyph) create=\(create.isOn ? "on" : "off") field=\(r(fieldBox.frame)) rows=\(r(profileRow.frame)),\(r(themeRow.frame)) button=\(r(create.frame))"
+        return "name=\"\(name.stringValue)\" keys=\(nameHasKeys ? 1 : 0) icon=\(iconButton.label) profile=\(pill.title)"
+            + " layout=\(SpaceCreationLayout.Density(sidebarWidth: bounds.width)) create=\(create.isOn ? "on" : "off") field=\(r(fieldBox.frame)) rows=\(r(profileRow.frame)),\(r(themeRow.frame)) button=\(r(create.frame))"
     }
 
     /// The tip of a row's (i), shown as the pointer would: its words, its wait, and its size.
     func debugTip(_ row: String) -> String {
-        let view = row == "search" ? searchInfo : info
-        guard let tip = view.subviews.compactMap({ $0 as? ArcTooltipAnchorView }).first else { return "none" }
+        guard row == "profile", let tip = info.subviews.compactMap({ $0 as? ArcTooltipAnchorView }).first else { return "none" }
         let size = ArcTooltipController.shared.debugShow(for: tip)
-        return "\"\(tip.text)\" wait=\(tip.idleDelay) bubble=\(Int(size.width.rounded()))x\(Int(size.height.rounded())) native=\((view.toolTip ?? searchRow.toolTip ?? profileRow.toolTip) == nil ? 0 : 1)"
+        let words = tip.text.replacingOccurrences(of: "\n", with: " ")
+        return "\"\(words)\" wait=\(tip.idleDelay) bubble=\(Int(size.width.rounded()))x\(Int(size.height.rounded())) native=\((info.toolTip ?? profileRow.toolTip) == nil ? 0 : 1)"
     }
 
     /// Typed into the name as the keyboard would.
@@ -583,6 +521,12 @@ final class SpaceCreationIconButton: NSView {
 
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false }
+    override func accessibilityPerformPress() -> Bool {
+        guard !isHiddenOrHasHiddenAncestor else { return false }
+        onClick()
+        return true
+    }
+
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick() }
@@ -603,21 +547,17 @@ final class SpaceCreationRow: NSView {
     var labelInset: CGFloat = SpaceCreationLayout.rowLabelInset { didSet { if labelInset != oldValue { needsLayout = true } } }
     /// The label's centre from the row's top when a pill stands under it; nil centres it in the row.
     var labelCentre: CGFloat? { didSet { if labelCentre != oldValue { needsLayout = true } } }
-    /// The glyph's centre from the row's top, or `none` when the row has none, for a scenario.
-    var debugGlyph: String { showsGlyph ? "\(Int(glyph.frame.midY.rounded()))" : "none" }
-    /// Where the label ends, for what follows it, and how wide it is when nothing cuts it.
-    var labelEnd: CGFloat { label.frame.maxX }
-    var labelWidth: CGFloat { label.fittingSize.width }
+    var labelEnd: CGFloat { label.frame.maxX - SidebarText.inset }
 
-    init(symbol: String, label text: String) {
+    init(symbol: String, label text: String, artwork: NSImage? = nil) {
         label = NSTextField(labelWithString: text)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = SpaceCreationLayout.cornerRadius
         layer?.cornerCurve = .continuous
-        glyph.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        glyph.symbolConfiguration = .init(pointSize: 12, weight: .semibold)
-        label.font = .systemFont(ofSize: SpaceCreationLayout.textFont, weight: .semibold)
+        glyph.image = artwork ?? SidebarSymbols.image(symbol, size: 12, weight: .semibold)
+        glyph.imageScaling = .scaleNone
+        label.font = .systemFont(ofSize: SpaceCreationLayout.textFont, weight: .medium)
         label.lineBreakMode = .byTruncatingTail
         addSubview(glyph)
         addSubview(label)
@@ -631,11 +571,11 @@ final class SpaceCreationRow: NSView {
     override var isFlipped: Bool { true }
 
     func apply(colors: SidebarColors, dark: Bool) {
-        // Arc: white 8 % on a dark sidebar (12 % under the pointer), black 5.5 % on a light one.
-        rest = dark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.055)
+        // Arc: white 8 % on a dark sidebar (12 % under the pointer), black 4 % on a light one.
+        rest = dark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.04)
         hover = dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.09)
         glyph.contentTintColor = colors.textPrimary.withAlphaComponent(0.55)
-        label.textColor = colors.textPrimary
+        label.textColor = dark ? colors.textPrimary : .black
         refresh()
     }
 
@@ -650,7 +590,7 @@ final class SpaceCreationRow: NSView {
         glyph.frame = NSRect(x: SpaceCreationLayout.rowGlyphInset, y: (labelCentre ?? bounds.height / 2) - 8, width: 16, height: 16)
         label.sizeToFit()
         let width = min(label.frame.width, max(0, bounds.width - labelInset - 6))
-        label.frame = NSRect(x: labelInset, y: (labelCentre ?? bounds.height / 2) - label.frame.height / 2, width: width, height: label.frame.height)
+        label.frame = NSRect(x: labelInset - SidebarText.inset, y: (labelCentre ?? bounds.height / 2) - label.frame.height / 2, width: width, height: label.frame.height)
     }
 
     override func updateTrackingAreas() {
@@ -661,6 +601,12 @@ final class SpaceCreationRow: NSView {
 
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false }
+    override func accessibilityPerformPress() -> Bool {
+        guard !isHiddenOrHasHiddenAncestor else { return false }
+        onClick()
+        return true
+    }
+
     override func mouseDown(with event: NSEvent) { pressed = true }
     override func mouseUp(with event: NSEvent) {
         pressed = false
@@ -681,7 +627,8 @@ final class SpaceCreationPill: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        label.font = .systemFont(ofSize: 12, weight: .semibold)
+        label.font = .systemFont(ofSize: 11.5, weight: .semibold)
+        label.setAccessibilityIdentifier("spaceCreationProfileNameLabel")
         label.lineBreakMode = .byTruncatingTail
         chevron.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)
         chevron.symbolConfiguration = .init(pointSize: 9, weight: .bold)
@@ -695,12 +642,12 @@ final class SpaceCreationPill: NSView {
 
     var fittingWidth: CGFloat {
         label.sizeToFit()
-        return 10 + label.frame.width + 5 + 10 + 9
+        return 8 + label.frame.width + 3 + 10 + 7
     }
 
     func apply(colors: SidebarColors, dark: Bool) {
-        layer?.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.09)).cgColor
-        label.textColor = colors.textPrimary
+        layer?.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.08)).cgColor
+        label.textColor = dark ? colors.textPrimary : .black
         chevron.contentTintColor = colors.textPrimary
     }
 
@@ -709,9 +656,9 @@ final class SpaceCreationPill: NSView {
         layer?.cornerRadius = bounds.height / 2
         label.sizeToFit()
         // A name longer than the pill is cut short; the chevron keeps its place at the end.
-        let width = min(label.frame.width, max(0, bounds.width - 10 - 5 - 10 - 9))
-        label.frame = NSRect(x: 10, y: (bounds.height - label.frame.height) / 2, width: width, height: label.frame.height)
-        chevron.frame = NSRect(x: fills ? bounds.width - 9 - 10 : label.frame.maxX + 5, y: (bounds.height - 10) / 2, width: 10, height: 10)
+        let width = min(label.frame.width, max(0, bounds.width - 8 - 3 - 10 - 7))
+        label.frame = NSRect(x: 8, y: (bounds.height - label.frame.height) / 2, width: width, height: label.frame.height)
+        chevron.frame = NSRect(x: fills ? bounds.width - 9 - 10 : label.frame.maxX + 3, y: (bounds.height - 10) / 2, width: 10, height: 10)
     }
 
     override func mouseDown(with event: NSEvent) {}
@@ -756,6 +703,13 @@ final class SpaceCreationButton: NSView {
         label.frame = NSRect(x: 0, y: (bounds.height - 17) / 2, width: bounds.width, height: 17)
     }
 
+    override func isAccessibilityEnabled() -> Bool { isOn }
+    override func accessibilityPerformPress() -> Bool {
+        guard isOn, !isHiddenOrHasHiddenAncestor else { return false }
+        onClick()
+        return true
+    }
+
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
         if isOn, bounds.contains(convert(event.locationInWindow, from: nil)) { onClick() }
@@ -770,24 +724,26 @@ final class SpaceCreationPicture: NSView {
         wantsLayer = true
         let emoji = ["🌴", "💻", "📚"]
         let angles: [CGFloat] = [-0.24, 0, 0.24]
-        let offsets: [CGFloat] = [-17, 0, 17]
+        let offsets: [CGFloat] = [-15, 0, 15]
         for i in [0, 2, 1] {
             let card = CALayer()
-            card.bounds = CGRect(x: 0, y: 0, width: 28, height: 36)
+            let isFront = i == 1
+            card.bounds = CGRect(x: 0, y: 0, width: isFront ? 30 : 28, height: isFront ? 39 : 36)
             card.backgroundColor = NSColor.white.cgColor
-            card.cornerRadius = 4
-            card.shadowOpacity = 0.2
-            card.shadowRadius = 2
+            card.cornerRadius = 3
+            card.shadowOpacity = 0.10
+            card.shadowRadius = 0.75
             card.shadowOffset = CGSize(width: 0, height: -1)
             card.position = CGPoint(x: 32 + offsets[i], y: i == 1 ? 22 : 20.5)
             card.setAffineTransform(CGAffineTransform(rotationAngle: -angles[i]))
-            card.zPosition = i == 1 ? 1 : 0
+            card.zPosition = isFront ? 1 : 0
             let text = CATextLayer()
             text.string = emoji[i]
             text.fontSize = 18
             text.alignmentMode = .center
             text.contentsScale = 2
-            text.frame = CGRect(x: 0, y: 6, width: 28, height: 24)
+            text.opacity = 0.8
+            text.frame = CGRect(x: 0, y: isFront ? 12 : 9, width: card.bounds.width, height: 24)
             card.addSublayer(text)
             layer?.addSublayer(card)
         }

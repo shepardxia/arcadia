@@ -374,8 +374,7 @@ the app's `SpaceCreationView`. Positions are from the sidebar card's top-left, i
   bubble (navy 12/15/70 with text 157/159/212 on the dark navy theme, radius 10 pt), up as the
   pointer arrives and fading over 0.25 s; Arc's reads "You can use a Profile to give this Space
   its own logins, history, and browsing data." Cra shows it in its Arc tooltip (ArcTooltip) after
-  0.05 s, with the words its sheet had under Profile, and the Search Engine row has an (i) with the
-  sheet's words for that choice. The pill's menu is
+  0.05 s, with the same three lines. The pill's menu is
   a native one and isn't in a window recording; an item of it opens Create a new Profile. Cra's
   menu has the rows of Arc's Change Profile menu: Default, the profiles, a line, New Profile….
 - Choose a Theme: a 36 pt row 7 pt under Profile. It opens the theme editor beside the sidebar
@@ -417,10 +416,9 @@ the app's `SpaceCreationView`. Positions are from the sidebar card's top-left, i
   as it falls (three lines in a 165 pt sidebar) instead of breaking after "life,", and the Profile
   row stacks: 60 pt tall, "Profile" and the (i) on a line centred 16 pt down, the pill under them,
   23 pt tall, 8 pt inside the row's sides, its chevron at the end. Measured in a 165 pt sidebar.
-  Cra's Search Engine row stacks the same way, and also whenever its pill has no room beside it.
-- Cra's own: a new space starts on one random brand colour (#155, #170) where Arc starts on a
-  dark navy; the page has a Search Engine row under Choose a Theme, which Arc's has not (#306, so nothing the sheet offered is lost); the picture is Cra's drawing;
-  and the (i) tips carry Cra's own words.
+- A new Space previews the appearance-adaptive default theme. The page offers Profile and Choose
+  a Theme. The Space menu retains the per-Space search engine setting (#306). The three-card
+  illustration is drawn in Cra.
 - Not seen: Escape, Return and Tab on the page (Cra: Escape cancels, Return creates); a click on
   another space in the dock (Cra leaves the page for it); and whether a cancelled page keeps its
   text (Cra's opens empty).

@@ -128,6 +128,9 @@ if [ "${CRA_RELEASE:-}" != 1 ] && [ "${CRA_SIGN_IDENTITY:--}" = - ] && [ -d "$AR
   if [ -d "$ARC_REFERENCE/Contents/Resources/ARC_SiteControlCenter.bundle" ]; then
     cp -R "$ARC_REFERENCE/Contents/Resources/ARC_SiteControlCenter.bundle" "$APP/Contents/Resources/"
   fi
+  if [ -d "$ARC_REFERENCE/Contents/Resources/ARC_SpaceCreation.bundle" ]; then
+    cp -R "$ARC_REFERENCE/Contents/Resources/ARC_SpaceCreation.bundle" "$APP/Contents/Resources/"
+  fi
   ARC_SETUP="$ARC_REFERENCE/Contents/Resources/ARC_AuthFeature.bundle/Contents"
   if [ -f "$ARC_SETUP/Resources/Assets.car" ]; then
     SETUP_ART="$APP/Contents/Resources/SetupArtwork.bundle/Contents"

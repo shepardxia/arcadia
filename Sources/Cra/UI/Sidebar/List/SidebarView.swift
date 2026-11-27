@@ -226,7 +226,7 @@ final class SidebarView: NSView {
     // MARK: Create a Space
 
     private func observeCreation() {
-        observeChanges(of: { [ui] in ui.spaceCreation != nil }) { [weak self] on in self?.showCreation(on) }
+        observeChanges(of: { [ui] in ui.spaceCreation?.id }) { [weak self] id in self?.showCreation(id) }
     }
 
     /// Where the page goes: the room between the top row and the dock (Arc's ends 50 pt above the
@@ -264,9 +264,19 @@ final class SidebarView: NSView {
 
     /// Arc pushes the page in from the right as the space's column leaves to the left (about 0.2 s),
     /// and the column back in from the left on the way out (about 0.1 s).
-    private func showCreation(_ on: Bool) {
-        if on, creationHost == nil {
+    private func showCreation(_ id: UUID?) {
+        if id != nil {
             let v = SpaceCreationView(store: store, ui: ui, actions: actions, palette: palette)
+            // Cancel and reopen can arrive in one observation turn while the old cards are moving.
+            if let clip = creationClip {
+                creationPull = 0
+                creationHost?.removeFromSuperview()
+                clip.addSubview(v)
+                creationHost = v
+                v.frame = clip.bounds
+                v.focusName()
+                return
+            }
             let clip = NSView(frame: creationFrame)
             clip.clipsToBounds = true
             tabs.addSubview(clip)
@@ -284,7 +294,7 @@ final class SidebarView: NSView {
                 pager.animator().frame = was.offsetBy(dx: -was.width, dy: 0)
             }
             v.focusName()
-        } else if !on, let v = creationHost {
+        } else if let v = creationHost {
             creationHost = nil
             let clip = creationClip
             creationClip = nil

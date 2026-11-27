@@ -4404,13 +4404,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         guard !isStandalone, window != nil else { return showSpaceEditor(space: nil, created: created) }
         if sidebarUI.libraryPage != nil { closeLibrary() }
         commandBar.close()
-        let origin = focusedSpaceID
-        // Arc starts the page on the profile of the space it was opened from.
-        let draft = SpaceCreationDraft(theme: SpaceColorPresets.newSpaceTheme(),
-                                       profile: SpaceProfiles.forNewSpace(from: store.focusedSpace, profiles: store.profiles))
-        creationOrigin = origin
+        let origin = focusedSpace
+        let draft = SpaceCreationDraft(theme: SpaceThemeVariants.defaultSpace,
+                                       profile: SpaceProfiles.forNewSpace(from: origin, profiles: store.profiles))
+        creationOrigin = origin.id
         creationDone = created
-        store.previewTheme(draft.theme, forSpace: origin)
+        store.previewTheme(draft.theme, forSpace: origin.id)
         // The page area shows the new space's empty page, as Arc's does.
         store.windowsMakingSpace.insert(windowID)
         sidebarUI.spaceCreation = draft
@@ -4473,7 +4472,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         closeCreationPanels()
         let store = self.store
         let editor = SpaceStyleEditor(theme: draft.theme, appearance: Bindable(store).settings.websiteAppearance) { [weak self] theme in
-            guard let self, self.sidebarUI.spaceCreation != nil else { return }
+            guard let self, self.sidebarUI.spaceCreation?.id == draft.id else { return }
             self.sidebarUI.spaceCreation?.theme = theme
             self.sidebarUI.spaceCreation?.themeChosen = true
             store.previewTheme(theme, forSpace: origin)
@@ -4514,12 +4513,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     func commitSpaceCreation() {
         guard let draft = sidebarUI.spaceCreation, draft.canCreate, creationOrigin != nil else { return }
         closeCreationPanels()
-        guard let sidebar = shell.sidebarHost as? SidebarView else { return finishSpaceCreation() }
-        sidebar.playSpaceCreation(icon: draft.icon) { [weak self] in self?.finishSpaceCreation() }
+        guard let sidebar = shell.sidebarHost as? SidebarView else { return finishSpaceCreation(draft) }
+        sidebar.playSpaceCreation(icon: draft.icon) { [weak self] in self?.finishSpaceCreation(draft) }
     }
 
-    private func finishSpaceCreation() {
-        guard let draft = sidebarUI.spaceCreation, let origin = creationOrigin else { return }
+    private func finishSpaceCreation(_ draft: SpaceCreationDraft) {
+        guard sidebarUI.spaceCreation?.id == draft.id, let origin = creationOrigin else { return }
         let done = creationDone
         store.endThemePreview(forSpace: origin, keep: false)
         creationOrigin = nil
@@ -4527,7 +4526,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         let id = store.createSpace(title: draft.createdTitle, emoji: draft.icon.emoji, symbol: draft.icon.symbol,
                                    iconImage: draft.icon.image, theme: draft.theme, focus: false).id
         if let profile = draft.profile { store.setProfile(profile, forSpace: id) }
-        store.setSearchEngine(draft.searchEngine, forSpace: id)
         // In this window, whichever one is active.
         store.focusSpace(id, window: windowID)
         store.windowsMakingSpace.remove(windowID)
@@ -4537,7 +4535,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     }
 
     /// Scenario hook: the page's state, or one step on it (`type:<name>`, `icon:<emoji>`, `symbol:<name>`, `theme:<n>`,
-    /// `profile:<n>`, `engine:<keyword>`, `create`, `cancel`, `tip:<profile|search>`, `swipe:<points>`, `lift`).
+    /// `profile:<n>`, `create`, `cancel`, `tip:profile`, `swipe:<points>`, `lift`).
     func debugSpaceCreation(_ step: String) {
         let sidebar = shell.sidebarHost as? SidebarView
         let parts = step.split(separator: ":", maxSplits: 1).map(String.init)
@@ -4555,7 +4553,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         case "profile":
             let n = Int(parts.count > 1 ? parts[1] : "") ?? -1
             sidebarUI.spaceCreation?.profile = store.profiles.indices.contains(n) ? store.profiles[n].id : nil
-        case "engine": sidebarUI.spaceCreation?.searchEngine = parts.count > 1 && !parts[1].isEmpty ? parts[1] : nil
         case "create": commitSpaceCreation()
         case "cancel": cancelSpaceCreation()
         case "tip": CraLog.note("space creation tip \(parts.count > 1 ? parts[1] : "profile"): \(sidebar?.debugSpaceCreationTip(parts.count > 1 ? parts[1] : "profile") ?? "none")")
@@ -6163,7 +6160,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         guard let window else { return }
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 651, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
         // Arc's New Space starts on the profile of the space it was opened from.
-        let initialProfile = space == nil && !isStandalone ? SpaceProfiles.forNewSpace(from: store.focusedSpace, profiles: store.profiles) : nil
+        let initialProfile = space == nil && !isStandalone ? SpaceProfiles.forNewSpace(from: focusedSpace, profiles: store.profiles) : nil
         let store = self.store
         let profilePath = space.flatMap { store.profilePath(space: $0.id) } ?? store.profilePath(profile: initialProfile)
         let defaultEngine = SearchEngines.shared.defaultEngine(profilePath: profilePath, legacy: store.settings.searchEngine)

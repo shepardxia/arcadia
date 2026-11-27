@@ -14,9 +14,8 @@ public struct SpaceCreationDraft: Equatable {
     public var themeChosen = false
     /// nil is the Default profile.
     public var profile: UUID?
-    /// The search engine's keyword for the command bar in this space; nil follows Settings. Cra's
-    /// own (#306): Arc's page has no such row.
-    public var searchEngine: String?
+    /// Identifies this presentation across edits and its delayed creation animation.
+    public let id = UUID()
 
     public init(theme: SpaceTheme, profile: UUID?) {
         self.theme = theme
@@ -119,13 +118,12 @@ public enum SpaceCreationLayout {
     public static let subtitleGap: CGFloat = 28
 
     public struct Frames: Equatable, Sendable {
-        public let picture, title, subtitle, field, icon, profile, theme, search, create, cancel: CGRect
+        public let picture, title, subtitle, field, icon, profile, theme, create, cancel: CGRect
     }
 
     /// Every frame for a page of that size, origin top left; `subtitleLines` is how many lines the
-    /// subtitle takes at that width, and `searchStacked` whether the Search Engine row's pill is
-    /// under its label because it doesn't fit beside it (`pillFits`).
-    public static func frames(in size: CGSize, subtitleLines: Int = 2, searchStacked: Bool = false) -> Frames {
+    /// subtitle takes at that width.
+    public static func frames(in size: CGSize, subtitleLines: Int = 2) -> Frames {
         let density = Density(sidebarWidth: size.width)
         let wide = max(0, size.width - 2 * inset)
         let pillRow = density.stacksPills ? stackedRowHeight : rowHeight
@@ -133,8 +131,6 @@ public enum SpaceCreationLayout {
         let field = CGRect(x: inset, y: subtitleTop + subtitleHeight + subtitleGap, width: wide, height: fieldHeight)
         let profile = CGRect(x: inset, y: field.maxY + fieldGap, width: wide, height: pillRow)
         let theme = CGRect(x: inset, y: profile.maxY + rowGap, width: wide, height: rowHeight)
-        // Cra's Search Engine row follows Arc's two, laid out like the Profile row.
-        let search = CGRect(x: inset, y: theme.maxY + rowGap, width: wide, height: searchStacked ? stackedRowHeight : pillRow)
         let create = CGRect(x: inset, y: size.height - buttonBottom - buttonHeight, width: wide, height: buttonHeight)
         return Frames(
             picture: CGRect(x: ((size.width - pictureSize.width) / 2).rounded(), y: pictureTop, width: pictureSize.width, height: pictureSize.height),
@@ -142,7 +138,7 @@ public enum SpaceCreationLayout {
             subtitle: CGRect(x: inset, y: subtitleTop, width: wide, height: subtitleHeight),
             field: field,
             icon: CGRect(x: field.minX + iconInset, y: field.midY - iconSide / 2, width: iconSide, height: iconSide),
-            profile: profile, theme: theme, search: search, create: create,
+            profile: profile, theme: theme, create: create,
             cancel: CGRect(x: inset, y: size.height - cancelCentre - 10, width: wide, height: 20))
     }
 
@@ -157,14 +153,8 @@ public enum SpaceCreationLayout {
         return CGRect(x: x, y: (row.height - pillHeight) / 2, width: max(0, min(fits, row.width - x - trailing)), height: pillHeight)
     }
 
-    /// Whether a pill `fits` wide has room beside a label ending at `labelEnd` in a row that wide.
-    /// Cra's Search Engine names are long ("Default (Google)"), so that row stacks when it hasn't.
-    public static func pillFits(rowWidth: CGFloat, labelEnd: CGFloat, fits: CGFloat, trailing: CGFloat) -> Bool {
-        labelEnd + pillGap + fits + trailing <= rowWidth
-    }
-
     /// The page needs this much height for the button not to reach the last row.
-    public static let minimumHeight: CGFloat = fieldTop + fieldHeight + fieldGap + 3 * rowHeight + 2 * rowGap + 12 + buttonHeight + buttonBottom
+    public static let minimumHeight: CGFloat = fieldTop + fieldHeight + fieldGap + 2 * rowHeight + rowGap + 12 + buttonHeight + buttonBottom
 }
 
 /// Arc's animation from Create Space to the new space, about 2.5 s (the recording at 20 and 60 fps):
@@ -175,8 +165,7 @@ public enum SpaceCreationAnimation {
     public typealias Span = ClosedRange<Double>
     /// The two buttons fade where they stand.
     public static let buttonsFade: Span = 0...0.17
-    /// The rest leaves from the bottom up, 0.03 s apart in Arc's code: Choose a Theme (and Cra's
-    /// Search Engine under it), Profile, the name, the subtitle, the title. Each slides `partSlide`
+    /// The rest leaves from the bottom up, 0.03 s apart in Arc's code: Choose a Theme, Profile, the name, the subtitle, the title. Each slides `partSlide`
     /// points down over `partSlideTime`, slow at both ends (Arc's `easeInOut(duration: 0.4)`), and
     /// has faded by half way.
     public static let partSlide: CGFloat = 80

@@ -6,7 +6,7 @@ import Testing
 /// Arc's "Create a Space" page (Arc 1.173.1, 18 Nov 2026).
 struct SpaceCreationTests {
     private func draft() -> SpaceCreationDraft {
-        SpaceCreationDraft(theme: SpaceColorPresets.newSpaceTheme(index: 0), profile: nil)
+        SpaceCreationDraft(theme: SpaceThemeVariants.defaultSpace, profile: nil)
     }
 
     @Test func createSpaceIsOnAsSoonAsTheNameHasACharacter() {
@@ -18,9 +18,16 @@ struct SpaceCreationTests {
         #expect(!d.canCreate)
         d.title = "   "
         #expect(!d.canCreate)
-        // Neither an icon nor a theme is needed, and the search engine follows Settings unless picked.
         d.title = "Work"
-        #expect(d.icon == .none && !d.themeChosen && d.searchEngine == nil && d.canCreate)
+        #expect(d.icon == .none && !d.themeChosen && d.canCreate)
+    }
+
+    @Test func editingKeepsTheSameDraftAndReopeningStartsAnother() {
+        let first = draft()
+        var edited = first
+        edited.title = "Work"
+        #expect(edited.id == first.id)
+        #expect(draft().id != first.id)
     }
 
     @Test func theNameIsTrimmedAndHeldToASpacesLength() {
@@ -54,9 +61,6 @@ struct SpaceCreationTests {
         #expect(f.profile == profile)
         let theme = CGRect(x: 13.5, y: 273, width: 223, height: 36)
         #expect(f.theme == theme)
-        // Cra's Search Engine row comes after Arc's two, like them.
-        let search = CGRect(x: 13.5, y: 316, width: 223, height: 36)
-        #expect(f.search == search)
         // The dashed "+" is 18 pt, centred in the field's height, 21 pt from the sidebar's edge.
         let icon = CGRect(x: 21, y: 197.5, width: 18, height: 18)
         #expect(f.icon == icon)
@@ -87,7 +91,7 @@ struct SpaceCreationTests {
         #expect(f.subtitle.height == 49.5)
         let field = CGRect(x: 13.5, y: 205.5, width: 138, height: 35)
         #expect(f.field == field)
-        #expect(f.profile.height == 60 && f.theme.height == 36 && f.search.height == 60)
+        #expect(f.profile.height == 60 && f.theme.height == 36)
         #expect(f.theme.minY == f.profile.maxY + 7)
         let pill = SpaceCreationLayout.pillFrame(row: f.profile.size, labelEnd: 62, fits: 70, trailing: 30, stacked: true)
         let stacked = CGRect(x: 8, y: 29, width: 122, height: 23)
@@ -102,11 +106,6 @@ struct SpaceCreationTests {
         // A long name is cut to what the row has left.
         let long = SpaceCreationLayout.pillFrame(row: row, labelEnd: 120, fits: 140, trailing: 8, stacked: false)
         #expect(long.minX == 127.5 && long.maxX == 215)
-        // Cra's Search Engine row stacks when its pill has no room beside the label.
-        #expect(!SpaceCreationLayout.pillFits(rowWidth: 223, labelEnd: 120, fits: 140, trailing: 8))
-        #expect(SpaceCreationLayout.pillFits(rowWidth: 301, labelEnd: 124, fits: 134, trailing: 8))
-        let f = SpaceCreationLayout.frames(in: CGSize(width: 250, height: 1155), searchStacked: true)
-        #expect(f.profile.height == 36 && f.search.height == 60)
     }
 
     @Test func thePartsFollowTheSidebarsWidth() {

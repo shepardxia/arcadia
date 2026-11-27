@@ -33,22 +33,24 @@ struct ShortcutsPane: View {
         .padding(.top, SettingsMetrics.paneTop)
         .padding(.bottom, SettingsMetrics.paneBottom)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .onAppear(perform: openRequested)
         .onDisappear(perform: stopRecording)
         .onChange(of: query) { _, _ in stopRecording() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
             if let window = note.object as? NSWindow, recordingWindow === window { stopRecording() }
         }
-        .onChange(of: nav.shortcut) { _, _ in openRequested() }
     }
 
     /// Use Both's "Edit the shortcut" opens the pane on its action.
-    private func openRequested() {
+    private func openRequested(in list: ScrollViewProxy) {
         guard let id = nav.shortcut else { return }
         nav.shortcut = nil
         stopRecording()
         query = ""
         selectedID = id
+        Task { @MainActor in
+            guard selectedID == id, query.isEmpty else { return }
+            list.scrollTo(id, anchor: .center)
+        }
     }
 
     // MARK: Basics
@@ -108,18 +110,22 @@ struct ShortcutsPane: View {
             }
             .padding(.horizontal, 14).frame(height: 40)
             .background(Color.primary.opacity(0.08))
-            ScrollView(.vertical) {
-                LazyVStack(spacing: 0, pinnedViews: []) {
-                    ForEach(visible, id: \.title) { group in
-                        Text(group.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-                            .padding(.leading, 16).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                        Rectangle().fill(Color.settingsHairline).frame(height: 1)
-                        ForEach(Array(group.actions.enumerated()), id: \.element.id) { i, a in
-                            row(a).padding(.top, i == 0 ? 10 : 0)
-                            if i < group.actions.count - 1 { SettingsCardDivider().padding(.horizontal, 14) }
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    LazyVStack(spacing: 0, pinnedViews: []) {
+                        ForEach(visible, id: \.title) { group in
+                            Text(group.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+                                .padding(.leading, 16).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                            Rectangle().fill(Color.settingsHairline).frame(height: 1)
+                            ForEach(Array(group.actions.enumerated()), id: \.element.id) { i, a in
+                                row(a).padding(.top, i == 0 ? 10 : 0).id(a.id)
+                                if i < group.actions.count - 1 { SettingsCardDivider().padding(.horizontal, 14) }
+                            }
                         }
                     }
                 }
+                .onAppear { openRequested(in: proxy) }
+                .onChange(of: nav.shortcut) { _, _ in openRequested(in: proxy) }
             }
         }
         .frame(width: Self.listWidth)
@@ -202,9 +208,10 @@ struct ShortcutsPane: View {
     private var detail: some View {
         let a = chosen
         let caps: [String] = a.map { $0.primary?.caps ?? [] } ?? ["⌘", "☺"]
+        let displayCaps = caps.count > 2 ? [caps.dropLast().joined(), caps.last!] : caps
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                ForEach(Array((caps.isEmpty ? ["", ""] : caps).prefix(4).enumerated()), id: \.offset) { _, cap in
+                ForEach(Array((displayCaps.isEmpty ? ["", ""] : displayCaps).enumerated()), id: \.offset) { _, cap in
                     BigKeyCap(glyph: cap, dim: a != nil && caps.isEmpty)
                 }
             }
@@ -298,7 +305,10 @@ private struct BigKeyCap: View {
                     ShortcutSmile(layer: smile).frame(width: 48, height: 48)
                 } else if glyph == "☺" {
                     Image(systemName: "face.smiling").font(.system(size: 26, weight: .semibold))
-                } else { Text(glyph).font(.system(size: glyph.count > 2 ? 20 : 30, weight: .bold)) }
+                } else {
+                    Text(glyph).font(.system(size: glyph.count > 2 ? 20 : 30, weight: .bold))
+                        .lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 5)
+                }
             }
             .foregroundStyle(Self.rim)
             .offset(y: -2)

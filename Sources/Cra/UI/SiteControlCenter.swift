@@ -329,7 +329,7 @@ struct SiteControlCenterColors {
     var header: NSColor { dark ? NSColor(hex: "#D4D4D5") : NSColor(hex: "#2A2A2C") }
     var secondary: NSColor { dark ? NSColor(hex: "#979798") : NSColor(hex: "#6E6E73") }
     var divider: NSColor { dark ? .white.withAlphaComponent(0.1) : .black.withAlphaComponent(0.1) }
-    var footerFill: NSColor { dark ? NSColor(hex: "#363536") : .black.withAlphaComponent(0.05) }
+    var footerFill: NSColor { (dark ? NSColor.white : .black).withAlphaComponent(0.05) }
     var moreFill: NSColor { dark ? NSColor(hex: "#403F40") : .black.withAlphaComponent(0.08) }
     /// Pinned badge and active setting circles.
     /// Light themes invert Arc's dark-theme pair: a near-white badge vanishes on light tiles.
@@ -864,19 +864,20 @@ private final class SiteSecurityPill: SiteHoverView {
         layer?.cornerRadius = 8
         layer?.cornerCurve = .continuous
         layer?.backgroundColor = colors.footerFill.cgColor
-        let tint = secure ? colors.text : (colors.dark ? NSColor(hex: "#C5450A") : .systemOrange)
+        let tint = secure ? colors.text : (colors.dark ? NSColor(hex: "#D63700") : .systemOrange)
         let lock = NSImageView()
-        lock.image = SidebarSymbols.image(secure ? "lock.fill" : "lock.slash.fill", size: 12, weight: .semibold)
+        lock.image = SidebarSymbols.image(secure ? "lock.fill" : "lock.slash.fill", size: 14, weight: .semibold)
         lock.contentTintColor = tint
         lock.imageScaling = .scaleNone
-        let label = NSTextField.sidebarLabel(size: 14, weight: .semibold)
+        let label = NSTextField.sidebarLabel(size: 14, weight: .medium)
         label.stringValue = secure ? "Secure" : "Insecure"
         label.textColor = tint
         let lw = lock.image?.size.width ?? 10
         let tw = ceil(label.attributedStringValue.size().width)
-        setFrameSize(NSSize(width: 10 + lw + 6 + tw + 10, height: 32))
-        lock.frame = NSRect(x: 10, y: 0, width: lw, height: 32)
-        label.frame = NSRect(x: 10 + lw + 6 - SidebarText.inset, y: (32 - 17) / 2, width: tw + 2 * SidebarText.inset, height: 17)
+        let labelX = 8 + lw + 3
+        setFrameSize(NSSize(width: labelX + tw + 10, height: 32))
+        lock.frame = NSRect(x: 8, y: -0.5, width: lw, height: 32)
+        label.frame = NSRect(x: labelX - SidebarText.inset, y: 7, width: tw + 2 * SidebarText.inset, height: 17)
         addSubview(lock)
         addSubview(label)
         _ = ArcTooltipAnchorView.attach(to: self, help: secure ? "Your connection to this site is secure" : "Your connection to this site is not secure")
@@ -889,9 +890,8 @@ private final class SiteSecurityPill: SiteHoverView {
 
     override func refresh() {
         // The More button's hover: SwiftUI's .brightness(0.04).
-        let c = colors.footerFill.usingColorSpace(.sRGB) ?? colors.footerFill
-        layer?.backgroundColor = (hovered && clickable ? NSColor(srgbRed: min(1, c.redComponent + 0.04), green: min(1, c.greenComponent + 0.04),
-                                                                  blue: min(1, c.blueComponent + 0.04), alpha: c.alphaComponent) : c).cgColor
+        let fill = colors.footerFill
+        layer?.backgroundColor = (hovered && clickable ? fill.withAlphaComponent(colors.dark ? 0.09 : 0.02) : fill).cgColor
     }
 }
 

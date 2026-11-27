@@ -3590,9 +3590,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// like the swipe into it, from a hidden sidebar too, and one that brought the sidebar out slides back out to
     /// it (LibrarySwipe.buttonMotion, #726).
     func toggleLibrary() {
-        // One on its way in from a hidden sidebar lands first.
+        if let spring = librarySettleSpring {
+            slideLibrary(to: spring.target >= 1 ? 0 : 1)
+            return
+        }
         guard hiddenLibrary == nil else { return }
-        let opening = librarySettleSpring.map { $0.target < 1 } ?? (sidebarUI.libraryPage == nil)
+        let opening = sidebarUI.libraryPage == nil
         let sidebar: LibrarySwipe.ButtonSidebar = shell.contentFullscreen ? .none
             : shell.floatingSidebar || !shell.sidebarVisible ? .hidden : .docked
         let motion = LibrarySwipe.buttonMotion(opening: opening, sidebar: sidebar, swiping: librarySwipeFrom != nil)
@@ -3616,6 +3619,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// A page's shortcut (⇧⌘J, View Media…): that page, or the Library closed when it shows that page
     /// already, as Arc's toggles do (LibraryShortcut, #649).
     func toggleLibrary(_ page: LibraryPage) {
+        if let spring = librarySettleSpring {
+            let incoming = hiddenLibrary?.page ?? sidebarUI.libraryPage ?? sidebarUI.libraryRevealPage
+            if incoming == page {
+                toggleLibrary()
+                return
+            }
+            // Finish opening before switching pages so the old slide cannot restore its destination.
+            stopLibrarySettle()
+            finishLibrarySwipe(at: 1)
+        }
         switch LibraryShortcut.step(requested: page, shown: sidebarUI.libraryPage) {
         case .show: showLibrary(page)
         case .close: toggleLibrary()

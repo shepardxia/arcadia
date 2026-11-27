@@ -602,6 +602,7 @@ public struct AppSettings: Codable, Equatable {
     /// page takes its 32 pt bar's room, and the bar slides in over the card's top when the pointer rests
     /// there (`ToolbarAutoHide.peekFloats`). Its own switch: the Little Window's doesn't reach a Peek.
     public var autoHidePeekToolbar: Bool = false
+    public var showUnlockedIconBanner = false
     public var memberCardVariation: UInt = 0
     public var hasSeenImportPrompt: Bool = false
     /// Arc's per-site Developer Mode (⌃D): the toolbar shows the full URL in
@@ -1137,6 +1138,7 @@ extension AppSettings {
         autoHideToolbar = try c.decodeIfPresent(Bool.self, forKey: .autoHideToolbar) ?? false
         autoHideLittleWindowToolbar = try c.decodeIfPresent(Bool.self, forKey: .autoHideLittleWindowToolbar) ?? false
         autoHidePeekToolbar = try c.decodeIfPresent(Bool.self, forKey: .autoHidePeekToolbar) ?? false
+        showUnlockedIconBanner = try c.decodeIfPresent(Bool.self, forKey: .showUnlockedIconBanner) ?? false
         memberCardVariation = try c.decodeIfPresent(UInt.self, forKey: .memberCardVariation) ?? 0
         hasSeenImportPrompt = try c.decodeIfPresent(Bool.self, forKey: .hasSeenImportPrompt) ?? false
         developerHosts = try c.decodeIfPresent(Set<String>.self, forKey: .developerHosts) ?? []

@@ -265,6 +265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if firstRun {
             isOnboarding = false
             store.settings.hasSeenImportPrompt = true
+            store.settings.showUnlockedIconBanner = true
         }
         if let id = outcome.focusSpaceID { store.focusSpace(id) }
         if firstRun {

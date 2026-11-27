@@ -11,6 +11,7 @@ final class UpdateBannerView: NSView {
         case update(UpdateNotice)
         case updated
         case sharing
+        case iconUnlocked
     }
 
     /// What the banner says, or nil when there is nothing to say.
@@ -21,6 +22,7 @@ final class UpdateBannerView: NSView {
         switch kind {
         case .update?: return 8 + UpdateNoticePill.headerHeight + 8
         case .updated?: return 8 + UpdatedCard.height
+        case .iconUnlocked?: return IconUnlockedNotice.height
         case .sharing?: return 8 + SharingCard.height
         case nil: return 0
         }
@@ -30,6 +32,7 @@ final class UpdateBannerView: NSView {
         let u = SoftwareUpdater.shared
         if let notice = u.notice { return .update(notice) }
         if u.updatedTo != nil { return .updated }
+        if let app = NSApp.delegate as? AppDelegate, app.store.settings.showUnlockedIconBanner { return .iconUnlocked }
         if let app = NSApp.delegate as? AppDelegate,
            SharingPrompt.shows(app.store.settings, mayReport: SharingService.shared.mayReport, onboarding: app.isOnboarding) {
             return .sharing
@@ -43,6 +46,7 @@ final class UpdateBannerView: NSView {
     private var shown: Kind?
     private var card: BannerCard?
     private var pill: NSHostingView<UpdateNoticePill>?
+    private var iconNotice: NSHostingView<IconUnlockedNotice>?
     private var expanded = false
     /// The expanded panel overlays the list without moving its tabs.
     static var overhang: CGFloat {
@@ -71,6 +75,8 @@ final class UpdateBannerView: NSView {
         card = nil
         pill?.removeFromSuperview()
         pill = nil
+        iconNotice?.removeFromSuperview()
+        iconNotice = nil
         expanded = false
         guard let kind else { return }
         let c: BannerCard
@@ -78,6 +84,13 @@ final class UpdateBannerView: NSView {
         case let .update(notice):
             let host = NSHostingView(rootView: updatePill(notice))
             pill = host
+            addSubview(host)
+            needsLayout = true
+            return
+        case .iconUnlocked:
+            let host = NSHostingView(rootView: unlockedNotice())
+            host.sizingOptions = []
+            iconNotice = host
             addSubview(host)
             needsLayout = true
             return
@@ -97,13 +110,23 @@ final class UpdateBannerView: NSView {
         UpdateNoticePill(notice: notice, dark: colors.isDark, expandedChanged: { [weak self] in self?.expanded = $0 })
     }
 
+    private func unlockedNotice() -> IconUnlockedNotice {
+        IconUnlockedNotice(palette: BannerPalette(colors: colors, themeColor: themeColor)) { viewIcon in
+            guard let app = NSApp.delegate as? AppDelegate else { return }
+            app.store.settings.showUnlockedIconBanner = false
+            if viewIcon { app.showSettingsWindow(on: .icon) }
+        }
+    }
+
     private func refresh() {
+        if let iconNotice { iconNotice.rootView = unlockedNotice() }
         if case let .update(notice)? = shown { pill?.rootView = updatePill(notice) }
         card?.apply(BannerPalette(colors: colors, themeColor: themeColor))
     }
 
     override func layout() {
         super.layout()
+        iconNotice?.frame = bounds
         if let pill {
             pill.frame = NSRect(x: 8, y: 8, width: max(0, bounds.width - 16), height: UpdateNoticePill.expandedHeight)
         }
@@ -114,6 +137,7 @@ final class UpdateBannerView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
+        if iconNotice != nil { return super.hitTest(point) }
         if let pill {
             var area = pill.frame
             if !expanded { area.origin.y = area.maxY - UpdateNoticePill.headerHeight; area.size.height = UpdateNoticePill.headerHeight }
@@ -121,6 +145,68 @@ final class UpdateBannerView: NSView {
         }
         guard let card, card.frame.contains(local) else { return nil }
         return super.hitTest(point)
+    }
+}
+
+/// The first-run sidebar card sits eight points above the dock. The dismiss button straddles its top edge.
+struct IconUnlockedNotice: View {
+    static let height: CGFloat = 68
+    private static let artwork = Bundle.main.url(forResource: "ARC_SidebarBanner", withExtension: "bundle")
+        .flatMap(Bundle.init(url:))?.image(forResource: "newArcIconUnlockedIcon")
+    let palette: BannerPalette
+    let answer: (Bool) -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        let fill = hovered ? palette.hoverFill : palette.fill
+        Button { answer(true) } label: {
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("New Arc Icon Unlocked").font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color(nsColor: palette.iconNoticeTitle))
+                    Text("Click to view").font(.system(size: 11))
+                        .foregroundStyle(Color(nsColor: palette.iconNoticeTitle).opacity(0.76))
+                }
+                .lineLimit(1)
+                Spacer(minLength: 4)
+                Group {
+                    if let artwork = Self.artwork {
+                        Image(nsImage: artwork).renderingMode(.template).resizable()
+                    } else {
+                        Image(nsImage: NSApp.applicationIconImage).resizable()
+                    }
+                }
+                .scaledToFit().frame(width: 40, height: 40)
+                .foregroundStyle(Color(nsColor: palette.icon).opacity(0.50))
+                .accessibilityHidden(true)
+            }
+            .padding(.leading, 10).padding(.trailing, 8)
+            .frame(height: 52)
+            .background {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(nsColor: fill.0), Color(nsColor: fill.1)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .shadow(color: .black.opacity(0.13), radius: 3, y: 1)
+            }
+            .contentShape(Rectangle())
+        }
+        .onHover { hovered = $0 }
+        .accessibilityLabel("New Arc Icon Unlocked")
+        .accessibilityHint("View app icons")
+        .overlay(alignment: .topTrailing) {
+            Button { answer(false) } label: {
+                Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color(nsColor: palette.iconNoticeDismiss))
+                    .frame(width: 20, height: 20)
+                    .background(Color(nsColor: palette.dark ? palette.hoverFill.0 : .white.withAlphaComponent(0.78)), in: Circle())
+                    .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+                    .contentShape(Circle())
+            }
+            .accessibilityLabel("Dismiss")
+            .offset(x: 6, y: -8)
+        }
+        .padding(8)
+        .buttonStyle(.plain)
     }
 }
 
@@ -136,6 +222,8 @@ struct BannerPalette {
     let icon: NSColor
     let hoverIcon: NSColor
     let tile: NSColor
+    let iconNoticeTitle: NSColor
+    let iconNoticeDismiss: NSColor
     let dark: Bool
 
     init(colors: SidebarColors, themeColor: String?) {
@@ -171,6 +259,8 @@ struct BannerPalette {
         fill = dark ? (white.withAlphaComponent(0.12), white.withAlphaComponent(0.07)) : (white.withAlphaComponent(0.94), white.withAlphaComponent(0.58))
         hoverFill = dark ? (white.withAlphaComponent(0.16), white.withAlphaComponent(0.11)) : (white.withAlphaComponent(0.96), white.withAlphaComponent(0.66))
         let ink = hsb(s * 1.2, 0.216)
+        iconNoticeTitle = dark ? colors.textPrimary : hsb(s * 2, 0.11)
+        iconNoticeDismiss = dark ? colors.textPrimary : hsb(s * 1.85, 0.70)
         title = dark ? colors.textPrimary : ink
         secondary = dark ? colors.textSecondary : ink.withAlphaComponent(0.7)
         tertiary = dark ? colors.textTertiary : ink.withAlphaComponent(0.36)

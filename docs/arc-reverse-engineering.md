@@ -3793,6 +3793,11 @@ properties {URL:…}`) on a local server that answers after 40 s; window capture
   state (`SpaceStyleEditor.State`) keeps `primaryColor`, `numberOfColors`, `wheel`, `intensityFactor`, `noiseFactor`,
   `lightnessRange` and `darkModeBiasSetting = .value(Double) | .forceAppearance(light|dark)`; the toggles send
   `didSetAutomaticAppearance` / `didSetLightAppearance` / `didSetDarkAppearance`. Strings: `sidebar-dark-mode-bias`.
+- The private build retains the extended-sRGB primary colors and both sets of named semantic colors on import.
+  The default Space’s recorded focus and hover components give `#4D54FBCE` and `#5D64FB7A` in website theme
+  data after conversion to Display P3. Native controls use the original components and alpha. Dark folder fronts
+  use shadedDark, backs use midTone and outlines use tintedLight. The empty theme wheel also uses the measured
+  default gradients, including their negative and above-one channels.
 - [O live] An `appearanceBased` space (this Mac's JYSK) shows its light half under View ▸ Appearance ▸ Light, its dark
   half under Dark, and the system's under Automatic, at once. Sidebar sampled at 2x: light 226/222/238 → 232/225/236,
   dark 40/37/54 → 44/37/55 (Cra: 233/227/245 → 246/234/240 and 45/39/57 → 47/39/57; the light half's gap is Cra's

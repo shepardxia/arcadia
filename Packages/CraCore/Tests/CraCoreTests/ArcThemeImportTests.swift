@@ -16,6 +16,31 @@ struct ArcThemeImportTests {
         ArcThemeImport.theme(from: spaces[name]!)
     }
 
+    @Test func storedColorsReachNativeControlsAndPageCSSAfterReload() throws {
+        var wt = try #require((Self.spaces["gradientAppearanceBasedDark"]?["customInfo"] as? [String: Any])?["windowTheme"] as? [String: Any])
+        // Arc's dark switcher selection and developer bar, measured on its default Space.
+        let dark = ["focus": ["red": 0.294, "green": 0.329, "blue": 1.021, "alpha": 0.8075],
+                    "hover": ["red": 0.360, "green": 0.392, "blue": 1.019, "alpha": 0.48]]
+        let light = ["hover": ["red": 0.75, "green": 0.85, "blue": 0.95, "alpha": 1.0]]
+        wt["semanticColorPalette"] = ["appearanceBased": ["light": light, "dark": dark]]
+        let theme = try #require(ArcThemeImport.theme(from: ["customInfo": ["windowTheme": wt]]))
+        let restored = try JSONDecoder().decode(SpaceTheme.self, from: JSONEncoder().encode(theme))
+        for scheme in [false, true] {
+            let shown = restored.resolved(systemDark: scheme)
+            #expect(shown.midTone.b == 1.0143413391776335)
+            let hover = ArcThemeData.color(.hover, theme: shown, dark: scheme)
+            #expect(hover.rgb.b == (scheme ? 1.019 : 0.95))
+            #expect(hover.alpha == (scheme ? 0.48 : 1.0))
+        }
+        let css = ArcThemeData.declarations(theme: restored, dark: true)
+        #expect(css.contains("--arc-palette-focus: #4D54FBCE;"))
+        #expect(css.contains("--arc-palette-hover: #5D64FB7A;"))
+        #expect(css.contains("--arc-palette-foregroundSecondary: #8489FBFF;"))
+        wt["semanticColorPalette"] = ["single": ["_0": dark]]
+        let single = try #require(ArcThemeImport.theme(from: ["customInfo": ["windowTheme": wt]]))
+        #expect(ArcThemeData.color(.hover, theme: single, dark: false) == ArcThemeData.color(.hover, theme: single, dark: true))
+    }
+
     /// A one-colour Arc theme (blendedSingleColor) stays that colour, flat, whatever its vibrancy
     /// and text appearance (0.1.22 imported it as a gradient of another colour, #30).
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/30"), arguments: [
@@ -53,7 +78,9 @@ struct ArcThemeImportTests {
 
     /// Fitted to Arc's rendering in 0.1.23; a change here changes how imported spaces look.
     @Test func vibrantLightGradient() throws {
-        let theme = try #require(Self.theme("gradientVibrantLight"))
+        var theme = try #require(Self.theme("gradientVibrantLight"))
+        // These checks cover the background independently of the separately stored palette.
+        theme.savedPalette = nil
         #expect(theme == SpaceTheme(colors: ["#F1E58A", "#FBC67D"], intensity: 0.25217215013901756, noise: 0.35,
                                     appearance: "light", vibrant: true, accent: "#F8D558", background: theme.background))
         #expect(theme.background?.base.count == 2 && theme.background?.overlay?.count == 2)
@@ -62,7 +89,9 @@ struct ArcThemeImportTests {
 
     /// Arc's Auto theme keeps both halves and follows macOS (#155; until 0.1.28 only the dark half came over).
     @Test func appearanceBasedGradientKeepsBothHalves() throws {
-        let theme = try #require(Self.theme("gradientAppearanceBasedDark"))
+        var theme = try #require(Self.theme("gradientAppearanceBasedDark"))
+        // These checks cover the background independently of the separately stored palette.
+        theme.savedPalette = nil
         #expect(theme.appearance == "auto" && theme.followsSystem)
         #expect(theme.resolved(systemDark: true) == SpaceTheme(colors: ["#2C273B", "#32263A"], intensity: 1, noise: 0,
                                                                appearance: "dark", accent: "#010220", background: theme.resolved(systemDark: true).background))
@@ -99,7 +128,9 @@ struct ArcThemeImportTests {
         var bg = wt["background"] as! [String: Any], ab = bg["appearanceBased"] as! [String: Any]
         ab["light"] = nil
         bg["appearanceBased"] = ab; wt["background"] = bg; info["windowTheme"] = wt; space["customInfo"] = info
-        let theme = try #require(ArcThemeImport.theme(from: space))
+        var theme = try #require(ArcThemeImport.theme(from: space))
+        // These checks cover the background independently of the separately stored palette.
+        theme.savedPalette = nil
         #expect(theme == SpaceTheme(colors: ["#2C273B", "#32263A"], intensity: 1, noise: 0, appearance: "dark", accent: "#010220", background: theme.resolved(systemDark: true).background))
         #expect(theme.resolved(systemDark: true).background?.intensity == 0.8)
     }
@@ -453,7 +484,22 @@ struct SpaceThemeAppearanceTests {
             let shownDark = appearance == "auto" ? systemDark : appearance == "dark"
             var shown = saved.resolved(systemDark: systemDark)
             shown.key = nil
-            #expect(shown == arc.resolved(systemDark: shownDark))
+            var imported = arc.resolved(systemDark: shownDark)
+            let native = imported.backdrop
+            var background = shown.backdrop
+            #expect(background.base.count == native.base.count)
+            // JSONSerialization can decode these extended-sRGB decimals a few ULPs differently.
+            for (a, b) in zip(background.base, native.base) {
+                #expect(abs(a.red - b.red) < 1e-12 && abs(a.green - b.green) < 1e-12 && abs(a.blue - b.blue) < 1e-12)
+                #expect(a.alpha == b.alpha)
+            }
+            background.base = native.base
+            #expect(background == native)
+            let savedStops = shown.backdrop
+            shown.background = nil
+            #expect(shown.backdrop == savedStops, "the default from an older sidebar has the same stops")
+            imported.background = nil
+            #expect(shown == imported)
         }
     }
 }

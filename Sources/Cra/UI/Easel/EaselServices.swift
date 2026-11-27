@@ -14,7 +14,7 @@ extension EaselBrowser {
             let palette = Dictionary(uniqueKeysWithValues: ArcThemeData.palette(theme: space.theme.shown, dark: true))
             func color(_ key: String) -> NSColor {
                 let c = palette[key]!
-                return NSColor(srgbRed: c.rgb.r, green: c.rgb.g, blue: c.rgb.b, alpha: c.alpha)
+                return NSColor(c.rgb, alpha: c.alpha)
             }
             return EaselToolbar.Ink(bar: color("backgroundExtra"), picked: color("focus"),
                                     glyph: color("foregroundPrimary"), hover: color("hover"))

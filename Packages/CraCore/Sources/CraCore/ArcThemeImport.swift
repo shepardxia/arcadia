@@ -7,6 +7,31 @@ public enum ArcThemeImport {
     public static func theme(from space: [String: Any]) -> SpaceTheme? {
         guard let info = space["customInfo"] as? [String: Any], let wt = info["windowTheme"] as? [String: Any],
               let bg = wt["background"] as? [String: Any] else { return nil }
+        guard var result = background(bg, windowTheme: wt) else { return nil }
+        result.savedPalette = palette(from: wt)
+        return result
+    }
+
+    private static func palette(from wt: [String: Any]) -> SpaceTheme.SavedPalette? {
+        func colors(_ value: Any?) -> SpaceTheme.SavedPalette.Colors {
+            guard let entries = value as? [String: Any] else { return [:] }
+            return entries.compactMapValues { entry in
+                guard let c = entry as? [String: Any], let r = c["red"] as? Double,
+                      let g = c["green"] as? Double, let b = c["blue"] as? Double else { return nil }
+                return .init(red: r, green: g, blue: b, alpha: c["alpha"] as? Double ?? 1)
+            }
+        }
+        let primary = colors(wt["primaryColorPalette"])
+        let semantic = wt["semanticColorPalette"] as? [String: Any]
+        let single = (semantic?["single"] as? [String: Any])?["_0"]
+        let variants = semantic?["appearanceBased"] as? [String: Any]
+        let light = colors(variants?["light"] ?? single)
+        let dark = colors(variants?["dark"] ?? single)
+        guard !primary.isEmpty || !light.isEmpty || !dark.isEmpty else { return nil }
+        return .init(primary: primary, light: light, dark: dark)
+    }
+
+    private static func background(_ bg: [String: Any], windowTheme wt: [String: Any]) -> SpaceTheme? {
         if let ab = bg["appearanceBased"] as? [String: Any] {
             let light = (ab["light"] as? [String: Any]).flatMap { theme(variant: $0, appearance: "light", windowTheme: wt) }
             let dark = (ab["dark"] as? [String: Any]).flatMap { theme(variant: $0, appearance: "dark", windowTheme: wt) }

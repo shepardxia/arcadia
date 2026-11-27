@@ -32,8 +32,13 @@ public enum SpaceThemeVariants {
     /// `noColourIsArcsColourlessTheme`). Auto follows macOS; Light or Dark keeps that half. The
     /// intensity slider still sets the light half's.
     public static func colourless(intensity: Double, noise: Double, appearance: String) -> SpaceTheme {
-        let light = SpaceTheme(colors: ["#CDCDFC", "#FFE5E5"], intensity: intensity, noise: noise, appearance: "light", accent: "#C8CAFF")
-        let dark = SpaceTheme(colors: ["#2C273B", "#32263A"], intensity: 1, noise: noise, appearance: "dark", accent: "#010220")
+        let saved = SpaceTheme.SavedPalette(primary: SpaceTheme.defaultPrimaryColors, light: [:], dark: [:])
+        var light = SpaceTheme(colors: ["#CDCDFC", "#FFE5E5"], intensity: intensity, noise: noise, appearance: "light", accent: "#C8CAFF",
+                               background: .colourless(dark: false, intensity: intensity))
+        var dark = SpaceTheme(colors: ["#2C273B", "#32263A"], intensity: 1, noise: noise, appearance: "dark", accent: "#010220",
+                              background: .colourless(dark: true, intensity: intensity))
+        light.savedPalette = saved
+        dark.savedPalette = saved
         switch appearance {
         case "light": return light
         case "dark": return dark

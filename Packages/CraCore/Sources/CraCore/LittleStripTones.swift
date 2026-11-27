@@ -15,15 +15,14 @@ public struct LittleStripTones: Equatable, Sendable {
 
     public var left: RGB
     public var right: RGB
-    /// The space's name in "Open in <Space>", and the Peek buttons' glyphs: the space's colour (its
-    /// accent, else its first colour) 72 % of the way to white.
+    /// The space's name in "Open in <Space>", and the Peek buttons' glyphs: the Space's
+    /// dark foregroundPrimary color.
     public var spaceName: RGB
 
     public init(target theme: SpaceTheme, systemDark: Bool) {
         let shown = theme.resolved(systemDark: systemDark)
-        let c = HexColor.components(shown.accent ?? shown.colors.first ?? "#FFFFFF") ?? (0.5, 0.5, 0.5)
         left = Self.stripLeft
         right = Self.stripRight
-        spaceName = RGB(c.r, c.g, c.b).mixed(with: .white, 0.72)
+        spaceName = ArcThemeData.color(.foregroundPrimary, theme: shown, dark: true).rgb
     }
 }

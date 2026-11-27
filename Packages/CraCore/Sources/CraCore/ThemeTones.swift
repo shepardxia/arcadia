@@ -14,6 +14,10 @@ public struct RGB: Equatable, Sendable {
     public static let black = RGB(0, 0, 0)
 }
 
+extension SpaceThemeBackdrop.Stop {
+    public var rgb: RGB { RGB(red, green, blue) }
+}
+
 extension SpaceTheme {
     public static func hsb(_ r: Double, _ g: Double, _ b: Double) -> (h: Double, s: Double, v: Double) {
         let mx = max(r, g, b), mn = min(r, g, b), d = mx - mn
@@ -41,7 +45,7 @@ extension SpaceTheme {
         }
     }
 
-    // Arc's primaryColorPalette, which Cra doesn't store, rebuilt from the theme colour (#490). Measured
+    // Rebuild the primary palette for themes without saved tones (#490). Measured
     // on 18 palettes offline Arc 1.172.2 wrote for its editor's swatches (17 Nov 2026,
     // `arcPalettesFollowTheColoursSaturation`): Arc works in Display P3, and every tone keeps the colour's
     // P3 HSL hue and saturation; only its lightness moves, until the tone's luminance reaches its bound.
@@ -51,25 +55,25 @@ extension SpaceTheme {
 
     /// shadedDark: the colour darkened to 10 % luminance; a darker colour is its own.
     public static func shadedDark(_ hex: String?) -> RGB {
-        if let arc = arcDefault(hex) { return arc.shadedDark }
+        if let color = arcDefault(hex, "shadedDark") { return color }
         return paletteTone(hex, below: 0.1)
     }
 
     /// shaded: the colour darkened to luminance 0.495; a darker colour is its own.
     public static func shaded(_ hex: String?) -> RGB {
-        if let arc = arcDefault(hex) { return arc.shaded }
+        if let color = arcDefault(hex, "shaded") { return color }
         return paletteTone(hex, below: shadedCeiling)
     }
 
     /// midTone: shaded, lightened to luminance 0.306 when darker than that.
     public static func midTone(_ hex: String?) -> RGB {
-        if let arc = arcDefault(hex) { return arc.midTone }
+        if let color = arcDefault(hex, "midTone") { return color }
         return paletteTone(hex, below: shadedCeiling, above: 0.306)
     }
 
     /// tintedLight: the colour lightened to luminance 0.856; a lighter colour is its own.
     public static func tintedLight(_ hex: String?) -> RGB {
-        if let arc = arcDefault(hex) { return arc.tintedLight }
+        if let color = arcDefault(hex, "tintedLight") { return color }
         return paletteTone(hex, above: 0.856)
     }
 
@@ -79,10 +83,9 @@ extension SpaceTheme {
     /// rebuilds (its shaded sits far below its midTone): StorableSidebar.json's values for the
     /// default space. Cra's colourless halves (#C8CAFF light, #010220 dark) and Arc imports of
     /// that theme (#010220 / #01021F) take it.
-    private static func arcDefault(_ hex: String?) -> (shadedDark: RGB, shaded: RGB, midTone: RGB, tintedLight: RGB)? {
+    private static func arcDefault(_ hex: String?, _ slot: String) -> RGB? {
         guard let hex = hex?.uppercased(), ["#010220", "#01021F", "#C8CAFF"].contains(hex) else { return nil }
-        func c(_ r: Double, _ g: Double, _ b: Double) -> RGB { RGB(r / 255, g / 255, b / 255) }
-        return (c(31.06, 42.36, 261.65), c(47.0, 57.3, 261.1), c(131.1, 137.2, 258.7), c(236.2, 237.1, 255.6))
+        return defaultPrimaryColors[slot]?.rgb
     }
 
     /// The theme colour at the P3 HSL lightness whose luminance is `below` when it is lighter than
@@ -150,10 +153,10 @@ extension SpaceTheme {
     /// The colour Arc builds the space's palette from.
     public var paletteSource: String? { accent ?? colors.first }
 
-    public var shadedDark: RGB { Self.shadedDark(paletteSource) }
-    public var midTone: RGB { Self.midTone(paletteSource) }
-    public var shaded: RGB { Self.shaded(paletteSource) }
-    public var tintedLight: RGB { Self.tintedLight(paletteSource) }
+    public var shadedDark: RGB { savedPalette?.primary["shadedDark"]?.rgb ?? Self.shadedDark(paletteSource) }
+    public var midTone: RGB { savedPalette?.primary["midTone"]?.rgb ?? Self.midTone(paletteSource) }
+    public var shaded: RGB { savedPalette?.primary["shaded"]?.rgb ?? Self.shaded(paletteSource) }
+    public var tintedLight: RGB { savedPalette?.primary["tintedLight"]?.rgb ?? Self.tintedLight(paletteSource) }
 }
 
 /// Arc's folder glyph colours (FolderIcon's ColorSpec, measured 4 Nov 2026 on offline-Arc 2x
@@ -197,5 +200,12 @@ public struct TooltipTones: Equatable, Sendable {
                   badge: RGB.white.mixed(with: ink, 0.20), ink: ink)
     }
 
-    public init(theme: SpaceTheme) { self.init(shadedDark: theme.shadedDark) }
+    public init(theme: SpaceTheme) {
+        self.init(shadedDark: theme.shadedDark)
+        guard let saved = theme.savedPalette else { return }
+        fill = saved.dark["background"]?.rgb ?? fill
+        title = saved.dark["title"]?.rgb ?? title
+        badge = saved.light["hover"]?.rgb ?? badge
+        ink = saved.light["maxContrastColor"]?.rgb ?? ink
+    }
 }

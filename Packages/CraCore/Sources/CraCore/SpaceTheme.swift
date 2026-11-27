@@ -45,6 +45,17 @@ public struct SpaceThemeBackdrop: Codable, Equatable, Sendable {
     public var overlay: [Stop]?
     /// A basic color has no intensity modifier.
     public var intensity: Double?
+    /// The empty color wheel uses Arc’s original two-stop background, including levels outside sRGB.
+    static func colourless(dark: Bool, intensity: Double) -> Self {
+        let stops: [Stop] = dark ? [
+            .init(red: 0.0030348505824804306, green: 0.00801163725554943, blue: 0.12423918396234512),
+            .init(red: 0.10257645696401596, green: -0.0005694620776921511, blue: 0.12350984662771225),
+        ] : [
+            .init(red: 0.7825282216072083, green: 0.7924899458885193, blue: 1.0133761167526245),
+            .init(red: 1.0203664302825928, green: 0.8975197672843933, blue: 0.8998938202857971),
+        ]
+        return .init(base: stops, overlay: [], intensity: dark ? 0.8 : intensity, translucency: dark ? .dark : .light)
+    }
     public init(base: [Stop], overlay: [Stop]?, intensity: Double?, translucency: Translucency? = nil) {
         self.translucency = translucency
         self.base = base
@@ -54,6 +65,22 @@ public struct SpaceThemeBackdrop: Codable, Equatable, Sendable {
 }
 
 public struct SpaceTheme: Codable, Equatable {
+    /// Arc stores one primary palette for the whole Space, independently of its background variants.
+    public struct SavedPalette: Codable, Equatable, Sendable {
+        public typealias Colors = [String: SpaceThemeBackdrop.Stop]
+        public var primary: Colors
+        public var light: Colors
+        public var dark: Colors
+    }
+    /// Arc's default Space has the same four primaries in both appearances.
+    static let defaultPrimaryColors: SavedPalette.Colors = [
+        "midTone": .init(red: 0.5139257535271398, green: 0.5381175653059538, blue: 1.0143413391776335),
+        "shaded": .init(red: 0.1841973066329956, green: 0.22479963302612305, blue: 1.0240697860717773),
+        "shadedDark": .init(red: 0.12237322284034358, green: 0.16605252072365362, blue: 1.0258938698644293),
+        "tintedLight": .init(red: 0.9260863121448228, green: 0.9297649806557461, blue: 1.0021807805599507),
+    ]
+    public var savedPalette: SavedPalette?
+
     /// One or two hex colors blended into a gradient (Arc: blendedGradient.baseColors).
     public var colors: [String]
     /// 0...1, how saturated the gradient is rendered (Arc: intensityFactor).
@@ -142,6 +169,11 @@ public struct SpaceTheme: Codable, Equatable {
     /// Arc saves the third color-wheel handle as a transparent-to-color vertical overlay.
     public var backdrop: SpaceThemeBackdrop {
         if let background, !background.base.isEmpty { return background }
+        // Earlier versions stored only the fitted display colors for the empty wheel.
+        if !solid && !vibrant {
+            if accent == "#C8CAFF", colors == ["#CDCDFC", "#FFE5E5"] { return .colourless(dark: false, intensity: intensity) }
+            if accent == "#010220", colors == ["#2C273B", "#32263A"] { return .colourless(dark: true, intensity: intensity) }
+        }
         let stops = colors.compactMap(SpaceThemeBackdrop.Stop.init(hex:))
         let base = Array(stops.prefix(solid ? 1 : 2))
         let overlay: [SpaceThemeBackdrop.Stop]? = solid || stops.count == 1 ? nil :
@@ -168,6 +200,7 @@ public struct SpaceTheme: Codable, Equatable {
         vibrant = try c.decodeIfPresent(Bool.self, forKey: .vibrant) ?? false
         accent = try c.decodeIfPresent(String.self, forKey: .accent)
         solid = try c.decodeIfPresent(Bool.self, forKey: .solid) ?? false
+        savedPalette = try? c.decodeIfPresent(SavedPalette.self, forKey: .savedPalette)
         // A dark half that can't be read is dropped, not the whole sidebar.json with it.
         dark = (try? c.decodeIfPresent(Variant.self, forKey: .dark)) ?? nil
         key = try c.decodeIfPresent([String].self, forKey: .key)
@@ -192,6 +225,7 @@ public struct SpaceTheme: Codable, Equatable {
                                accent: d.accent, solid: d.solid, texture: d.texture, background: d.background)
             // The pad's colours belong to both halves: the dark one is the editor's too (drawnOverMaterial).
             t.key = key
+            t.savedPalette = savedPalette
             return t
         }
         // One set of colours keeps its look on both sides, as an Arc `single` theme does: swapping

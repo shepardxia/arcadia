@@ -29,9 +29,8 @@ struct SpacePalette {
     let pillHoverFill: Color
     let toolbarFill: Color
     let folderTint: Color
-    /// Light themes: Arc's folder glyph (FolderTones), an opaque front in tintedLight, the outline in
-    /// shadedDark and the back panel in midTone. Dark themes keep Cra's own: white at 14 % (fill) and
-    /// 85 % (outline) over the sidebar, flattened onto the sidebar's colour so an open folder is opaque.
+    /// Arc folders have opaque panels. The back takes midTone. The front and outline
+    /// exchange tintedLight and shadedDark as the Space changes appearance.
     let folderFill: Color
     let folderBack: Color
     /// A renamed split's pane count (Arc: the palette's cutoutColor). Arc 1.171 live, 3 Nov: the theme
@@ -137,19 +136,13 @@ extension SpaceTheme {
         var stops = base.map { SpaceTheme.mix($0, towardWhite: !dark, amount: pull) }
         if stops.count == 1 { stops.append(SpaceTheme.mix(base[0], towardWhite: !dark, amount: pull + 0.15)) }
 
-        let folder = FolderTones(themeColor: self.accent ?? base[0], dark: dark)
+        let folder = FolderTones(outline: dark ? tintedLight : shadedDark, front: dark ? shadedDark : tintedLight, back: midTone)
         let alphaTop = glass ? SidebarGlass.alpha(intensity: intensity) : overMaterial ? SpacePalette.solidAlpha(intensity: intensity)
             : vibrant ? (dark ? max(0.35, min(0.9, intensity * 2.2)) : min(0.95, intensity * 1.70)) : 1
         let alphaBottom = glass ? SidebarGlass.alpha(intensity: intensity) : overMaterial ? SpacePalette.solidAlpha(intensity: intensity)
             : vibrant ? (dark ? max(0.35, min(0.9, intensity * 2.2)) : min(0.95, intensity * 2.35)) : 1
-        // Dark themes: Arc's palette tones (shadedDark front, midTone back) read wrong next to Cra's
-        // dark sidebar (Victor, 4 Nov), so the folder keeps the earlier white-over-sidebar look, made
-        // opaque. Under a translucent theme the sidebar is the top colour over the dark material
-        // (underWindowBackground with ShellView's lift), about 20 % white; a solid one on Light is over
-        // Arc's light material instead, about 75 % white over a typical desktop (#455).
+        // Ground color under the now-playing card when the sidebar is translucent.
         let material = glass ? SidebarGlass.ground(dark: dark) : overMaterial && lightMaterial ? 0.75 : 0.2
-        let ground = alphaTop < 1 ? Color(white: material).blendedToward(stops[0], alphaTop) : stops[0]
-        let darkFill = ground.blendedToward(.white, 0.14)
         let bottom = stops[stops.count - 1]
         let playerGround = alphaBottom < 1 ? Color(white: material).blendedToward(bottom, alphaBottom) : bottom
         var palette = SpacePalette(
@@ -166,10 +159,10 @@ extension SpaceTheme {
             pillHoverFill: Color(SidebarTones.pillHover(dark: dark)),
             // Arc: the toolbar is the first theme color at ~46% (dark) / lightened a touch (dark themes).
             toolbarFill: SpaceTheme.toolbarColor(self.accent ?? base[0], dark: dark),
-            folderTint: dark ? ground.blendedToward(.white, 0.85) : Color(folder.outline),
-            folderFill: dark ? darkFill : Color(folder.front),
-            folderBack: dark ? darkFill : Color(folder.back),
-            countBadgeFill: dark ? Color(hex: self.accent ?? base[0]).opacity(0.6) : Color(folder.front),
+            folderTint: Color(folder.outline),
+            folderFill: Color(folder.front),
+            folderBack: Color(folder.back),
+            countBadgeFill: Color(ArcThemeData.color(.cutoutColor, theme: self, dark: dark).rgb),
             noise: noise, texture: texture,
             // Calibrated against Arc's rendering of a 0.25-intensity vibrant theme.
             // Fitted to Arc's Victor theme (intensity 0.25) over white and black

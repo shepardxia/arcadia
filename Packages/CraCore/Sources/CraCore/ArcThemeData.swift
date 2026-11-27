@@ -25,36 +25,52 @@ public enum ArcThemeData {
         }
     }
 
-    /// Arc's semantic palette for one scheme, slot name → colour, in Arc's slot names.
-    public static func palette(shadedDark sd: RGB, shaded: RGB, midTone mid: RGB, tintedLight tl: RGB, dark: Bool) -> [(String, Color)] {
-        let w = RGB.white, k = RGB.black
-        if dark {
-            return [
-                ("title", Color(w.mixed(with: sd, 0.157))), ("subtitle", Color(k.mixed(with: tl, 0.5))),
-                ("background", Color(k.mixed(with: sd, 0.3))), ("backgroundExtra", Color(k.mixed(with: sd, 0.15))),
-                ("foregroundPrimary", Color(tl)), ("foregroundSecondary", Color(mid)), ("foregroundTertiary", Color(shaded)),
-                ("focus", Color(w.mixed(with: sd, 0.842), 0.81)), ("hover", Color(w.mixed(with: sd, 0.762), 0.48)),
-                ("cutoutColor", Color(sd)), ("maxContrastColor", Color(tl)), ("minContrastColor", Color(sd)),
-            ]
+    public enum Slot: String, CaseIterable {
+        case title, subtitle, background, backgroundExtra
+        case foregroundPrimary, foregroundSecondary, foregroundTertiary
+        case focus, hover, cutoutColor, maxContrastColor, minContrastColor
+
+        fileprivate func derived(shadedDark: @autoclosure () -> RGB, shaded: @autoclosure () -> RGB,
+                                 midTone: @autoclosure () -> RGB, tintedLight: @autoclosure () -> RGB, dark: Bool) -> Color {
+            switch self {
+            case .title: return Color((dark ? RGB.white : .black).mixed(with: shadedDark(), dark ? 0.157 : 0.3))
+            case .subtitle: return Color(RGB.black.mixed(with: tintedLight(), dark ? 0.5 : 0.782))
+            case .background: return Color((dark ? RGB.black : .white).mixed(with: shadedDark(), dark ? 0.3 : 0.105))
+            case .backgroundExtra: return Color((dark ? RGB.black : .white).mixed(with: shadedDark(), dark ? 0.15 : 0.01))
+            case .foregroundPrimary: return Color(dark ? tintedLight() : shaded())
+            case .foregroundSecondary: return Color(midTone())
+            case .foregroundTertiary: return Color(dark ? shaded() : tintedLight())
+            case .focus: return Color(RGB.white.mixed(with: shadedDark(), dark ? 0.842 : 0.523), dark ? 0.81 : 1)
+            case .hover: return Color(RGB.white.mixed(with: shadedDark(), dark ? 0.762 : 0.209), dark ? 0.48 : 1)
+            case .cutoutColor, .minContrastColor: return Color(dark ? shadedDark() : tintedLight())
+            case .maxContrastColor: return Color(dark ? tintedLight() : shadedDark())
+            }
         }
-        return [
-            ("title", Color(k.mixed(with: sd, 0.3))), ("subtitle", Color(k.mixed(with: tl, 0.782))),
-            ("background", Color(w.mixed(with: sd, 0.105))), ("backgroundExtra", Color(w.mixed(with: sd, 0.01))),
-            ("foregroundPrimary", Color(shaded)), ("foregroundSecondary", Color(mid)), ("foregroundTertiary", Color(tl)),
-            ("focus", Color(w.mixed(with: sd, 0.523))), ("hover", Color(w.mixed(with: sd, 0.209))),
-            ("cutoutColor", Color(tl)), ("maxContrastColor", Color(sd)), ("minContrastColor", Color(tl)),
-        ]
     }
 
-    /// The palette of a Cra space theme in the scheme its pages see.
+    public static func palette(shadedDark: RGB, shaded: RGB, midTone: RGB, tintedLight: RGB, dark: Bool) -> [(String, Color)] {
+        Slot.allCases.map { ($0.rawValue, $0.derived(shadedDark: shadedDark, shaded: shaded, midTone: midTone, tintedLight: tintedLight, dark: dark)) }
+    }
+
+    public static func color(_ slot: Slot, theme: SpaceTheme, dark: Bool) -> Color {
+        if let stored = theme.savedPalette, let c = (dark ? stored.dark : stored.light)[slot.rawValue] {
+            return Color(c.rgb, c.alpha)
+        }
+        return slot.derived(shadedDark: theme.shadedDark, shaded: theme.shaded, midTone: theme.midTone, tintedLight: theme.tintedLight, dark: dark)
+    }
+
     public static func palette(theme: SpaceTheme, dark: Bool) -> [(String, Color)] {
-        palette(shadedDark: theme.shadedDark, shaded: theme.shaded, midTone: theme.midTone, tintedLight: theme.tintedLight, dark: dark)
+        let stored = dark ? theme.savedPalette?.dark : theme.savedPalette?.light
+        let derived = palette(shadedDark: theme.shadedDark, shaded: theme.shaded, midTone: theme.midTone, tintedLight: theme.tintedLight, dark: dark)
+        guard let stored else { return derived }
+        return derived.map { name, fallback in
+            (name, stored[name].map { Color($0.rgb, $0.alpha) } ?? fallback)
+        }
     }
 
     public static func declarations(theme: SpaceTheme, dark: Bool) -> String {
         let shown = theme.resolved(systemDark: dark)
         let background = shown.backdrop
-        var properties = palette(theme: shown, dark: dark).map { "--arc-palette-\($0.0): \($0.1.css);" }
         func css(_ stop: SpaceThemeBackdrop.Stop) -> String {
             #if canImport(AppKit)
             let color = NSColor(red: stop.red, green: stop.green, blue: stop.blue, alpha: stop.alpha)
@@ -69,6 +85,11 @@ public enum ArcThemeData {
             }
             #endif
             return Color(RGB(stop.red, stop.green, stop.blue), stop.alpha).css
+        }
+        // Arc exports the Display P3 channel bytes in the page's hex strings.
+        var properties = palette(theme: shown, dark: dark).map { name, color in
+            let stop = SpaceThemeBackdrop.Stop(red: color.rgb.r, green: color.rgb.g, blue: color.rgb.b, alpha: color.alpha)
+            return "--arc-palette-\(name): \(css(stop));"
         }
         if background.base.count == 1, background.overlay == nil {
             properties.append("--arc-background-simple-color: \(css(background.base[0]));")

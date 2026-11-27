@@ -32,12 +32,12 @@ struct LittleStripTonesTests {
         let yellow = LittleStripTones(target: Self.themes[1], systemDark: true)
         #expect(work.left == yellow.left && work.right == yellow.right)
         #expect(work.spaceName != yellow.spaceName)
-        // The colour (its accent first) 72 % of the way to white: #F8D558 → (253, 243, 208).
-        #expect(Self.bytes(yellow.spaceName) == [253, 243, 208])
+        // The name uses dark foregroundPrimary, the tintedLight primary tone.
+        #expect(yellow.spaceName == Self.themes[1].tintedLight)
         let w = Self.bytes(work.spaceName)
         #expect(w[1] > w[0], "a green space's name stays green: \(w)")
         let accent = LittleStripTones(target: Self.themes[3], systemDark: true)
-        #expect(Self.bytes(accent.spaceName) == [248, 198, 198])
+        #expect(accent.spaceName == Self.themes[3].tintedLight)
     }
 
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/549"))
@@ -45,7 +45,7 @@ struct LittleStripTonesTests {
         let light = LittleStripTones(target: Self.themes[4], systemDark: false)
         let dark = LittleStripTones(target: Self.themes[4], systemDark: true)
         #expect(light.left == dark.left && light.right == dark.right)
-        #expect(Self.bytes(light.spaceName) == [253, 243, 208])
+        #expect(light.spaceName == Self.themes[4].resolved(systemDark: false).tintedLight)
         #expect(light.spaceName != dark.spaceName)
     }
 }

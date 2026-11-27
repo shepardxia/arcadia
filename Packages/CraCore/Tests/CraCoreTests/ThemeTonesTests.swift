@@ -111,10 +111,10 @@ struct ThemeTonesTests {
     /// both of Cra's colourless halves and an import of Arc's default dark half.
     @Test(arguments: ["#010220", "#01021F", "#C8CAFF"])
     func colourlessThemeKeepsArcsDefaultPalette(hex: String) {
-        #expect(Self.close(SpaceTheme.shadedDark(hex), (31.06, 42.36, 261.65), within: 0.1))
-        #expect(Self.close(SpaceTheme.shaded(hex), (47.0, 57.3, 261.1), within: 0.1))
-        #expect(Self.close(SpaceTheme.midTone(hex), (131.1, 137.2, 258.7), within: 0.1))
-        #expect(Self.close(SpaceTheme.tintedLight(hex), (236.2, 237.1, 255.6), within: 0.1))
+        #expect(Self.close(SpaceTheme.shadedDark(hex), (31.2052, 42.3434, 261.6029), within: 0.001))
+        #expect(Self.close(SpaceTheme.shaded(hex), (46.9703, 57.3239, 261.1378), within: 0.001))
+        #expect(Self.close(SpaceTheme.midTone(hex), (131.0511, 137.2200, 258.6570), within: 0.001))
+        #expect(Self.close(SpaceTheme.tintedLight(hex), (236.1520, 237.0901, 255.5561), within: 0.001))
         let theme = SpaceThemeVariants.colourless(intensity: 0.5, noise: 0, appearance: "auto")
         #expect(theme.shadedDark == SpaceTheme.shadedDark("#C8CAFF"))
     }

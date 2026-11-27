@@ -7,7 +7,7 @@ extension Color {
         self.init(.sRGB, red: c.r, green: c.g, blue: c.b, opacity: 1)
     }
 
-    init(_ c: RGB) { self.init(.sRGB, red: c.r, green: c.g, blue: c.b, opacity: 1) }
+    init(_ c: RGB) { self.init(NSColor(c)) }
 }
 
 extension NSColor {
@@ -17,6 +17,6 @@ extension NSColor {
     }
 
     convenience init(_ c: RGB, alpha: CGFloat = 1) {
-        self.init(srgbRed: c.r, green: c.g, blue: c.b, alpha: alpha)
+        self.init(red: c.r, green: c.g, blue: c.b, alpha: alpha)
     }
 }

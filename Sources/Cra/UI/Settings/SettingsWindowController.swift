@@ -183,7 +183,7 @@ struct SettingsRoot: View {
         // Arc's title, the tab's name, centred and dimmed in the title bar (the system's would sit beside the buttons).
         .overlay(alignment: .top) {
             Text(nav.tab.title(fullName: NSFullUserName())).font(.system(size: 13, weight: .bold))
-                .foregroundStyle(scheme == .dark ? Color(white: 163 / 255) : Color.secondary)
+                .foregroundStyle(Color(white: scheme == .dark ? 163 / 255 : 89 / 255))
                 .frame(height: 30)
                 .allowsHitTesting(false)
         }
@@ -256,12 +256,12 @@ private struct SettingsTabButton: View {
     }
 
     private var iconColor: Color {
-        guard scheme == .dark else { return selected ? .settingsBlue : .secondary }
-        return selected ? Color(hex: "#007AFF") : Color(white: 163 / 255)
+        if selected { return Color(hex: "#007AFF") }
+        return scheme == .dark ? Color(white: 163 / 255) : .secondary
     }
 
     private var labelColor: Color {
-        guard scheme == .dark else { return selected ? .settingsBlue : .secondary }
+        guard scheme == .dark else { return selected ? Color(hex: "#0070F5") : Color(white: 115 / 255) }
         return selected ? Color(hex: "#0E87FF") : Color(hex: "#929393")
     }
 
@@ -274,6 +274,8 @@ private struct SettingsTabButton: View {
                         if let icon = tab == .max ? SettingsArtwork.maxIcon : SettingsArtwork.arcIcon {
                             Image(nsImage: icon).renderingMode(.template).resizable().scaledToFit()
                                 .frame(width: tab == .icon ? 22 : 24, height: 24)
+                                .scaleEffect(x: tab == .icon ? 0.985 : 0.975, y: tab == .icon ? 0.96 : 0.975)
+                                .offset(x: 0.5, y: tab == .icon ? 0.3 : 0)
                         }
                     default:
                         Image(systemName: tab.symbol).font(.system(size: 18, weight: .medium))
@@ -281,9 +283,16 @@ private struct SettingsTabButton: View {
                 }
                 .frame(height: 24)
                 .foregroundStyle(iconColor)
-                Text(tab.title(fullName: NSFullUserName()))
-                    .font(Font(NSFont.systemFont(ofSize: 11, weight: selected ? .regular : NSFont.Weight(0.15))))
-                    .foregroundStyle(labelColor)
+                let title = Text(tab.title(fullName: NSFullUserName())).font(.system(size: 11))
+                Group {
+                    if scheme == .dark && !selected {
+                        // Arc tints the rendered label. Drawing grey text directly thins its edges.
+                        title.foregroundStyle(.white).drawingGroup().colorMultiply(labelColor)
+                    } else {
+                        title.foregroundStyle(labelColor)
+                    }
+                }
+                .offset(x: tab == .sync ? 0 : 0.5)
             }
             .offset(y: -0.5)
             .padding(.horizontal, 4)
@@ -300,7 +309,8 @@ private struct SettingsTabButton: View {
                                     .strokeBorder(Color(white: 75 / 255), lineWidth: 0.5)
                             }
                         }
-                        .shadow(color: .black.opacity(scheme == .light ? 0.12 : 0), radius: 6, y: 2)
+                        .shadow(color: .black.opacity(scheme == .light ? 0.075 : 0), radius: 12, y: 3)
+                        .offset(x: 0.5)
                 }
             }
             .frame(height: SettingsMetrics.tabBarHeight, alignment: .top)

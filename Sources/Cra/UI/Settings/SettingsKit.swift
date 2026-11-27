@@ -11,7 +11,7 @@ enum SettingsMetrics {
     static let tabBarHeight: CGFloat = 56
     static let tabPillHeight: CGFloat = 48
     static let tabMinWidth: CGFloat = 55
-    static let tabCorner: CGFloat = 7
+    static let tabCorner: CGFloat = 9
     /// Cards sit 64 pt from the window's sides, 20 pt below the bar.
     static let paneInset: CGFloat = 64
     static let paneTop: CGFloat = 20
@@ -34,18 +34,18 @@ enum SettingsPalette {
     }
     static let window = dynamic(dark: p3(39, 39, 39), light: p3(255, 255, 255))
     static let tabLine = dynamic(dark: p3(35, 35, 35), light: p3(230, 230, 230))
-    static let card = dynamic(dark: p3(42, 42, 42), light: p3(251, 251, 251))
-    static let hairline = dynamic(dark: p3(60, 60, 60), light: p3(226, 226, 226))
-    static let button = dynamic(dark: p3(56, 56, 56), light: p3(239, 239, 239))
-    static let rowText = dynamic(dark: p3(196, 196, 196), light: .labelColor)
-    static let buttonText = dynamic(dark: p3(199, 199, 199), light: .labelColor)
+    static let card = dynamic(dark: p3(42, 42, 42), light: p3(252, 252, 252))
+    static let hairline = dynamic(dark: p3(60, 60, 60), light: p3(231, 231, 231))
+    static let button = dynamic(dark: p3(56, 56, 56), light: p3(236, 236, 236))
+    static let rowText = dynamic(dark: p3(196, 196, 196), light: p3(70, 70, 70))
+    static let buttonText = dynamic(dark: p3(199, 199, 199), light: p3(66, 66, 66))
     static let popup = dynamic(dark: p3(48, 47, 67), light: p3(236, 236, 236))
     static let selectedTab = dynamic(dark: p3(42, 42, 42), light: .white)
     static let selectedTabBorder = dynamic(dark: hairline, light: .white)
     static let selectedRow = dynamic(dark: p3(32, 38, 67), light: p3(237, 244, 255))
-    static let switchOn = dynamic(dark: p3(57, 120, 236), light: p3(0, 118, 245))
+    static let switchOn = dynamic(dark: p3(57, 120, 236), light: p3(60, 122, 238))
     static let switchOff = dynamic(dark: NSColor.white.withAlphaComponent(0.22), light: p3(224, 224, 224))
-    static let knobOn = dynamic(dark: p3(200, 218, 250), light: p3(255, 255, 255))
+    static let knobOn = dynamic(dark: p3(200, 218, 250), light: p3(225, 234, 250))
     static let knobOff = dynamic(dark: p3(200, 200, 205), light: p3(255, 255, 255))
 }
 

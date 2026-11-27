@@ -52,6 +52,16 @@ struct SplitPaneLayoutTests {
         #expect(lengths([a, b], factors: SplitPaneLayout.expanding(b, in: [a, b]), width: 1064, orientation: .vertical) == [210, 844])
     }
 
+    @Test func stackedPanesIncludeTheTrailingDividerInTheirShares() {
+        let layout = SplitPaneLayout(panes: [.init(id: a, factor: 0.5), .init(id: b, factor: 0.5)],
+                                     orientation: .vertical, containerSize: CGSize(width: 1492, height: 929))
+        let initial = layout.compute()
+        #expect(initial.frames[a]?.height == 454.5)
+        #expect(initial.frames[b]?.height == 464.5)
+        let changed = layout.dragging(dividerAfter: 0, by: 30)
+        #expect(lengths([a, b], factors: changed.factors, width: 929, orientation: .vertical) == [484.5, 434.5])
+    }
+
     @Test func storedFactorsOfAnExpandedSplitSurviveNormalizing() {
         // sidebar.json keeps 1 and 0, as Arc's itemWidthFactors do; the layout applies the minimum.
         let n = SplitPaneLayout.normalizedFactors(ids: [a, b, c], stored: [a: 0, b: 1, c: 0])

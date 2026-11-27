@@ -481,12 +481,27 @@ enum SidebarMenus {
 
     /// The pane toolbar's menu, read on Arc 1.174 in both orientations.
     static func splitPane(_ id: UUID, store: SidebarStore, actions: SidebarActions, window: NSWindow?) -> NSMenu? {
-        guard let split = store.splitContaining(id), let index = split.children.firstIndex(of: id) else { return nil }
+        guard store.item(id)?.isTab == true else { return nil }
         let menu = menu()
-        let vertical = split.split?.orientation == .vertical
         func icon(_ name: String, fallback: String) -> NSImage? {
             splitArtwork?.image(forResource: name) ?? NSImage(systemSymbolName: fallback, accessibilityDescription: nil)
         }
+        func addDirections(_ orientation: SplitOrientation, enabled: Bool = true) {
+            let sides = orientation == .vertical ? [("Top", true), ("Bottom", false)] : [("Right", false), ("Left", true)]
+            for (side, before) in sides {
+                let item = add(menu, "Add " + side + " Split", enabled: enabled) {
+                    actions.addAdjacentPane(id, before, orientation)
+                }
+                item.image = icon("icon-split-add-" + side.lowercased(), fallback: "plus")
+            }
+        }
+        guard let split = store.splitContaining(id), let index = split.children.firstIndex(of: id) else {
+            addDirections(.horizontal)
+            menu.addItem(.separator())
+            addDirections(.vertical)
+            return menu
+        }
+        let vertical = split.split?.orientation == .vertical
         for before in [true, false] {
             let direction = vertical ? (before ? "Up" : "Down") : (before ? "Left" : "Right")
             let side = vertical ? (before ? "top" : "bottom") : direction.lowercased()
@@ -498,14 +513,7 @@ enum SidebarMenus {
             item.image = icon("icon-split-move-" + side, fallback: "arrow." + direction.lowercased())
         }
         menu.addItem(.separator())
-        // The horizontal menu lists Right first. The stacked menu lists Top first.
-        for before in [vertical, !vertical] {
-            let side = vertical ? (before ? "Top" : "Bottom") : (before ? "Left" : "Right")
-            let item = add(menu, "Add " + side + " Split", enabled: split.children.count < store.splitPaneLimit) {
-                actions.addAdjacentPane(id, before)
-            }
-            item.image = icon("icon-split-add-" + side.lowercased(), fallback: "plus")
-        }
+        addDirections(vertical ? .vertical : .horizontal, enabled: split.children.count < store.splitPaneLimit)
         menu.addItem(.separator())
         add(menu, "Separate Tab from Split") { actions.separatePane(id) }.image =
             icon(vertical ? "icon-separate-from-split-menu-bottom" : "icon-separate-from-split", fallback: "arrow.down.left")

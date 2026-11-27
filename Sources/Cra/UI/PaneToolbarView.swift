@@ -479,10 +479,9 @@ final class PaneToolbarView: NSView {
                 return glyph("extensions", "slider.horizontal.2.square", help: "Extensions", width: rightBox, iconSize: 16) {
                     if let pane = $0.paneTabID { $0.actions.paneExtensionsMenu(pane) } else { $0.actions.showExtensionsMenu() }
                 }
-            case .addSplit:
-                return glyph("split", "square.split.2x1", help: "Add Split View (⌃⇧=)", width: rightBox, iconSize: 16) { $0.actions.performAction("addSplitView") }
-            case .splitOptions:
-                return glyph("splitOptions", "rectangle.split.2x1", help: "Split View Menu", width: rightBox) { $0.showSplitMenu(from: $0.buttons["splitOptions"]) }
+            case .addSplit, .splitOptions:
+                return glyph("split", "rectangle.split.2x1", help: "Split View Menu", enabled: m.tabID != nil,
+                             width: rightBox, iconSize: 16) { $0.showSplitMenu(from: $0.buttons["split"]) }
             case .closePane:
                 let id = paneTabID
                 return glyph("close", "xmark", help: "Close Split View Pane (⌃⇧-)", width: rightBox, iconSize: 14, tint: m.closeTint) {
@@ -560,7 +559,7 @@ final class PaneToolbarView: NSView {
         let settings = trailing.first { $0 === buttons["extensions"] }
         // The gap after a box (to its right) when the next one along is a box too.
         let isBox = { (v: NSView) in
-            m.kind != .developer && (pins.contains { $0 === v } || v === settings || v === self.buttons["split"] || v === self.buttons["splitOptions"])
+            m.kind != .developer && (pins.contains { $0 === v } || v === settings || v === self.buttons["split"])
         }
         let gapAfter = { (items: [NSView], i: Int) -> CGFloat in
             i + 1 < items.count && isBox(items[i]) && isBox(items[i + 1]) ? PaneToolbarView.rightGap : 0
@@ -719,7 +718,7 @@ final class PaneToolbarView: NSView {
     }
 
     private func showSplitMenu(from view: NSView?) {
-        guard let id = paneTabID, let view else { return }
+        guard let id = model.tabID, let view else { return }
         actions.focusPane(id)
         guard let menu = SidebarMenus.splitPane(id, store: store, actions: actions, window: window) else { return }
         let point = NSApp.currentEvent?.type == .keyDown ? NSPoint(x: view.bounds.midX, y: view.bounds.midY)

@@ -281,7 +281,7 @@ final class SidebarActions {
     /// Split view: make a pane the focused one (its toolbar acts on it).
     var focusPane: (UUID) -> Void = { _ in }
     /// Open an empty pane before or after the pane whose toolbar menu was pressed.
-    var addAdjacentPane: (UUID, Bool) -> Void = { _, _ in }
+    var addAdjacentPane: (UUID, Bool, SplitOrientation) -> Void = { _, _, _ in }
     /// Split view: close one pane (Arc: "Close this Split Pane").
     var closePane: (UUID) -> Void = { _ in }
     /// Split view: move a pane out into its own tab (Arc: "Separate Tab from Split").

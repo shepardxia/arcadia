@@ -73,6 +73,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     private var shownGlass: Bool?
     private var shownLightMaterial: Bool?
     private var lastSidebarWidth: CGFloat = 0
+    private var pendingSplitPane: (empty: UUID, anchor: UUID)?
+    private var commandBarPaneID: UUID?
     private var commandBarOpenedAt = Date.distantPast
     /// The sidebar address the open bar hangs from (#663), nil while it is the centred bar.
     private var commandBarAnchor: NSRect?
@@ -550,7 +552,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             guard let self, self.selectedTabID != id else { return }
             self.store.selectTab(id, window: windowID)
         }
-        sidebarActions.addAdjacentPane = { [weak self] id, before in self?.addSplitPane(nextTo: id, before: before) }
+        sidebarActions.addAdjacentPane = { [weak self] id, before, orientation in
+            self?.addSplitPane(nextTo: id, before: before, orientation: orientation)
+        }
         sidebarActions.closePane = { [weak self] id in self?.closeSplitPane(id) }
         sidebarActions.separatePane = { [weak self] id in self?.separatePane(id) }
         sidebarActions.paneNavigate = { [weak self] id, what in
@@ -1315,7 +1319,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
     /// Arc's "Add Split View" (⌃⇧=): a new empty pane opens after the last
     /// one, with the command bar ready to fill it.
-    func addSplitPane(nextTo anchor: UUID? = nil, before: Bool = false) {
+    func addSplitPane(nextTo anchor: UUID? = nil, before: Bool = false, orientation: SplitOrientation? = nil) {
         guard let current = anchor ?? selectedTabID else { openCommandBar(.newTab); return }
         let panes = store.paneTabIDs(for: current)
         if panes.count >= store.splitPaneLimit {
@@ -1323,7 +1327,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             return
         }
         let index = anchor.flatMap { panes.firstIndex(of: $0) }.map { before ? $0 : $0 + 1 } ?? panes.count
-        guard store.addEmptyPane(nextTo: current, at: index, window: windowID) != nil else { return }
+        guard let empty = store.addEmptyPane(nextTo: current, at: index, orientation: orientation, window: windowID),
+              let split = store.splitContaining(empty.id) else { return }
+        pendingSplitPane = (empty.id, store.paneID(for: current, in: split) ?? current)
         refresh()
         openCommandBar(.editURL)
     }
@@ -5469,6 +5475,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         }
         // An empty split pane gets Arc's "Search or Enter URL…" bar; the result fills the pane.
         let fillingEmptyPane = selectedTab?.isEmptyTab == true
+        commandBarPaneID = mode == .editURL && selectedTabID.flatMap(store.splitContaining) != nil ? selectedTabID : nil
         let prefill = mode == .editURL && !fillingEmptyPane ? selectedTab?.tab?.url : nil
         let effectiveMode: CommandBarMode = (mode == .editURL && (selectedTab == nil || fillingEmptyPane)) ? .newTab : mode
         commandBarAnchor = fromSidebarAddress ? (shell.sidebarHost as? SidebarView)?.addressFrameOnScreen : nil
@@ -5545,6 +5552,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         let h = CommandBarView.height(forRows: commandBar.rowPlaces)
         let w = commandBar.panelWidth
         let wf = window.frame
+        if let id = commandBarPaneID, let card = shell.card(for: id) {
+            let pane = window.convertToScreen(card.convert(card.bounds, to: nil))
+            let margin = min(80, max(0, (wf.width - w) / 2))
+            let x = min(max(wf.minX + margin, pane.midX - w / 2), wf.maxX - w - margin)
+            // Arc positions the field relative to the pane's share of the window.
+            // In a stacked half split it moves a quarter of the window height.
+            var centerY = wf.midY
+            let area = shell.contentContainer.bounds
+            if shell.splitOrientation == .vertical, area.height > 0 {
+                let divider = shell.paneIDs.last == id ? 0 : SplitPaneLayout.Constants.gap
+                let slotMidY = card.frame.midY - divider / 2
+                centerY = wf.minY + (slotMidY - area.minY) / area.height * wf.height
+            }
+            let top = min(wf.maxY - 10, max(wf.minY + h + 10, centerY + 173))
+            commandPanel.setFrame(NSRect(x: x, y: top - h, width: w, height: h), display: true)
+            return
+        }
         // The field stays put and rows hang below it: centred as a full bar would be, so a
         // shorter list while typing doesn't move what you type into.
         let top = wf.midY + CommandBarView.height(forRows: SuggestionEngine.maxRows) / 2 + 40
@@ -5552,6 +5576,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     }
 
     private func hideCommandPanel() {
+        commandBarPaneID = nil
+        if let pending = pendingSplitPane {
+            pendingSplitPane = nil
+            // Return closes the panel before committing its selection. Let navigation or an
+            // existing tab fill the pane first. Escape leaves the provisional pane unused.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.store.item(pending.empty)?.tab?.url == "",
+                      let split = self.store.splitContaining(pending.empty) else { return }
+                if self.selectedTabID == pending.empty, split.children.contains(pending.anchor) {
+                    self.store.selectTab(pending.anchor, window: self.windowID)
+                }
+                self.store.archiveTab(pending.empty, reason: .manual)
+            }
+        }
         sidebarUI.newTabPlaceholderActive = false
         if commandPanel.parent != nil { window?.removeChildWindow(commandPanel) }
         let panel = commandPanel!

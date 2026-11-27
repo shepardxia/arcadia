@@ -1,10 +1,18 @@
 import AppKit
 import AVKit
 import CraCEF
+import CoreText
 import SwiftUI
 
 final class GettingStartedBrowser: NativeBrowser {
-    static let address = "about:arc101"
+    static let address = "https://arc.net/welcome-to-arc"
+
+    static func recognizes(_ value: String) -> Bool {
+        if value == "about:arc101" { return true }
+        guard let url = URL(string: value), url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == "arc.net", url.port == nil || url.port == 443 else { return false }
+        return url.path == "/welcome-to-arc" || url.path == "/welcome-to-arc/"
+    }
     static let title = "Getting Started"
 
     @MainActor
@@ -16,6 +24,30 @@ final class GettingStartedBrowser: NativeBrowser {
     }
 
     override var currentTitle: String { Self.title }
+
+    @MainActor static func open(in store: SidebarStore, space: UUID, window: UUID, firstRun: Bool = false) {
+        if let existing = store.allTabs().first(where: { $0.tab.map { recognizes($0.url) } == true && store.isInSpace($0.id, space) }) {
+            store.selectTab(existing.id, window: window)
+            return
+        }
+        guard firstRun, let destination = store.space(space) else {
+            store.createTab(url: address, title: title, in: space, window: window)
+            return
+        }
+        let parent = destination.pinnedContainerID
+        let folder = store.children(of: parent).first { $0.isFolder && $0.displayTitle == "Arc Basics" }
+            ?? store.createFolder(named: "Arc Basics", in: parent, index: 0, window: window)
+        let guide = store.createTab(url: address, title: title, in: space, select: false, parent: folder.id, index: 0, window: window)
+        for (label, url) in [
+            ("Arc Resources", "https://resources.arc.net/"),
+            ("Import Logins & Bookmarks", "https://resources.arc.net/hc/en-us/articles/19335089616791-Import-Bookmarks-Logins-History-Extensions-from-Your-Previous-Browser"),
+            ("The Browser Company", "https://www.youtube.com/@TheBrowserCompany/videos"),
+        ] where !store.children(of: folder.id).contains(where: { $0.tab?.url == url }) {
+            store.createTab(url: url, title: label, in: space, select: false, parent: folder.id, window: window)
+        }
+        store.setExpanded(folder.id, true, window: window)
+        store.selectTab(guide.id, window: window)
+    }
 }
 
 private final class LessonHostingView: NSHostingView<ArcBasics> {
@@ -40,7 +72,7 @@ private final class LessonHostingView: NSHostingView<ArcBasics> {
 }
 
 private enum ArcLesson: String, CaseIterable, Identifiable {
-    case newTab = "new_tab", pinning, spaces = "space_swiping", split = "split_view"
+    case pinning, spaces = "space_swiping", split = "split_view", newTab = "new_tab"
     var id: Self { self }
     var title: String {
         switch self {
@@ -50,11 +82,29 @@ private enum ArcLesson: String, CaseIterable, Identifiable {
         case .split: return "Multitask with Split View"
         }
     }
+    var symbol: String {
+        switch self {
+        case .pinning: return "pin"
+        case .spaces: return "square.grid.2x2"
+        case .split: return "rectangle.split.2x1"
+        case .newTab: return "plus"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .pinning: return .pink
+        case .spaces: return .orange
+        case .split: return .blue
+        case .newTab: return .purple
+        }
+    }
+
     @MainActor var detail: String {
         switch self {
         case .newTab:
-            let key = KeyBindingRegistry.shared.action("newTab")?.primary?.display
-            return "Start browsing by clicking New Tab in your sidebar" + (key.map { " or typing \($0)." } ?? ".")
+            let hasShortcut = KeyBindingRegistry.shared.action("newTab")?.primary != nil
+            return "Start browsing by clicking New Tab in your sidebar" + (hasShortcut ? " or typing" : ".")
         case .pinning: return "Like a bookmarks bar, your Pinned Tabs keep the things you need within reach."
         case .spaces: return "Spaces give you separate sidebars for projects, work, life, and hobbies."
         case .split: return "Drag a tab from your sidebar into the middle of the screen to create a Split View."
@@ -67,7 +117,7 @@ private enum ArcLesson: String, CaseIterable, Identifiable {
 @MainActor
 private final class LessonPlaylist: ObservableObject {
     let player = AVPlayer()
-    @Published private(set) var lesson = ArcLesson.newTab
+    @Published private(set) var lesson = ArcLesson.pinning
     @Published private(set) var playing = false
     @Published private(set) var finished = false
     private var visible = false
@@ -77,7 +127,7 @@ private final class LessonPlaylist: ObservableObject {
     init() {
         player.isMuted = true
         player.actionAtItemEnd = .pause
-        select(.newTab)
+        select(.pinning)
     }
 
     deinit {
@@ -115,7 +165,7 @@ private final class LessonPlaylist: ObservableObject {
     }
 
     func toggle() {
-        if finished { select(.newTab); return }
+        if finished { select(.pinning); return }
         pausedByUser.toggle()
         updatePlayback()
     }
@@ -137,96 +187,170 @@ private struct ArcBasics: View {
     let shortcuts: () -> Void
     let help: () -> Void
 
+    private static let heading: Font = {
+        guard let url = Bundle.main.url(forResource: "MarlinSoftSQ-ExtraBold", withExtension: "otf"),
+              let data = CGDataProvider(url: url as CFURL), let face = CGFont(data) else { return SetupTypography.heading(34) }
+        return Font(CTFontCreateWithGraphicsFont(face, 34, nil, nil))
+    }()
+    private let ink = Color(hex: "#090A36")
+    private let blue = Color(hex: "#3535F5")
+    @State private var filmHovered = false
+
     var body: some View {
         GeometryReader { geometry in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Let’s settle in!").font(.title3.weight(.medium))
-                        Text("Here are the basics.").font(.largeTitle.bold())
+            let size = geometry.size
+            if size.width >= 780 && size.height >= 650 {
+                VStack(spacing: 0) {
+                    HStack(spacing: 10) { resources }
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.horizontal, 24).padding(.top, 16)
+                        .frame(height: 72)
+                    let filmHeight = min(548, size.height - 116)
+                    HStack(alignment: .bottom, spacing: 36) {
+                        lessons.frame(width: min(388, size.width * 0.375))
+                        film.frame(width: filmHeight * 1.6, height: filmHeight)
                     }
-                    if geometry.size.width >= 790 {
-                        HStack(alignment: .center, spacing: 24) {
-                            steps.frame(width: 270)
-                            film
-                        }
-                    } else {
-                        film
-                        steps
-                    }
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 16) { resources }
-                        VStack(alignment: .leading, spacing: 12) { resources }
-                    }
+                    .padding(.leading, 36)
+                    .frame(width: size.width, height: size.height - 72, alignment: .leading)
                 }
-                .frame(maxWidth: 1100, alignment: .leading)
-                .padding(geometry.size.width < 480 ? 16 : 32)
-                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) { resources }
+                            VStack(alignment: .leading, spacing: 8) { resources }
+                        }
+                        lessons
+                        film.aspectRatio(1.6, contentMode: .fit)
+                    }
+                    .padding(size.width < 430 ? 16 : 28)
+                }
             }
         }
+        .foregroundStyle(ink)
         .background {
-            Color(nsColor: .windowBackgroundColor)
-            if let glow = ArcLesson.artwork?.image(forResource: "glow") {
-                Image(nsImage: glow).resizable().scaledToFill().clipped().accessibilityHidden(true)
+            GeometryReader { geometry in
+                ZStack {
+                    LinearGradient(colors: [Color(hex: "#9D9DBC"), Color(hex: "#8992B8")],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    if let glow = ArcLesson.artwork?.image(forResource: "glow") {
+                        Image(nsImage: glow).resizable().offset(y: geometry.size.height * 0.32).opacity(0.66)
+                    }
+                    if let grain = ArcLesson.artwork?.image(forResource: "grain-no-blend") {
+                        Image(nsImage: grain).resizable(resizingMode: .tile).opacity(0.18)
+                    }
+                }
             }
         }
         .clipped()
     }
 
-    private var steps: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(ArcLesson.allCases.enumerated()), id: \.element) { index, lesson in
-                let active = lesson == playlist.lesson
-                Button {
-                    playlist.select(lesson)
-                } label: {
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "\(index + 1).circle.fill")
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(lesson.title).font(.headline)
-                            if active {
-                                Text(lesson.detail).font(.subheadline).foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(12)
-                    .background(.primary.opacity(active ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 10))
-                    .contentShape(Rectangle())
+    private var lessons: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let logo = ImportColors.artwork?.image(forResource: "WelcomeLogo") {
+                Image(nsImage: logo).renderingMode(.template).resizable().scaledToFit()
+                    .foregroundStyle(blue).frame(width: 57, height: 48).accessibilityHidden(true)
+            }
+            Text("Let’s settle in!\nHere are the basics.")
+                .font(Self.heading).tracking(-1.0)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 12).padding(.bottom, 24)
+            VStack(spacing: 8) {
+                ForEach(Array(ArcLesson.allCases.enumerated()), id: \.element) { index, lesson in
+                    lessonRow(lesson, index: index)
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
     }
 
-    @ViewBuilder private var film: some View {
-        if playlist.lesson.video != nil {
-            LessonPlayer(player: playlist.player)
-                .aspectRatio(16 / 10, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .accessibilityLabel(playlist.lesson.title)
-                .overlay(alignment: playlist.finished ? .center : .bottomTrailing) {
-                    Button(action: playlist.toggle) {
-                        Image(systemName: playlist.finished ? "arrow.counterclockwise" : playlist.playing ? "pause.fill" : "play.fill")
-                            .font(.headline).padding(10).background(.regularMaterial, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .padding(8)
-                    .accessibilityLabel(playlist.finished ? "Restart lessons" : playlist.playing ? "Pause" : "Play")
+    private func lessonRow(_ lesson: ArcLesson, index: Int) -> some View {
+        let active = lesson == playlist.lesson
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return Button { playlist.select(lesson) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                if active {
+                    Image(systemName: lesson.symbol).foregroundStyle(lesson.tint).frame(width: 18)
+                } else {
+                    Text(String(index + 1)).font(.system(size: 14, weight: .medium)).frame(width: 18)
                 }
-                .background {
-                    if let glow = ArcLesson.artwork?.image(forResource: "glow-video") {
-                        Image(nsImage: glow).resizable().accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(lesson.title).font(.system(size: 20, weight: .bold)).tracking(-0.55)
+                    if active {
+                        Text(lesson.detail).font(.system(size: 16))
+                            .fixedSize(horizontal: false, vertical: true)
+                        if lesson == .newTab, let shortcut = KeyBindingRegistry.shared.action("newTab")?.primary {
+                            HStack(spacing: 6) {
+                                ForEach(Array(shortcut.caps.enumerated()), id: \.offset) { _, cap in
+                                    Text(cap).font(.system(size: 22, weight: .bold))
+                                        .foregroundStyle(blue)
+                                        .padding(.horizontal, 6).frame(minWidth: 42, minHeight: 40)
+                                        .background(blue.opacity(0.20), in: RoundedRectangle(cornerRadius: 8))
+                                        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(blue.opacity(0.55), lineWidth: 1.5) }
+                                }
+                            }
+                            .padding(.top, 6)
+                            .accessibilityElement(children: .ignore).accessibilityLabel(shortcut.display)
+                        }
                     }
                 }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 18).padding(.vertical, 16)
+            .frame(maxWidth: .infinity, minHeight: active ? 136 : 72, alignment: .leading)
+            .background(Color.white.opacity(active ? 0.97 : 0.56))
+            .overlay(alignment: .bottomLeading) {
+                if active {
+                    TimelineView(.animation(minimumInterval: 1.0 / 12, paused: !playlist.playing)) { _ in
+                        GeometryReader { box in
+                            let duration = playlist.player.currentItem?.duration.seconds ?? 0
+                            let time = playlist.player.currentTime().seconds
+                            let fraction = duration.isFinite && duration > 0 && time.isFinite ? min(1, max(0, time / duration)) : 0
+                            Rectangle().fill(blue).frame(width: box.size.width * fraction)
+                        }
+                    }
+                    .frame(height: 3).accessibilityHidden(true)
+                }
+            }
+            .clipShape(shape).contentShape(shape)
         }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private var film: some View {
+        ZStack {
+            if playlist.lesson.video != nil {
+                LessonPlayer(player: playlist.player)
+            } else {
+                Color.white.opacity(0.55)
+                Text(playlist.lesson.detail).padding()
+            }
+            if playlist.finished || filmHovered || !playlist.playing {
+                Button(action: playlist.toggle) {
+                    Image(systemName: playlist.finished ? "arrow.counterclockwise" : playlist.playing ? "pause.fill" : "play.fill")
+                        .padding(12).background(.regularMaterial, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(playlist.finished ? "Restart lessons" : playlist.playing ? "Pause" : "Play")
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .onHover { filmHovered = $0 }
+        .accessibilityAction(named: playlist.playing ? "Pause" : "Play", playlist.toggle)
     }
 
     @ViewBuilder private var resources: some View {
-        Button(action: shortcuts) { Label("Learn Essential Shortcuts", systemImage: "keyboard") }
-        Button(action: help) { Label("Help & Resources", systemImage: "questionmark.circle") }
+        resource("Learn Essential Shortcuts", icon: "keyboard", action: shortcuts)
+        resource("Help & Resources", icon: "questionmark.circle", action: help)
+    }
+
+    private func resource(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon).font(.system(size: 14, weight: .semibold))
+                .padding(.horizontal, 17).frame(height: 41)
+                .background(Color.white.opacity(0.64), in: RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
     }
 }
 

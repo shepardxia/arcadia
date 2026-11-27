@@ -2,10 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-// The onboarding steps Dia 1.54 shows around the import: a cover page, the
-// privacy (ad blocker) screen, the "Unlock your data" password step and its
-// result, Safari's exported-file drop, pinned tabs, personalization and the
-// outro. See docs/arc-reverse-engineering.md, "Dia onboarding steps".
+// First-run setup and the import-specific steps it can open.
 
 /// Two lines of Dia's serif title; the import steps use StepHeader (one line).
 struct TwoLineHeader: View {
@@ -269,31 +266,27 @@ struct CredentialsResultStep: View {
 // MARK: - First Space theme
 
 struct PersonalizationStep: View {
-    let model: ImportFlowModel
-    let c: ImportColors
-    @State private var editing = false
+    @Bindable var model: ImportFlowModel
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let theme = model.previewTheme ?? SpaceThemeVariants.defaultSpace
-        ZStack(alignment: .topLeading) {
-            StepHeader(title: "Add some flair with a theme.",
-                       subtitle: "Pick a color, any color — add your favorite shade to your new home on the internet.", c: c)
-            Button { editing = true } label: {
-                VStack(spacing: 12) {
-                    SpaceBackground(palette: theme.palette)
-                        .frame(width: ImportMetrics.columnWidth, height: 152)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    Text("Click to pick a color").foregroundStyle(c.body)
-                }
-            }
-            .buttonStyle(.plain)
-            .popover(isPresented: $editing) {
-                SpaceStyleEditor(theme: theme, appearance: Bindable(model).websiteAppearance, onChange: model.chooseTheme)
-            }
-            .offset(y: ImportMetrics.listTop)
-            PrimaryButton(title: "Continue", c: c, enabled: true) { model.continueFromPersonalization() }
-                .offset(x: -1, y: ImportMetrics.buttonTop)
+        let appearance = model.websiteAppearance.forcesDark.map { $0 ? ColorScheme.dark : .light } ?? scheme
+        let accent = model.chosenTheme.map { Color(appearance == .dark ? $0.tintedLight : $0.shaded) }
+        SetupPanel(theme: model.chosenTheme, backdrop: .theme, previewBackground: true, instructions: SetupInstructions(
+            title: "Add some flair\nwith a theme.",
+            subtitle: "Pick a color, any color—add your favorite shade to your new home on the internet.",
+            accent: accent ?? Color(hex: "#3937EC"), buttonText: accent == nil ? .white : nil,
+            back: { model.go(model.previousImportStep) },
+            next: { model.continueFromPersonalization() },
+            skip: { model.continueFromPersonalization(skipping: true) }
+        )) {
+            SpaceStyleEditor(theme: model.setupTheme, appearance: $model.websiteAppearance,
+                             isSetup: true, onChange: model.chooseTheme)
+                .scaleEffect(0.605)
+                .frame(width: 215, height: 305)
+                .shadow(color: .black.opacity(0.25), radius: 13, y: 6)
         }
+        .environment(\.colorScheme, appearance)
     }
 }
 

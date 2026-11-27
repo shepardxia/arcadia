@@ -31,6 +31,8 @@ struct ImportFlowView: View {
                 SetupImportPage(model: model, sources: model.sources)
             case .outro:
                 OutroStep(model: model)
+            case .personalization:
+                PersonalizationStep(model: model)
             case .pinnedTabs:
                 SetupFavoritesPage(model: model)
             case .privacy, .defaultBrowser:
@@ -67,7 +69,7 @@ struct ImportFlowView: View {
                 case .extensions: ExtensionsStep(model: model, c: c)
                 case .progress: ProgressStep(model: model, c: c)
                 case .credentialsResult: CredentialsResultStep(model: model, c: c)
-                case .personalization: PersonalizationStep(model: model, c: c)
+                case .personalization: EmptyView()
                 case .outro: EmptyView()
                 }
             }

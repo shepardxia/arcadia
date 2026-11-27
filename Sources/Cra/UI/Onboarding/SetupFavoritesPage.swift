@@ -5,7 +5,7 @@ struct SetupFavoritesPage: View {
     private let blue = Color(hex: "#3937EC")
 
     var body: some View {
-        SetupPanel(instructions: SetupInstructions(
+        SetupPanel(theme: model.chosenTheme, instructions: SetupInstructions(
             title: "Choose the\napps you use\nmost.",
             subtitle: "Select your favorite apps to keep them handy in your sidebar.",
             accent: blue, buttonText: .white,

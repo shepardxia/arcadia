@@ -132,6 +132,10 @@ if [ "${CRA_RELEASE:-}" != 1 ] && [ "${CRA_SIGN_IDENTITY:--}" = - ] && [ -d "$AR
   ARC_TOUR="$ARC_REFERENCE/Contents/Resources/ARC_WelcomeToArcFeature.bundle"
   if [ -d "$ARC_TOUR" ]; then
     cp -R "$ARC_TOUR" "$APP/Contents/Resources/"
+    ARC_GUIDE_FONT="$ARC_REFERENCE/Contents/Resources/ARCClients_FontsManager.bundle/Contents/Resources/MarlinSoftSQ-ExtraBold.otf"
+    if [ -f "$ARC_GUIDE_FONT" ]; then
+      cp "$ARC_GUIDE_FONT" "$APP/Contents/Resources/"
+    fi
   fi
   ARC_SMILE="$ARC_REFERENCE/Contents/Resources/ARC_PreferencesFeature.bundle/Contents/Resources/smiley.json"
   if [ -f "$ARC_SMILE" ]; then

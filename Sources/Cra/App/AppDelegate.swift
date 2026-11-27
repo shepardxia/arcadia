@@ -126,9 +126,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let startOnNewTab = LaunchStart.startsOnNewTab(enabled: store.settings.startOnNewTab, launch: launch)
         CraLog.note("launch: \(launch)\(startOnNewTab ? ", on a new tab" : "")")
         if startOnNewTab { store.selectTab(nil, window: store.activeWindowID) }
-        PageEngines.isNativePage = { $0 == GettingStartedBrowser.address || Easel.id(fromURL: $0) != nil }
+        PageEngines.isNativePage = { GettingStartedBrowser.recognizes($0) || Easel.id(fromURL: $0) != nil }
         PageEngines.nativePage = { [weak self] frame, url, delegate, incognito, profilePath in
-            if url == GettingStartedBrowser.address {
+            if GettingStartedBrowser.recognizes(url) {
                 return GettingStartedBrowser(frame: frame, delegate: delegate, shortcuts: { [weak self] in
                     self?.perform("essentialShortcuts")
                 }, help: { [weak self] in self?.openHelpPage("https://resources.arc.net/") })
@@ -267,6 +267,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             store.settings.hasSeenImportPrompt = true
         }
         if let id = outcome.focusSpaceID { store.focusSpace(id) }
+        if firstRun {
+            GettingStartedBrowser.open(in: store, space: outcome.focusSpaceID ?? main.focusedSpaceID,
+                                       window: main.windowID, firstRun: true)
+        }
         // Chromium reads --load-extension only at start-up, and imported passwords
         // and cookies go into its databases before it starts (CredentialImport).
         if outcome.needsRelaunch { relaunch(); return }
@@ -4417,13 +4421,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         case "appearanceDark": store.settings.websiteAppearance = .dark
         case "gettingStarted":
             let target = useNormalWindow()
-            let space = target.focusedSpaceID
-            if let tab = store.allTabs().first(where: { $0.tab?.url == GettingStartedBrowser.address && store.isInSpace($0.id, space) }) {
-                store.selectTab(tab.id, window: target.windowID)
-            } else {
-                store.createTab(url: GettingStartedBrowser.address, title: GettingStartedBrowser.title,
-                                in: space, window: target.windowID)
-            }
+            GettingStartedBrowser.open(in: store, space: target.focusedSpaceID, window: target.windowID)
             target.showWindow(nil)
         case "essentialShortcuts":
             EssentialShortcutsWindow.shared.show(bindings: bindings) { [weak self] in

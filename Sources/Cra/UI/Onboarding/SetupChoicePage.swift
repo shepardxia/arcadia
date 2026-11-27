@@ -1,7 +1,7 @@
 import SwiftUI
 import CoreText
 
-private enum SetupTypography {
+enum SetupTypography {
     private static let bold = Bundle.main.url(forResource: "Inter-Bold", withExtension: "ttf", subdirectory: "easel-export/fonts")
         .flatMap { CGDataProvider(url: $0 as CFURL) }.flatMap(CGFont.init)
 
@@ -79,6 +79,7 @@ struct SetupPanel<Content: View>: View {
     var theme: SpaceTheme? = nil
     var backdrop: SetupWelcomeBackdrop.Stage = .favorites
     var scalloped = true
+    var previewBackground = false
     let instructions: SetupInstructions
     @ViewBuilder let content: () -> Content
     @Environment(\.colorScheme) private var scheme
@@ -86,7 +87,11 @@ struct SetupPanel<Content: View>: View {
     var body: some View {
         ZStack {
             if let theme {
-                Color(hex: theme.paletteSource ?? "#5666F2")
+                if previewBackground {
+                    SpaceBackground(palette: theme.palette)
+                } else {
+                    Color(hex: theme.paletteSource ?? "#5666F2")
+                }
             } else {
                 SetupWelcomeBackdrop(stage: backdrop)
             }
@@ -194,7 +199,7 @@ struct SetupChoicePage: View {
 }
 
 struct SetupWelcomeBackdrop: View {
-    enum Stage { case welcome, source, favorites }
+    enum Stage { case welcome, source, favorites, theme }
     var stage: Stage = .welcome
     private static let backdrop = ImportColors.artwork?.url(forResource: "static-bg", withExtension: "png")
         .flatMap(NSImage.init(contentsOf:))
@@ -210,6 +215,11 @@ struct SetupWelcomeBackdrop: View {
                      "#496DE3", "#4F64E5", "#4145E2", "#404EDF", "#3538DB",
                      "#474BE0", "#4B50E3", "#4751E4", "#414FE4", "#3242E0",
                      "#3334DF", "#656AE9", "#4C55EF", "#4A51EF", "#27289D"]
+                case .theme:
+                    ["#2D30F6", "#2635E0", "#2828D1", "#4352EE", "#3B52E1",
+                     "#363EEA", "#2F3ADE", "#3437D9", "#4046E9", "#3748DE",
+                     "#3A75F7", "#4078EF", "#394DE2", "#393DDE", "#3B3DE0",
+                     "#428DF7", "#4391F9", "#4162F5", "#2626D3", "#1F21D9"]
                 case .favorites:
                     ["#3938B7", "#484EED", "#4B53EE", "#656CE9", "#3835DF",
                        "#302FCA", "#4144E5", "#5159EE", "#626CEB", "#454DEA",

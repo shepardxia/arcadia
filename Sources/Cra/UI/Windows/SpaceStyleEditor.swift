@@ -14,9 +14,10 @@ struct SpaceStyleEditor: View {
     @State private var theme: SpaceTheme
     @State private var pad: PadState
     @Binding var appearance: WebsiteAppearance
+    let isSetup: Bool
     let onChange: (SpaceTheme) -> Void
 
-    init(theme: SpaceTheme, appearance: Binding<WebsiteAppearance>, onChange: @escaping (SpaceTheme) -> Void) {
+    init(theme: SpaceTheme, appearance: Binding<WebsiteAppearance>, isSetup: Bool = false, onChange: @escaping (SpaceTheme) -> Void) {
         _theme = State(initialValue: theme)
         _appearance = appearance
         let key = theme.editorColors
@@ -26,17 +27,19 @@ struct SpaceStyleEditor: View {
         let last = UserDefaults.standard.integer(forKey: Self.pageKey)
         _swatchPage = State(initialValue: SpaceColorPresets.page(of: key)
             ?? (SpaceColorPresets.pages.indices.contains(last) ? last : 0))
+        self.isSetup = isSetup
         self.onChange = onChange
     }
 
     private static let pageKey = "themeEditorPresetPage"
 
-    private var lightCard: Bool { !(appearance.forcesDark ?? SystemAppearance.shared.isDark) }
+    @Environment(\.colorScheme) private var systemScheme
+    private var lightCard: Bool { !(appearance.forcesDark ?? (systemScheme == .dark)) }
     @State private var swatchPage: Int
 
     var body: some View {
         VStack(spacing: 0) {
-            ColorPad(pad: $pad, appearance: $appearance)
+            ColorPad(pad: $pad, appearance: $appearance, emptyPrompt: isSetup ? "Click to pick a color" : "Tap to pick a color for this space")
                 .frame(width: 340, height: 340)
                 .padding(.top, 9)
             HStack(spacing: 0) {
@@ -65,6 +68,8 @@ struct SpaceStyleEditor: View {
                 Spacer(minLength: 0)
                 GrainDial(value: $pad.noise, texture: $pad.texture).frame(width: 70, height: 70)
             }
+            .disabled(isSetup && pad.stops.isEmpty)
+            .opacity(isSetup && pad.stops.isEmpty ? 0.25 : 1)
             .frame(height: 70)
             .padding(.leading, 17)
             .padding(.trailing, 23)
@@ -77,8 +82,12 @@ struct SpaceStyleEditor: View {
         // Arc 1.172, 17 Nov 2026: navy card 237/241/246, red 253/237/238; #455). Auto follows macOS.
         .background(
             ZStack {
-                SpaceBackground(palette: theme.palette)
-                lightCard ? Color.white.opacity(0.92) : Color.black.opacity(0.58)
+                if isSetup && pad.stops.isEmpty {
+                    lightCard ? Color(white: 0.96) : Color(hex: "#202025")
+                } else {
+                    SpaceBackground(palette: theme.palette)
+                    lightCard ? Color.white.opacity(0.92) : Color.black.opacity(0.58)
+                }
             }
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         )
@@ -213,6 +222,7 @@ private struct ColorPad: View {
     @Environment(\.editorInk) private var ink
     @Binding var pad: PadState
     @Binding var appearance: WebsiteAppearance
+    let emptyPrompt: String
     @State private var hoveredKnob: Int?
     @State private var draggingKnob: Int?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -232,7 +242,7 @@ private struct ColorPad: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 if pad.stops.isEmpty {
-                    Text("Tap to pick a color for this space")
+                    Text(emptyPrompt)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(ink.opacity(0.85))
                         .allowsHitTesting(false)

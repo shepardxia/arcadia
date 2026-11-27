@@ -119,9 +119,11 @@ final class ImportFlowModel {
     // Personalization step.
     private(set) var chosenTheme: SpaceTheme?
     private let initialSpaceID: UUID
+    private(set) var previousImportStep: ImportStep = .source
+    private var pendingAppearance: WebsiteAppearance?
     var websiteAppearance: WebsiteAppearance {
-        get { store.settings.websiteAppearance }
-        set { store.settings.websiteAppearance = newValue }
+        get { pendingAppearance ?? store.settings.websiteAppearance }
+        set { pendingAppearance = newValue }
     }
     private var setupSpace: Space? { store.space(importedSpaceID ?? initialSpaceID) }
 
@@ -213,6 +215,7 @@ final class ImportFlowModel {
     }
 
     private func goToOnboardingTail() {
+        previousImportStep = step
         go(.personalization)
     }
 
@@ -692,9 +695,12 @@ final class ImportFlowModel {
 
     func chooseTheme(_ theme: SpaceTheme) { chosenTheme = theme }
 
-    var classicLayout: Bool { store.settings.showToolbar }
-
-    func continueFromPersonalization() {
+    func continueFromPersonalization(skipping: Bool = false) {
+        if skipping {
+            chosenTheme = nil
+            pendingAppearance = nil
+        }
+        if let pendingAppearance { store.settings.websiteAppearance = pendingAppearance }
         if var space = setupSpace, let chosenTheme {
             space.theme = chosenTheme
             store.updateSpace(space)

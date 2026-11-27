@@ -1114,7 +1114,8 @@ sidebar hidden, content 1708 pt wide.
   pane above a divider counts the 10 pt divider in its 220 (each stacked pane carries its own
   SplitViewBottomDraggerHandleView); the bottom pane has 220 of its own.
 - [O] Add Split View on an expanded split (focus on the 1478 pane): the new pane takes a third of the
-  focused pane's room (979 | 220 | 489, the new one at the end). Not built: Cra adds panes its own way.
+  focused pane's room (979 | 220 | 489, the new one at the end). Cra now appends the pane for this command
+  and reproduces those widths within half a point at 2×.
 - Cra: SplitPaneLayout moved into CraCore; `expanding(_:in:)` gives 1 and 0, the minimum is Arc's 220 (was
   200), stacked panes above a divider keep 210, and a divider drag starts from the lengths on screen.
   MainWindowController.expandSplitPane stores the factors (`setSplitWidthFactors`, like a drag), no

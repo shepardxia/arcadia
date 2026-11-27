@@ -58,6 +58,15 @@ struct SplitPaneLayoutTests {
         #expect(n == [a: 0, b: 1, c: 0])
     }
 
+    @Test func addingToAnExpandedSplitKeepsTheSmallPaneAndAppendsTheNewShare() {
+        let shares = SplitPaneLayout.normalizedFactors(ids: [a, b, c], stored: [a: 1, b: 0])
+        // Arc's recorded AX widths are integral. Cra snaps to backing pixels.
+        let widths = lengths([a, b, c], factors: shares)
+        for (w, observed) in zip(widths, [979.0, 220.0, 489.0]) {
+            #expect(abs(w - observed) <= 0.5)
+        }
+    }
+
     @Test func aDividerDragFromAnExpandedSplitStartsWhereThePanesAre() {
         // Dragging the divider 30 pt right from 220 | 1478 gives 250 | 1448, not a jump.
         let layout = SplitPaneLayout(panes: [.init(id: a, factor: 0), .init(id: b, factor: 1)], orientation: .horizontal,

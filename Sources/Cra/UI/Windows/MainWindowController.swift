@@ -1312,15 +1312,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
     // MARK: Split view
 
-    /// Arc's "Add Split View" (⌃⇧=): a new empty pane opens after the focused
+    /// Arc's "Add Split View" (⌃⇧=): a new empty pane opens after the last
     /// one, with the command bar ready to fill it.
     func addSplitPane() {
         guard let current = selectedTabID else { openCommandBar(.newTab); return }
-        if store.paneTabIDs(for: current).count >= store.splitPaneLimit {
+        let count = store.paneTabIDs(for: current).count
+        if count >= store.splitPaneLimit {
             showToast("Cannot Add New Pane")
             return
         }
-        guard store.addEmptyPane(nextTo: current) != nil else { return }
+        guard store.addEmptyPane(nextTo: current, at: count, window: windowID) != nil else { return }
         refresh()
         openCommandBar(.editURL)
     }
@@ -1332,7 +1333,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         if store.paneTabIDs(for: current).contains(id) { store.selectTab(id, window: windowID); return }
         guard store.paneTabIDs(for: current).count < store.splitPaneLimit else { showToast("Cannot Add New Pane"); return }
         let split = store.splitContaining(current).map { sp in store.addToSplit(sp.id, tabID: id, at: nil); return store.item(sp.id) }
-            ?? store.createSplit(with: [current, id], at: current)
+            ?? store.createSplit(with: [current, id], at: current, window: windowID)
         store.selectTab(split.flatMap { store.paneID(for: id, in: $0) } ?? id, window: windowID)
     }
 
@@ -1385,7 +1386,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         let panes = store.paneTabIDs(for: current)
         guard panes.count > 1, let idx = panes.firstIndex(of: current) else { return }
         let n = panes.count
-        store.selectTab(panes[((idx + delta) % n + n) % n])
+        store.selectTab(panes[((idx + delta) % n + n) % n], window: windowID)
     }
 
     // MARK: BrowserManagerDelegate
@@ -3044,7 +3045,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
     func joinSplit(_ tabID: UUID, with source: UUID) {
         let split = store.splitContaining(source).map { sp in store.addToSplit(sp.id, tabID: tabID, at: nil); return store.item(sp.id) }
-            ?? store.createSplit(with: [source, tabID], at: source)
+            ?? store.createSplit(with: [source, tabID], at: source, window: windowID)
         store.selectTab(split.flatMap { store.paneID(for: tabID, in: $0) } ?? tabID, window: windowID)
     }
 
@@ -5768,13 +5769,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         if case .switchToTab(let id)? = s?.kind {
             store.recordQuerySelection(query: commandBar.query, target: s?.url ?? "", profile: store.profileID(space: focusedSpaceID), window: windowID)
             let split = store.splitContaining(current).map { sp in store.addToSplit(sp.id, tabID: id, at: nil); return store.item(sp.id) }
-                ?? store.createSplit(with: [current, id], at: current)
+                ?? store.createSplit(with: [current, id], at: current, window: windowID)
             store.selectTab(split.flatMap { store.paneID(for: id, in: $0) } ?? id, window: windowID)
             return true
         }
         guard let url = pageURL(s, typed: typed) else { return false }
         store.recordQuerySelection(query: commandBar.query, target: url, profile: store.profileID(space: focusedSpaceID), window: windowID)
-        guard store.addEmptyPane(nextTo: current, url: url) != nil else { return false }
+        guard store.addEmptyPane(nextTo: current, url: url, window: windowID) != nil else { return false }
         refresh()
         return true
     }

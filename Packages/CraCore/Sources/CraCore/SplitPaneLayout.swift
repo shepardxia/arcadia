@@ -61,18 +61,18 @@ public struct SplitPaneLayout {
         let known = ids.filter { stored[$0] != nil }
         let knownSum = known.reduce(0.0) { $0 + (stored[$1] ?? 0) }
         var out: [UUID: CGFloat] = [:]
-        if known.count == ids.count, knownSum > 0 {
-            for id in ids { out[id] = CGFloat(stored[id]! / knownSum) }
+        let unknown = ids.count - known.count
+        // After a resize the saved panes already own the entire width. Each new
+        // pane gets one equal share and the saved panes share the rest in proportion.
+        if knownSum > 0, unknown == 0 || knownSum >= 1 - 1e-12 {
+            let equalShare = 1 / CGFloat(ids.count)
+            for id in ids {
+                out[id] = stored[id].map { CGFloat($0 / knownSum) * CGFloat(known.count) * equalShare } ?? equalShare
+            }
             return out
         }
-        let unknown = ids.count - known.count
-        let remaining = max(0, 1 - min(knownSum, 1))
-        for id in ids {
-            if let f = stored[id] { out[id] = CGFloat(min(f, 1)) }
-            else { out[id] = CGFloat(remaining / Double(unknown)) }
-        }
-        let sum = out.values.reduce(0, +)
-        if sum > 0 { for id in ids { out[id]! /= sum } }
+        let remainder = unknown > 0 ? (1 - knownSum) / Double(unknown) : 0
+        for id in ids { out[id] = CGFloat(stored[id] ?? remainder) }
         return out
     }
 
@@ -92,18 +92,21 @@ public struct SplitPaneLayout {
         if fsum <= 0 { factors = Array(repeating: 1 / CGFloat(n), count: n) } else { factors = factors.map { $0 / fsum } }
         var lengths = factors.map { $0 * total }
         let mins = minimumLengths(total: total)
-        for _ in 0..<n {
-            var deficit: CGFloat = 0
-            var flexible: [Int] = []
-            for i in 0..<n {
-                if lengths[i] < mins[i] { deficit += mins[i] - lengths[i]; lengths[i] = mins[i] } else { flexible.append(i) }
+        // Reserve panes that hit the minimum, then divide the remaining space
+        // in the original ratio. A second pane can hit its minimum on that pass.
+        var flexible = Array(panes.indices)
+        var available = total
+        while !flexible.isEmpty {
+            let constrained = flexible.filter { lengths[$0] < mins[$0] }
+            guard !constrained.isEmpty else { break }
+            for i in constrained {
+                lengths[i] = mins[i]
+                available -= mins[i]
             }
-            guard deficit > 0, !flexible.isEmpty else { break }
-            let flexSum = flexible.reduce(0) { $0 + lengths[$1] - mins[$1] }
-            for i in flexible {
-                let share = flexSum > 0 ? (lengths[i] - mins[i]) / flexSum : 1 / CGFloat(flexible.count)
-                lengths[i] -= deficit * share
-            }
+            flexible.removeAll { constrained.contains($0) }
+            let weight = flexible.reduce(CGFloat.zero) { $0 + factors[$1] }
+            guard weight > 0 else { break }
+            for i in flexible { lengths[i] = available * factors[i] / weight }
         }
 
         var cursor: CGFloat = 0

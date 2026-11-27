@@ -211,7 +211,7 @@ enum SidebarMenus {
                     }
                 case "openInSplitView":
                     add(menu, title, enabled: enabled) {
-                        guard let split = store.createSplit(with: ids) else { return }
+                        guard let split = store.createSplit(with: ids, window: ui.windowID) else { return }
                         ui.clearPicks()
                         store.selectTab(store.paneID(for: ids[0], in: split) ?? ids[0], window: ui.windowID)
                     }

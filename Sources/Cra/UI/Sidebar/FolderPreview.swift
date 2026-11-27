@@ -195,7 +195,7 @@ final class FolderPreviewController {
             store.addToSplit(s.id, tabID: id, at: nil)
             split = store.item(s.id)
         } else {
-            split = store.createSplit(with: [current, id], at: current)
+            split = store.createSplit(with: [current, id], at: current, window: list.ui.windowID)
         }
         let pane = split.flatMap { store.paneID(for: id, in: $0) } ?? id
         store.selectTab(pane, window: list.ui.windowID)

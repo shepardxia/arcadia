@@ -1386,7 +1386,7 @@ final class SidebarStore {
     /// `anchorID` (default: the first tab) in the sidebar. `inPlace` keeps a pinned anchor's split
     /// where the anchor is, with the tabs themselves as panes (a sidebar drop, `combineIntoSplit`).
     @discardableResult
-    func createSplit(with tabIDs: [UUID], at anchorID: UUID? = nil, inPlace: Bool = false) -> SidebarItem? {
+    func createSplit(with tabIDs: [UUID], at anchorID: UUID? = nil, inPlace: Bool = false, window: UUID? = nil) -> SidebarItem? {
         let tabs = tabIDs.compactMap { items[$0] }.filter { $0.isTab }
         guard let first = anchorID.flatMap({ a in tabs.first { $0.id == a } }) ?? tabs.first else { return nil }
         if let existing = splitContaining(first.id) {
@@ -1398,10 +1398,11 @@ final class SidebarStore {
         // Observed in Arc 1.170: splitting a favorite or pinned tab leaves it in
         // place and builds the split in Today from a copy of the page; a Today
         // tab moves into the split at its own slot.
-        var parentID = first.parentID ?? focusedSpace.todayContainerID
+        let space = focusedSpace(window: window)
+        var parentID = first.parentID ?? space.todayContainerID
         var at = items[parentID]?.children.firstIndex(of: first.id) ?? 0
         if isPinned(first.id), !inPlace {
-            parentID = (spaceID(ofItem: first.id).flatMap { spaces[$0] } ?? focusedSpace).todayContainerID
+            parentID = (spaceID(ofItem: first.id, window: window).flatMap { spaces[$0] } ?? space).todayContainerID
             at = 0
         }
         var split = SidebarItem.split(parent: parentID)
@@ -1448,16 +1449,16 @@ final class SidebarStore {
     /// one on the side it was dropped; nothing is copied. The dropped tab first moves next to the
     /// target the way any drop there would move it (pinning or unpinning it).
     @discardableResult
-    func combineIntoSplit(_ draggedID: UUID, onto targetID: UUID, leading: Bool) -> SidebarItem? {
+    func combineIntoSplit(_ draggedID: UUID, onto targetID: UUID, leading: Bool, window: UUID? = nil) -> SidebarItem? {
         guard draggedID != targetID, items[draggedID]?.isTab == true, let target = items[targetID], target.isTab,
               let parentID = target.parentID, items[parentID]?.isSplit == false, !isFavorite(targetID) else {
-            return createSplit(with: leading ? [draggedID, targetID] : [targetID, draggedID], at: targetID)
+            return createSplit(with: leading ? [draggedID, targetID] : [targetID, draggedID], at: targetID, window: window)
         }
         if items[draggedID]?.parentID != parentID {
             moveItem(draggedID, to: parentID, index: items[parentID]?.children.firstIndex(of: targetID))
             guard items[draggedID]?.parentID == parentID else { return nil }
         }
-        guard let split = createSplit(with: leading ? [draggedID, targetID] : [targetID, draggedID], at: targetID, inPlace: true),
+        guard let split = createSplit(with: leading ? [draggedID, targetID] : [targetID, draggedID], at: targetID, inPlace: true, window: window),
               var sd = split.split else { return nil }
         // Arc focuses the dropped tab's pane (the ring and the full toolbar are on it).
         sd.focusTabID = draggedID
@@ -1477,17 +1478,17 @@ final class SidebarStore {
     /// (after it by default). Returns the new tab. `select: false` (an agent's split, #799) leaves the
     /// window as it is: the split shows when the user next picks it.
     @discardableResult
-    func addEmptyPane(nextTo tabID: UUID, after: Bool = true, url: String = "", title: String = "", window: UUID? = nil, select: Bool = true) -> SidebarItem? {
+    func addEmptyPane(nextTo tabID: UUID, at index: Int? = nil, url: String = "", title: String = "", window: UUID? = nil, select: Bool = true) -> SidebarItem? {
         guard let anchor = items[tabID], anchor.isTab else { return nil }
         let split: SidebarItem
-        if let s = splitContaining(tabID) { split = s } else if let s = createSplit(with: [tabID]) { split = s } else { return nil }
+        if let s = splitContaining(tabID) { split = s } else if let s = createSplit(with: [tabID], window: window) { split = s } else { return nil }
         guard let anchorPane = paneID(for: tabID, in: items[split.id] ?? split),
               let idx = items[split.id]?.children.firstIndex(of: anchorPane) else { return nil }
         var tab = SidebarItem.tab(url, title: title, parent: split.id)
         tab.data = .tab({ var t = TabData(url: url, title: title); t.activeTabBeforeCreationID = tabID; return t }())
         items[tab.id] = tab
         var sp = items[split.id]!
-        sp.children.insert(tab.id, at: after ? idx + 1 : idx)
+        sp.children.insert(tab.id, at: min(max(0, index ?? (idx + 1)), sp.children.count))
         items[split.id] = sp
         if select { selectTab(tab.id, window: window) } else { touch() }
         return tab

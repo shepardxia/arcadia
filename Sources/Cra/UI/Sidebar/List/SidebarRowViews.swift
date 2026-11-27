@@ -309,7 +309,10 @@ final class SidebarGlyphButton: NSView {
     /// the app active its header glyphs darken to ~59% black, disabled ones stay at ~24%.
     private func refresh() {
         let tint: NSColor
-        if colors.isDark {
+        if colors.isDark, active == true {
+            // The active sidebar header in Arc uses the same ink for the toggle and reload.
+            tint = NSColor.white.withAlphaComponent(enabled ? 0.59 : 0.25)
+        } else if colors.isDark {
             // Arc's row ✕ is a touch brighter than its other glyphs (white 0.6 over the hover fill, 1x).
             tint = enabled ? NSColor.white.withAlphaComponent(mark != nil ? 0.6 : 0.55) : colors.textTertiary.withAlphaComponent(colors.textTertiary.alphaComponent * 0.55)
         } else if let active {

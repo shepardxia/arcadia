@@ -3827,11 +3827,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             // phase switch below; a stale .horizontal would eat the page's momentum and
             // scrolling would stop dead the moment the fingers lift.
             if event.phase == .began || event.phase == .mayBegin {
+                if self.swipeAxis != .vertical, self.listKnob.hidden {
+                    self.showListKnobs(after: ListKnobGate.shownAfterScroll)
+                }
                 self.cancelSidebarSwipe()
                 self.swipeAxis = .vertical
             }
-            // A mouse wheel only ever scrolls.
-            if !event.hasPreciseScrollingDeltas { self.listScrolled(event) }
+            let host = self.shell.sidebarHost
+            guard let eventWindow = event.window, eventWindow === self.window || eventWindow === host.window else { return event }
+            if !event.hasPreciseScrollingDeltas, self.isOverSidebar(event) { self.listScrolled(event) }
             // The momentum tail of a space swipe belongs to the swipe, not the tab list.
             if !event.momentumPhase.isEmpty {
                 if self.swipeAxis == .horizontal { return nil }
@@ -3843,11 +3847,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             if !event.hasPreciseScrollingDeltas, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) {
                 return self.wheelSwitchesSpace(event) ? nil : event
             }
-            // The floating sidebar is in its own panel (FloatingSidebarController): its swipes
-            // come from that window.
-            let host = self.shell.sidebarHost
-            guard event.window === self.window || (event.window != nil && event.window === host.window),
-                  event.hasPreciseScrollingDeltas else { return event }
+            guard event.hasPreciseScrollingDeltas else { return event }
             switch event.phase {
             case .mayBegin, .began:
                 let inSidebar = (self.shell.sidebarVisible || self.shell.floatingSidebar) && event.window === host.window
@@ -3923,7 +3923,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         guard listKnob.hidden else { return }
         swipeKnobReveal?.cancel()
         swipeKnobReveal = nil
-        SidebarScroller.hiddenForSwipe = true
+        sidebarUI.hidesListKnobs = true
     }
 
     /// A list scrolled, under the fingers, by its momentum or by a wheel: its knob shows.
@@ -3931,7 +3931,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         swipeKnobReveal?.cancel()
         swipeKnobReveal = nil
         listKnob.listScrolled(at: event.timestamp)
-        SidebarScroller.hiddenForSwipe = false
+        sidebarUI.hidesListKnobs = false
     }
 
     /// After `delay` seconds: by then the knob AppKit flashed at the touch has faded out.
@@ -3939,7 +3939,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         swipeKnobReveal?.cancel()
         let work = DispatchWorkItem { [weak self] in
             self?.listKnob.reveal()
-            SidebarScroller.hiddenForSwipe = false
+            self?.sidebarUI.hidesListKnobs = false
         }
         swipeKnobReveal = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)

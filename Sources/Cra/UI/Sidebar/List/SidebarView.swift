@@ -646,7 +646,7 @@ final class SidebarTopBarView: NSView {
             colors.textPrimary = .white.withAlphaComponent(0.85)
         }
         let tab = store.selectedTab(window: ui.windowID)
-        devNav = !compact && (tab?.tab.map { store.settings.isDeveloperMode(url: $0.url) } ?? false)
+        devNav = tab?.tab.map { store.settings.isDeveloperMode(url: $0.url) } ?? false
         let active = ui.appActive
         // A Peek in front takes the address row while the address is in the sidebar, as in Arc (#648).
         let peek = PeekAddress.sidebarShows(peek: ui.peekPage, showToolbar: store.settings.showToolbar)
@@ -675,21 +675,21 @@ final class SidebarTopBarView: NSView {
             shown.append(button("nforward", symbol: "arrow.right", help: "Go Forward (⌘])", size: 28, height: 28, iconSize: 16, weight: .medium, active: active, enabled: canGoForward, history: .forward) { [weak self] in self?.actions.goForward() })
             shown.append(button("more", symbol: morePanel == nil ? "ellipsis" : "xmark", help: "More options", size: 28, height: 28, iconSize: 15,
                                 weight: .semibold, active: active) { [weak self] in self?.toggleMorePanel() })
-        } else if compact {
+        } else if compact && !devNav {
             shown.append(button("back", symbol: "arrow.left", help: "Go Back (⌘[)", size: 32, height: 32, iconSize: 16, weight: .medium, active: active, enabled: canGoBack, history: .back) { [weak self] in self?.actions.goBack() })
             shown.append(button("forward", symbol: "arrow.right", help: "Go Forward (⌘])", size: 32, height: 32, iconSize: 16, weight: .medium, active: active, enabled: canGoForward, history: .forward) { [weak self] in self?.actions.goForward() })
             shown.append(button("reload", symbol: reloadSymbol, help: "Refresh (⌘R)", size: 32, height: 32, iconSize: 16, weight: .medium, active: active, animated: true) { [weak self] in self?.actions.reload() })
         } else if devNav {
-            shown.append(button("dback", symbol: "arrow.left", help: "Go Back (⌘[)", size: 34, height: 28, iconSize: 16, weight: .medium, active: nil, enabled: ui.canGoBack, history: .back) { [weak self] in self?.actions.goBack() })
-            shown.append(button("dforward", symbol: "arrow.right", help: "Go Forward (⌘])", size: 34, height: 28, iconSize: 16, weight: .medium, active: nil, enabled: ui.canGoForward, history: .forward) { [weak self] in self?.actions.goForward() })
-            shown.append(button("dreload", symbol: reloadSymbol, help: "Refresh (⌘R)", size: 24, height: 24, iconSize: 16, weight: .medium, active: nil, animated: true) { [weak self] in self?.actions.reload() })
+            shown.append(button("dback", symbol: "arrow.left", help: "Go Back (⌘[)", size: 34, height: 28, iconSize: 16, weight: .medium, active: active, enabled: canGoBack, history: .back) { [weak self] in self?.actions.goBack() })
+            shown.append(button("dforward", symbol: "arrow.right", help: "Go Forward (⌘])", size: 34, height: 28, iconSize: 16, weight: .medium, active: active, enabled: canGoForward, history: .forward) { [weak self] in self?.actions.goForward() })
+            shown.append(button("dreload", symbol: reloadSymbol, help: "Refresh (⌘R)", size: 22, height: 24, iconSize: 16, weight: .medium, active: active, animated: true) { [weak self] in self?.actions.reload() })
         }
         for (k, b) in buttons where !shown.contains(where: { $0 === b }) {
             b.removeFromSuperview()
             buttons[k] = nil
         }
         rowButtons = shown
-        for b in shown { b.glyphOffsetX = compact && !narrow && b !== toggle ? -0.5 : 0 }
+        for b in shown { b.glyphOffsetX = compact && !devNav && !narrow && b !== toggle ? -0.5 : 0 }
         // The regular header's 32 pt buttons stand 2 pt apart, as in Arc; clicks reach across half of each gap (#818).
         // The narrow and Developer Mode rows touch already.
         for b in shown { b.hitOutset = narrow || (devNav && b !== toggle) ? 0 : CGFloat(SidebarHeaderLayout.hitOutset) }
@@ -702,7 +702,7 @@ final class SidebarTopBarView: NSView {
             c.removeFromSuperview()
             chevron = nil
         }
-        (chevron as? DevMenuChevron)?.tint = colors.textTertiary
+        (chevron as? DevMenuChevron)?.tint = colors.isDark && active ? .white.withAlphaComponent(0.59) : colors.glyph
         pill.isHidden = !compact
         if !compact { pill.endEditing(commit: false) }
         if compact, let peek {
@@ -772,18 +772,19 @@ final class SidebarTopBarView: NSView {
         if compact {
             // ← → ↻ 2 pt apart (32 pt), or ← → ••• touching (28 pt) when narrow; 6 pt from the
             // edge, centred on the same line.
-            if !narrow {
+            if !narrow && !devNav {
                 for (b, box) in zip(nav, SidebarHeaderLayout.navButtons(width: Double(w))) {
                     b.frame = NSRect(x: box.x, y: CraMetrics.titleRowCenter - 0.5 - box.size / 2, width: box.size, height: box.size)
                 }
             }
             pill.frame = NSRect(x: 8, y: CraMetrics.titleAreaHeight + 2, width: w - 16, height: pill.height)
-        } else if devNav, !narrow {
-            let y = CraMetrics.titleRowCenter - 14
-            var x = w - 6
+        }
+        if devNav, !narrow {
+            let y = CraMetrics.titleRowCenter - 14.5
+            var x = w - 7.5
             if let c = chevron {
-                x -= 12
-                c.frame = NSRect(x: x, y: y, width: 12, height: 28)
+                x -= 11
+                c.frame = NSRect(x: x, y: y, width: 11, height: 28)
             }
             for b in nav.reversed() {
                 x -= b.size.width
@@ -849,7 +850,7 @@ private final class DevMenuChevron: NSView {
     init(actions: SidebarActions) {
         self.actions = actions
         super.init(frame: .zero)
-        image.image = SidebarSymbols.image("chevron.down", size: 8, weight: .bold)
+        image.image = SidebarSymbols.image("chevron.down", size: 10)
         image.imageScaling = .scaleNone
         image.autoresizingMask = [.width, .height]
         addSubview(image)

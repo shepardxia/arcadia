@@ -55,8 +55,9 @@ for name in ["GmailAppTrayIcon", "YouTubeAppTrayIcon", "WhatsAppAppTrayIcon"] {
 
 let setupApps = output.appendingPathComponent("brand/setup-apps", isDirectory: true)
 try files.createDirectory(at: setupApps, withIntermediateDirectories: true)
-// The picker depicts a white sidebar in both system appearances.
-for (host, name) in [("x.com", "twitter"), ("mail.google.com", "gmail"), ("calendar.google.com", "GoogleCalendarLight"),
+// The picker depicts a white sidebar in both system appearances. Google Calendar’s site
+// artwork is already in resources/brand/setup-apps.
+for (host, name) in [("x.com", "twitter"), ("mail.google.com", "gmail"),
                          ("open.spotify.com", "spotify"), ("youtube.com", "youtube"), ("notion.so", "NotionIcon"),
                          ("app.slack.com", "slack"), ("figma.com", "figma"), ("outlook.live.com", "outlook")] {
     var rep: NSImageRep?

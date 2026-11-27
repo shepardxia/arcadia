@@ -229,8 +229,7 @@ final class CombineDropPreview: NSView {
         let label = NSTextField.sidebarLabel(size: 14)
         label.stringValue = item.displayTitle
         label.textColor = colors.textPrimary
-        // HStack(spacing: 8) after 8 pt, Spacer(minLength: 2), 4 pt trailing.
-        let x = SplitRowMetrics.cellInset + SplitRowMetrics.favicon + CraMetrics.favicon + 11
+        let x = SplitRowMetrics.cellInset + SplitRowMetrics.favicon + CraMetrics.favicon + SplitRowMetrics.titleGap
         label.frame = NSRect(x: x - SidebarText.inset, y: (h - 17) / 2, width: max(0, width - x - 14) + 2 * SidebarText.inset, height: 17)
         v.addSubview(label)
         return v
@@ -269,9 +268,9 @@ final class CombineDropPreview: NSView {
         Self.spring(draggedCell.layer, "bounds.size.width", from: 0.0, to: pane)
         Self.spring(draggedCell.layer, "opacity", from: 0.0, to: 1.0)
         Self.spring(dash, "path", from: box(9.25), to: dash.path!)
-        let line = NSView(frame: NSRect(x: x0 + w / 2 - 0.5, y: SplitRowMetrics.separatorInset, width: 1, height: h - 2 * SplitRowMetrics.separatorInset))
+        let line = NSView(frame: SplitRowMetrics.separator(at: x0 + w / 2, midY: bounds.midY, scale: window?.backingScaleFactor ?? 2))
         line.wantsLayer = true
-        line.layer?.backgroundColor = colors.separator.cgColor
+        line.layer?.backgroundColor = colors.splitSeparator.cgColor
         addSubview(line)
         Self.spring(line.layer, "opacity", from: 0.0, to: 1.0)
     }

@@ -16,6 +16,7 @@ struct SidebarColors: Equatable {
     var hoverFill = NSColor.clear
     var selectedFill = NSColor.clear
     var separator = NSColor.separatorColor
+    var splitSeparator: NSColor { isDark ? separator : .black.withAlphaComponent(0.15) }
     var pageIconInk = NSColor.clear
     var pillFill = NSColor.clear
     var pillHoverFill = NSColor.clear
@@ -1962,7 +1963,7 @@ final class SplitRowView: SidebarRowView, NSTextFieldDelegate, ArcTooltipTarget 
             c.isHidden = m.named
         }
         for s in separators {
-            s.layer?.backgroundColor = colors.separator.cgColor
+            s.layer?.backgroundColor = colors.splitSeparator.cgColor
             s.isHidden = m.highlighted || m.named
         }
         countBadge.show(m.cells.count, colors: colors)
@@ -2081,8 +2082,8 @@ final class SplitRowView: SidebarRowView, NSTextFieldDelegate, ArcTooltipTarget 
         var x = fill.minX + SplitRowMetrics.cellInset
         for (i, c) in cells.enumerated() {
             if i > 0 {
-                separators[i - 1].frame = NSRect(x: x - gap / 2 - 0.5, y: SplitRowMetrics.separatorInset, width: 1,
-                                                 height: bounds.height - 2 * SplitRowMetrics.separatorInset)
+                let scale = window?.backingScaleFactor ?? 2
+                separators[i - 1].frame = SplitRowMetrics.separator(at: x - gap / 2, midY: bounds.midY, scale: scale)
             }
             var cw = w
             // The row's button takes the end of the last pane (Arc shortens its pill to 5 pt before it).
@@ -2180,7 +2181,11 @@ final class SplitRowView: SidebarRowView, NSTextFieldDelegate, ArcTooltipTarget 
 
 /// Arc 1.171, measured at 1x (GitHub #139): panes 4 pt inside the fill and 4 pt apart, buttons 24 pt.
 enum SplitRowMetrics {
-    static let separatorInset: CGFloat = 9
+    static let titleGap: CGFloat = 12
+
+    static func separator(at x: CGFloat, midY: CGFloat, scale: CGFloat) -> NSRect {
+        NSRect(x: (x * scale).rounded() / scale, y: midY - 8, width: 1 / scale, height: 16)
+    }
     static let cellInset: CGFloat = 4
     static let cellGap: CGFloat = 4
     static let button: CGFloat = 24
@@ -2305,7 +2310,7 @@ final class SplitCellView: NSView, ArcTooltipTarget {
             right = close.frame.minX
         }
         let th = titleLabel.intrinsicContentSize.height
-        let x = fx + CraMetrics.favicon + 11
+        let x = fx + CraMetrics.favicon + SplitRowMetrics.titleGap
         titleLabel.frame = NSRect(x: x - SidebarText.inset, y: (h - th) / 2, width: max(0, right - 4 - x) + 2 * SidebarText.inset, height: th)
     }
 

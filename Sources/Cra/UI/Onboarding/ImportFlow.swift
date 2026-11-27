@@ -112,7 +112,7 @@ final class ImportFlowModel {
     // Pinned tabs step.
     private(set) var pinCandidates: [PinCandidate] = []
     private(set) var pinIcons: [String: NSImage] = [:]
-    var selectedPins: Set<String> = []
+    private(set) var selectedPins: [String] = []
     private var pinsLoaded = false
     private var pinsEdited = false
 
@@ -154,6 +154,7 @@ final class ImportFlowModel {
     }
 
     func finish() {
+        if firstRun { applySelectedPins() }
         onFinish(ImportOutcome(focusSpaceID: importedSpaceID, extensionsImported: importedExtensionCount,
                                credentialsStaged: credentialsStaged))
     }
@@ -191,7 +192,6 @@ final class ImportFlowModel {
     }
 
     func continueFromPrivacy() {
-        applySelectedPins()
         go(.max)
     }
 
@@ -662,7 +662,7 @@ final class ImportFlowModel {
             let visited = out.prefix(4).map(\.host)
             for p in presets where seen.insert(p.host).inserted { out.append(p) }
             pinCandidates = out
-            selectedPins = Set(visited)
+            selectedPins = visited
         }
     }
 
@@ -675,7 +675,8 @@ final class ImportFlowModel {
 
     func togglePin(_ host: String) {
         pinsEdited = true
-        if selectedPins.contains(host) { selectedPins.remove(host) } else { selectedPins.insert(host) }
+        if let index = selectedPins.firstIndex(of: host) { selectedPins.remove(at: index) }
+        else { selectedPins.append(host) }
     }
 
     func continueFromPinnedTabs(skipping: Bool = false) {
@@ -685,7 +686,7 @@ final class ImportFlowModel {
     }
 
     private func applySelectedPins() {
-        let picked = pinCandidates.filter { selectedPins.contains($0.host) }
+        let picked = selectedPins.compactMap { host in pinCandidates.first { $0.host == host } }
         if let space = setupSpace, !picked.isEmpty {
             var plan = ImportPlan(source: "Onboarding")
             plan.favorites = picked.map { ImportedItem(customTitle: $0.name, pageTitle: $0.name, url: $0.url) }

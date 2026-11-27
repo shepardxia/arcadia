@@ -1048,11 +1048,57 @@ public struct RankingData: Codable, Equatable {
     public var recentlySwitchedToTabs: [UUID: [Date]] = [:]
     public var queriesToSelected: [String: String] = [:]
     public var commandUsage: [String: Int] = [:]
+    public var commandExecutions: [String: [Date]]?
+    public var querySelectedAt: [String: Date]?
 
     public init(recentlySwitchedToTabs: [UUID: [Date]] = [:], queriesToSelected: [String: String] = [:], commandUsage: [String: Int] = [:]) {
         self.recentlySwitchedToTabs = recentlySwitchedToTabs
         self.queriesToSelected = queriesToSelected
         self.commandUsage = commandUsage
+    }
+
+    public mutating func recordSelection(_ query: String, target: String, at date: Date) {
+        queriesToSelected[query] = target
+        if querySelectedAt == nil { querySelectedAt = [:] }
+        querySelectedAt?[query] = date
+        if queriesToSelected.count > 500, let oldest = queriesToSelected.keys.min(by: {
+            let a = querySelectedAt?[$0] ?? .distantPast, b = querySelectedAt?[$1] ?? .distantPast
+            return a == b ? $0 < $1 : a < b
+        }) {
+            queriesToSelected[oldest] = nil
+            querySelectedAt?[oldest] = nil
+        }
+    }
+
+    public mutating func recordCommandUse(_ id: String, at date: Date) {
+        commandUsage[id, default: 0] += 1
+        if commandExecutions == nil { commandExecutions = [:] }
+        var dates = commandExecutions?[id] ?? []
+        dates.append(date)
+        commandExecutions?[id] = Array(dates.suffix(15))
+    }
+}
+
+/// Arc stores command-bar signals in dataByProfile. Older Cra files held a single RankingData.
+public struct ProfileRankings: Codable {
+    public var dataByProfile: [String: RankingData] = [:]
+    public private(set) var legacy: RankingData?
+    private enum CodingKeys: String, CodingKey { case dataByProfile }
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if container.contains(.dataByProfile) {
+            dataByProfile = try container.decode([String: RankingData].self, forKey: .dataByProfile)
+        } else {
+            legacy = try RankingData(from: decoder)
+        }
+    }
+
+    public subscript(profile: UUID?) -> RankingData {
+        get { dataByProfile[CommandBarProfileScope.key(profile)] ?? RankingData() }
+        _modify { yield &dataByProfile[CommandBarProfileScope.key(profile), default: RankingData()] }
     }
 }
 

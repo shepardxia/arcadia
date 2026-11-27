@@ -1404,6 +1404,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     private func handleCommit(_ s: Suggestion?, typed: String, mode: CommandBarMode) {
         let query = commandBar.query
         let historyWindow = peekParent?.windowID ?? store.lastNormalWindowID
+        commandBar.engine.recordActionSelection(s, query: query, profile: state.profileID, window: historyWindow)
         // address: what opens is an address entered, not a search; counted for the completion (#667).
         func open(_ url: String, address: Bool = false) {
             var url = url, entered = address
@@ -1413,7 +1414,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             case .openApp, .refuse: return
             case .search: url = commandBar.engine.searchURL(typed); entered = false
             }
-            store.recordQuerySelection(query: query, url: url, window: historyWindow)
+            store.recordQuerySelection(query: query, target: url, profile: state.profileID, window: historyWindow)
             if entered { store.recordTyped(url: url, profile: state.profileID, window: historyWindow) }
             navigate(url)
         }
@@ -1425,7 +1426,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         }
         switch s.kind {
         case .switchToTab(let id):
-            store.recordQuerySelection(query: query, url: s.url ?? "", window: historyWindow)
+            store.recordQuerySelection(query: query, target: s.url ?? "", profile: state.profileID, window: historyWindow)
             app.useNormalWindow()
             store.selectTab(id)
             app.main.showWindow(nil)
@@ -1441,7 +1442,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         case .history, .topDomain:
             open(s.url ?? "", address: true)
         case .command(let id):
-            app.perform(id)
+            app.perform(id, profile: state.profileID, window: historyWindow)
         case .switchSpace(let id):
             // Switching spaces in a Little Window switches its own "Open in", not the browser
             // window's space (#316); the next Little Window follows the window used last again.

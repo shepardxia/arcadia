@@ -20,10 +20,12 @@ struct CommandBarDedupeTests {
         #expect(CommandBarDedupe.completionAddress("https://youtube.com") == "youtube.com")
     }
 
-    /// YouTube pages share titles, so they also match by host and title.
+    /// Arc 1.174 groups titles on configured sites. YouTube pages sharing a title keep their addresses.
     @Test func keys() {
         #expect(CommandBarDedupe.keys(id: "hist:x", url: "https://www.youtube.com/?app=desktop", title: "YouTube")
-                == ["https://youtube.com?app=desktop", "www.youtube.com|youtube"])
+                == ["https://youtube.com?app=desktop"])
+        #expect(CommandBarDedupe.keys(id: "tab:x", url: "https://www.zillow.com/a", title: "House") == ["https://zillow.com/a", "zillow.com|house"])
+        #expect(CommandBarDedupe.keys(id: "hist:x", url: "https://app.notion.com/a", title: "") == ["https://app.notion.com/a"])
         #expect(CommandBarDedupe.keys(id: "hist:y", url: "https://example.com/a/", title: "A") == ["https://example.com/a"])
         #expect(CommandBarDedupe.keys(id: "cmd:settings", url: nil, title: "Settings") == ["cmd:settings"])
     }

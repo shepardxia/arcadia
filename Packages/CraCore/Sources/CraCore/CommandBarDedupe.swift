@@ -12,8 +12,8 @@ import Foundation
 public enum CommandBarDedupe {
     /// Arc's command_bar_behavior.json: dedupByTitleAndHostList.
     public static let titleAndHostHosts: Set<String> = [
-        "figma.com", "www.figma.com", "notion.so", "www.notion.so", "github.com", "zoom.us", "maps.google.com",
-        "console.cloud.google.com", "app.slack.com", "linear.app", "www.youtube.com", "docs.google.com", "mail.google.com",
+        "figma.com", "maps.google.com", "notion.so", "app.notion.com", "zoom.us", "opentable.com",
+        "zillow.com", "github.com", "app.mode.com", "console.cloud.google.com",
     ]
 
     /// The address rows are compared by: no `www.`, no trailing slash, the host lowercased.
@@ -36,7 +36,8 @@ public enum CommandBarDedupe {
     public static func keys(id: String, url: String?, title: String) -> [String] {
         guard let url, let host = URL(string: url)?.host?.lowercased() else { return [id] }
         let page = comparableURL(url)
-        return titleAndHostHosts.contains(host) ? [page, "\(host)|\(title.lowercased())"] : [page]
+        let site = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        return !title.isEmpty && titleAndHostHosts.contains(site) ? [page, "\(site)|\(title.lowercased())"] : [page]
     }
 
     public struct Row: Equatable {

@@ -28,11 +28,20 @@ struct Suggestion: Identifiable, Equatable {
     var score: Double
     var spaceID: UUID? = nil
     var destinationName: String? = nil
+    var actionUsageID: String? {
+        switch kind {
+        case .command(let command): return command
+        case .switchSpace, .moveToSpace, .moveToFolder, .revealFolder: return id
+        default: return nil
+        }
+    }
     /// Matched only as scattered letters ("pota" in "grænselandsPOrTAl"): listed after the
     /// search engine's suggestions, which Arc shows instead of such matches.
     var loose = false
     /// A search engine's suggestion that is an address (a `.history` row the user may never have visited).
     var fromSearchEngine = false
+    /// This row uses a newer Chromium title than the one used to index its deduplication keys.
+    var updatedHistoryTitle = false
     /// A Max prompt belongs to the authenticated web session of the profile that submitted it.
     var keepsSearchProfile = false
     /// A site the user may never have been to, whose icon is not asked for (SiteIconQueue): anything but
@@ -113,8 +122,8 @@ final class SuggestionEngine {
         items.append(contentsOf: commandSuggestions(q, currentTabID: currentTabID, spaceShown: spaceShown))
 
         // Learned: the user picked this URL for this query before.
-        if !incognito, let learned = store.ranking.queriesToSelected[q] {
-            for i in items.indices where items[i].url == learned { items[i].score += 150 }
+        if !incognito, let learned = store.ranking(for: barProfile).queriesToSelected[q] {
+            for i in items.indices where items[i].url == learned || items[i].id == learned { items[i].score += 150 }
         }
 
         items = dedupe(items)
@@ -212,20 +221,30 @@ final class SuggestionEngine {
     }
 
     /// The bar scoped to actions (Tab on the empty field, Arc's typeTravel): commands, space
-    /// switches and moves, the most used first, narrowed by what is typed.
+    /// switches and moves, with recent executions first until the user types.
     func suggestions(forActionsMatching rawQuery: String, currentTabID: UUID?, spaceShown: UUID? = nil) -> SuggestionResult {
         let query = rawQuery.trimmingCharacters(in: .whitespaces)
         let q = query.lowercased()
         var result = SuggestionResult(query: query)
+        let usage = incognito ? RankingData() : store.ranking(for: profile(spaceShown: spaceShown))
         let rows = actionRows(q, currentTabID: currentTabID, spaceShown: spaceShown).filter { row in
             if case .command(let id) = row.suggestion.kind { return ActionSearchScope.lists(actionID: id) }
             return true
         }
         let ranked = ActionSearchScope.rank(rows.indices.map {
-            ActionSearchScope.Candidate(id: $0, score: rows[$0].suggestion.score, uses: rows[$0].uses)
+            ActionSearchScope.Candidate(id: $0, score: rows[$0].suggestion.score, uses: rows[$0].uses,
+                                        lastExecution: rows[$0].suggestion.actionUsageID.flatMap { usage.commandExecutions?[$0]?.last })
         }, typed: !q.isEmpty)
-        result.items = ranked.prefix(Self.maxRows).map { rows[$0].suggestion }
+        result.items = ranked.prefix(CommandBarRowWindow.maxSuggestions).map { rows[$0].suggestion }
         return result
+    }
+
+    func recordActionSelection(_ suggestion: Suggestion?, query: String, profile: UUID?, window: UUID?) {
+        guard let suggestion, let id = suggestion.actionUsageID else { return }
+        store.recordQuerySelection(query: query, target: suggestion.id, profile: profile, window: window)
+        // Menu commands count all executions through AppDelegate, including their keyboard shortcuts.
+        if case .command = suggestion.kind { return }
+        store.recordCommandUse(id, profile: profile, window: window)
     }
 
     // MARK: Search index
@@ -511,6 +530,7 @@ final class SuggestionEngine {
     private func tabSuggestions(_ q: String, excluding current: UUID?) -> [Suggestion] {
         var out: [Suggestion] = []
         let index = searchIndex
+        let switches = incognito ? [:] : store.ranking(for: barProfile).recentlySwitchedToTabs
         for (n, (tab, key)) in index.tabs.enumerated() where tab.id != current {
             guard let t = tab.tab else { continue }
             var score = Self.score(q, key)
@@ -518,7 +538,7 @@ final class SuggestionEngine {
             if let custom = tab.title?.lowercased(), custom.hasPrefix(q) { score += 40 }
             if score < 30 { continue }
             score += recencyBoost(t.timeLastActiveAt)
-            score += Double(CommandBarRanking.recentSwitches(store.ranking.recentlySwitchedToTabs[tab.id], now: now)) * 3
+            score += Double(CommandBarRanking.recentSwitches(switches[tab.id], now: now)) * 3
             // Its space, pin and subtitle come in `finished`, for the rows shown (#617).
             out.append(Suggestion(id: index.tabIDs[n], kind: .switchToTab(tab.id), title: tab.displayTitle, subtitle: "",
                                   url: t.url, faviconKey: t.faviconKey, symbol: nil, trailing: "Switch to Tab", score: score, loose: loose))
@@ -549,14 +569,15 @@ final class SuggestionEngine {
         var out: [Suggestion] = []
         let index = searchIndex
         var engineRows = Dictionary(uniqueKeysWithValues: chromium.rows(for: q, profile: barProfile).map { ($0.entry.url, $0) })
-        func append(_ h: HistoryEntry, key: Searchable, id: String) {
+        func append(_ h: HistoryEntry, key: Searchable, id: String, updatedTitle: Bool = false) {
             let text = Self.score(q, key)
             var score = text * 0.8
             guard score >= 30 else { return }
             score += min(Double(h.visitCount), 20) * 1.5 + recencyBoost(h.lastVisit) * 0.6
             out.append(Suggestion(id: id, kind: .history, title: h.title.isEmpty ? Self.humanURL(h.url) : h.title,
                                   subtitle: "", url: h.url, faviconKey: nil,
-                                  symbol: "clock", trailing: nil, score: score, loose: text < Self.looseBelow))
+                                  symbol: "clock", trailing: nil, score: score, loose: text < Self.looseBelow,
+                                  updatedHistoryTitle: updatedTitle))
         }
         for (n, (entry, localKey)) in index.history.enumerated() where !openURLs.contains(entry.url) {
             var h = entry, key = localKey
@@ -568,7 +589,7 @@ final class SuggestionEngine {
                 h.visitCount = max(h.visitCount, engine.entry.visitCount)
                 h.lastVisit = max(h.lastVisit, engine.entry.lastVisit)
             }
-            append(h, key: key, id: index.historyIDs[n])
+            append(h, key: key, id: index.historyIDs[n], updatedTitle: h.title != entry.title)
         }
         for row in chromium.rows(for: q, profile: barProfile) where engineRows[row.entry.url] != nil && !openURLs.contains(row.entry.url) {
             append(row.entry, key: row.key, id: "hist:\(row.entry.url)")
@@ -602,6 +623,7 @@ final class SuggestionEngine {
     /// Commands, space switches and moves the text names (all of them with nothing typed), each
     /// scored by its name alone, with how often it was run from the bar.
     private func actionRows(_ q: String, currentTabID: UUID?, spaceShown: UUID?) -> [(suggestion: Suggestion, uses: Int)] {
+        let usage = incognito ? [:] : store.ranking(for: profile(spaceShown: spaceShown)).commandUsage
         var out: [(suggestion: Suggestion, uses: Int)] = []
         func nameScore(_ name: String, triggers: [String]) -> Double {
             let n = name.lowercased()
@@ -616,7 +638,7 @@ final class SuggestionEngine {
             guard s > 0 else { continue }
             out.append((Suggestion(id: "cmd:\(a.id)", kind: .command(a.id), title: a.name, subtitle: "Command",
                                    url: nil, faviconKey: nil, symbol: a.symbol ?? "command", trailing: a.primary?.display, score: s),
-                        store.ranking.commandUsage[a.id] ?? 0))
+                        usage[a.id] ?? 0))
         }
         // The profile's "New documents" app as one command, "New Google Doc" (Arc, #375); none while it's "——".
         if let doc = newDocumentApp {
@@ -625,7 +647,7 @@ final class SuggestionEngine {
                 let id = NewDocumentApp.commandID
                 out.append((Suggestion(id: "cmd:\(id)", kind: .command(id), title: doc.commandName, subtitle: "Command",
                                        url: nil, faviconKey: nil, symbol: "doc.badge.plus", trailing: nil, score: s),
-                            store.ranking.commandUsage[id] ?? 0))
+                            usage[id] ?? 0))
             }
         }
         let movePrefix: String
@@ -636,14 +658,14 @@ final class SuggestionEngine {
             let s = nameScore("Switch to \(space.title)", triggers: [space.title.lowercased()])
             if s > 0 && space.id != (spaceShown ?? searchSpace) {
                 out.append((Suggestion(id: "space:\(space.id)", kind: .switchSpace(space.id), title: "Switch to \(space.title)",
-                                       subtitle: "Space", url: nil, faviconKey: nil, symbol: nil, trailing: space.emoji, score: s), 0))
+                                       subtitle: "Space", url: nil, faviconKey: nil, symbol: nil, trailing: space.emoji, score: s), usage["space:\(space.id)"] ?? 0))
             }
             if (currentTabID != nil || canPromotePage), space.id != (spaceShown ?? searchSpace) {
                 let title = "\(movePrefix) \(space.title)"
                 let m = nameScore(title, triggers: ["move tab to " + space.title.lowercased()])
                 if m > 0 {
                     out.append((Suggestion(id: "move:\(space.id)", kind: .moveToSpace(space.id), title: title,
-                                           subtitle: "Space", url: nil, faviconKey: nil, symbol: "arrow.right.square", trailing: nil, score: m - 5, destinationName: space.title), 0))
+                                           subtitle: "Space", url: nil, faviconKey: nil, symbol: "arrow.right.square", trailing: nil, score: m - 5, destinationName: space.title), usage["move:\(space.id)"] ?? 0))
                 }
             }
         }
@@ -653,7 +675,8 @@ final class SuggestionEngine {
                 let m = nameScore("Move Tab to Folder \(name)", triggers: [name.lowercased()])
                 if m > 0 {
                     out.append((Suggestion(id: "folder:\(f.id)", kind: .moveToFolder(f.id), title: "Move Tab to \(name)",
-                                           subtitle: "Folder", url: nil, faviconKey: nil, symbol: "folder", trailing: nil, score: m - 5), 0))
+                                           subtitle: "Folder", url: nil, faviconKey: nil, symbol: "folder", trailing: nil, score: m - 5),
+                                usage["folder:\(f.id)"] ?? 0))
                 }
             }
         }
@@ -754,9 +777,7 @@ final class SuggestionEngine {
             let isCommand: Bool
             if case .command = s.kind { isCommand = true } else { isCommand = false }
             // A tab's, archived tab's or visited page's keys come from the index (#617).
-            var keys = isCommand ? nil : searchIndex.dedupeKeys[s.id]
-            // Chromium can return a newer title than the one in the local index.
-            if s.kind == .history, (keys?.count ?? 0) > 1 { keys = nil }
+            let keys = isCommand || s.updatedHistoryTitle ? nil : searchIndex.dedupeKeys[s.id]
             return CommandBarDedupe.Row(keys: keys ?? CommandBarDedupe.keys(id: s.id, url: isCommand ? nil : s.url, title: s.title),
                                         score: s.score, isOpenTab: s.tabID != nil)
         }

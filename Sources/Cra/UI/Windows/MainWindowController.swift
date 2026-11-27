@@ -5607,6 +5607,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
     private func handleCommit(_ s: Suggestion?, typed: String, mode: CommandBarMode) {
         let query = commandBar.query
+        commandBar.engine.recordActionSelection(s, query: query, profile: store.profileID(space: focusedSpaceID), window: windowID)
         // address: what opens is an address entered, not a search; counted for the completion (#667).
         func open(_ url: String, address: Bool = false) {
             var url = url, entered = address
@@ -5616,7 +5617,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             case .openApp, .refuse: return
             case .search: url = commandBar.engine.searchURL(typed); entered = false
             }
-            store.recordQuerySelection(query: query, url: url, window: windowID)
+            store.recordQuerySelection(query: query, target: url, profile: store.profileID(space: focusedSpaceID), window: windowID)
             if entered { store.recordTyped(url: url, profile: store.profileID(space: focusedSpaceID), window: windowID) }
             let fillsEmptyPane = selectedTab?.isEmptyTab == true
             // A pinned tab keeps to its host: another host's address opens a Today tab (Arc).
@@ -5641,7 +5642,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         }
         switch s.kind {
         case .switchToTab(let id):
-            store.recordQuerySelection(query: query, url: s.url ?? "", window: windowID)
+            store.recordQuerySelection(query: query, target: s.url ?? "", profile: store.profileID(space: focusedSpaceID), window: windowID)
             // Filling Add Split View's new pane, an open tab comes into the split, as in Arc (#645).
             let empty = selectedTab?.isEmptyTab == true ? selectedTabID : nil
             let sameProfile = empty.map { store.profileDirectoryName(item: $0) == store.profileDirectoryName(item: id) } ?? false
@@ -5664,7 +5665,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         case .history, .topDomain:
             open(s.url ?? "", address: true)
         case .command(let id):
-            app.perform(id)
+            app.perform(id, profile: store.profileID(space: focusedSpaceID), window: windowID)
         case .switchSpace(let id):
             store.focusSpace(id, window: windowID)
         case .moveToSpace(let id):
@@ -5695,7 +5696,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// in front; an open tab's row opens its address again rather than switching (GitHub #85).
     private func openInBackground(_ s: Suggestion?, typed: String) -> Bool {
         guard let url = pageURL(s, typed: typed) else { return false }
-        store.recordQuerySelection(query: commandBar.query, url: url, window: windowID)
+        store.recordQuerySelection(query: commandBar.query, target: url, profile: store.profileID(space: focusedSpaceID), window: windowID)
         let tab = store.createTab(url: url, select: false, window: windowID)
         store.markUnread(tab.id, false)  // Arc saves these read, unlike a link opened in the background
         // Creating the page takes key from the bar; it takes key back and stays open, as while
@@ -5758,14 +5759,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             return true
         }
         if case .switchToTab(let id)? = s?.kind {
-            store.recordQuerySelection(query: commandBar.query, url: s?.url ?? "", window: windowID)
+            store.recordQuerySelection(query: commandBar.query, target: s?.url ?? "", profile: store.profileID(space: focusedSpaceID), window: windowID)
             let split = store.splitContaining(current).map { sp in store.addToSplit(sp.id, tabID: id, at: nil); return store.item(sp.id) }
                 ?? store.createSplit(with: [current, id], at: current)
             store.selectTab(split.flatMap { store.paneID(for: id, in: $0) } ?? id, window: windowID)
             return true
         }
         guard let url = pageURL(s, typed: typed) else { return false }
-        store.recordQuerySelection(query: commandBar.query, url: url, window: windowID)
+        store.recordQuerySelection(query: commandBar.query, target: url, profile: store.profileID(space: focusedSpaceID), window: windowID)
         guard store.addEmptyPane(nextTo: current, url: url) != nil else { return false }
         refresh()
         return true

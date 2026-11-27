@@ -101,6 +101,11 @@ Legend: [O] observed in shipped artifact or data file, [I] inference, [U] unknow
   what the user picked, i.e. it learns), typeTravelUsage (frequency + last 15 executions), siteEngagementScore,
   fuzzySearchConfidence, hotWords match %, title/url match % and position, recency, importance, customTitlePrefix boost,
   veryRecentTabOrDocumentBoost, derankCurrentItemURL, dedupByTitleAndHostList (figma, notion, github, zoom...).
+- [O] In build 91305 the ten hosts in ARC_CommandBar.bundle's command_bar_behavior.json include
+  app.notion.com, opentable.com, zillow.com and app.mode.com. YouTube and Gmail are absent.
+  The arm64 field descriptors for StorableCommandBarAdditionalRankingData contain dataByProfile.
+  Each profile's ranking data holds the three maps above. SelectedArchetype contains archetype and
+  selectedAt. TypeTravelUsage contains executed (a CappedStack) and frequency.
 - [O] Type-travel triggers e.g. "Go to Sidebar Item 3" / "3. tab" / "3. item".
 - [U] Weights of the ranking model (a CoreML tensor, CommandBarRankingTensor) are not recoverable statically.
 - [O] Site Search (29 Oct, Little Arc driven by keys posted to its pid, 2x captures): Arc seeds 19 sites into
@@ -134,7 +139,8 @@ Legend: [O] observed in shipped artifact or data file, [I] inference, [U] unknow
   ⌥⌘↓: recently used, from typeTravelUsage); typing narrows them ("spl": Add Split View, Add Top/Left/Right/Bottom
   Split) and the glyph before the field becomes the row's. Backspace on the empty field leaves it, Escape returns
   to how the bar opened, a second Escape closes. Neither New Tab nor the command bar itself is listed. Cra:
-  ActionSearchScope, CommandBarScope.actions (most used first, then menu order: Cra keeps counts, not times).
+  ActionSearchScope, CommandBarScope.actions. Cra uses the profile's last execution to order the empty
+  Actions scope and retains frequency for typed matches. The exact ranking weights remain unmeasured.
 - [O] Entering and leaving a scope (3 Nov, Arc 1.171, disassembly of `CommandBar.CommandBarContainer` + a 120 fps
   recording of Little Arc, "youtube" Tab): the container's layer gets `arc_commandBarBounce`, a CASpringAnimation on
   `transform` toward scale 0.95 about the centre (damping ratio 0.9, response 0.7: stiffness ≈ 80.57, damping ≈ 16.16,

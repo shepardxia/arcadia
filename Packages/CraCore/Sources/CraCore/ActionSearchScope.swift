@@ -21,17 +21,18 @@ public enum ActionSearchScope {
         public let score: Double
         /// Times the action was run from the bar.
         public let uses: Int
+        public let lastExecution: Date?
 
-        public init(id: ID, score: Double, uses: Int) {
+        public init(id: ID, score: Double, uses: Int, lastExecution: Date? = nil) {
             self.id = id
             self.score = score
             self.uses = uses
+            self.lastExecution = lastExecution
         }
     }
 
-    /// The rows, best first. With nothing typed every action, the most used first and the rest in
-    /// the order given (the menus'). Typed, only the actions the text names, the best match first,
-    /// use counts nudging it (capped, so a habit can't bury a name typed out in full).
+    /// Empty Actions shows recent executions first. Counts break ties and rank older undated records.
+    /// Once the user types, the name match and use count lead, with recency breaking ties.
     public static func rank<ID>(_ actions: [Candidate<ID>], typed: Bool) -> [ID] {
         let kept = typed ? actions.filter { $0.score > 0 } : actions
         func value(_ c: Candidate<ID>) -> Double {
@@ -39,6 +40,8 @@ public enum ActionSearchScope {
         }
         return kept.enumerated().sorted { a, b in
             let x = value(a.element), y = value(b.element)
+            let lastA = a.element.lastExecution ?? .distantPast, lastB = b.element.lastExecution ?? .distantPast
+            if (!typed || x == y), lastA != lastB { return lastA > lastB }
             return x != y ? x > y : a.offset < b.offset
         }.map(\.element.id)
     }

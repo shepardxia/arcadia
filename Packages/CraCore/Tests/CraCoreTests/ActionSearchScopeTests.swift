@@ -1,9 +1,27 @@
 import CraCore
+import Foundation
 import Testing
 
 /// The command bar's Actions scope (#195, Arc's typeTravel): which actions it lists and in what order.
 struct ActionSearchScopeTests {
     typealias C = ActionSearchScope.Candidate<String>
+
+    @Test func recentExecutionsAreKeptPerProfileAndOrderEmptyActions() throws {
+        let work = UUID(), now = Date(timeIntervalSince1970: 1_000)
+        var stored = ProfileRankings()
+        for i in 0..<20 { stored[nil].recordCommandUse("reload", at: now.addingTimeInterval(Double(i))) }
+        stored[nil].recordCommandUse("settings", at: now.addingTimeInterval(30))
+        stored[work].recordSelection("re", target: "cmd:rename", at: now)
+        let decoded = try JSONDecoder().decode(ProfileRankings.self, from: JSONEncoder().encode(stored))
+        #expect(decoded[nil].queriesToSelected.isEmpty && decoded[work].commandUsage.isEmpty)
+        let home = decoded[nil]
+        #expect(home.commandExecutions?["reload"]?.count == 15 && home.commandUsage["reload"] == 20)
+        let candidates = ["reload", "settings"].map {
+            C(id: $0, score: 80, uses: home.commandUsage[$0]!, lastExecution: home.commandExecutions?[$0]?.last)
+        }
+        #expect(ActionSearchScope.rank(candidates, typed: false) == ["settings", "reload"])
+        #expect(ActionSearchScope.rank(candidates, typed: true) == ["reload", "settings"])
+    }
 
     /// New Tab… and Open Command Bar would only reopen the bar; everything else is listed.
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/195"), arguments: [("newTab", false), ("editURL", false), ("archiveTab", true), ("toggleSidebar", true)])

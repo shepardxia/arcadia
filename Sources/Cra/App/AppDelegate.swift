@@ -4259,6 +4259,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func perform(_ id: String) {
+        if let little = keyLittleWindow {
+            perform(id, profile: little.state.profileID, window: little.peekParent?.windowID ?? store.lastNormalWindowID)
+        } else {
+            perform(id, profile: store.profileID(space: store.focusedSpaceID), window: store.activeWindowID)
+        }
+    }
+
+    func perform(_ id: String, profile: UUID?, window rankingWindow: UUID?) {
         // A Use Both press the page left alone comes back by OnKeyEvent or, redispatched by Chromium,
         // through the menu bar: either way it ends here, so the page didn't keep it (#374).
         useBoth.pageLeft(id)
@@ -4269,7 +4277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             dialog.close()
             return
         }
-        store.recordCommandUse(id)
+        store.recordCommandUse(id, profile: profile, window: rankingWindow)
         // An extension's own window (Arc: BrowserExtensionWindowController.closeCurrentItem:)
         // closes on ⌘W instead of the tab behind it.
         if ["closeTab", "closeWindow"].contains(id), let key = NSApp.keyWindow, CraCEFRuntime.isExtensionWindow(key) {

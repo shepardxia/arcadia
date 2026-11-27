@@ -32,6 +32,7 @@ public enum SuggestionDeletion {
         h[url] = h[url]?.removingVisits(in: profile)
         var r = ranking
         r.queriesToSelected = r.queriesToSelected.filter { $0.value != url }
+        r.querySelectedAt = r.querySelectedAt?.filter { r.queriesToSelected[$0.key] != nil }
         return (h, r)
     }
 

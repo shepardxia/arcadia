@@ -61,15 +61,7 @@ public enum BrowsingDataClear {
                                 ranking: RankingData) -> (history: [String: HistoryEntry], ranking: RankingData) {
         let kept = history.filter { !range.contains($0.value.lastVisit) }
         var r = ranking
-        if range == .allTime {
-            r.queriesToSelected = [:]
-        } else {
-            let gone = Set(history.keys).subtracting(kept.keys)
-            r.queriesToSelected = r.queriesToSelected.filter { !gone.contains($0.value) }
-        }
-        r.recentlySwitchedToTabs = r.recentlySwitchedToTabs
-            .mapValues { $0.filter { !range.contains($0) } }
-            .filter { !$0.value.isEmpty }
+        r.clearSelections(range, removedURLs: Set(history.keys).subtracting(kept.keys))
         return (kept, r)
     }
 
@@ -78,5 +70,15 @@ public enum BrowsingDataClear {
     /// Reported on X, 2 Nov 2026: results from 7 or 8 days ago stayed after the history was cleared.
     public static func keptArchive(_ archive: [ArchivedItem], clearing range: Range) -> [ArchivedItem] {
         archive.filter { !range.contains($0.archivedAt) }
+    }
+}
+
+public extension RankingData {
+    mutating func clearSelections(_ range: BrowsingDataClear.Range, removedURLs: Set<String>) {
+        queriesToSelected = queriesToSelected.filter { query, target in
+            range != .allTime && !removedURLs.contains(target) && querySelectedAt?[query].map(range.contains) != true
+        }
+        querySelectedAt = querySelectedAt?.filter { queriesToSelected[$0.key] != nil }
+        recentlySwitchedToTabs = recentlySwitchedToTabs.mapValues { $0.filter { !range.contains($0) } }.filter { !$0.value.isEmpty }
     }
 }

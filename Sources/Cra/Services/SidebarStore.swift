@@ -48,7 +48,8 @@ final class SidebarStore {
     }
     @ObservationIgnored var fiveSecondPreviewsChanged: (Bool) -> Void = { _ in }
     private(set) var history: [String: HistoryEntry] = [:]
-    private(set) var ranking = RankingData()
+    private var rankings = ProfileRankings()
+    func ranking(for profile: UUID?) -> RankingData { rankings[profile] }
     /// Bumped on every structural change; cheap way for AppKit code to observe.
     private(set) var revision = 0
     /// The browser window that menu commands, new tabs and the command bar act on:
@@ -103,7 +104,7 @@ final class SidebarStore {
     private let prefsStore = JSONStore<WindowPrefs>("windows.json")
     private let settingsStore = JSONStore<AppSettings>("settings.json")
     private let historyFile = JSONStore<[HistoryEntry]>("history.json")
-    private let rankingFile = JSONStore<RankingData>("commandbar.json")
+    private let rankingFile = JSONStore<ProfileRankings>("commandbar.json")
     /// Every date the store stamps or compares (AppComposition passes the app's clock).
     @ObservationIgnored let clock: Scheduler
 
@@ -133,7 +134,6 @@ final class SidebarStore {
         }
         settings = loaded
         for h in historyFile.load(or: { [] }) { history[h.url] = h }
-        ranking = rankingFile.load(or: { RankingData() })
         // A Blank Window's space without its window goes; repair drops what was in it.
         for sid in BlankWindow.orphans(spaces: Array(spaces.values), windows: prefs.windows) {
             spaces[sid] = nil
@@ -147,6 +147,22 @@ final class SidebarStore {
         activeWindowID = prefs.windows[0].id
         lastNormalWindowID = prefs.windows.first { !isStandalone(window: $0.id) }?.id ?? activeWindowID
         splitSharedFavorites(doc.favoritesContainerID)
+        rankings = rankingFile.load(or: { ProfileRankings() })
+        if let legacy = rankings.legacy {
+            rankings = ProfileRankings()
+            if profiles.isEmpty {
+                rankings[nil] = legacy
+            } else {
+                for (id, dates) in legacy.recentlySwitchedToTabs where items[id] != nil {
+                    rankings[profileID(item: id)].recentlySwitchedToTabs[id] = dates
+                }
+                for (query, url) in legacy.queriesToSelected {
+                    guard let owners = history[url]?.profiles, owners.count == 1, let owner = owners.first else { continue }
+                    rankings.dataByProfile[owner, default: RankingData()].queriesToSelected[query] = url
+                }
+            }
+            rankingFile.saveNow(rankings)
+        }
         // Lists as the setting has them, also in a file an older Cra or a hand edit wrote.
         settings.sharedFavorites ? shareFavorites() : unshareFavorites()
     }
@@ -266,7 +282,7 @@ final class SidebarStore {
         prefsStore.saveNow(prefs.withoutIncognito)
         settingsStore.saveNow(settings)
         historyFile.saveNow(Array(history.values))
-        rankingFile.saveNow(ranking)
+        rankingFile.saveNow(rankings)
     }
 
     private func touch() {
@@ -805,11 +821,12 @@ final class SidebarStore {
         favoritesClosedWithCmdW.remove(id)
         noteShown(id)
         if !isIncognito(space: sid) {
-            var dates = ranking.recentlySwitchedToTabs[id] ?? []
+            let profile = profileID(space: sid)
+            var dates = rankings[profile].recentlySwitchedToTabs[id] ?? []
             dates.append(clock.now)
             if dates.count > 10 { dates.removeFirst(dates.count - 10) }
-            ranking.recentlySwitchedToTabs[id] = dates
-            rankingFile.save(ranking)
+            rankings[profile].recentlySwitchedToTabs[id] = dates
+            rankingFile.save(rankings)
         }
         touch()
     }
@@ -3298,6 +3315,8 @@ final class SidebarStore {
             .flatMap { tabs(under: $0.containerID).map(\.id) })
         defer { notifyAskProfileChanges(previousAskProfiles) }
         profiles.removeAll { $0.id == id }
+        rankings.dataByProfile.removeValue(forKey: CommandBarProfileScope.key(id))
+        rankingFile.save(rankings)
         // Its favorites go with it.
         for l in profileFavorites where l.profileID == id {
             func drop(_ id: UUID) {
@@ -3429,14 +3448,11 @@ final class SidebarStore {
         historyFile.save(Array(history.values), delay: 5)
     }
 
-    func recordQuerySelection(query: String, url: String, window id: UUID? = nil) {
+    func recordQuerySelection(query: String, target: String, profile: UUID?, window id: UUID?) {
         let q = query.lowercased().trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty, !window(id).isIncognito else { return }
-        ranking.queriesToSelected[q] = url
-        if ranking.queriesToSelected.count > 500 {
-            if let k = ranking.queriesToSelected.keys.first { ranking.queriesToSelected[k] = nil }
-        }
-        rankingFile.save(ranking)
+        guard !q.isEmpty, !target.isEmpty, !window(id).isIncognito else { return }
+        rankings[profile].recordSelection(q, target: target, at: clock.now)
+        rankingFile.save(rankings)
     }
 
     /// Chrome's Delete browsing data deleted history: the command bar forgets it too, and the
@@ -3447,24 +3463,17 @@ final class SidebarStore {
         for (url, entry) in history {
             guard let scoped = entry.scoped(to: profile), range.contains(scoped.lastVisit) else { continue }
             history[url] = entry.removingVisits(in: profile)
-            if history[url] == nil { removedURLs.insert(url) }
+            removedURLs.insert(url)
         }
         let onlyProfile = profiles.isEmpty && profile == nil
-        ranking.queriesToSelected = ranking.queriesToSelected.filter {
-            !(onlyProfile && range == .allTime) && !removedURLs.contains($0.value)
-        }
-        for (id, times) in ranking.recentlySwitchedToTabs {
-            guard onlyProfile || (items[id] != nil && profileID(item: id) == profile) else { continue }
-            let kept = times.filter { !range.contains($0) }
-            ranking.recentlySwitchedToTabs[id] = kept.isEmpty ? nil : kept
-        }
+        rankings[profile].clearSelections(range, removedURLs: removedURLs)
         archive.removeAll { entry in
             guard range.contains(entry.archivedAt) else { return false }
             let owner = entry.sourceProfileKey ?? entry.sourceSpaceID.flatMap { self.spaces[$0] }.map { CommandBarProfileScope.key($0.profileID) }
             return owner == key || (owner == nil && onlyProfile)
         }
         historyFile.saveNow(Array(history.values))
-        rankingFile.saveNow(ranking)
+        rankingFile.saveNow(rankings)
         archiveFile.saveNow(archive)
         touch()
         CraLog.note("history cleared (\(range == .allTime ? "all time" : "a time range"))")
@@ -3473,14 +3482,15 @@ final class SidebarStore {
     /// Arc's Delete Suggestion in the command bar (#779): the page leaves `profile`'s history.json entry and the
     /// picks learned for it (CraCore SuggestionDeletion). The bar deletes it from the profile's Chromium history too.
     func deleteHistoryPage(_ url: String, profile: UUID?) {
-        (history, ranking) = SuggestionDeletion.deleting(url, profile: profile, history: history, ranking: ranking)
+        (history, rankings[profile]) = SuggestionDeletion.deleting(url, profile: profile, history: history, ranking: rankings[profile])
         historyFile.saveNow(Array(history.values))
-        rankingFile.saveNow(ranking)
+        rankingFile.saveNow(rankings)
         touch()
     }
 
-    func recordCommandUse(_ id: String) {
-        ranking.commandUsage[id, default: 0] += 1
-        rankingFile.save(ranking)
+    func recordCommandUse(_ id: String, profile: UUID?, window: UUID?) {
+        guard !self.window(window).isIncognito else { return }
+        rankings[profile].recordCommandUse(id, at: clock.now)
+        rankingFile.save(rankings)
     }
 }

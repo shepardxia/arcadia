@@ -104,10 +104,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             }
             return nil
         }
-        // The Boost editor's All Boosts…: Library ▸ Boosts.
-        NotificationCenter.default.addObserver(forName: .craShowBoostsLibrary, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.main.showLibrary(.boosts) }
-        }
         NotificationCenter.default.addObserver(forName: .craKeyBindingsChanged, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.buildMenus() }
         }
@@ -1509,9 +1505,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             // target=little as for menuAt. button=back|forward: that mouse button released there,
             // handed to what the window's otherMouseUp monitor runs (#233); AppKit can't make a
             // window's event with button 3 or 4.
-            // target=floating: the sidebar sliding out at the edge, in its own panel (#424).
+            // target=floating uses the sidebar panel (#424), target=boost uses the Boost editor.
             if let g = dict["clickAt"]?.split(separator: ",").compactMap({ Double($0) }), g.count == 2,
                let w = dict["target"] == "little" ? littleWindows.last?.window
+                    : dict["target"] == "boost" ? BoostEditorController.shared.panel
                     : dict["target"] == "floating" ? main.floatingSidebar?.panelWindow : main.window {
                 let point = NSPoint(x: g[0], y: w.frame.height - g[1])
                 if let b = dict["button"], let button = ["back": MouseButtonSpaceSwitch.back, "forward": MouseButtonSpaceSwitch.forward][b] {
@@ -3373,7 +3370,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 NSLog("Cra next page menu command %@: %@", name, CraCEFRuntime.runNextPageMenuCommand(name) ? "set" : "unknown")
                 return
             }
-            // menuShown=next: the next menu that opens logs its rows and closes. A page's right-click menu has to
+            // menuShown=next: log and dismiss the next menu. With choose, invoke the named enabled row.
+            // A page's right-click menu has to
             // open on screen, not only be built (#466: 0.1.44 built it and never showed it).
             if dict["menuShown"] == "next" {
                 var token: NSObjectProtocol?
@@ -3383,7 +3381,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                     token = nil
                     let rows = menu.items.filter { !$0.isHidden && !$0.isSeparatorItem }.map(\.title)
                     NSLog("Cra menu shown: %@", rows.joined(separator: "|"))
-                    RunLoop.main.perform(inModes: [.eventTracking, .default]) { menu.cancelTrackingWithoutAnimation() }
+                    RunLoop.main.perform(inModes: [.eventTracking, .default]) {
+                        menu.cancelTrackingWithoutAnimation()
+                        if let title = dict["choose"], let item = menu.item(withTitle: title), item.isEnabled {
+                            menu.performActionForItem(at: menu.index(of: item))
+                        }
+                    }
                 }
                 NSLog("Cra menu shown: waiting")
                 return

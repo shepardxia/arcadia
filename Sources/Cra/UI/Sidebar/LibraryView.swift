@@ -1020,7 +1020,14 @@ extension LibraryListView: NSMenuDelegate {
             // Cra's own: the boost's look in a crabrowser.app link (SharedBoost), like Share Folder….
             let toast = actions.showToast
             MenuItems.add(menu, "Share Boost…", enabled: BoostInstall.canShare(b)) { BoostInstall.share(b, toast: toast) }
-            MenuItems.add(menu, "Delete") { BoostStore.shared.delete(b.id) }
+            MenuItems.add(menu, "Delete") { [weak self] in
+                guard let owner = self?.window else { return }
+                AppDialog.boostDeletion().present(over: owner) { response in
+                    guard response == .alertFirstButtonReturn else { return }
+                    if BoostEditorController.shared.editing?.boost.id == b.id { BoostEditorController.shared.close() }
+                    BoostStore.shared.delete(b.id)
+                }
+            }
         case .archived(let e):
             let actions = actions, store = store
             MenuItems.add(menu, "Restore") { actions.restoreArchived(e.id) }

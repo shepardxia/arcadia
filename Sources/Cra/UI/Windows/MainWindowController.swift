@@ -5200,7 +5200,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             pick: { [weak self] on in self?.setPicking(on) },
             toggleDevTools: { [weak self] in self?.browsers.runDevTools(.toggle) },
             devToolsOpen: { [weak self] in self?.browsers.visibleTabHasDevTools ?? false },
-            reload: { [weak self] in self?.currentBrowser?.reload() }))
+            reload: { [weak self] in self?.currentBrowser?.reload() },
+            showLibrary: { [weak self] in self?.showLibrary(.boosts) }))
     }
 
     /// The code panel's eyedropper (BoostPicker): the page outlines the element under the pointer

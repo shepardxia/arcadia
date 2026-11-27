@@ -8,6 +8,13 @@ expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
 wait 1
 cra://action/newBoost
 wait 1
+# The title menu's five commands. Cancelling the destructive sheet keeps the same editor usable.
+cra://debug?menuShown=next&choose=Delete%20this%20Boost
+cra://debug?clickAt=92,20&target=boost
+expect-log Cra menu shown: Rename this Boost…\|Shuffle\|Reset all Edits\|Delete this Boost\|All Boosts…$
+cra://debug?answerDialog=Cancel
+expect-log dialog Delete this Boost\? answered Cancel
+wait 1
 cra://debug?boostType=hello
 expect-log boost type: key=true first=true css=hello$
 # The font card's "Aa"s sit in the middle of their cells: on 0.1.45 the bottom row's (Snell

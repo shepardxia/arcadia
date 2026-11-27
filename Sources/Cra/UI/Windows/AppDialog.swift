@@ -51,6 +51,11 @@ final class AppDialog {
         self.init(title: error.localizedDescription, message: error.localizedRecoverySuggestion ?? error.localizedFailureReason ?? "")
     }
 
+    static func boostDeletion() -> AppDialog {
+        AppDialog(title: "Delete this Boost?", message: "This can’t be undone.",
+                  actions: [DialogAction("Delete", role: .destructive), .cancel])
+    }
+
     static func easelDeletion() -> AppDialog {
         AppDialog(title: "Are you sure you want to delete this Easel?",
                   message: "Doing so will delete the Easel permanently.",

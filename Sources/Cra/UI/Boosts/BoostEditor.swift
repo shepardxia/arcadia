@@ -12,8 +12,9 @@ import SwiftUI
 @MainActor
 final class BoostEditorController {
     static let shared = BoostEditorController()
-    private var panel: NSPanel?
+    private(set) var panel: NSPanel?
     private var model: BoostEditorModel?
+    private var dialog: AppDialog?
 
     /// What the editor does to the page beside it.
     struct PageActions {
@@ -24,6 +25,7 @@ final class BoostEditorController {
         var toggleDevTools: () -> Void
         var devToolsOpen: () -> Bool
         var reload: () -> Void
+        var showLibrary: () -> Void
     }
 
     func open(_ boost: Boost, over window: NSWindow, page: PageActions) {
@@ -92,11 +94,55 @@ final class BoostEditorController {
     }
 
     func close() {
+        dialog?.close()
+        dialog = nil
         model?.finishZap()
         model?.finishPicking()
         if let panel { panel.parent?.removeChildWindow(panel); panel.orderOut(nil) }
         panel = nil
         model = nil
+    }
+
+    /// Anchor the native menu at the bottom of the title ink. The editor's 40 pt header
+    /// extends below it. AppKit keeps the menu inside the screen at the right edge.
+    func showTitleMenu(below title: CGRect) {
+        guard let panel, let model else { return }
+        let menu = NSMenu()
+        menu.appearance = NSAppearance(named: .aqua)
+        MenuItems.add(menu, "Rename this Boost…") { [weak self] in self?.rename() }
+        MenuItems.add(menu, "Shuffle") { model.shuffle() }
+        MenuItems.add(menu, "Reset all Edits") { model.resetAll() }
+        MenuItems.add(menu, "Delete this Boost") { [weak self] in self?.confirmDeletion() }
+        menu.addItem(.separator())
+        MenuItems.add(menu, "All Boosts…", model.page.showLibrary)
+        let point = panel.convertPoint(toScreen: NSPoint(x: title.minX, y: panel.frame.height - title.maxY - 5))
+        menu.popUp(positioning: nil, at: point, in: nil)
+    }
+
+    private func rename() {
+        guard let model, let owner = panel?.parent, dialog == nil else { return }
+        let prompt = AppDialog(title: "Rename Boost?", actions: [DialogAction("Done"), .cancel],
+                               input: model.boost.name, requiresInput: true)
+        dialog = prompt
+        prompt.present(over: owner) { [weak self, weak prompt, weak model] response in
+            guard let self, let prompt, self.dialog === prompt else { return }
+            self.dialog = nil
+            if response == .alertFirstButtonReturn, let name = prompt.input { model?.change { $0.name = name } }
+        }
+    }
+
+    private func confirmDeletion() {
+        guard let model, let owner = panel?.parent, dialog == nil else { return }
+        let prompt = AppDialog.boostDeletion()
+        dialog = prompt
+        prompt.present(over: owner) { [weak self, weak prompt] response in
+            guard let self, let prompt, self.dialog === prompt else { return }
+            self.dialog = nil
+            if response == .alertFirstButtonReturn {
+                BoostStore.shared.delete(model.boost.id)
+                self.close()
+            }
+        }
     }
 
     var isOpen: Bool { panel != nil }
@@ -197,7 +243,7 @@ final class BoostEditorModel {
     var devToolsOpen = false
     /// The Advanced color controls popover.
     var showingColors = false
-    @ObservationIgnored var page = BoostEditorController.PageActions(zap: { _ in }, dim: { _ in }, pick: { _ in }, toggleDevTools: {}, devToolsOpen: { false }, reload: {})
+    @ObservationIgnored var page = BoostEditorController.PageActions(zap: { _ in }, dim: { _ in }, pick: { _ in }, toggleDevTools: {}, devToolsOpen: { false }, reload: {}, showLibrary: {})
     @ObservationIgnored var onClose: () -> Void = {}
     @ObservationIgnored var onWidth: (CGFloat) -> Void = { _ in }
 
@@ -270,7 +316,7 @@ final class BoostEditorModel {
     }
 
     func setCode(_ on: Bool) {
-        if !on { finishPicking() }
+        if on { showingColors = false } else { finishPicking() }
         showingCode = on
         onWidth(on ? 480 : 183)
     }
@@ -287,6 +333,7 @@ private enum BoostStyle {
 
 private struct BoostEditorView: View {
     @Bindable var model: BoostEditorModel
+    @State private var titleFrame = CGRect.zero
 
     var body: some View {
         VStack(spacing: 0) {
@@ -349,24 +396,17 @@ private struct BoostEditorView: View {
             }
             .buttonStyle(.plain).help("Done")
             Spacer(minLength: 0)
-            Menu {
-                Button("Rename this Boost…") { rename() }
-                Button("Shuffle") { model.shuffle() }
-                Button("Reset all Edits") { model.resetAll() }
-                Button("Delete this Boost") { delete() }
-                Divider()
-                Button("Share Boost…") {
-                    BoostInstall.share(model.boost) { text in (NSApp.delegate as? AppDelegate)?.main?.showToast(text) }
-                }
-                .disabled(!BoostInstall.canShare(model.boost))
-                Button("All Boosts…") { NotificationCenter.default.post(name: .craShowBoostsLibrary, object: nil) }
-            } label: {
-                HStack(spacing: 8) {
-                    Text(model.boost.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(BoostStyle.ink).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(BoostStyle.ink)
+            Button { BoostEditorController.shared.showTitleMenu(below: titleFrame) } label: {
+                HStack(spacing: 10) {
+                    Text(model.boost.name).font(.system(size: 13, weight: .semibold)).tracking(-0.12)
+                        .foregroundStyle(BoostStyle.ink).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color(white: 0.57)).offset(x: -0.75, y: 0.5)
                 }
             }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the Boost menu")
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { titleFrame = $0 }
             Spacer(minLength: 0)
             Button { model.undo() } label: {
                 Image(systemName: "arrow.counterclockwise").font(.system(size: 14, weight: .semibold)).frame(width: 40, height: 40)
@@ -392,7 +432,7 @@ private struct BoostEditorView: View {
             HStack(spacing: 10) {
                 square("lightbulb", on: model.boost.invert, help: "Invert lightness") { model.change { $0.invert.toggle() } }
                 square("slider.horizontal.3", on: model.showingColors, help: "Advanced color controls") { model.showingColors.toggle() }
-                    .popover(isPresented: $model.showingColors, arrowEdge: .bottom) { advanced }
+                    .background(BoostColorsPopover(model: model))
                 square("nosign", on: false, help: "Reset to original colors", dim: model.boost.colorsUntouched) {
                     model.change { $0.hue = 0; $0.strength = 0; $0.secondaryHueOffset = nil; $0.invert = false; $0.contrast = 50; $0.brightness = 50; $0.saturation = 50 }
                 }
@@ -422,32 +462,6 @@ private struct BoostEditorView: View {
             Spacer(minLength: 0)
         }
         .frame(width: 183)
-    }
-
-    /// Arc's popover hangs under the button and is light like the editor, in Dark Mode too: the
-    /// system's dark popover left the editor's light controls on a dark grey (#478).
-    private var advanced: some View {
-        VStack(alignment: .leading, spacing: 26) {
-            slider("Contrast", \.contrast)
-            slider("Brightness", \.brightness)
-            slider("Original Saturation", \.saturation)
-        }
-        .padding(.horizontal, 19).padding(.top, 28).padding(.bottom, 18)
-        .frame(width: 224)
-        .environment(\.colorScheme, .light)
-        .preferredColorScheme(.light)
-        .presentationBackground(.regularMaterial)
-    }
-
-    private func slider(_ title: String, _ key: WritableKeyPath<Boost, Double>) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title).font(.system(size: 12, weight: .medium))
-                .foregroundStyle(BoostStyle.ink).frame(height: 16, alignment: .leading)
-            BoostAdjustmentSlider(title: title, value: model.boost[keyPath: key],
-                                  change: { v in model.change { $0[keyPath: key] = v } },
-                                  interacting: model.interacting)
-                .frame(height: 20)
-        }
     }
 
     private var fonts: some View {
@@ -509,29 +523,6 @@ private struct BoostEditorView: View {
             .frame(height: 69).background(.white)
         }
         .frame(width: 480)
-    }
-
-    private func rename() {
-        let alert = NSAlert()
-        alert.messageText = "Rename this Boost"
-        let field = NSTextField(string: model.boost.name)
-        field.frame = NSRect(x: 0, y: 0, width: 220, height: 24)
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Rename")
-        alert.addButton(withTitle: "Cancel")
-        if alert.runModal() == .alertFirstButtonReturn, !field.stringValue.isEmpty { model.change { $0.name = field.stringValue } }
-    }
-
-    private func delete() {
-        let alert = NSAlert()
-        alert.messageText = "Delete this Boost?"
-        alert.informativeText = "Its changes to \(model.boost.host) go away."
-        alert.addButton(withTitle: "Delete")
-        alert.addButton(withTitle: "Cancel")
-        alert.buttons.first?.hasDestructiveAction = true
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        BoostStore.shared.delete(model.boost.id)
-        model.onClose()
     }
 }
 
@@ -688,6 +679,86 @@ private struct ColorWheel: View {
     }
 }
 
+private struct BoostColorControls: View {
+    let model: BoostEditorModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 26) {
+            slider("Contrast", \.contrast)
+            slider("Brightness", \.brightness)
+            slider("Original Saturation", \.saturation)
+        }
+        .padding(.horizontal, 19).padding(.top, 28).padding(.bottom, 18)
+        .frame(width: 224)
+        .environment(\.colorScheme, .light)
+    }
+
+    private func slider(_ title: String, _ key: WritableKeyPath<Boost, Double>) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title).font(.system(size: 12, weight: .medium))
+                .foregroundStyle(BoostStyle.ink).frame(height: 16, alignment: .leading)
+            BoostAdjustmentSlider(title: title, value: model.boost[keyPath: key],
+                                  change: { v in model.change { $0[keyPath: key] = v } },
+                                  interacting: model.interacting)
+                .frame(height: 20)
+        }
+    }
+}
+
+/// Arc keeps Advanced open while the title menu or another control in the editor is used.
+private struct BoostColorsPopover: NSViewRepresentable {
+    let model: BoostEditorModel
+
+    final class Anchor: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    @MainActor final class Coordinator: NSObject, NSPopoverDelegate {
+        let popover = NSPopover()
+        let model: BoostEditorModel
+
+        init(model: BoostEditorModel) {
+            self.model = model
+            super.init()
+            popover.behavior = .semitransient
+            popover.appearance = NSAppearance(named: .aqua)
+            popover.contentViewController = NSHostingController(rootView: BoostColorControls(model: model))
+            popover.delegate = self
+        }
+
+        func update(at anchor: Anchor) {
+            if model.showingColors, !popover.isShown, let root = anchor.window?.contentView,
+               let host = popover.contentViewController {
+                host.preferredContentSize = host.view.fittingSize
+                popover.contentSize = host.preferredContentSize
+                popover.show(relativeTo: anchor.convert(anchor.bounds, to: root), of: root,
+                             preferredEdge: root.isFlipped ? .maxY : .minY)
+            } else if !model.showingColors, popover.isShown {
+                popover.close()
+            }
+        }
+
+        func popoverDidClose(_ notification: Notification) { model.showingColors = false }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+
+    func updateNSView(_ anchor: Anchor, context: Context) {
+        let coordinator = context.coordinator
+        guard model.showingColors != coordinator.popover.isShown else { return }
+        // Measure the SwiftUI slider content after the editor finishes its own layout pass.
+        DispatchQueue.main.async { [weak anchor, weak coordinator] in
+            if let anchor { coordinator?.update(at: anchor) }
+        }
+    }
+
+    static func dismantleNSView(_ anchor: Anchor, coordinator: Coordinator) {
+        coordinator.popover.delegate = nil
+        coordinator.popover.close()
+    }
+}
+
 /// Native slider tracking and keyboard increments with the neutral track and white thumb
 /// from Arc's Advanced controls. The whole pointer drag is one Undo step.
 private struct BoostAdjustmentSlider: NSViewRepresentable {
@@ -817,8 +888,4 @@ private final class BoostEditorPanel: NSPanel {
 /// The editor sits beside the page, which keeps the keyboard: its first click acts, as Arc's does.
 private final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
-
-extension Notification.Name {
-    static let craShowBoostsLibrary = Notification.Name("craShowBoostsLibrary")
 }

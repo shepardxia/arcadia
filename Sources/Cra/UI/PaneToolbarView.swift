@@ -980,7 +980,6 @@ final class ToolbarURLButton: NSView, NSTextFieldDelegate {
     var onEditingChange: (Bool) -> Void = { _ in }
     var selection = NSColor.selectedTextBackgroundColor
     private var field: NSTextField?
-    private var savedSelectionAttributes: [NSAttributedString.Key: Any]?
     private var resignObserver: NSObjectProtocol?
     private var url = ""
     private var ink = NSColor.white
@@ -1177,7 +1176,7 @@ final class ToolbarURLButton: NSView, NSTextFieldDelegate {
     /// The full URL becomes editable where it is drawn, all of it selected, in Arc's selection tint.
     func beginEditing() {
         guard field == nil, let window else { return }
-        let f = NSTextField(string: url)
+        let f = AddressTextField(string: url)
         f.isBordered = false
         f.drawsBackground = false
         f.focusRingType = .none
@@ -1194,8 +1193,6 @@ final class ToolbarURLButton: NSView, NSTextFieldDelegate {
         window.makeKey()
         window.makeFirstResponder(f)
         if let editor = f.currentEditor() as? NSTextView {
-            // The window's field editor is shared: put its selection colours back afterwards.
-            savedSelectionAttributes = editor.selectedTextAttributes
             editor.selectedTextAttributes = [.backgroundColor: selection, .foregroundColor: ink]
             editor.insertionPointColor = ink
             editor.selectAll(nil)
@@ -1214,8 +1211,6 @@ final class ToolbarURLButton: NSView, NSTextFieldDelegate {
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         resignObserver = nil
         let text = f.stringValue
-        if let editor = f.currentEditor() as? NSTextView, let saved = savedSelectionAttributes { editor.selectedTextAttributes = saved }
-        savedSelectionAttributes = nil
         if f.currentEditor() != nil { f.window?.makeFirstResponder(nil) }
         f.removeFromSuperview()
         label.isHidden = false

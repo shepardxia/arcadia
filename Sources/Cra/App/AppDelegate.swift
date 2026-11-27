@@ -136,6 +136,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             guard Easel.id(fromURL: url) != nil else { return nil }
             return EaselBrowser(frame: frame, url: url, delegate: delegate, incognito: incognito, profilePath: profilePath)
         }
+        CaptureOverlay.showShortcutTip = { [weak self] window in
+            guard let self, !store.settings.dragToCaptureDisabled, store.settings.captureShortcutLastSeen == nil else { return }
+            let keyCap = ("⇧⌘", "and drag your mouse to capture any time.")
+            if let little = littleWindows.first(where: { $0.window === window }) {
+                little.showToast("Next time, hold", keyCap: keyCap)
+            } else if let main = mainWindows.first(where: { $0.window === window }) {
+                main.showToast("Next time, hold", keyCap: keyCap)
+            } else { return }
+            store.settings.captureShortcutLastSeen = Date()
+        }
         CaptureOverlay.makeEditor = { data, size in CaptureImageEditor(data: data, size: size)?.present }
         CaptureOverlay.libraryPreference = Binding(get: { [store] in store.settings.saveCaptureToLibrary },
                                                   set: { [store] in store.settings.saveCaptureToLibrary = $0 })
@@ -168,6 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             // As ⌘T: the command bar makes the new tab, Esc leaves the window empty.
             if startOnNewTab { DispatchQueue.main.async { [weak self] in self?.main.openCommandBar(.newTab) } }
         }
+        quickCaptureGesture.install(in: self)
         installKeyFallbackMonitor()
         installSideButtonKeyMonitor()
         installCommandFileWatcher()
@@ -1488,8 +1499,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             // queue as clickAt's click (#547); target=floating as for clickAt.
             if let g = dict["dragAt"]?.split(separator: ",").compactMap({ Double($0) }), g.count == 2,
                let d = dict["by"]?.split(separator: ",").compactMap({ Double($0) }), d.count == 2,
-               let w = dict["target"] == "floating" ? main.floatingSidebar?.panelWindow : main.window {
-                TestGesture.drag(from: NSPoint(x: g[0], y: w.frame.height - g[1]), by: NSPoint(x: d[0], y: -d[1]), in: w)
+               let w = dict["target"] == "little" ? littleWindows.last?.window
+                    : dict["target"] == "floating" ? main.floatingSidebar?.panelWindow : main.window {
+                TestGesture.drag(from: NSPoint(x: g[0], y: w.frame.height - g[1]), by: NSPoint(x: d[0], y: -d[1]),
+                                 modifiers: NSEvent.ModifierFlags(rawValue: dict["mods"].flatMap(UInt.init) ?? 0), in: w)
                 return
             }
             // clickAt=x,y: a click there through the event queue, as the pointer's would go (#195);
@@ -3831,6 +3844,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// layouts where "=" lives on another key (Danish: ⇧0). When the key
     /// window is one of ours (sidebar focused, no page), fall back to the
     /// physical-key matching in `Shortcut` for ⌘/⌃ shortcuts the menus missed.
+    private let quickCaptureGesture = QuickCaptureGesture()
     private var keyFallbackMonitor: Any?
     /// ⌥← / ⌥→ from a mouse whose driver types them (Logi Options+, issue #233).
     private var sideButtonKeyMonitor: Any?

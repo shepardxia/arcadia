@@ -23,6 +23,7 @@ enum CaptureOverlayTests {
         checkMainWindow()
         checkLittleWindow()
         checkLittleWindowImage()
+        checkQuickDrag()
         checkOptionPicksDeeper()
         checkFieldKeepsEditingKeys()
         print("Capture overlay: \(checks) checks, \(failures) failed")
@@ -272,6 +273,30 @@ enum CaptureOverlayTests {
         fixture.answerScreenshots()
         expect(fixture.peek.pageCapture.overlay?.takenRect != nil, "Capture Image lifts an image directly on the Little Window")
         fixture.peek.pageCapture.cancel()
+    }
+
+    @MainActor
+    private static func checkQuickDrag() {
+        let fixture = Fixture()
+        defer { fixture.close() }
+        let page = fixture.pageRect
+        let start = CGPoint(x: page.minX + 200, y: page.maxY - 130)
+        let end = CGPoint(x: page.minX - 10, y: page.maxY - 40)
+        let expected = CGRect(x: 0, y: 40, width: 200, height: 90)
+        for releaseBeforeScreenshot in [true, false] {
+            let drag = CaptureDrag(start: start, end: start)
+            fixture.main.capturePage(in: fixture.peek, drag: drag)
+            if releaseBeforeScreenshot { drag.move(to: end, released: true) }
+            fixture.answerScreenshots()
+            if !releaseBeforeScreenshot { drag.move(to: end, released: true) }
+            expect(fixture.peek.pageCapture.overlay?.takenRect == expected, "quick drag clips a reverse selection at the page edge")
+            fixture.peek.pageCapture.cancel()
+        }
+        let cancelled = CaptureDrag(start: start, end: end)
+        fixture.main.capturePage(in: fixture.peek, drag: cancelled)
+        cancelled.cancel()
+        fixture.answerScreenshots()
+        expect(fixture.peek.pageCapture.overlay == nil, "Escape before the screenshot arrives leaves the page uncovered")
     }
 
     /// #451: the pointer on a title line lights Arc's choice, the card around it; holding ⌥ lights

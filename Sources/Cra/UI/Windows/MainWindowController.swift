@@ -4860,7 +4860,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// Selects a split pane and brings the shell along at once (refresh otherwise runs on the next
     /// turn), so the focused card, the visible page and the profile are that pane's when the
     /// caller reads them.
-    private func focusPaneNow(_ id: UUID) {
+    func focusPaneNow(_ id: UUID) {
         guard selectedTabID != id else { return }
         store.selectTab(id, window: windowID)
         refresh()

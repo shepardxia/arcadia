@@ -16,6 +16,39 @@ final class PageCaptureSession {
     }
 }
 
+/// The mouse can reach its endpoint before Chromium finishes taking the picture.
+@MainActor
+final class CaptureDrag {
+    let start: CGPoint
+    private(set) var end: CGPoint
+    private(set) var released = false
+    private(set) var cancelled = false
+    private weak var overlay: CaptureOverlay?
+
+    init(start: CGPoint, end: CGPoint) {
+        self.start = start
+        self.end = end
+    }
+
+    func attach(to overlay: CaptureOverlay) {
+        self.overlay = overlay
+        overlay.updateDrag(self)
+    }
+
+    func move(to point: CGPoint, released: Bool) {
+        guard !cancelled, !self.released else { return }
+        end = point
+        self.released = released
+        overlay?.updateDrag(self)
+    }
+
+    func cancel() {
+        guard !released else { return }
+        cancelled = true
+        overlay?.close()
+    }
+}
+
 extension MainWindowController {
     /// Arc's Capture (⇧⌘2 again closes it): the page dims, a click takes the element under the
     /// pointer and a drag a rectangle, then a menu copies, saves or sends it (CaptureOverlay).
@@ -23,17 +56,17 @@ extension MainWindowController {
     /// whatever display the window is on and whatever is in front of it.
     /// `liftImageAt` (Capture Image… on an image, page points from its top left): the image there
     /// is taken at once and moves to the middle of the page with the menu beside it, as in Arc.
-    func capturePage(liftImageAt point: NSPoint? = nil, in little: LittleWindowController? = nil) {
+    func capturePage(liftImageAt point: NSPoint? = nil, in little: LittleWindowController? = nil, drag: CaptureDrag? = nil) {
         let session = little?.pageCapture ?? pageCapture
         if let open = session.overlay, open.isOpen {
             open.close()
-            if point == nil { return }
+            if point == nil && drag == nil { return }
         }
         guard session.request == nil, let source = captureSource(in: little) else { return }
         let b = source.browser
         let request = UUID()
         session.request = request
-        guard let point else { takeCapture(b, liftImageAt: nil, in: little, request: request); return }
+        guard let point else { takeCapture(b, liftImageAt: nil, in: little, request: request, drag: drag); return }
         // Where the image is first: the picture is taken with the menu already closed.
         let scale = source.window.backingScaleFactor
         let script = ContentCapture.imageRectScript(x: point.x * scale, y: point.y * scale)
@@ -97,14 +130,14 @@ extension MainWindowController {
     }
 
     private func takeCapture(_ b: CraBrowser, liftImageAt image: CGRect?, in little: LittleWindowController?, request: UUID,
-                             staysWithoutKeys: Bool = false) {
+                             staysWithoutKeys: Bool = false, drag: CaptureDrag? = nil) {
         let session = little?.pageCapture ?? pageCapture
         let lift = image
         b.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"png","captureBeyondViewport":false}"#) { [weak self, weak b] shot, error in
             MainActor.assumeIsolated {
                 guard session.request == request else { return }
                 session.request = nil
-                guard let self, let b, let source = self.captureSource(in: little), source.browser === b else { return }
+                guard drag?.cancelled != true, let self, let b, let source = self.captureSource(in: little), source.browser === b else { return }
                 guard let image = Self.screenshotImage(shot) else {
                     NSLog("Cra: capture failed: %@", error ?? "no data")
                     if let little { little.showToast("Capture Failed") } else { self.showToast("Capture Failed") }
@@ -119,6 +152,8 @@ extension MainWindowController {
                 }
                 session.overlay = overlay
                 if let lift { overlay.lift(lift) }
+                else if let drag { drag.attach(to: overlay) }
+                else { CaptureOverlay.showShortcutTip?(source.window) }
             }
         }
     }

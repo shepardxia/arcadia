@@ -9,6 +9,7 @@ import SwiftUI
 struct ShortcutsPane: View {
     let nav: SettingsNavigation
     let actions: SettingsActions
+    @Environment(SidebarStore.self) private var store
     @Environment(KeyBindingRegistry.self) private var bindings
     @State private var query = ""
     @State private var selectedID: String?
@@ -213,6 +214,15 @@ struct ShortcutsPane: View {
                 .font(.system(size: 12)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 6)
+            if a?.id == "capturePage" {
+                Toggle("Hold Command and Shift to start a Capture.", isOn: Binding(
+                    get: { !store.settings.dragToCaptureDisabled },
+                    set: { store.settings.dragToCaptureDisabled = !$0 }
+                ))
+                .toggleStyle(.checkbox)
+                .font(.system(size: 12))
+                .padding(.top, 12)
+            }
             if let a {
                 let c = conflicts(of: a)
                 if !c.isEmpty {

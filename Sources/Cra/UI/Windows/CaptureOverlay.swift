@@ -33,6 +33,7 @@ final class CaptureOverlay {
     /// The easels a capture can go to, the latest edited first: the menu's rows after New Easel.
     /// The app sets it at launch (the overlay knows nothing of where easels are kept).
     typealias PresentEditor = @MainActor (NSView, @escaping @MainActor (Data?) -> Void) -> Void
+    static var showShortcutTip: ((NSWindow) -> Void)?
     static var libraryPreference: Binding<Bool>?
     static var makeEditor: ((Data, CGSize) -> PresentEditor?)?
     static var easels: () -> [CaptureMenuLayout.Destination] = { [] }
@@ -74,6 +75,13 @@ final class CaptureOverlay {
 
     /// Capture Image…: takes the image at `rect` (page points) straight away (CaptureView.lift).
     func lift(_ rect: CGRect) { view.lift(rect) }
+
+    func updateDrag(_ drag: CaptureDrag) {
+        guard isOpen else { return }
+        let start = view.convert(panel.convertPoint(fromScreen: drag.start), from: nil)
+        let end = view.convert(panel.convertPoint(fromScreen: drag.end), from: nil)
+        view.updateQuickDrag(from: start, to: end, released: drag.released)
+    }
 
     /// What was captured, in page points from the page's top left, and the page's size: an easel
     /// keeps them so the capture can show the live page (Easel.Capture).
@@ -364,6 +372,21 @@ final class CaptureView: NSView {
         }
         mode = .dragging(start: p)
         pressedOnElement = element
+    }
+
+    func updateQuickDrag(from start: CGPoint, to end: CGPoint, released: Bool) {
+        let rect = ContentCapture.selection(from: start, to: end, in: bounds)
+        if released {
+            if ContentCapture.isCapturable(rect) { capture(rect, lens: rect) }
+            else { finish?(nil, nil) }
+            return
+        }
+        mode = .dragging(start: start)
+        pressedOnElement = nil
+        element = nil
+        bubble.setCanClick(false)
+        snapLens(to: rect.isEmpty ? nil : rect)
+        CaptureCursors.cross.set()
     }
 
     private var pressedOnElement: CGRect?

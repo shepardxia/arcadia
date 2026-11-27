@@ -738,6 +738,8 @@ public struct AppSettings: Codable, Equatable {
     public var showLibraryCaptures: Bool = true
     /// The choice made in Capture’s Save to Library row, also applied to the next capture.
     public var saveCaptureToLibrary: Bool = false
+    public var dragToCaptureDisabled: Bool = false
+    public var captureShortcutLastSeen: Date?
     /// Files taken off Library ▸ Media with Arc's "Hide from Arc" (the file stays on disk).
     public var mediaHidden: [String] = []
     /// Arc's Settings ▸ Links ▸ "Archive Little Arcs after:".
@@ -1201,6 +1203,8 @@ extension AppSettings {
         mediaFolders = (try? c.decodeIfPresent([MediaLibrary.Folder].self, forKey: .mediaFolders)) ?? MediaLibrary.Folder.allCases
         showLibraryCaptures = try c.decodeIfPresent(Bool.self, forKey: .showLibraryCaptures) ?? true
         saveCaptureToLibrary = try c.decodeIfPresent(Bool.self, forKey: .saveCaptureToLibrary) ?? false
+        dragToCaptureDisabled = try c.decodeIfPresent(Bool.self, forKey: .dragToCaptureDisabled) ?? false
+        captureShortcutLastSeen = try c.decodeIfPresent(Date.self, forKey: .captureShortcutLastSeen)
         mediaHidden = (try? c.decodeIfPresent([String].self, forKey: .mediaHidden)) ?? []
         littleWindowArchiveAfter = (try? c.decodeIfPresent(LittleWindowArchive.self, forKey: .littleWindowArchiveAfter)) ?? .sixHours
         restoreWindows = try c.decodeIfPresent(Bool.self, forKey: .restoreWindows) ?? true

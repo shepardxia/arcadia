@@ -3,7 +3,7 @@ import Foundation
 
 /// A tab dragged from the sidebar onto the page makes a split where it is let go, as in Arc
 /// (`SplitViewController` takes the drop over the window's contents: `DropTarget.insertContent`,
-/// `ProposedDropTargetInfo`). Cra takes a page's link the same way (GitHub #419; Arc doesn't).
+/// `ProposedDropTargetInfo`). Cra also takes external URLs at pane edges.
 /// While the drag is over the panes, Arc opens an empty pane, the drop region, where the tab
 /// would go, and the other panes make room for it.
 public enum SplitDropProposal {
@@ -41,7 +41,7 @@ public enum SplitDropProposal {
     /// of 578); a fifth splits it.
     public static let paneEdgeShare: CGFloat = 0.2
 
-    /// A link offers a split only this close to a pane's edge (Cra's own; Arc takes no link over
+    /// An external URL offers a split only this close to a pane's edge (Arc takes no page link over
     /// the page). Everywhere else the page keeps it, so a link or an address still drops into a
     /// page's text field, and a pane is never replaced by one.
     public static let linkEdgeBand: CGFloat = 60

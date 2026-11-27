@@ -464,6 +464,60 @@ enum SidebarMenus {
         }
     }
 
+    private static let splitArtwork = Bundle.main.url(forResource: "ARC_ContextMenus", withExtension: "bundle").flatMap(Bundle.init(url:))
+
+    @discardableResult
+    private static func addShareSplit(to menu: NSMenu, children: [UUID], store: SidebarStore, actions: SidebarActions, window: NSWindow?) -> NSMenuItem {
+        // Arc stores the split on arc.net; Cra's link carries the panes after its #, as Share Folder… does.
+        let link = FolderShareLink.url(for: FolderShareLink.picked(children.compactMap(store.item)))
+        return add(menu, "Share Split View…") {
+            guard let link else { actions.showToast("No web pages to share"); return }
+            confirmShare(over: window, kind: "Split View") {
+                copy(link)
+                actions.showToast("Copied Folder URL")
+            }
+        }
+    }
+
+    /// The pane toolbar's menu, read on Arc 1.174 in both orientations.
+    static func splitPane(_ id: UUID, store: SidebarStore, actions: SidebarActions, window: NSWindow?) -> NSMenu? {
+        guard let split = store.splitContaining(id), let index = split.children.firstIndex(of: id) else { return nil }
+        let menu = menu()
+        let vertical = split.split?.orientation == .vertical
+        func icon(_ name: String, fallback: String) -> NSImage? {
+            splitArtwork?.image(forResource: name) ?? NSImage(systemSymbolName: fallback, accessibilityDescription: nil)
+        }
+        for before in [true, false] {
+            let direction = vertical ? (before ? "Up" : "Down") : (before ? "Left" : "Right")
+            let side = vertical ? (before ? "top" : "bottom") : direction.lowercased()
+            let item = add(menu, "Move " + direction, enabled: before ? index > 0 : index + 1 < split.children.count) {
+                guard let panes = store.item(split.id)?.children, let from = panes.firstIndex(of: id),
+                      panes.indices.contains(before ? from - 1 : from + 1) else { return }
+                store.moveWithinSplit(split.id, tabID: id, to: before ? from - 1 : from + 2)
+            }
+            item.image = icon("icon-split-move-" + side, fallback: "arrow." + direction.lowercased())
+        }
+        menu.addItem(.separator())
+        // The horizontal menu lists Right first. The stacked menu lists Top first.
+        for before in [vertical, !vertical] {
+            let side = vertical ? (before ? "Top" : "Bottom") : (before ? "Left" : "Right")
+            let item = add(menu, "Add " + side + " Split", enabled: split.children.count < store.splitPaneLimit) {
+                actions.addAdjacentPane(id, before)
+            }
+            item.image = icon("icon-split-add-" + side.lowercased(), fallback: "plus")
+        }
+        menu.addItem(.separator())
+        add(menu, "Separate Tab from Split") { actions.separatePane(id) }.image =
+            icon(vertical ? "icon-separate-from-split-menu-bottom" : "icon-separate-from-split", fallback: "arrow.down.left")
+        add(menu, vertical ? "Convert to Horizontal Split View" : "Convert to Vertical Split View") {
+            store.flipSplitOrientation(split.id)
+        }.image = icon(vertical ? "icon-split-horizontal" : "icon-split-vertical", fallback: vertical ? "rectangle.split.2x1" : "rectangle.split.1x2")
+        menu.addItem(.separator())
+        addShareSplit(to: menu, children: split.children, store: store, actions: actions, window: window).image =
+            icon(vertical ? "icon-split-share-vertical" : "icon-split-share-horizontal", fallback: "square.and.arrow.up")
+        return menu
+    }
+
     /// Arc 1.173.1's split menu, read live 19 Nov 2026 (#600): Share Split View… | Separate All Tabs,
     /// Add Tab…, Convert to Vertical/Horizontal Split View | Tab Options, a submenu per pane | Reset
     /// Name and Icon (named or with an icon), Change Icon…, Rename… | Duplicate, Move to ▸ | in Today
@@ -482,15 +536,7 @@ enum SidebarMenus {
         let menu = menu()
         leading(menu)
         let children = panes.map(\.id)
-        // Arc stores the split on arc.net; Cra's link carries the panes after its #, as Share Folder… does.
-        let link = FolderShareLink.url(for: FolderShareLink.picked(children.compactMap(store.item)))
-        add(menu, "Share Split View…", enabled: link != nil) {
-            guard let link else { return }
-            confirmShare(over: window, kind: "Split View") {
-                copy(link)
-                actions.showToast("Copied Folder URL")
-            }
-        }
+        addShareSplit(to: menu, children: children, store: store, actions: actions, window: window)
         menu.addItem(.separator())
         add(menu, "Separate All Tabs") { store.separateAll(id) }
         // Arc greys it out while the split is closed (no pane to add next to).

@@ -482,10 +482,10 @@ final class PaneToolbarView: NSView {
             case .addSplit:
                 return glyph("split", "square.split.2x1", help: "Add Split View (⌃⇧=)", width: rightBox, iconSize: 16) { $0.actions.performAction("addSplitView") }
             case .splitOptions:
-                return glyph("splitOptions", "rectangle.split.2x1", help: "Split View Options", width: rightBox) { $0.showSplitMenu(from: $0.buttons["splitOptions"]) }
+                return glyph("splitOptions", "rectangle.split.2x1", help: "Split View Menu", width: rightBox) { $0.showSplitMenu(from: $0.buttons["splitOptions"]) }
             case .closePane:
                 let id = paneTabID
-                return glyph("close", "xmark", help: "Close this Split Pane (⌃⇧-)", width: rightBox, iconSize: 14, tint: m.closeTint) {
+                return glyph("close", "xmark", help: "Close Split View Pane (⌃⇧-)", width: rightBox, iconSize: 14, tint: m.closeTint) {
                     if let id { $0.actions.closePane(id) }
                 }
             }
@@ -720,22 +720,11 @@ final class PaneToolbarView: NSView {
 
     private func showSplitMenu(from view: NSView?) {
         guard let id = paneTabID, let view else { return }
-        // A hovered pane's options act on that pane: Copy Link and Flip read the focused one.
         actions.focusPane(id)
-        let menu = NSMenu()
-        let items: [(String, String, () -> Void)?] = [
-            ("Separate Tab from Split", "separateFromSplit", { [weak self] in self?.actions.separatePane(id) }),
-            ("Flip Split View Orientation", "flipSplitOrientation", { [weak self] in self?.actions.performAction("flipSplitOrientation") }),
-            nil,
-            ("Copy Link", "copyURL", { [weak self] in self?.actions.performAction("copyURL") }),
-            nil,
-            ("Close this Split Pane", "closeSplitPane", { [weak self] in self?.actions.closePane(id) }),
-        ]
-        for entry in items {
-            guard let (title, shortcut, run) = entry else { menu.addItem(.separator()); continue }
-            menu.addItem(ToolbarMenuAction.item(title, shortcut: shortcut, run))
-        }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + 4), in: view)
+        guard let menu = SidebarMenus.splitPane(id, store: store, actions: actions, window: window) else { return }
+        let point = NSApp.currentEvent?.type == .keyDown ? NSPoint(x: view.bounds.midX, y: view.bounds.midY)
+            : view.convert(view.window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
+        menu.popUp(positioning: nil, at: point, in: view)
     }
 
     // Arc 1.170 opens the command bar from the address only (ToolbarURLButton) or the no-tab

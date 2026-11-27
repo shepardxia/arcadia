@@ -7,7 +7,7 @@ protocol PageDropTarget: AnyObject {
     /// The operation Cra takes the drag with at its current point, nil to leave it to the page.
     func pageDragUpdated(_ info: NSDraggingInfo) -> NSDragOperation?
     /// Cra let go of the drag: it left, moved back onto the page's own part, or ended.
-    func pageDragExited()
+    func pageDragExited(_ info: NSDraggingInfo?)
     func pageDragPerform(_ info: NSDraggingInfo) -> Bool
 }
 
@@ -73,7 +73,7 @@ enum PageDropRouter {
                 }
                 if wasHeld {
                     held.remove(view)
-                    target(of: view)?.pageDragExited()
+                    target(of: view)?.pageDragExited(info)
                     return entered?(obj, enteredSel, info) ?? []
                 }
                 return (entering ? entered.map { ($0, enteredSel) } : updated.map { ($0, updatedSel) })
@@ -90,7 +90,7 @@ enum PageDropRouter {
             let mine = MainActor.assumeIsolated { () -> Bool in
                 guard let view = obj as? NSView, held.contains(view) else { return false }
                 held.remove(view)
-                target(of: view)?.pageDragExited()
+                target(of: view)?.pageDragExited(info)
                 return true
             }
             if !mine { exited?(obj, exitedSel, info) }
@@ -105,7 +105,7 @@ enum PageDropRouter {
                 held.remove(view)
                 dropped.add(view)
                 let done = target(of: view)?.pageDragPerform(info) ?? false
-                target(of: view)?.pageDragExited()
+                target(of: view)?.pageDragExited(info)
                 return done
             }
             return result ?? perform?(obj, performSel, info) ?? false

@@ -789,10 +789,10 @@ final class ShellView: NSView {
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { dropTarget?.pageDragUpdated(sender) ?? [] }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { dropTarget?.pageDragUpdated(sender) ?? [] }
-    override func draggingExited(_ sender: NSDraggingInfo?) { dropTarget?.pageDragExited() }
+    override func draggingExited(_ sender: NSDraggingInfo?) { dropTarget?.pageDragExited(sender) }
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { true }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        defer { dropTarget?.pageDragExited() }
+        defer { dropTarget?.pageDragExited(sender) }
         return dropTarget?.pageDragPerform(sender) ?? false
     }
 

@@ -1,9 +1,8 @@
 import AppKit
+import WebKit
 
-/// A sidebar tab, or a page's link, dragged over a window's panes makes a split where it is let
-/// go (SplitDropProposal decides where): Arc's drag-to-split for tabs, and Cra's for links
-/// (GitHub #419, Arc takes no link there). While the drag offers a split the window shows the
-/// drop region and the drag image is Arc's dark card with the tab's icon and title.
+/// Sidebar tabs open Arc's split preview over the page. Links dragged within web content stay
+/// with the page. An external URL can also be dropped at a pane edge.
 @MainActor
 final class PageSplitDrop: PageDropTarget {
     weak var owner: MainWindowController?
@@ -28,7 +27,14 @@ final class PageSplitDrop: PageDropTarget {
 
     init(owner: MainWindowController) { self.owner = owner }
 
-    static func payload(on pb: NSPasteboard) -> Payload? {
+    static func payload(on pb: NSPasteboard, source: Any?) -> Payload? {
+        // Chromium starts its AppKit dragging session on WebContentsViewCocoa. WebKit can
+        // start one on its content subview. Neither should have a link taken from the page.
+        var origin = source as? NSView
+        while let view = origin {
+            if view is WKWebView || NSStringFromClass(type(of: view)) == "WebContentsViewCocoa" { return nil }
+            origin = view.superview
+        }
         if let data = pb.data(forType: .craSidebarItem), let item = try? JSONDecoder().decode(SidebarDragItem.self, from: data) {
             return .tab(item.id)
         }
@@ -39,7 +45,7 @@ final class PageSplitDrop: PageDropTarget {
 
     func pageDragUpdated(_ info: NSDraggingInfo) -> NSDragOperation? {
         exitPending += 1
-        guard let owner, let shell = owner.shell, let payload = Self.payload(on: info.draggingPasteboard) else { return clear(info) }
+        guard let owner, let shell = owner.shell, let payload = Self.payload(on: info.draggingPasteboard, source: info.draggingSource) else { return clear(info) }
         let store = owner.store
         // The press switched to the dragged tab: where the drag offers a split, Arc shows the
         // tab from before the press again and splits with it.
@@ -52,29 +58,42 @@ final class PageSplitDrop: PageDropTarget {
                 swapTo = (id, before)
             }
         }
-        let point = shell.contentContainer.convert(info.draggingLocation, from: nil)
-        let layout = shell.dropLayout
-        guard let proposal = SplitDropProposal.propose(at: point, ids: layout.ids, frames: shell.dropBaseFrames, orientation: layout.orientation,
-                                                       area: layout.area, region: layout.frames[ShellView.dropRegionID], current: current,
-                                                       sidebarSide: owner.sidebarDocked, sidebarOn: shell.sidebarSide, link: payload.isLink,
-                                                       paneLimit: store.splitPaneLimit) else { return clear(info) }
+        let point = Self.location(of: info, in: shell.contentContainer)
+        func proposal() -> SplitDropProposal.Target? {
+            let layout = shell.dropLayout
+            return SplitDropProposal.propose(at: point, ids: layout.ids, frames: shell.dropBaseFrames, orientation: layout.orientation,
+                                             area: layout.area, region: layout.frames[ShellView.dropRegionID], current: current,
+                                             sidebarSide: owner.sidebarDocked, sidebarOn: shell.sidebarSide, link: payload.isLink,
+                                             paneLimit: store.splitPaneLimit)
+        }
+        guard var target = proposal() else { return clear(info) }
         if let swapTo {
             swapped = swapTo
             store.selectTab(swapTo.shown, window: owner.windowID)
             owner.refresh()
-            // The panes changed under the drag; the next update proposes against them, unless
-            // they are one page as before.
-            guard owner.shell.dropLayout.ids.count == 1 else { showCard(info, for: payload); return .move }
+            // The previous tab can be an entire split. Resolve against its panes immediately
+            // so a release at this location uses the preview shown on this update.
+            guard let restored = proposal() else { return clear(info) }
+            target = restored
         }
-        show(proposal)
+        show(target)
         showCard(info, for: payload)
         if case .tab = payload { return .move }
         return .copy
     }
 
+    static func location(of info: NSDraggingInfo, in view: NSView) -> CGPoint {
+        var point = info.draggingLocation
+        if let sourceWindow = info.draggingDestinationWindow, let targetWindow = view.window, sourceWindow !== targetWindow {
+            point = targetWindow.convertPoint(fromScreen: sourceWindow.convertPoint(toScreen: point))
+        }
+        return view.convert(point, from: nil)
+    }
+
     /// The drag left: the page under it may take it at once, and the shell's own view may take
     /// it in the same pass, so the region waits a turn of the run loop before it goes.
-    func pageDragExited() {
+    func pageDragExited(_ info: NSDraggingInfo?) {
+        if let info { restoreCard(info) }
         if current != nil { CraLog.note("splitDrop: exited") }
         exitPending += 1
         let mark = exitPending
@@ -87,14 +106,17 @@ final class PageSplitDrop: PageDropTarget {
     func pageDragPerform(_ info: NSDraggingInfo) -> Bool {
         CraLog.note("splitDrop: perform \(current.map(Self.describe) ?? "nothing")")
         defer { savedImages = [:]; savedFrames = [:]; cardDrag = nil }
-        guard let owner, let target = current, let payload = Self.payload(on: info.draggingPasteboard) else { return false }
+        guard let owner, let target = current, let payload = Self.payload(on: info.draggingPasteboard, source: info.draggingSource) else { return false }
         let layout = owner.shell.dropLayout
         let orientation = owner.shell.splitOrientation
-        swapped = nil
         current = nil
         owner.shell.setDropPreview(nil, animated: false)
         owner.shell.dropReplaceID = nil
-        guard Self.drop(payload, at: target, panes: layout.ids, splitOrientation: orientation, store: owner.store, window: owner.windowID) != nil else { return false }
+        guard Self.drop(payload, at: target, panes: layout.ids, splitOrientation: orientation, store: owner.store, window: owner.windowID) != nil else {
+            clear(info)
+            return false
+        }
+        swapped = nil
         owner.refresh()
         return true
     }
@@ -171,7 +193,7 @@ final class PageSplitDrop: PageDropTarget {
 
     // MARK: Testing
 
-    /// `cra://debug?dropSplit`: the tab whose address holds `text` (or, with `link`, a page's link
+    /// `cra://debug?dropSplit`: the tab whose address holds `text` (or, with `link`, an external link
     /// to `text`) let go at a point of the panes, `x` and `y` as fractions from their top left.
     /// It goes through the live proposal, the drop region's layout and the drop itself, and logs
     /// each: the proposal, the region's share and side, then the split the window shows.
@@ -187,7 +209,7 @@ final class PageSplitDrop: PageDropTarget {
             item.setString(text, forType: .URL)
             if let name { item.setString(name, forType: .urlName) }
             pb.writeObjects([item])
-            guard let p = Self.payload(on: pb) else { CraLog.note("dropSplit: refused \(text)"); return }
+            guard let p = Self.payload(on: pb, source: nil) else { CraLog.note("dropSplit: refused \(text)"); return }
             payload = p
         } else {
             let space = owner.focusedSpaceID
@@ -283,7 +305,7 @@ final class PageSplitDrop: PageDropTarget {
     }
 
     private func restoreCard(_ info: NSDraggingInfo) {
-        guard !savedImages.isEmpty else { return }
+        guard cardDrag == info.draggingSequenceNumber, !savedImages.isEmpty else { return }
         let images = savedImages, frames = savedFrames
         savedImages = [:]
         savedFrames = [:]

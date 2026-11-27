@@ -550,6 +550,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             guard let self, self.selectedTabID != id else { return }
             self.store.selectTab(id, window: windowID)
         }
+        sidebarActions.addAdjacentPane = { [weak self] id, before in self?.addSplitPane(nextTo: id, before: before) }
         sidebarActions.closePane = { [weak self] id in self?.closeSplitPane(id) }
         sidebarActions.separatePane = { [weak self] id in self?.separatePane(id) }
         sidebarActions.paneNavigate = { [weak self] id, what in
@@ -1314,14 +1315,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
     /// Arc's "Add Split View" (⌃⇧=): a new empty pane opens after the last
     /// one, with the command bar ready to fill it.
-    func addSplitPane() {
-        guard let current = selectedTabID else { openCommandBar(.newTab); return }
-        let count = store.paneTabIDs(for: current).count
-        if count >= store.splitPaneLimit {
+    func addSplitPane(nextTo anchor: UUID? = nil, before: Bool = false) {
+        guard let current = anchor ?? selectedTabID else { openCommandBar(.newTab); return }
+        let panes = store.paneTabIDs(for: current)
+        if panes.count >= store.splitPaneLimit {
             showToast("Cannot Add New Pane")
             return
         }
-        guard store.addEmptyPane(nextTo: current, at: count, window: windowID) != nil else { return }
+        let index = anchor.flatMap { panes.firstIndex(of: $0) }.map { before ? $0 : $0 + 1 } ?? panes.count
+        guard store.addEmptyPane(nextTo: current, at: index, window: windowID) != nil else { return }
         refresh()
         openCommandBar(.editURL)
     }

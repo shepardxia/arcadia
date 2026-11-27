@@ -848,11 +848,11 @@ final class SuggestionEngine {
 
     // MARK: Formatting
 
+    /// Rows truncate to their available width. Matching and completion need the entire address.
     nonisolated static func humanURL(_ url: String) -> String {
         var s = url
         for p in ["https://www.", "http://www.", "https://", "http://"] where s.hasPrefix(p) { s = String(s.dropFirst(p.count)); break }
         if s.hasSuffix("/") { s.removeLast() }
-        if s.count > 70 { s = String(s.prefix(67)) + "…" }
         return s
     }
 

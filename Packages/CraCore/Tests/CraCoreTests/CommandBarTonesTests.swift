@@ -22,6 +22,17 @@ struct CommandBarTonesTests {
         #expect(Self.gold.selection != Self.arcDefault.selection, "a themed space doesn't get the default theme's indigo")
     }
 
+    @Test func centeredBarHonorsTheSpacesSavedFocusAndBadge() {
+        var theme = SpaceThemeVariants.defaultSpace
+        let focus = SpaceThemeBackdrop.Stop(red: 0.1, green: 0.5, blue: 1.02, alpha: 0.72)
+        let badge = SpaceThemeBackdrop.Stop(red: 0.2, green: 0.3, blue: 0.4)
+        theme.savedPalette?.dark["focus"] = focus
+        theme.savedPalette?.dark["backgroundExtra"] = badge
+        let tones = CommandBarTones(theme: theme, dark: true, centeredBrowser: true)
+        #expect(tones.selection == ArcThemeData.Color(focus.rgb, focus.alpha))
+        #expect(tones.badge == badge.rgb)
+    }
+
     @Test func theInfoBadgeIsTheSpacesBackgroundExtra() {
         #expect(Self.gap(Self.gold.badge, (17, 13, 0)) <= 1)
         #expect(Self.gap(Self.arcDefault.badge, (5, 6, 39)) <= 1)

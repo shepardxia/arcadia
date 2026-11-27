@@ -34,7 +34,16 @@ public struct CommandBarTones: Equatable, Sendable {
                   badge: slots["backgroundExtra"]?.rgb ?? (dark ? .black : .white))
     }
 
-    public init(theme: SpaceTheme, dark: Bool) {
+    public init(theme: SpaceTheme, dark: Bool, centeredBrowser: Bool = false) {
         self.init(shadedDark: theme.shadedDark, shaded: theme.shaded, midTone: theme.midTone, tintedLight: theme.tintedLight, dark: dark)
+        let saved = dark ? theme.savedPalette?.dark : theme.savedPalette?.light
+        if let focus = saved?["focus"] {
+            selection = ArcThemeData.Color(focus.rgb, focus.alpha)
+        } else if dark && centeredBrowser && theme.shadedDark == SpaceTheme.defaultPrimaryColors["shadedDark"]?.rgb {
+            // In the default Space, a 29-level change in the panel under the selected row
+            // moves its fill by six levels. Keep the extended gamut of the Space color.
+            selection = ArcThemeData.Color(RGB.white.mixed(with: theme.shadedDark, 0.80), 0.80)
+        }
+        if let extra = saved?["backgroundExtra"] { badge = extra.rgb }
     }
 }

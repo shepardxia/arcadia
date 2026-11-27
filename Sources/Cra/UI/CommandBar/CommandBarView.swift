@@ -22,6 +22,7 @@ private struct CommandBarInk {
 @MainActor
 final class CommandBarShadow: NSPanel {
     private let blur = CALayer()
+    private let topEdge = CAShapeLayer()
     private let cutout = CAShapeLayer()
     private var drawnRect = NSRect.zero
 
@@ -40,6 +41,8 @@ final class CommandBarShadow: NSPanel {
         blur.shadowRadius = 50
         blur.shadowOffset = CGSize(width: 0, height: -25)
         host.layer?.addSublayer(blur)
+        topEdge.fillColor = NSColor.black.withAlphaComponent(0.98).cgColor
+        host.layer?.addSublayer(topEdge)
         cutout.fillRule = .evenOdd
         host.layer?.mask = cutout
         contentView = host
@@ -50,6 +53,7 @@ final class CommandBarShadow: NSPanel {
         let extent = body.insetBy(dx: -180, dy: -180).intersection(browser.frame)
         guard !extent.isEmpty else { dismiss(); return }
         let local = body.offsetBy(dx: -extent.minX, dy: -extent.minY)
+        topEdge.isHidden = panel.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) != .darkAqua
         if extent != frame || local != drawnRect {
             setFrame(extent, display: false)
             drawnRect = local
@@ -59,6 +63,10 @@ final class CommandBarShadow: NSPanel {
             let outline = CGPath(roundedRect: local, cornerWidth: 12, cornerHeight: 12, transform: nil)
             blur.frame = bounds
             blur.shadowPath = outline
+            // Arc's outer hairline begins half a point above the input panel.
+            // This child window already covers that strip and passes clicks through it.
+            topEdge.frame = bounds
+            topEdge.path = CGPath(roundedRect: local.offsetBy(dx: 0, dy: 0.5), cornerWidth: 12, cornerHeight: 12, transform: nil)
             let mask = CGMutablePath()
             mask.addRect(bounds)
             mask.addPath(outline)
@@ -101,6 +109,7 @@ final class CommandBarView: NSView {
     private let material = NSVisualEffectView()
     private let tint = NSView()
     private let border = CAShapeLayer()
+    private let outerEdge = CAShapeLayer()
     private let shape = CAShapeLayer()
     private let leadingIcon = NSImageView()
     private let text: CommandTextField
@@ -163,6 +172,9 @@ final class CommandBarView: NSView {
         material.state = .active
         tint.wantsLayer = true
         layer?.mask = shape
+        outerEdge.fillColor = nil
+        outerEdge.strokeColor = NSColor.black.withAlphaComponent(0.90).cgColor
+        outerEdge.lineWidth = 1
         border.fillColor = nil
         border.lineWidth = 1
         leadingIcon.imageScaling = .scaleProportionallyUpOrDown
@@ -201,6 +213,8 @@ final class CommandBarView: NSView {
         list.wantsLayer = true
         list.layer?.masksToBounds = true
         for v in [material, tint, leadingIcon, text.field, info, closeTile, pill, hint, keycap, divider, list, notice] as [NSView] { addSubview(v) }
+        layer?.addSublayer(outerEdge)
+        outerEdge.zPosition = 9
         layer?.addSublayer(border)
         border.zPosition = 10
         sync()
@@ -208,18 +222,19 @@ final class CommandBarView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private var shownTones: (SpaceTheme?, Bool, CommandBarTones)?
+    private var centeredBrowser: Bool { controller.window == .browser && !compact && developer == nil && card == nil }
+    private var shownTones: (SpaceTheme?, Bool, Bool, CommandBarTones)?
 
     /// The space's palette in the bar's own appearance (CraCore CommandBarTones), worked out once per
     /// theme and appearance rather than on every keystroke.
     private func tones(dark: Bool) -> CommandBarTones {
-        if let t = shownTones, t.0 == controller.theme, t.1 == dark { return t.2 }
-        let tones = CommandBarTones(theme: controller.theme ?? SpaceTheme(colors: ["#010220"], intensity: 1, noise: 0, appearance: "dark"), dark: dark)
-        shownTones = (controller.theme, dark, tones)
+        if let t = shownTones, t.0 == controller.theme, t.1 == dark, t.2 == centeredBrowser { return t.3 }
+        let tones = CommandBarTones(theme: controller.theme ?? SpaceTheme(colors: ["#010220"], intensity: 1, noise: 0, appearance: "dark"), dark: dark, centeredBrowser: centeredBrowser)
+        shownTones = (controller.theme, dark, centeredBrowser, tones)
         return tones
     }
 
-    static func ink(_ c: RGB, _ alpha: Double = 1) -> NSColor { NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: alpha) }
+    static func ink(_ c: RGB, _ alpha: Double = 1) -> NSColor { NSColor(red: c.r, green: c.g, blue: c.b, alpha: alpha) }
 
     var debugBadgeShown: Bool { !info.isHidden }
     var debugNoticeShown: Bool { !notice.isHidden }
@@ -276,14 +291,13 @@ final class CommandBarView: NSView {
         developer = card == nil && !compact ? c.developer : nil
         text.setCompact(compact, developer: developer != nil)
         material.material = dark ? .hudWindow : .popover
-        let centeredBrowser = c.window == .browser && !compact && developer == nil
         let panel = CommandBarTones.panel(dark: dark, centeredBrowser: centeredBrowser)
         tint.layer?.backgroundColor = Self.ink(panel.rgb, panel.alpha).cgColor
         // Arc 1.172.1 live: the badge is the space's backgroundExtra, its glyph (148,146,140) on a gold space.
         let tones = self.tones(dark: dark)
         info.layer?.backgroundColor = Self.ink(tones.badge).cgColor
         info.contentTintColor = dark ? NSColor.white.withAlphaComponent(0.55) : NSColor.labelColor.withAlphaComponent(0.55)
-        border.strokeColor = NSColor.labelColor.withAlphaComponent(dark ? 0.12 : 0.08).cgColor
+        border.strokeColor = NSColor.labelColor.withAlphaComponent(dark ? (centeredBrowser ? 0.23 : 0.12) : 0.08).cgColor
         divider.layer?.backgroundColor = inks.divider.cgColor
         // The card's bar is Little Arc's own: opaque, a light hairline round it, a ✕ tile (Arc 1.172.1, #337).
         material.isHidden = card != nil
@@ -369,8 +383,10 @@ final class CommandBarView: NSView {
             leadingIcon.frame.size = NSSize(width: 20, height: 20)
         } else {
             leadingIcon.imageScaling = .scaleNone
-            if case .symbol(let name) = glyph { leadingIcon.image = SidebarSymbols.image(name, size: 12, weight: .medium) }
-            leadingIcon.contentTintColor = NSColor.labelColor.withAlphaComponent(0.85)
+            if case .symbol(let name) = glyph {
+                leadingIcon.image = SidebarSymbols.image(name, size: centeredBrowser ? 12.5 : 12, weight: centeredBrowser ? .semibold : .medium)
+            }
+            leadingIcon.contentTintColor = centeredBrowser && dark ? .white : NSColor.labelColor.withAlphaComponent(0.85)
             leadingIcon.layer?.masksToBounds = false
             leadingIcon.frame.size = NSSize(width: 22, height: 22)
         }
@@ -410,7 +426,7 @@ final class CommandBarView: NSView {
             }
             r.show(s, icon: icon, selected: i == c.selectedIndex, highlight: highlight,
                    otherSpace: s.spaceID.flatMap { $0 != c.focusedSpaceID && s.tabID != nil ? c.spaceName($0) : nil },
-                   dark: dark, compact: compact, deletable: c.canDelete(row: i))
+                   dark: dark, compact: compact, centeredBrowser: centeredBrowser, deletable: c.canDelete(row: i))
         }
         needsLayout = true
     }
@@ -428,16 +444,26 @@ final class CommandBarView: NSView {
         let path = Self.path(b, top: top, bottom: card?.bottom ?? (developer != nil ? CGFloat(DeveloperBarPanel.bottomRadius) : compact ? radius : 12))
         shape.frame = b
         shape.path = path
+        outerEdge.isHidden = !centeredBrowser || !dark
+        outerEdge.frame = b
+        // The shadow panel draws the top hairline just outside this window.
+        let outerRect = CGRect(x: b.minX, y: b.minY - 0.5, width: b.width, height: b.height + 0.5)
+        outerEdge.path = Self.path(outerRect, top: top, bottom: 12)
         border.frame = b
-        border.path = path
+        if centeredBrowser {
+            let rim = CGRect(x: b.minX + 1, y: b.minY + 0.5, width: b.width - 2, height: b.height - 1.5)
+            border.path = Self.path(rim, top: top - 1, bottom: 11)
+        } else {
+            border.path = path
+        }
         // The magnifier and row favicons share a centre; input and result titles align.
         let fh = developer != nil ? CGFloat(DeveloperBarPanel.inputHeight) : compact ? CGFloat(SidebarAddressPanel.inputHeight) : Self.fieldHeight
         // Arc's panel centres its glyph, address and ⓘ 24 pt down its 45 pt row (#663).
         let mid = compact ? 24 : fh / 2
         let icon = leadingIcon.frame.size
         let iconX = developer.map { $0.glyphCenterX - icon.width / 2 } ?? 21 + (22 - icon.width) / 2
-        leadingIcon.frame = NSRect(x: iconX, y: mid - icon.height / 2, width: icon.width, height: icon.height)
-        let browserField = controller.window == .browser && !compact && developer == nil
+        leadingIcon.frame = NSRect(x: iconX, y: mid - icon.height / 2 - (centeredBrowser ? 0.5 : 0), width: icon.width, height: icon.height)
+        let browserField = centeredBrowser
         var right = b.width - (browserField ? 14 : 22)
         var end = b.width
         if let card {
@@ -480,7 +506,7 @@ final class CommandBarView: NSView {
         } else if card != nil {
             text.field.frame = NSRect(x: x - 1, y: mid - 11.5, width: max(0, right - x + 0.5), height: 21)
         } else if browserField {
-            text.field.frame = NSRect(x: x, y: mid - 10.5, width: max(0, right - x), height: 21)
+            text.field.frame = NSRect(x: x, y: mid - 11, width: max(0, right - x), height: 21)
         } else {
             text.field.frame = NSRect(x: x - 1.5, y: (fh - 30) / 2 + 3, width: max(0, right - x), height: 30)
         }
@@ -493,7 +519,7 @@ final class CommandBarView: NSView {
             divider.frame = NSRect(x: 0, y: fh - 0.5, width: b.width, height: 0.5)
         } else if browserField {
             let pixel = 1 / (window?.backingScaleFactor ?? 2)
-            divider.frame = NSRect(x: 12, y: fh, width: max(0, b.width - 24), height: pixel)
+            divider.frame = NSRect(x: 12, y: fh - pixel, width: max(0, b.width - 24), height: pixel)
         } else {
             divider.frame = NSRect(x: 16, y: fh, width: max(0, b.width - 32), height: 1)
         }
@@ -726,6 +752,7 @@ final class CommandBarRowView: NSView {
     private let arrow = NSImageView()
     /// Arc's Delete Suggestion (#779): a 24 pt ✕ tile where the arrow goes, on the row the pointer is on.
     private let deleteTile = CommandBarDeleteTile()
+    private var browserLiteral = false
     private var shown: (Suggestion, NSImage?, Bool, NSColor, String?, Bool, Bool, Bool)?
 
     override init(frame: NSRect) {
@@ -774,9 +801,11 @@ final class CommandBarRowView: NSView {
     /// `compact`: Arc's address panel from the sidebar (#663), 13 pt titles without their address.
     /// `deletable`: a visited page's row, which shows Arc's ✕ while selected (#779).
     func show(_ s: Suggestion, icon image: NSImage?, selected: Bool, highlight: NSColor, otherSpace: String?, dark: Bool, compact: Bool = false,
-              deletable: Bool = false) {
-        if let o = shown, o.0 == s, o.1 === image, o.2 == selected, o.3 == highlight, o.4 == otherSpace, o.5 == dark, o.6 == compact,
+              centeredBrowser: Bool = false, deletable: Bool = false) {
+        let literalRow = centeredBrowser && (s.kind == .search || s.kind == .navigate)
+        if browserLiteral == literalRow, let o = shown, o.0 == s, o.1 === image, o.2 == selected, o.3 == highlight, o.4 == otherSpace, o.5 == dark, o.6 == compact,
            o.7 == deletable { return }
+        browserLiteral = literalRow
         shown = (s, image, selected, highlight, otherSpace, dark, compact, deletable)
         layer?.backgroundColor = (selected ? highlight : .clear).cgColor
         // Selection changes all foregrounds too, including when reusable rows keep their content.
@@ -816,9 +845,11 @@ final class CommandBarRowView: NSView {
             }
             emoji.isHidden = true
             icon.isHidden = false
-            icon.image = SidebarSymbols.image(s.symbol ?? "globe", size: 14, weight: .medium)
+            let searchGlyph = browserLiteral && s.kind == .search
+            let size: CGFloat = searchGlyph ? 12.5 : (browserLiteral ? 13 : 14)
+            icon.image = SidebarSymbols.image(s.symbol ?? "globe", size: size, weight: searchGlyph ? .semibold : .medium)
             icon.imageScaling = .scaleNone
-            icon.contentTintColor = selected ? .white : ink
+            icon.contentTintColor = !selected && browserLiteral ? inks.foreground.withAlphaComponent(0.70) : ink
         }
         let size: CGFloat = compact ? CGFloat(SidebarAddressPanel.fontSize) : 14
         let title = s.destinationName.map { String(s.title.dropLast($0.count)).trimmingCharacters(in: .whitespaces) } ?? s.title
@@ -881,7 +912,7 @@ final class CommandBarRowView: NSView {
         let h = bounds.height
         // 10 pt padding, a 24 pt favicon tile, 8 pt to the title, and a 24 pt arrow tile.
         iconBox.frame = NSRect(x: 10, y: (h - 24) / 2, width: 24, height: 24)
-        icon.frame = iconBox.frame.insetBy(dx: 4, dy: 4)
+        icon.frame = iconBox.frame.insetBy(dx: 4, dy: 4).offsetBy(dx: browserLiteral && shown?.0.kind == .search ? 0.5 : 0, dy: 0)
         let es = emoji.intrinsicContentSize
         emoji.frame = NSRect(x: 10 + (24 - es.width) / 2, y: (h - es.height) / 2, width: es.width, height: es.height)
         var right = bounds.width - 12
@@ -907,7 +938,7 @@ final class CommandBarRowView: NSView {
         let ls = label.intrinsicContentSize
         let available = max(0, right - 8 - x)
         let width = destinationBox.isHidden ? available : min(ls.width, available * 0.65)
-        label.frame = NSRect(x: x - SidebarText.inset, y: (h - ls.height) / 2, width: width + 2 * SidebarText.inset, height: ls.height)
+        label.frame = NSRect(x: x - SidebarText.inset, y: (h - ls.height) / 2 - (browserLiteral ? 1 : 0), width: width + 2 * SidebarText.inset, height: ls.height)
         if !destinationBox.isHidden {
             let chipWidth = min(ceil(destination.intrinsicContentSize.width) + 12, max(0, available - width - 5))
             destinationBox.frame = NSRect(x: x + width + 5, y: (h - 22) / 2, width: chipWidth, height: 22)

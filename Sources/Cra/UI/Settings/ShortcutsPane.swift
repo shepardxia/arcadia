@@ -24,7 +24,7 @@ struct ShortcutsPane: View {
     var body: some View {
         VStack(spacing: 30) {
             basics
-            HStack(alignment: .top, spacing: 15) {
+            HStack(alignment: .top, spacing: 16) {
                 list
                 detail
             }
@@ -211,7 +211,7 @@ struct ShortcutsPane: View {
         let caps: [String] = a.map { $0.primary?.caps ?? [] } ?? ["⌘", "☺"]
         let displayCaps = caps.count > 2 ? [caps.dropLast().joined(), caps.last!] : caps
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 ForEach(Array((displayCaps.isEmpty ? ["", ""] : displayCaps).enumerated()), id: \.offset) { _, cap in
                     BigKeyCap(glyph: cap, dim: a != nil && caps.isEmpty)
                 }
@@ -301,15 +301,19 @@ private struct BigKeyCap: View {
                 .fill(LinearGradient(colors: [Color(.sRGB, red: 0.055, green: 0.43, blue: 0.88),
                                               Color(.sRGB, red: 0.063, green: 0.39, blue: 0.80)],
                                      startPoint: .top, endPoint: .bottom))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Self.blue, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Self.blue, lineWidth: 1.5))
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(LinearGradient(colors: [Color(.sRGB, red: 0.82, green: 0.88, blue: 0.98), Color(.sRGB, red: 0.736, green: 0.82, blue: 0.946)], startPoint: .top, endPoint: .bottom))
-                .padding(.init(top: 4, leading: 4, bottom: 8, trailing: 4))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(.white.opacity(0.68), lineWidth: 0.75))
+                .padding(.init(top: 4, leading: 4, bottom: 9, trailing: 4))
             Group {
                 if glyph == "☺", let smile = Self.smile {
                     ShortcutSmile(layer: smile).frame(width: 48, height: 48)
                 } else if glyph == "☺" {
                     Image(systemName: "face.smiling").font(.system(size: 26, weight: .semibold))
+                } else if glyph == "⌘" {
+                    Image(systemName: "command").font(.system(size: 25, weight: .semibold))
                 } else {
                     Text(glyph).font(.system(size: glyph.count > 2 ? 20 : 30, weight: .bold))
                         .lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 5)

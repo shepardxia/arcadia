@@ -884,7 +884,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         CraLog.note("menu bar: quit keeps Cra in the menu bar")
         closeLittleWindows()
         settingsWindow?.close()
-        let plan = MenuBarMode.windowsOnQuit(mainWindows.map { .init(id: $0.windowID, kind: $0.isIncognito ? .incognito : $0.isBlank ? .blank : .normal) },
+        let plan = MenuBarMode.windowsOnQuit(store.prefs.windows.map { .init(id: $0.id, kind: $0.isIncognito ? .incognito : store.isStandalone(window: $0.id) ? .blank : .normal) },
                                             active: store.activeWindowID, restoreWindows: store.settings.restoreWindows)
         for c in mainWindows where plan.close.contains(c.windowID) { c.window?.close() }
         for c in mainWindows {
@@ -940,7 +940,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                     while let parent = w.parent { w = parent }
                     if name == NSWindow.didBecomeKeyNotification { self.noteKeyWindow(w) }
                     if let c = self.mainWindows.first(where: { $0.window === w }) {
-                        self.store.activeWindowID = c.windowID
+                        self.store.windowBecameFront(c.windowID)
                         self.retitleFlippingRows()
                     }
                     self.littleWindows.first { $0.window === w }?.refreshTarget()

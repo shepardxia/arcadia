@@ -339,6 +339,17 @@ final class SidebarStore {
         prefs.windows.firstIndex { $0.id == (id ?? activeWindowID) } ?? prefs.windows.firstIndex { $0.id == activeWindowID } ?? 0
     }
 
+    /// windows.json restores front to back. Only an actual window focus changes that order.
+    func windowBecameFront(_ id: UUID) {
+        guard let index = prefs.windows.firstIndex(where: { $0.id == id }) else { return }
+        activeWindowID = id
+        guard index != 0, !prefs.windows[index].isIncognito else { return }
+        var windows = prefs.windows
+        let front = windows.remove(at: index)
+        windows.insert(front, at: 0)
+        prefs.windows = windows
+    }
+
     /// A window's state; an unknown id (a window that is gone) reads as the active window.
     func window(_ id: UUID? = nil) -> WindowSession { prefs.windows[windowIndex(id)] }
 

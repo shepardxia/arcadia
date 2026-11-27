@@ -754,7 +754,8 @@ final class FavoritesGridView: NSView {
                 }
                 let cells = panes.map { p in
                     let key = p.tab?.iconKey
-                    let icon = favicons.image(forKey: key)
+                    let artwork = panes.count == 1 ? p.tab.flatMap(FavoriteTrayArtwork.image(for:)) : nil
+                    let icon = artwork ?? favicons.image(forKey: key)
                     if icon == nil, let tab = p.tab {
                         // A favorite that never loaded here: its site's icon, after those of the space on screen
                         // when this space is paged out of view.
@@ -762,9 +763,11 @@ final class FavoritesGridView: NSView {
                             url: tab.url, iconKey: key, visible: store.showsSpace(spaceID, in: self, window: ui.windowID),
                             incognito: store.isIncognito(space: spaceID)), into: favicons)
                     }
+                    let iconSide = panes.count > 1 ? FavoriteTileMetrics.splitFavicon : FavoriteTileMetrics.favicon
                     return FavoriteTileModel.Cell(id: p.id, title: p.displayTitle, icon: icon,
-                                                  glyphDark: icon == nil ? nil : favicons.glyphIsDark(forKey: key),
-                                                  selectionColors: logoOutline ? favicons.selectionColors(forKey: key) : nil)
+                                                  glyphDark: icon == nil || artwork != nil ? nil : favicons.glyphIsDark(forKey: key),
+                                                  selectionColors: logoOutline ? favicons.selectionColors(forKey: key) : nil,
+                                                  iconSide: artwork == nil ? iconSide : FavoriteTileMetrics.trayArtwork)
                 }
                 let open = panes.first { store.isSelected($0.id, inSpace: spaceID, window: ui.windowID) }?.id
                 let peek = panes.lazy.compactMap { self.ui.peekBadges[$0.id] }.first.map { badge -> SidebarPeekIcon in
@@ -1261,6 +1264,7 @@ struct FavoriteTileModel: Equatable {
         var icon: NSImage?
         var glyphDark: Bool?
         var selectionColors: [String]?
+        var iconSide = FavoriteTileMetrics.favicon
     }
     var title: String
     var cells: [Cell]
@@ -1363,7 +1367,26 @@ final class FavoritePeekBadge: NSView {
     }
 }
 
+@MainActor
+private extension FavoriteTrayArtwork {
+    static func image(for tab: TabData) -> NSImage? {
+        FavoriteTrayArtwork(tab: tab).flatMap { images[$0] }
+    }
+
+    static let images: [FavoriteTrayArtwork: NSImage] = {
+        var images: [FavoriteTrayArtwork: NSImage] = [:]
+        for kind in FavoriteTrayArtwork.allCases {
+            if let url = Bundle.main.url(forResource: kind.rawValue, withExtension: "tiff", subdirectory: "brand/favorites") {
+                images[kind] = NSImage(contentsOf: url)
+            }
+        }
+        return images
+    }()
+}
+
 enum FavoriteTileMetrics {
+    static let trayArtwork: CGFloat = 40
+    static let splitFavicon: CGFloat = 12
     static let corner: CGFloat = 12
     /// A site's icon on a tile (Arc 1.172.1 at 1x, 9 Nov 2026, GitHub #293): 16 pt, centred with the
     /// half point dropped, so 15 pt under the top of a 47 pt tile. Cra drew 20 pt, which looked heavy.
@@ -1423,7 +1446,6 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
         wantsLayer = true
         clipsToBounds = false
         layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.1
         layer?.shadowRadius = 2
         layer?.shadowOffset = CGSize(width: 0, height: 1)
         background.cornerRadius = FavoriteTileMetrics.corner
@@ -1481,7 +1503,7 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
             favicons.removeLast().removeFromSuperview()
             paneGlows.removeLast().layer.removeFromSuperlayer()
         }
-        for (pane, cell) in zip(paneGlows, m.cells) { pane.show(cell.icon) }
+        for (pane, cell) in zip(paneGlows, m.cells) { pane.show(m.selected ? cell.icon : nil) }
         // Arc 1.171: the open split's tile is one selected tile; the cut shows while it is closed.
         background.mask = m.cells.count > 1 && !m.selected ? cutMask : nil
         if let url = liveCalendarURL, let store = grid?.store {
@@ -1496,21 +1518,29 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
         return m.tileColor.flatMap(HexColor.luminance).map { $0 < 0.5 } ?? palette.isDark
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refresh()
+    }
+
     private func refresh() {
         guard let m = model, let palette else { return }
         let dark = tileIsDark
+        let darkAppearance = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let colors = SidebarColors(palette)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        layer?.shadowOpacity = m.selected ? 0.1 : 0
+        glow.isHidden = !m.selected
         if let hex = m.tileColor {
             background.backgroundColor = NSColor(hex: hex).cgColor
             shade.backgroundColor = (m.selected || hovering ? (dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.07)) : .clear).cgColor
         } else {
             let fill = hovering && !m.selected ? palette.pillHoverFill : palette.pillFill
             background.backgroundColor = NSColor(fill).cgColor
-            shade.backgroundColor = m.selected ? NSColor.white.withAlphaComponent(dark ? 0.45 : 0.8).cgColor : nil
+            shade.backgroundColor = m.selected ? NSColor.white.withAlphaComponent(darkAppearance ? 0.45 : 0.8).cgColor : nil
         }
-        let opacity: Float = dark ? (hovering ? 0.3 : 0.2) : (hovering ? 0.1 : 0)
+        let opacity: Float = darkAppearance ? (hovering ? 0.3 : 0.2) : (hovering ? 0.1 : 0)
         if glow.opacity != opacity {
             if window != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 let animation = CABasicAnimation(keyPath: "opacity")
@@ -1534,7 +1564,9 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
         rim.isHidden = !m.selected
         var faviconColors = colors
         faviconColors.isDark = dark
-        for (f, c) in zip(favicons, m.cells) { f.show(c.icon, flip: c.icon != nil && c.glyphDark == dark, colors: faviconColors) }
+        for (f, c) in zip(favicons, m.cells) {
+            f.show(c.icon, flip: c.icon != nil && c.glyphDark == dark, colors: faviconColors, size: c.iconSide)
+        }
         unreadDot.isHidden = !(m.unread && !m.selected)
         unreadDot.backgroundColor = (m.tileColor == nil ? colors.textPrimary : (dark ? NSColor.white : NSColor.black)).withAlphaComponent(0.6).cgColor
         let ink = (m.tileColor == nil ? colors.textPrimary : (dark ? NSColor.white : NSColor.black)).withAlphaComponent(0.7)
@@ -1570,10 +1602,13 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
         let corner = RoundedRectangle(cornerRadius: FavoriteTileMetrics.corner, style: .continuous)
         rimMask.path = corner.inset(by: inset).path(in: bounds).cgPath
         let cells = cellFrames
-        let side = FavoriteTileMetrics.favicon
-        for (index, cell) in cells.enumerated() where favicons.indices.contains(index) {
-            favicons[index].frame = NSRect(x: (cell.midX - side / 2).rounded(.down), y: (cell.midY - side / 2).rounded(.down), width: side, height: side)
-            paneGlows[index].place(in: cell, tileWidth: bounds.width)
+        for (index, (cell, item)) in zip(cells, model?.cells ?? []).enumerated() {
+            let side = item.iconSide
+            let frame = CGRect(x: cell.midX - side / 2, y: cell.midY - side / 2, width: side, height: side)
+            favicons[index].frame = window?.backingScaleFactor == 1
+                ? CGRect(x: floor(frame.minX), y: floor(frame.minY), width: side, height: side)
+                : backingAlignedRect(frame, options: [.alignMinXNearest, .alignMinYNearest, .alignWidthNearest, .alignHeightNearest])
+            paneGlows[index].place(in: cell, tile: bounds.size, iconSide: side, single: cells.count == 1)
         }
         let outline = corner.path(in: bounds).cgPath
         if background.mask != nil {

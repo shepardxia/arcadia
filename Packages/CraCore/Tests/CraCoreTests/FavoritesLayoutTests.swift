@@ -5,6 +5,19 @@ import Testing
 /// Arc's favorites grid as measured (docs/arc-reverse-engineering.md, "Favorites grid columns
 /// and Peek"). Arc's widths are the sidebar's; the grid is 16 pt narrower (8 pt each side).
 struct FavoritesLayoutTests {
+    @Test func favoriteArtworkFollowsThePinnedSite() {
+        var tab = TabData(url: "https://mail.google.com/mail/u/1/")
+        tab.url = "https://example.com/elsewhere"
+        #expect(FavoriteTrayArtwork(tab: tab) == .gmail)
+        tab.customIconKey = "my-icon"
+        #expect(FavoriteTrayArtwork(tab: tab) == nil)
+        #expect(FavoriteTrayArtwork(tab: TabData(url: "https://mail.google.com/chat/u/0/")) == nil)
+        #expect(FavoriteTrayArtwork(tab: TabData(url: "https://www.youtube.com/watch?v=abc")) == .youtube)
+        #expect(FavoriteTrayArtwork(tab: TabData(url: "https://music.youtube.com/")) == nil)
+        #expect(FavoriteTrayArtwork(tab: TabData(url: "https://web.whatsapp.com/")) == .whatsapp)
+        #expect(FavoriteTrayArtwork(tab: TabData(url: "https://youtube.com.example.org/")) == nil)
+    }
+
     @Test func squareSplitTileWrapsItsThirdPane() {
         let tile = CGRect(x: 0, y: 0, width: 47, height: 47)
         let horizontal = FavoritesLayout.paneFrames(in: tile, count: 3, vertical: false, scale: 2)

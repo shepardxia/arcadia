@@ -26,10 +26,10 @@ final class FavoritePaneGlow {
         }
     }
 
-    func place(in cell: CGRect, tileWidth: CGFloat) {
-        guard let size = source?.size else { return }
-        let scale = tileWidth / 5
-        layer.bounds.size = CGSize(width: size.width * scale, height: size.height * scale)
+    func place(in cell: CGRect, tile: CGSize, iconSide: CGFloat, single: Bool) {
+        // Arc stretches the single-icon square canvas to the tile. Split tiles are drawn at their actual size.
+        let factor = iconSide / 5
+        layer.bounds.size = CGSize(width: tile.width * factor, height: (single ? tile.height : tile.width) * factor)
         layer.position = CGPoint(x: cell.midX, y: cell.midY)
     }
 }

@@ -455,7 +455,7 @@ final class SidebarFaviconView: NSImageView {
     static let darkPeekPlaceholder = placeholder(color: NSColor.white.withAlphaComponent(0.15))
     static let lightPeekPlaceholder = placeholder(color: NSColor.black.withAlphaComponent(0.15))
 
-    private var shown: (NSImage?, Bool, Bool)?
+    private var shown: (NSImage?, Bool, Bool, CGFloat)?
 
     init(size: CGFloat = CraMetrics.favicon) {
         super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
@@ -469,11 +469,11 @@ final class SidebarFaviconView: NSImageView {
     override var mouseDownCanMoveWindow: Bool { false }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func show(_ icon: NSImage?, flip: Bool, colors: SidebarColors) {
+    func show(_ icon: NSImage?, flip: Bool, colors: SidebarColors, size: CGFloat? = nil) {
+        let size = size ?? frame.width
         let pageTint = icon === Self.lightPageIcon ? colors.pageIconInk : nil
-        if let s = shown, s.0 === icon, s.1 == flip, s.2 == colors.isDark, pageTint == nil || pageTint == contentTintColor { return }
-        shown = (icon, flip, colors.isDark)
-        let size = frame.width
+        if let s = shown, s.0 === icon, s.1 == flip, s.2 == colors.isDark, s.3 == size, pageTint == nil || pageTint == contentTintColor { return }
+        shown = (icon, flip, colors.isDark, size)
         if let icon {
             imageScaling = .scaleProportionallyUpOrDown
             if flip {

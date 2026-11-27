@@ -46,6 +46,13 @@ for (id, name) in [("original", "Original"), ("candy", "Candy"), ("hologram", "H
     try preview.write(to: previews.appendingPathComponent(id + ".tiff"))
 }
 
+let favorites = output.appendingPathComponent("brand/favorites", isDirectory: true)
+try files.createDirectory(at: favorites, withIntermediateDirectories: true)
+for name in ["GmailAppTrayIcon", "YouTubeAppTrayIcon", "WhatsAppAppTrayIcon"] {
+    guard let data = catalog.image(forResource: name)?.tiffRepresentation(using: .lzw, factor: 1) else { continue }
+    try data.write(to: favorites.appendingPathComponent(name + ".tiff"))
+}
+
 // These images accompany working controls in the Settings window. Keep all native scales.
 let settings = output.appendingPathComponent("brand/settings", isDirectory: true)
 try files.createDirectory(at: settings, withIntermediateDirectories: true)

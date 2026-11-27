@@ -336,6 +336,7 @@ private final class LibraryRailButton: NSView {
         label.stringValue = page.title
         label.alignment = .center
         addSubview(label)
+        setAccessibilityElement(true)
         setAccessibilityLabel(page.title)
         setAccessibilityRole(.button)
     }
@@ -414,6 +415,8 @@ private final class LibraryRailButton: NSView {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { onPress() }
     }
 
+    override func accessibilityPerformPress() -> Bool { onPress(); return true }
+
     /// cra://debug?libraryRail: the pointer on the tile or gone, and the button down or up.
     func debug(hover: Bool?, press: Bool?) {
         if let hover { hovering = hover }
@@ -462,7 +465,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
     private let searchBox = NSView()
     private let searchGlyph = NSImageView()
     private let field = NSTextField()
-    private let menuButton = NSView()
+    private let menuButton = LibraryActionView()
     private let menuGlyph = NSImageView()
     private let filterLabel = NSTextField.sidebarLabel(size: 14, weight: .medium)
     private let scroll = SidebarListScrollView()
@@ -497,7 +500,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: 14)
+        field.font = .systemFont(ofSize: 14, weight: .medium)
         field.placeholderString = page.searchPrompt
         field.usesSingleLineMode = true
         field.cell?.isScrollable = true
@@ -517,6 +520,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         menuButton.setAccessibilityElement(true)
         menuButton.setAccessibilityRole(.button)
         menuButton.setAccessibilityLabel("Filter")
+        menuButton.press = { [weak self] in self?.filtering = true }
         addSubview(menuButton)
         let column = NSTableColumn(identifier: .init("row"))
         table.addTableColumn(column)
@@ -714,13 +718,13 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         menuButton.isHidden = !hasFilter || filtering
         searchBox.isHidden = filtering
         let fw: CGFloat = 73
-        searchBox.frame = NSRect(x: 7, y: 10, width: max(0, w - 7 - 8 - (hasFilter ? 7 + fw : 0)), height: 36)
+        searchBox.frame = NSRect(x: 7, y: 10, width: max(0, w - 7 - 8 - (hasFilter ? 4 + fw : 0)), height: 36)
         menuButton.frame = NSRect(x: w - 8 - fw, y: 10, width: fw, height: 36)
-        filterLabel.frame = NSRect(x: 31, y: (36 - 18) / 2, width: fw - 33, height: 18)
+        filterLabel.frame = NSRect(x: 27, y: 8, width: fw - 33, height: 18)
         let gw = searchGlyph.image?.size.width ?? 14
-        searchGlyph.frame = NSRect(x: 12, y: 0, width: gw, height: 36)
+        searchGlyph.frame = NSRect(x: 14, y: 0, width: gw, height: 36)
         let fh = ceil(field.intrinsicContentSize.height)
-        let fx = 12 + gw + 10
+        let fx = 14 + gw + 12
         field.frame = NSRect(x: fx - SidebarText.inset, y: (36 - fh) / 2, width: max(0, searchBox.bounds.width - fx - 12) + 2 * SidebarText.inset, height: fh)
         // Arc leaves room between the search and the first item (Arc 1.172.1, 8 Nov 2026, 2x stills):
         // 10.5 pt to a boost's card, 15 pt to the first media tile's; a day header brings its own.
@@ -901,7 +905,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             let host = NSHostingView(rootView: EaselExportCard(action: {}).frame(width: max(1, bounds.width)))
             return ceil(host.fittingSize.height)
         }
-        if case .header = rows[row] { return 40 }
+        if case .header = rows[row] { return page == .downloads ? 37 : 40 }
         // The list's own width: the table may not have its width yet when this is first asked.
         if case .media = rows[row] { return MediaGridMetrics.rowHeight(width: bounds.width) }
         if case .easels = rows[row] { return MediaGridMetrics.rowHeight(width: bounds.width) }
@@ -1046,7 +1050,7 @@ private final class LibraryTable: NSTableView {
 }
 
 private final class LibraryHeaderCell: NSView {
-    private let label = NSTextField.sidebarLabel(size: 13, weight: .semibold)
+    private let label = NSTextField.sidebarLabel(size: 12, weight: .semibold)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -1064,13 +1068,12 @@ private final class LibraryHeaderCell: NSView {
 
     override func layout() {
         super.layout()
-        // 11 pt in, 18 pt above, 6 pt below.
-        label.frame = NSRect(x: 11 - SidebarText.inset, y: 18, width: bounds.width - 11, height: 16)
+        // The Today heading starts 11 pt inside the list.
+        label.frame = NSRect(x: 11 - SidebarText.inset, y: 17, width: bounds.width - 11, height: 16)
     }
 }
 
-/// An archived tab (24 pt icon tile, title over URL) or a download (32 pt thumbnail, name over
-/// age): 52 pt tall inside 4 × 2 pt of padding, the space's hover fill under the pointer.
+/// An archived tab or download, with the preview beside its title and site details.
 private final class LibraryItemCell: NSView, NSDraggingSource {
     private let card = FlippedView()
     private let tile = NSView()
@@ -1089,7 +1092,7 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
     private let binButton = NSImageView()
     private let restoreButton = NSImageView()
     /// A download's ••• on hover (Arc 1.17x, #649): Arc's row menu from a click, as a right-click gives it.
-    private let moreButton = NSView()
+    private let moreButton = LibraryActionView()
     private let moreGlyph = NSImageView()
     private var listed: DownloadHistory.Listed?
     private var downAt: NSPoint?
@@ -1133,6 +1136,10 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
         moreButton.setAccessibilityElement(true)
         moreButton.setAccessibilityRole(.button)
         moreButton.setAccessibilityLabel("More")
+        moreButton.press = { [weak self] in
+            guard let self, let menu = downloadMenu() else { return }
+            menu.popUp(positioning: nil, at: NSPoint(x: moreButton.bounds.midX, y: moreButton.bounds.midY), in: moreButton)
+        }
         moreGlyph.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 14, weight: .semibold))
         moreGlyph.imageScaling = .scaleNone
         moreButton.addSubview(moreGlyph)
@@ -1195,7 +1202,13 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
         case .finished(let e):
             download = e
             image = DownloadHistory.shared.thumbnail(for: e.path)
-            detail.stringValue = Self.age.localizedString(for: min(e.date, Date()), relativeTo: Date())
+            if let host = e.sourceHost {
+                let kind = DownloadRowMenu.kind(of: e.name)?.name
+                    ?? UTType(filenameExtension: (e.name as NSString).pathExtension)?.localizedDescription ?? "File"
+                detail.stringValue = "\(kind) from \(host)"
+            } else {
+                detail.stringValue = Self.age.localizedString(for: min(e.date, Date()), relativeTo: Date())
+            }
         case .live(let l):
             download = nil
             image = NSWorkspace.shared.icon(for: UTType(filenameExtension: (l.name as NSString).pathExtension) ?? .data)
@@ -1230,12 +1243,13 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
 
     override func layout() {
         super.layout()
-        card.frame = bounds.insetBy(dx: 4, dy: 2)
+        card.frame = isDownloadRow ? NSRect(x: 7, y: 0, width: max(0, bounds.width - 16), height: bounds.height)
+                                   : bounds.insetBy(dx: 4, dy: 2)
         let h = card.bounds.height
-        // Archived: 24 pt tile 9 pt in; download: 32 pt thumbnail 5 pt in; the text 10 pt after.
+        // Both rows keep their text origin fixed as the file preview changes size.
         let isDownload = isDownloadRow
-        let t: CGFloat = isDownload ? 32 : 24
-        let x: CGFloat = isDownload ? 5 : 9
+        let t: CGFloat = isDownload ? 26 : 24
+        let x: CGFloat = 9
         tile.frame = NSRect(x: x, y: (h - t) / 2, width: t, height: t)
         icon.frame = NSRect(x: (t - 16) / 2, y: (t - 16) / 2, width: 16, height: 16)
         // Arc's archived row on hover: the bin and the restore arrow 34 pt apart, 14 pt from the right.
@@ -1247,16 +1261,17 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
         restoreButton.contentTintColor = ink.withAlphaComponent(0.6)
         restoreButton.frame = NSRect(x: card.bounds.width - 14 - 24, y: (h - 24) / 2, width: 24, height: 24)
         binButton.frame = restoreButton.frame.offsetBy(dx: -34, dy: 0)
-        // Arc's download row on hover (#649's capture): a 32 × 30 pt ••• square 11 pt from the right.
+        // Arc's download row on hover (#649): 32 pt square, trailing inset 12 pt.
         let showsMore = hovering && isDownloadRow && listed != nil
         moreButton.isHidden = !showsMore
-        moreButton.frame = NSRect(x: card.bounds.width - 11 - 32, y: (h - 30) / 2, width: 32, height: 30)
+        moreButton.frame = NSRect(x: card.bounds.width - 12 - 32, y: (h - 32) / 2, width: 32, height: 32)
         moreButton.layer?.backgroundColor = colors.hoverFill.cgColor
         moreGlyph.contentTintColor = ink.withAlphaComponent(0.75)
-        moreGlyph.frame = moreButton.bounds
+        moreGlyph.frame = moreButton.bounds.offsetBy(dx: 1, dy: -1)
         // HStack(spacing: 10) ends in a Spacer, so the text stops 10 + 8 pt short of the edge.
-        let end = showsButtons ? binButton.frame.minX - 8 : showsMore ? moreButton.frame.minX - 8 : card.bounds.width - 18
-        let tx = x + t + 10, tw = max(0, end - tx)
+        let end = showsButtons ? binButton.frame.minX - 8 : showsMore ? moreButton.frame.minX - 16 : card.bounds.width - 18
+        let tx: CGFloat = isDownload ? 44 : x + t + 10
+        let tw = max(0, end - tx)
         // VStack(spacing: 1) of 17 + 15, centred.
         let top = (h - 33) / 2
         title.frame = NSRect(x: tx - SidebarText.inset, y: top, width: tw + 2 * SidebarText.inset, height: 17)
@@ -1301,6 +1316,17 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         context == .outsideApplication ? [.copy, .generic] : .copy
+    }
+}
+
+/// The containing row handles mouse input. VoiceOver activates the individual button.
+private final class LibraryActionView: NSView {
+    var press: (() -> Void)?
+
+    override func accessibilityPerformPress() -> Bool {
+        guard !isHidden, let press else { return false }
+        press()
+        return true
     }
 }
 

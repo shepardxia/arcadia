@@ -1518,7 +1518,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         }
     }
 
-    func browserManager(download: CraDownloadInfo) {
+    func browserManager(download: CraDownloadInfo, incognito: Bool) {
+        updateDownload(download, sourceHost: incognito ? nil : DownloadList.sourceHost(for: download.url))
+    }
+
+    private func updateDownload(_ download: CraDownloadInfo, sourceHost: String?) {
         let name = (download.fullPath as NSString).lastPathComponent.isEmpty ? download.suggestedName : (download.fullPath as NSString).lastPathComponent
         if download.state == .inProgress, !finishedDownloads.contains(download.identifier),
            let tab = browsers.downloadSourceTab, let item = store.item(tab), let t = item.tab {
@@ -1541,13 +1545,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         DownloadHistory.shared.report(id: download.identifier, name: name, path: download.fullPath, received: download.receivedBytes,
                                       total: download.totalBytes, percent: download.percent, complete: download.state == .complete,
                                       cancelled: download.state == .cancelled, failed: download.state == .interrupted,
-                                      paused: download.paused)
+                                      paused: download.paused, sourceHost: sourceHost)
         updateRecentDownload(download)
         if download.state == .cancelled || download.state == .interrupted || (download.state == .complete && download.fullPath.isEmpty) {
             TidyDownloadsService.shared.cancel(download.identifier, window: windowID)
         }
         if download.state == .complete, !download.fullPath.isEmpty, finishedDownloads.insert(download.identifier).inserted {
-            DownloadHistory.shared.add(path: download.fullPath, profile: browsers.downloadSourceTab.map(store.profileDirectoryName(item:)) ?? profileDirectoryName)
+            DownloadHistory.shared.add(path: download.fullPath, profile: browsers.downloadSourceTab.map(store.profileDirectoryName(item:)) ?? profileDirectoryName,
+                                       sourceHost: sourceHost ?? known?.sourceHost)
             // The address's scheme only, never the file: scenarios wait for this line.
             CraLog.note("Download finished from a \(URL(string: download.url)?.scheme ?? "unknown"): address")
             let id = download.identifier
@@ -1606,7 +1611,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             info.receivedBytes = size ?? 0
             info.percent = state == .complete ? 100 : t.percent
             info.state = state
-            browserManager(download: info)
+            info.url = ""
+            updateDownload(info, sourceHost: t.sourceHost)
         }
     }
 

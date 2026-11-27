@@ -454,7 +454,7 @@ final class PopupTestStore {
 
 final class PopupTestMainWindow {
     func showWindow(_ sender: Any?) {}
-    func browserManager(download: CraDownloadInfo) {}
+    func browserManager(download: CraDownloadInfo, incognito: Bool) {}
 }
 
 enum HitchMonitor {

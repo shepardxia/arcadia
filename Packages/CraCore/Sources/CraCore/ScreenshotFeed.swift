@@ -9,7 +9,7 @@ import Foundation
 ///
 /// The Library button's "Show media" menu ticks Screenshots for this too (Arc's
 /// `HomeBadgingSourcePreference`), on by default; Library ▸ Media's own Show Media switch doesn't
-/// hold it back. A screenshot taken off with Hide from Cra stays off, here and on Library ▸ Media.
+/// hold it back. A screenshot taken off with Hide from Arc stays off, here and on Library ▸ Media.
 public enum ScreenshotFeed {
     /// How long a screenshot stays in the list: the ones taken in the last day.
     public static let window: TimeInterval = 24 * 60 * 60

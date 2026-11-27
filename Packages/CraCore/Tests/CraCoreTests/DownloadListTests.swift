@@ -6,6 +6,16 @@ import Testing
 struct DownloadListTests {
     let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 
+    @Test func librarySourceNames() throws {
+        #expect(DownloadList.sourceHost(for: "https://example.org:8443/releases/file.zip?token=abc") == "example.org")
+        #expect(DownloadList.sourceHost(for: "blob:https://example.org/opaque-id") == "example.org")
+        #expect(DownloadList.sourceHost(for: "file:///Downloads/file.zip") == nil)
+        #expect(DownloadList.sourceHost(for: "data:text/plain,hello") == nil)
+        let legacy = #"{"id":"504BA234-09F0-457D-B557-305B3D5091A8","path":"/Downloads/old.zip","date":0}"#
+        let entry = try JSONDecoder().decode(DownloadList.Entry.self, from: Data(legacy.utf8))
+        #expect(entry.sourceHost == nil)
+    }
+
     func entry(_ name: String, at s: TimeInterval) -> DownloadList.Entry {
         DownloadList.Entry(id: UUID(), path: "/Downloads/" + name, date: t0.addingTimeInterval(s))
     }

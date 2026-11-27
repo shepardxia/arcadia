@@ -109,7 +109,7 @@ protocol BrowserManagerDelegate: AnyObject {
     func browserManager(statusMessage: String, tabID: UUID?)
     func browserManager(findState state: AskOnPage.FindState)
     func browserManager(findAction action: CraFindAction)
-    func browserManager(download: CraDownloadInfo)
+    func browserManager(download: CraDownloadInfo, incognito: Bool)
     func browserManager(fullscreen: Bool, tabID: UUID)
     /// Arc's toast for what a page took (its full screen, the pointer): ExclusiveAccessNotice.
     func browserManager(exclusiveAccessToast toast: ExclusiveAccessNotice.Toast, tabID: UUID)
@@ -2352,7 +2352,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     func browser(_ browser: CraBrowser, didUpdateDownload download: CraDownloadInfo) {
         // The delegate reads it during the call: Tidy Downloads names the file from that tab.
         downloadSourceTab = tabID(of: browser)
-        delegate?.browserManager(download: download)
+        delegate?.browserManager(download: download, incognito: browser.isIncognito)
         downloadSourceTab = nil
     }
 

@@ -4,6 +4,14 @@ import Foundation
 /// reporting on, or that ended without a file (this session only). Two places show them: the tray
 /// over the Library button and Library ▸ Downloads.
 public enum DownloadList {
+    /// Only the website name appears in a Library subtitle. Blob downloads keep their originating site.
+    public static func sourceHost(for address: String) -> String? {
+        let address = address.hasPrefix("blob:") ? String(address.dropFirst(5)) : address
+        guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http" else { return nil }
+        return url.host
+    }
+
     /// A finished download, as saved in downloads.json.
     public struct Entry: Codable, Identifiable, Equatable, Sendable {
         public let id: UUID
@@ -13,11 +21,14 @@ public enum DownloadList {
         /// for Arc's Filter ▸ Profiles on Library ▸ Downloads.
         public var profile: String?
 
-        public init(id: UUID, path: String, date: Date, profile: String? = nil) {
+        public var sourceHost: String?
+
+        public init(id: UUID, path: String, date: Date, profile: String? = nil, sourceHost: String? = nil) {
             self.id = id
             self.path = path
             self.date = date
             self.profile = profile
+            self.sourceHost = sourceHost
         }
 
         public var name: String { (path as NSString).lastPathComponent }
@@ -28,6 +39,7 @@ public enum DownloadList {
         public let id: UInt32
         public var name: String
         public var path: String
+        public var sourceHost: String?
         public var started: Date
         public var received: Int64
         public var total: Int64

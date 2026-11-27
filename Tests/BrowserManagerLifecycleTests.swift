@@ -2901,7 +2901,7 @@ private final class Observer: BrowserManagerDelegate {
     var findActions: [CraFindAction] = []
     func browserManager(findState state: AskOnPage.FindState) { findStates.append(state) }
     func browserManager(findAction action: CraFindAction) { findActions.append(action) }
-    func browserManager(download: CraDownloadInfo) { onDownload?(download) }
+    func browserManager(download: CraDownloadInfo, incognito: Bool) { onDownload?(download) }
     var fullscreenChanges: [(fullscreen: Bool, tab: UUID)] = []
     func browserManager(fullscreen: Bool, tabID: UUID) { fullscreenChanges.append((fullscreen, tabID)) }
     func browserManager(exclusiveAccessToast toast: ExclusiveAccessNotice.Toast, tabID: UUID) {}

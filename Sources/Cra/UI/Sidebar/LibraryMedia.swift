@@ -280,7 +280,7 @@ struct MediaOptInCard: View {
 }
 
 /// Arc's menu on a media pick (the tile's right-click, the preview's ⋯): Copy Image, Send via
-/// iMessage, AirDrop, Show in Finder, Hide from Cra (CraCore MediaLibrary.Action).
+/// iMessage, AirDrop, Show in Finder, Hide from Arc (CraCore MediaLibrary.Action).
 @MainActor
 enum MediaMenu {
     static func make(for file: MediaLibrary.File, store: SidebarStore, done: @escaping (MediaLibrary.Action) -> Void = { _ in }) -> NSMenu {

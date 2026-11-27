@@ -65,7 +65,7 @@ final class DownloadHistory {
         badgeExpiry = nil
         mediaBadge = nil
     }
-    /// Hide from Cra on a screenshot: it stays off the list and Library ▸ Media.
+    /// Hide from Arc on a screenshot: it stays off the list and Library ▸ Media.
     @ObservationIgnored var hideMedia: (String) -> Void = { _ in }
     /// When a download last stopped running (finished, failed or cancelled), for the bin.
     @ObservationIgnored private(set) var lastEnded: Date?
@@ -92,7 +92,7 @@ final class DownloadHistory {
     /// Chromium's report on a download: running ones update their row, a finished one leaves for
     /// `add(path:)`, a failed or cancelled one stays listed for this session.
     func report(id: UInt32, name: String, path: String, received: Int64, total: Int64, percent: Int,
-                complete: Bool, cancelled: Bool, failed: Bool, paused: Bool = false, now: Date = Date()) {
+                complete: Bool, cancelled: Bool, failed: Bool, paused: Bool = false, sourceHost: String? = nil, now: Date = Date()) {
         if complete {
             if live.contains(where: { $0.id == id }) { lastEnded = now }
             live.removeAll { $0.id == id }
@@ -110,6 +110,7 @@ final class DownloadHistory {
         l.updated = now
         // Paused or resumed: the wait for bytes starts again.
         if received != l.received || (paused && !failed && !cancelled) != l.paused { l.moved = now }
+        if let sourceHost { l.sourceHost = sourceHost }
         l.name = name
         if !path.isEmpty { l.path = path }
         l.received = received
@@ -171,8 +172,8 @@ final class DownloadHistory {
     func isScreenshot(_ e: Entry) -> Bool { screenshots.contains { $0.id == e.id } }
 
     @discardableResult
-    func add(path: String, profile: String? = nil) -> Entry {
-        let entry = Entry(id: UUID(), path: path, date: Date(), profile: profile)
+    func add(path: String, profile: String? = nil, sourceHost: String? = nil) -> Entry {
+        let entry = Entry(id: UUID(), path: path, date: Date(), profile: profile, sourceHost: sourceHost)
         entries.append(entry)
         if entries.count > 200 { entries.removeFirst(entries.count - 200) }
         file.save(entries)

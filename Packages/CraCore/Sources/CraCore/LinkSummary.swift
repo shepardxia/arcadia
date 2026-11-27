@@ -63,13 +63,13 @@ public enum LinkSummaryPolicy {
         return """
         (() => {
           const vv = visualViewport;
-          const el = document.elementFromPoint(\(Double(pointer.x)) * vv.width + vv.offsetLeft, \(Double(pointer.y)) * vv.height + vv.offsetTop);
-          const a = el && el.closest && el.closest('a[href], area[href]');
+          \(PageLink.script)
+          const a = linkAt(\(Double(pointer.x)) * vv.width + vv.offsetLeft, \(Double(pointer.y)) * vv.height + vv.offsetTop);
           if (!a) return null;
           const arc = \(list).some(s => [...document.querySelectorAll(s)].some(m => (m.closest('a') || m) === a));
           const r = a.getBoundingClientRect();
           return {x: (r.left - vv.offsetLeft) / vv.width, y: (r.top - vv.offsetTop) / vv.height,
-                  width: r.width / vv.width, height: r.height / vv.height, arc, href: a.href};
+                  width: r.width / vv.width, height: r.height / vv.height, arc, href: linkAddress(a)};
         })()
         """
     }

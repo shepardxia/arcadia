@@ -127,12 +127,19 @@ final class EaselLivePage {
     func click(at p: Easel.Point, open: @escaping (String) -> Void) {
         guard let b = browser, prepared, let area = capture.area else { return }
         let x = p.x + area.x, y = p.y + area.y
-        let probe = "(() => { const a = document.elementFromPoint(\(x), \(y))?.closest('a[href]'); return a ? a.href : ''; })()"
-        b.sendDevToolsMethod("Runtime.evaluate", params: Self.json(["expression": probe, "returnByValue": true])) { [weak self] result, _ in
+        let navigation = b.navigationStarts
+        let probe = """
+        (() => {
+          \(PageLink.script)
+          const a = linkAt(\(x), \(y));
+          return a ? linkAddress(a) : '';
+        })()
+        """
+        b.evaluate(inIsolatedWorld: PageScript.world, params: Self.json(["expression": probe, "returnByValue": true])) { [weak self, weak b] result, _ in
             let href = result.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
                 .flatMap { ($0["result"] as? [String: Any])?["value"] as? String } ?? ""
             DispatchQueue.main.async {
-                guard let self, self.browser != nil else { return }
+                guard let self, let b, self.browser === b, b.navigationStarts == navigation else { return }
                 if let url = Easel.webAddress(href) { open(url); return }
                 self.press(x: x, y: y)
             }

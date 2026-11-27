@@ -244,15 +244,13 @@ public enum PeekLayout {
         return """
         (() => {
           const vv = visualViewport;
-          const up = e => e.parentElement || (e.parentNode && e.parentNode.host) || null;
-          const link = e => { for (; e; e = up(e)) if (e.matches && e.matches('a[href], area[href]')) return e; return null; };
-          const deep = find => { let e = find(document); while (e && e.shadowRoot) { const i = find(e.shadowRoot); if (!i || i === e) break; e = i; } return e; };
+          \(PageLink.script)
           const px = \(x) * vv.width + vv.offsetLeft, py = \(y) * vv.height + vv.offsetTop;
-          let a = isFinite(px) ? link(deep(r => r.elementFromPoint(px, py))) : null;
-          if (!a) a = link(deep(r => r.activeElement));
+          let a = isFinite(px) ? linkAt(px, py) : null;
+          if (!a) a = enclosingLink(deepestElement(r => r.activeElement));
           window.__craPeekSource = a ? new WeakRef(a) : null;
           window.__craPeekID = "\(id?.uuidString ?? "")";
-          window.__craPeekHref = a ? (typeof a.href === 'string' ? a.href : new URL(a.href.baseVal, a.baseURI).href) : null;
+          window.__craPeekHref = a ? linkAddress(a) : null;
           return a ? {...\(sourceRectJS), href: window.__craPeekHref} : null;
         })()
         """
@@ -270,21 +268,14 @@ public enum PeekLayout {
           const vv = visualViewport;
           const samePeek = window.__craPeekID === "\(id?.uuidString ?? "")";
           const href = \(address) ?? (samePeek ? window.__craPeekHref : null);
-          const addressOf = e => typeof e.href === 'string' ? e.href : new URL(e.href.baseVal, e.baseURI).href;
+          \(PageLink.script)
           let a = samePeek ? window.__craPeekSource?.deref() : null;
-          if (!(a && a.isConnected && a.matches('a[href], area[href]') && addressOf(a) === href)) {
+          if (!(a && a.isConnected && a.matches('a[href], area[href]') && linkAddress(a) === href)) {
             a = null;
             if (href) {
               const px = \(x) * vv.width + vv.offsetLeft, py = \(y) * vv.height + vv.offsetTop;
-              let here = Number.isFinite(px) ? document.elementFromPoint(px, py) : null;
-              while (here?.shadowRoot) {
-                const inner = here.shadowRoot.elementFromPoint(px, py);
-                if (!inner || inner === here) break;
-                here = inner;
-              }
-              for (; here; here = here.parentElement || here.getRootNode().host) {
-                if (here.matches('a[href], area[href]') && addressOf(here) === href) { a = here; break; }
-              }
+              const here = Number.isFinite(px) ? linkAt(px, py) : null;
+              if (here && linkAddress(here) === href) a = here;
               if (!a) {
                 let best = Infinity;
                 const roots = [document];
@@ -292,7 +283,7 @@ public enum PeekLayout {
                   const root = roots.pop();
                   for (const e of root.querySelectorAll('*')) {
                     if (e.shadowRoot) roots.push(e.shadowRoot);
-                    if (!e.matches('a[href], area[href]') || addressOf(e) !== href) continue;
+                    if (!e.matches('a[href], area[href]') || linkAddress(e) !== href) continue;
                     const r = e.getBoundingClientRect();
                     if (!r.width || !r.height || r.right <= vv.offsetLeft || r.bottom <= vv.offsetTop ||
                         r.left >= vv.offsetLeft + vv.width || r.top >= vv.offsetTop + vv.height) continue;

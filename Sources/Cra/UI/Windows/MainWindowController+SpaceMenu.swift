@@ -43,7 +43,7 @@ extension MainWindowController {
         guard let window else { return }
         if let open = window.childWindows?.first(where: { $0 is StyleEditorPanel }) { open.close() }
         let store = self.store, id = space.id
-        let editor = SpaceStyleEditor(theme: space.theme) { theme in store.previewTheme(theme, forSpace: id) }
+        let editor = SpaceStyleEditor(theme: space.theme, appearance: Bindable(store).settings.websiteAppearance) { theme in store.previewTheme(theme, forSpace: id) }
         // The card sits 12 pt into its 382 × 534 pt window (19 pt above the bottom), room for the shadow.
         let size = NSSize(width: 382, height: 534)
         // From a Spaces page card Arc puts it flush with the card's right edge.

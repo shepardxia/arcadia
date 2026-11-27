@@ -51,17 +51,18 @@ struct SidebarBackdropTests {
                                         tintAvailable: true, vibrant: vibrant, lightMaterial: true).source == .desktopTint)
     }
 
-    /// The material follows the space's Light or Dark, as Arc's follows its own appearance, and Auto
-    /// follows macOS, as Arc on Automatic does (#455).
+    /// One browser-wide appearance selects the material under every Space.
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/455"))
-    func materialFollowsTheSpacesAppearance() {
+    func materialFollowsTheBrowserAppearance() {
         let light = SpaceThemeVariants.theme(key: ["#26456B"], intensity: 0.8, noise: 0, appearance: "light")
         let dark = SpaceThemeVariants.theme(key: ["#26456B"], intensity: 0.8, noise: 0, appearance: "dark")
         let auto = SpaceThemeVariants.theme(key: ["#26456B"], intensity: 0.8, noise: 0, appearance: "auto")
         for systemDark in [false, true] {
-            #expect(light.usesLightMaterial(systemDark: systemDark))
-            #expect(!dark.usesLightMaterial(systemDark: systemDark))
-            #expect(auto.usesLightMaterial(systemDark: systemDark) == !systemDark)
+            for theme in [light, dark, auto] {
+                #expect(theme.usesLightMaterial(systemDark: systemDark) == !systemDark)
+                #expect(theme.usesLightMaterial(systemDark: systemDark, forcedDark: false))
+                #expect(!theme.usesLightMaterial(systemDark: systemDark, forcedDark: true))
+            }
         }
         // A navy space on Light keeps white text: the material changes, not the colour's own reading.
         #expect(light.isDark && dark.isDark)

@@ -64,9 +64,24 @@ public enum SpaceColorPresets {
         page(of: key).map { pages[$0].wheel } ?? (key.count > 1 ? .analogous : .complimentary)
     }
 
-    /// A new space's theme: one of Arc's bright colours, one colour on Auto.
+    /// Old Arc imports saved the original gradient stops but discarded the wheel.
+    /// Its two possible sets put the second handle at distinct angles in Display P3.
+    public static func editorWheel(for theme: SpaceTheme, colors: [String]) -> SpaceThemeWheel {
+        if let saved = theme.wheel ?? theme.background?.wheel { return saved }
+        guard theme.key == nil, theme.background != nil, colors.count >= 2 else { return wheel(of: colors) }
+        let first = SpaceColorWheel.padHSB(colors[0]), second = SpaceColorWheel.padHSB(colors[1])
+        guard first.saturation > 0.01, second.saturation > 0.01 else { return wheel(of: colors) }
+        func distance(_ wheel: SpaceThemeWheel) -> Double {
+            let offset = SpaceColorWheel.offsets(wheel, count: colors.count)[1]
+            let difference = abs(second.hue - first.hue - offset).truncatingRemainder(dividingBy: 360)
+            return min(difference, 360 - difference)
+        }
+        return distance(.complimentary) < distance(.analogous) ? .complimentary : .analogous
+    }
+
+    /// A new space starts with one of Arc's Brand colors.
     public static func newSpaceTheme(index: Int = Int.random(in: 0..<9)) -> SpaceTheme {
-        SpaceThemeVariants.theme(key: [brand[index % brand.count]], intensity: 0.8, noise: 0, appearance: "auto")
+        SpaceThemeVariants.fromPad(key: [brand[index % brand.count]], intensity: 0.8, noise: 0)
     }
 }
 

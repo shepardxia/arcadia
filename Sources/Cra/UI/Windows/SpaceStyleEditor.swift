@@ -9,26 +9,19 @@ import SwiftUI
 /// between paging arrows, five pages of Arc's catalog colours (SpaceColorPresets); a wave slider
 /// for the intensity and a dotted dial for the grain. Every change goes to `onChange` at once (the
 /// caller previews it); nothing here writes. Like Arc's editor state it keeps the pad's colours,
-/// the intensity, the grain and Auto / Light / Dark, and builds the theme from them
-/// (SpaceThemeVariants): one colour is Arc's one-dot fill, two or three a gradient, and Auto
-/// always gets a light and a dark half (#155).
+/// the intensity and grain. The appearance buttons use the same setting as View ▸ Appearance.
 struct SpaceStyleEditor: View {
     @State private var theme: SpaceTheme
     @State private var pad: PadState
+    @Binding var appearance: WebsiteAppearance
     let onChange: (SpaceTheme) -> Void
 
-    init(theme: SpaceTheme, onChange: @escaping (SpaceTheme) -> Void) {
+    init(theme: SpaceTheme, appearance: Binding<WebsiteAppearance>, onChange: @escaping (SpaceTheme) -> Void) {
         _theme = State(initialValue: theme)
-        // A one-colour theme stores its colour twice (a flat fill): one handle on the pad.
-        let originals = theme.background.map { background in
-            (Array(background.base.prefix(2)) + Array((background.overlay ?? []).suffix(1))).map { stop in
-                func byte(_ value: Double) -> Int { Int((min(1, max(0, value)) * 255).rounded()) }
-                return String(format: "#%02X%02X%02X", byte(stop.red), byte(stop.green), byte(stop.blue))
-            }
-        }
-        let key = theme.key ?? originals ?? (theme.solid || Set(theme.colors).count == 1 ? Array(theme.colors.prefix(1)) : theme.colors)
-        _pad = State(initialValue: PadState(key: key, wheel: theme.wheel ?? SpaceColorPresets.wheel(of: key),
-                                            intensity: theme.background?.intensity ?? theme.intensity, noise: theme.noise, texture: theme.texture, appearance: theme.appearance))
+        _appearance = appearance
+        let key = theme.editorColors
+        _pad = State(initialValue: PadState(key: key, wheel: SpaceColorPresets.editorWheel(for: theme, colors: key),
+                                            intensity: theme.backdrop.intensity ?? theme.intensity, noise: theme.noise, texture: theme.texture))
         // The page with the space's colour, else the one shown last (Arc: currentThemeEditorPresetPage).
         let last = UserDefaults.standard.integer(forKey: Self.pageKey)
         _swatchPage = State(initialValue: SpaceColorPresets.page(of: key)
@@ -38,13 +31,12 @@ struct SpaceStyleEditor: View {
 
     private static let pageKey = "themeEditorPresetPage"
 
-    /// Arc's card follows its appearance, which the sun and moon set: here the pad's Light or Dark (#455).
-    private var lightCard: Bool { SpaceTheme.isLight(pad.appearance, systemDark: SystemAppearance.shared.isDark) }
+    private var lightCard: Bool { !(appearance.forcesDark ?? SystemAppearance.shared.isDark) }
     @State private var swatchPage: Int
 
     var body: some View {
         VStack(spacing: 0) {
-            ColorPad(pad: $pad)
+            ColorPad(pad: $pad, appearance: $appearance)
                 .frame(width: 340, height: 340)
                 .padding(.top, 9)
             HStack(spacing: 0) {
@@ -94,13 +86,16 @@ struct SpaceStyleEditor: View {
         .environment(\.editorInk, lightCard ? .black : .white)
         .onChange(of: pad) { old, p in
             var updated = theme
-            if old.key != p.key || old.appearance != p.appearance || old.wheel != p.wheel {
-                updated = SpaceThemeVariants.theme(key: p.key, intensity: p.intensity, noise: p.noise,
-                                                   appearance: p.appearance, wheel: p.wheel)
+            if old.key != p.key || old.wheel != p.wheel {
+                updated = SpaceThemeVariants.fromPad(key: p.key, intensity: p.intensity, noise: p.noise, wheel: p.wheel)
                 updated.texture = p.texture
                 updated.dark?.texture = p.texture
             } else {
                 if old.intensity != p.intensity {
+                    if updated.background == nil { updated.background = theme.backdrop }
+                    if updated.dark != nil && updated.dark?.background == nil {
+                        updated.dark?.background = theme.resolved(systemDark: true).backdrop
+                    }
                     updated.intensity = p.intensity
                     updated.background?.intensity = p.intensity
                     updated.dark?.intensity = p.intensity
@@ -191,8 +186,6 @@ struct PadState: Equatable {
     var intensity: Double
     var noise: Double
     var texture: SpaceThemeTexture = .grain
-    /// "auto", "light" or "dark".
-    var appearance: String
 }
 
 /// The dotted pad, a colour wheel: a handle's angle (clockwise from three o'clock) is its Display P3
@@ -204,6 +197,7 @@ struct PadState: Equatable {
 private struct ColorPad: View {
     @Environment(\.editorInk) private var ink
     @Binding var pad: PadState
+    @Binding var appearance: WebsiteAppearance
     @State private var hoveredKnob: Int?
     @State private var draggingKnob: Int?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -248,7 +242,7 @@ private struct ColorPad: View {
                         .position(Self.point(for: hex, centre: centre))
                 }
                 VStack {
-                    AppearanceToggles(appearance: $pad.appearance).padding(.top, 24)
+                    AppearanceToggles(appearance: $appearance).padding(.top, 24)
                     Spacer()
                     HStack(spacing: 16) {
                         // − takes the last colour too: an empty pad is Arc's colourless theme (#300).
@@ -318,17 +312,17 @@ private struct ColorPad: View {
 /// Auto (sparkles), Light (sun) and Dark (moon) over the pad; the chosen one on a 32 pt tile.
 private struct AppearanceToggles: View {
     @Environment(\.editorInk) private var ink
-    @Binding var appearance: String
+    @Binding var appearance: WebsiteAppearance
 
     var body: some View {
         HStack(spacing: 7.5) {
-            toggle("auto", symbol: "sparkles")
-            toggle("light", symbol: "sun.max.fill")
-            toggle("dark", symbol: "moon.stars.fill")
+            toggle(.automatic, symbol: "sparkles")
+            toggle(.light, symbol: "sun.max.fill")
+            toggle(.dark, symbol: "moon.stars.fill")
         }
     }
 
-    private func toggle(_ value: String, symbol: String) -> some View {
+    private func toggle(_ value: WebsiteAppearance, symbol: String) -> some View {
         Button { appearance = value } label: {
             Image(systemName: symbol)
                 .font(.system(size: 15, weight: .medium))
@@ -336,6 +330,8 @@ private struct AppearanceToggles: View {
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ink.opacity(appearance == value ? 0.12 : 0)))
                 .contentShape(Rectangle())
         }
+        .accessibilityLabel(value.title)
+        .accessibilityAddTraits(appearance == value ? .isSelected : [])
         .buttonStyle(SpaceStyleButtonStyle(opacity: appearance == value ? 0.8 : 0.55, enabled: appearance != value))
     }
 }

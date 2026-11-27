@@ -315,7 +315,7 @@ enum ArcImporter {
             }
             // A space without a theme is Arc's default dark purple, close to Ink. Not the next
             // preset: that shifted every later space onto another colour (issue #30).
-            var sp = ImportedSpace(sourceID: sid, title: title, emoji: icon.emoji, symbol: icon.symbol, theme: ArcThemeImport.theme(from: space) ?? SpaceTheme.presets[0])
+            var sp = ImportedSpace(sourceID: sid, title: title, emoji: icon.emoji, symbol: icon.symbol, theme: ArcThemeImport.theme(from: space) ?? SpaceThemeVariants.defaultSpace)
             let profile = space["profile"] as? NSDictionary
             let own = favoritesByProfile.first { $0.profile.isEqual(profile) }
             sp.favorites = own?.items ?? allFavorites

@@ -138,10 +138,12 @@ public enum ArcThemeImport {
             }
             intensity = 1
         }
+        let wheel = g["wheel"] as? [String: Any]
         return SpaceTheme(colors: colors, intensity: intensity,
                           noise: mods?["noiseFactor"] as? Double ?? 0.15, appearance: appearance, vibrant: vibrant, accent: accent, texture: texture(mods),
                           background: SpaceThemeBackdrop(base: base.map(stop), overlay: overlays.map(stop), intensity: nativeIntensity,
-                                                        translucency: (g["translucencyStyle"] as? String).flatMap(SpaceThemeBackdrop.Translucency.init(rawValue:))))
+                                                        translucency: (g["translucencyStyle"] as? String).flatMap(SpaceThemeBackdrop.Translucency.init(rawValue:)),
+                                                        wheel: SpaceThemeWheel.allCases.first { wheel?[$0.rawValue] != nil }))
     }
 
     /// One flat colour (SpaceTheme.solid). Arc draws it the same whether or not it is

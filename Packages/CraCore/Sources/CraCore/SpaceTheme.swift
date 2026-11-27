@@ -39,6 +39,7 @@ public struct SpaceThemeBackdrop: Codable, Equatable, Sendable {
         }
     }
     public enum Translucency: String, Codable, Sendable { case light, dark, auto }
+    public var wheel: SpaceThemeWheel?
     public var translucency: Translucency?
     public var base: [Stop]
     /// A gradient can have no overlay stops. A simple color has no overlay field.
@@ -54,9 +55,10 @@ public struct SpaceThemeBackdrop: Codable, Equatable, Sendable {
             .init(red: 0.7825282216072083, green: 0.7924899458885193, blue: 1.0133761167526245),
             .init(red: 1.0203664302825928, green: 0.8975197672843933, blue: 0.8998938202857971),
         ]
-        return .init(base: stops, overlay: [], intensity: dark ? 0.8 : intensity, translucency: dark ? .dark : .light)
+        return .init(base: stops, overlay: [], intensity: intensity, translucency: dark ? .dark : .light, wheel: .complimentary)
     }
-    public init(base: [Stop], overlay: [Stop]?, intensity: Double?, translucency: Translucency? = nil) {
+    public init(base: [Stop], overlay: [Stop]?, intensity: Double?, translucency: Translucency? = nil, wheel: SpaceThemeWheel? = nil) {
+        self.wheel = wheel
         self.translucency = translucency
         self.base = base
         self.overlay = overlay
@@ -166,13 +168,35 @@ public struct SpaceTheme: Codable, Equatable {
         self.texture = texture
     }
 
+    /// Imported backgrounds store the first two handles as base stops and the third in the overlay.
+    /// Arc's empty pad also draws two stops, using its fixed light or dark background.
+    public var editorColors: [String] {
+        if let key { return key }
+        let source = backdrop
+        if !vibrant, !solid, source.base.count == 2, source.overlay?.isEmpty == true {
+            let reference = SpaceThemeBackdrop.colourless(dark: appearance == "dark", intensity: 0)
+            if zip(source.base, reference.base).allSatisfy({ a, b in
+                abs(a.red - b.red) < 1e-9 && abs(a.green - b.green) < 1e-9 && abs(a.blue - b.blue) < 1e-9 && a.alpha == b.alpha
+            }) { return [] }
+        }
+        guard let background, !background.base.isEmpty else {
+            return solid || Set(colors).count == 1 ? Array(colors.prefix(1)) : colors
+        }
+        var handles = Array(background.base.prefix(2))
+        if let third = background.overlay?.last(where: { $0.alpha > 0 }) { handles.append(third) }
+        return handles.map { stop in
+            func byte(_ value: Double) -> Int { Int((min(1, max(0, value)) * 255).rounded()) }
+            return String(format: "#%02X%02X%02X", byte(stop.red), byte(stop.green), byte(stop.blue))
+        }
+    }
+
     /// Arc saves the third color-wheel handle as a transparent-to-color vertical overlay.
     public var backdrop: SpaceThemeBackdrop {
         if let background, !background.base.isEmpty { return background }
         // Earlier versions stored only the fitted display colors for the empty wheel.
         if !solid && !vibrant {
             if accent == "#C8CAFF", colors == ["#CDCDFC", "#FFE5E5"] { return .colourless(dark: false, intensity: intensity) }
-            if accent == "#010220", colors == ["#2C273B", "#32263A"] { return .colourless(dark: true, intensity: intensity) }
+            if accent == "#010220", colors == ["#2C273B", "#32263A"] { return .colourless(dark: true, intensity: intensity == 1 ? 0.8 : intensity) }
         }
         let stops = colors.compactMap(SpaceThemeBackdrop.Stop.init(hex:))
         let base = Array(stops.prefix(solid ? 1 : 2))
@@ -225,6 +249,7 @@ public struct SpaceTheme: Codable, Equatable {
                                accent: d.accent, solid: d.solid, texture: d.texture, background: d.background)
             // The pad's colours belong to both halves: the dark one is the editor's too (drawnOverMaterial).
             t.key = key
+            t.wheel = wheel
             t.savedPalette = savedPalette
             return t
         }
@@ -236,13 +261,9 @@ public struct SpaceTheme: Codable, Equatable {
         return t
     }
 
-    /// Whether a one-colour sidebar is drawn over Arc's light material rather than its dark one. Arc's
-    /// follows its own appearance (View ▸ Appearance, which the theme editor's sun and moon set) and
-    /// never changes the colour for it (offline Arc 1.172, 17 Nov 2026); a Cra space's Light or Dark
-    /// stands in for that appearance, and Auto follows macOS, as Arc on Automatic does (#455).
-    /// `forcedDark`: View ▸ Appearance set to Dark (true) or Light (false), nil on Automatic.
+    /// The browser appearance determines the material underneath a Space's colors.
     public func usesLightMaterial(systemDark: Bool, forcedDark: Bool? = nil) -> Bool {
-        Self.isLight(appearance, systemDark: systemDark, forcedDark: forcedDark)
+        !(forcedDark ?? systemDark)
     }
 
     /// Light or Dark as they are, Auto as macOS shows: Arc's appearance setting, which picks the

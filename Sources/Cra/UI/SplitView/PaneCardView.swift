@@ -79,9 +79,8 @@ final class PaneCardView: NSView {
     /// White page card, or Arc's tinted translucent empty pane.
     var hasPage = true { didSet { refreshBackground(); syncShadow(); if floatsToolbar, hasPage != oldValue { needsLayout = true } } }
     var isDark = false { didSet { refreshBackground() } }
-    /// The space's Auto, Light or Dark and how light its colours are: what Arc's card with no tab follows (#669).
-    var ground: (appearance: String, lightness: Double) = ("auto", 0.5) {
-        didSet { if ground != oldValue { refreshBackground() } }
+    var groundLightness = 0.5 {
+        didSet { if groundLightness != oldValue { refreshBackground() } }
     }
     /// The page's own background ("#RRGGBB"; Arc's canvas until it reports one). The page window
     /// trails the card by a frame or more while the window is resized quickly, and a page that is
@@ -222,12 +221,9 @@ final class PaneCardView: NSView {
 
     private func refreshBackground() {
         let noTab = tabID == ShellView.noTabID
-        // With no tab Arc's card follows its appearance (the space's Light or Dark, macOS on Auto), not how dark the
-        // theme reads: white on Light, faint on Dark, a light theme too (#669).
         let veil = CGFloat(noTab
-            ? CardVeil.noTabCard(light: SpaceTheme.isLight(ground.appearance, systemDark: SystemAppearance.shared.isDark,
-                                                                     forcedDark: SystemAppearance.shared.forcedDark),
-                                 groundLightness: ground.lightness)
+            ? CardVeil.noTabCard(light: effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) != .darkAqua,
+                                 groundLightness: groundLightness)
             : CardVeil.white(noTab: false, dark: isDark))
         layer?.backgroundColor = hasPage ? NSColor.clear.cgColor : NSColor(white: 1, alpha: veil).cgColor
         let bar = developerBar ?? toolbarColor.map { NSColor(Color(hex: $0)) } ?? .white

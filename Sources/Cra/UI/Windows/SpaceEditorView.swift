@@ -10,6 +10,7 @@ enum SpaceProfileChoice: Hashable {
 /// card Edit Theme Color… opens: pad, presets, intensity, grain, Auto / Light / Dark). An existing
 /// space shows each change at once (`onPreview`); Cancel puts its theme back, Save writes it.
 struct SpaceEditorView: View {
+    @Binding var appearance: WebsiteAppearance
     let existing: Space?
     let profiles: [BrowserProfile]
     /// The Default profile's name (#666).
@@ -36,10 +37,11 @@ struct SpaceEditorView: View {
                                  "📈", "🧠", "❤️", "⭐️", "🌙", "☕️", "🏃", "📷", "🎬", "🧩", "🪴", "🏔️", "🛠️", "💰", "📝", "🎯"]
 
     /// `initialProfile` is a new space's starting profile (Arc: the focused space's).
-    init(existing: Space?, profiles: [BrowserProfile], defaultProfileName: String = ProfileNames.defaultName, initialProfile: UUID? = nil,
+    init(existing: Space?, appearance: Binding<WebsiteAppearance>, profiles: [BrowserProfile], defaultProfileName: String = ProfileNames.defaultName, initialProfile: UUID? = nil,
          searchEngines: [ChromiumSearchEngine] = [], defaultEngineName: String = "Google",
          onSave: @escaping (String, SpaceIcon, SpaceTheme, SpaceProfileChoice, String, String?) -> Void, onCancel: @escaping () -> Void,
          onPreview: @escaping (SpaceTheme) -> Void = { _ in }) {
+        _appearance = appearance
         self.existing = existing
         self.profiles = profiles
         self.defaultProfileName = defaultProfileName
@@ -85,7 +87,7 @@ struct SpaceEditorView: View {
                     Spacer(minLength: 0)
                 }
                 .frame(width: 260)
-                SpaceStyleEditor(theme: theme) { t in
+                SpaceStyleEditor(theme: theme, appearance: $appearance) { t in
                     theme = t
                     onPreview(t)
                 }

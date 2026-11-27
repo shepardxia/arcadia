@@ -16,6 +16,32 @@ struct ArcThemeImportTests {
         ArcThemeImport.theme(from: spaces[name]!)
     }
 
+    @Test func reopenArcThemeInTheColorEditor() throws {
+        let empty = try #require(Self.theme("gradientAppearanceBasedDark"))
+        for dark in [false, true] {
+            let half = empty.resolved(systemDark: dark)
+            #expect(half.editorColors.isEmpty)
+            var legacy = half
+            legacy.background = nil
+            #expect(legacy.editorColors.isEmpty)
+        }
+        #expect(Self.theme("solidBlueDark")?.editorColors == ["#2861B3"])
+        let gradient = try #require(Self.theme("gradientVibrantLight"))
+        let saved = try JSONDecoder().decode(SpaceTheme.self, from: JSONEncoder().encode(gradient))
+        #expect(saved.editorColors == SpaceColorPresets.pages[1].swatches[5])
+        #expect(saved.background?.wheel == .analogous)
+        let alternate = try #require(Self.theme("gradientVibrantLight") { v in
+            Self.gradient(&v) { $0["wheel"] = ["complimentary": [:] as [String: Any]] }
+        })
+        #expect(SpaceColorPresets.editorWheel(for: alternate, colors: alternate.editorColors) == .complimentary)
+        var oldImport = alternate
+        oldImport.background?.wheel = nil
+        let before = SpaceColorWheel.adding(to: ["#F25E6B"], wheel: .complimentary).key
+        oldImport.background?.base = before.compactMap(SpaceThemeBackdrop.Stop.init(hex:))
+        oldImport.background?.overlay = []
+        #expect(SpaceColorPresets.editorWheel(for: oldImport, colors: oldImport.editorColors) == .complimentary)
+    }
+
     @Test func storedColorsReachNativeControlsAndPageCSSAfterReload() throws {
         var wt = try #require((Self.spaces["gradientAppearanceBasedDark"]?["customInfo"] as? [String: Any])?["windowTheme"] as? [String: Any])
         // Arc's dark switcher selection and developer bar, measured on its default Space.

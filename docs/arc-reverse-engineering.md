@@ -3809,6 +3809,11 @@ properties {URL:…}`) on a local server that answers after 40 s; window capture
   buttons "Set space color to Catalog color: … ColorPickerBrandN") was written as one `single` vibrant light theme; Arc
   writes StorableSidebar.json when the editor commits, not on every change. View ▸ Appearance is Arc's own
   `appearance` default (cleared again after the run) and also turns the editor's toggles.
+- On the private branch the editor's appearance controls share the View ▸ Appearance setting,
+  including during onboarding and Space creation. Changing this setting preserves the Space's
+  stored colors. Choosing a swatch stores one background with the original colors. A fresh
+  profile and an imported Space without windowTheme start on the empty wheel. When the raw
+  gradient is available, the editor restores its base handles, visible overlay handle and wheel.
 - Cra: `SpaceTheme.dark` holds an Auto theme's dark half (top-level fields = light half) and `resolved(systemDark:)`
   picks one; `SpaceTheme.palette` resolves through `SystemAppearance` (NSApp.effectiveAppearance, observed), so a macOS
   switch redraws at once. Arc imports keep both halves. The editor builds halves from its pad (`SpaceTheme.key`) with

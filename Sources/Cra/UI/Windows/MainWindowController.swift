@@ -697,7 +697,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             // A swipe in the floating sidebar changes space under it (issue #12).
             floatingSidebar?.refreshBackdrop()
             shell.isDarkTheme = palette.isDark
-            shell.cardGround = (space.theme.appearance, CardVeil.lightness(of: space.theme.shown.colors))
+            shell.cardGroundLightness = CardVeil.lightness(of: space.theme.shown.colors)
             // The space's light or dark goes to the window's content (sidebar, toolbar, pages'
             // frame), not to the window: AppKit hands a window's appearance to every menu, sheet,
             // alert and popover it presents, and those follow macOS as Arc's do, whatever the
@@ -4435,7 +4435,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         guard let window, let draft = sidebarUI.spaceCreation, let origin = creationOrigin else { return }
         closeCreationPanels()
         let store = self.store
-        let editor = SpaceStyleEditor(theme: draft.theme) { [weak self] theme in
+        let editor = SpaceStyleEditor(theme: draft.theme, appearance: Bindable(store).settings.websiteAppearance) { [weak self] theme in
             guard let self, self.sidebarUI.spaceCreation != nil else { return }
             self.sidebarUI.spaceCreation?.theme = theme
             self.sidebarUI.spaceCreation?.themeChosen = true
@@ -6090,7 +6090,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         let profilePath = space.flatMap { store.profilePath(space: $0.id) } ?? store.profilePath(profile: initialProfile)
         let defaultEngine = SearchEngines.shared.defaultEngine(profilePath: profilePath, legacy: store.settings.searchEngine)
         let engines = ChromiumSearchEngine.spaceChoices(among: SearchEngines.shared.keywords(profilePath: profilePath))
-        let view = SpaceEditorView(existing: space, profiles: store.profiles, defaultProfileName: store.profileName(nil), initialProfile: initialProfile, searchEngines: engines,
+        let view = SpaceEditorView(existing: space, appearance: Bindable(store).settings.websiteAppearance, profiles: store.profiles, defaultProfileName: store.profileName(nil), initialProfile: initialProfile, searchEngines: engines,
                                    defaultEngineName: defaultEngine.name, onSave: { [weak panel] title, icon, theme, profile, newName, searchEngine in
             let id: UUID
             if let sid = space?.id, var s = store.space(sid) {

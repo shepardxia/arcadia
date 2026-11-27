@@ -3,6 +3,15 @@ import Foundation
 /// The light and dark halves of an Auto theme (Arc: SpaceStyleEditorState+WindowTheme, which builds
 /// `background.appearanceBased` from the editor's key colour).
 public enum SpaceThemeVariants {
+    /// A pick in Arc's editor keeps its colors under every browser appearance. Only the empty
+    /// pad has distinct light and dark backgrounds.
+    public static func fromPad(key: [String], intensity: Double, noise: Double, wheel: SpaceThemeWheel? = nil) -> SpaceTheme {
+        let appearance = key.first.map { (HexColor.luminance($0) ?? 1) < 0.45 ? "dark" : "light" } ?? "auto"
+        return theme(key: key, intensity: intensity, noise: noise, appearance: appearance, wheel: wheel)
+    }
+
+    public static let defaultSpace = fromPad(key: [], intensity: 0.5, noise: 0)
+
     /// What the theme editor makes of its pad: both halves for Auto, one for Light or Dark.
     /// Auto always gets both halves, one colour too (#155): Arc saves a swatch picked on Auto as one
     /// `single` theme that never changes with macOS, and copying that (0.1.30–0.1.32) left a space set
@@ -36,7 +45,7 @@ public enum SpaceThemeVariants {
         var light = SpaceTheme(colors: ["#CDCDFC", "#FFE5E5"], intensity: intensity, noise: noise, appearance: "light", accent: "#C8CAFF",
                                background: .colourless(dark: false, intensity: intensity))
         var dark = SpaceTheme(colors: ["#2C273B", "#32263A"], intensity: 1, noise: noise, appearance: "dark", accent: "#010220",
-                              background: .colourless(dark: true, intensity: intensity))
+                              background: .colourless(dark: true, intensity: 0.8))
         light.savedPalette = saved
         dark.savedPalette = saved
         switch appearance {

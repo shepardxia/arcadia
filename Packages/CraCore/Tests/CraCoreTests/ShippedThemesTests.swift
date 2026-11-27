@@ -6,13 +6,13 @@ import Testing
 /// editor's one-colour default (#170), the tooltip tones on a reporter's space (#152) and the
 /// edge-to-edge setting (#24).
 struct ShippedThemesTests {
-    /// A new space starts on one of Arc's Brand colours, alone on the pad, on Auto (#170: Edit
+    /// A new space starts on one of Arc's Brand colours, alone on the pad (#170: Edit
     /// Space no longer starts every theme with two colours). Index 3 is the CloudDev red.
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/170"), arguments: 0..<9)
     func newSpaceStartsOnOneBrandColour(index: Int) {
         let theme = SpaceColorPresets.newSpaceTheme(index: index)
         #expect(theme.key == [SpaceColorPresets.brand[index]])
-        #expect(theme.intensity == 0.8 && theme.noise == 0 && theme.appearance == "auto")
+        #expect(theme.intensity == 0.8 && theme.noise == 0 && theme.dark == nil)
         #expect(SpaceColorPresets.page(of: theme.key ?? []) == 0, "the editor opens on Brand, the page holding it")
         #expect(SpaceColorPresets.newSpaceTheme(index: 3).key == ["#F25E6B"])
     }

@@ -122,6 +122,10 @@ final class ImportFlowModel {
     // Personalization step.
     private(set) var chosenTheme: SpaceTheme?
     private let initialSpaceID: UUID
+    var websiteAppearance: WebsiteAppearance {
+        get { store.settings.websiteAppearance }
+        set { store.settings.websiteAppearance = newValue }
+    }
     private var setupSpace: Space? { store.space(importedSpaceID ?? initialSpaceID) }
 
     private var faviconCache: [String: NSImage] = [:]

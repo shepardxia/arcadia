@@ -2645,7 +2645,7 @@ enum StoreTests {
     @MainActor
     private static func arcSpacesWithoutAThemeShareOneDefault() throws {
         let plan = try ArcImporter.plan()
-        expect(plan.spaces.count == 2 && plan.spaces.allSatisfy { $0.theme == SpaceTheme.presets[0] },
+        expect(plan.spaces.count == 2 && plan.spaces.allSatisfy { $0.theme == SpaceThemeVariants.defaultSpace && $0.theme.editorColors.isEmpty },
                "every themeless Arc space gets the same default theme")
     }
 

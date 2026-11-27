@@ -416,7 +416,7 @@ struct PersonalizationStep: View {
     @State private var editing = false
 
     var body: some View {
-        let theme = model.previewTheme ?? SpaceTheme.presets[0]
+        let theme = model.previewTheme ?? SpaceThemeVariants.defaultSpace
         ZStack(alignment: .topLeading) {
             StepHeader(title: "Add some flair with a theme.",
                        subtitle: "Pick a color, any color — add your favorite shade to your new home on the internet.", c: c)
@@ -430,7 +430,7 @@ struct PersonalizationStep: View {
             }
             .buttonStyle(.plain)
             .popover(isPresented: $editing) {
-                SpaceStyleEditor(theme: theme, onChange: model.chooseTheme)
+                SpaceStyleEditor(theme: theme, appearance: Bindable(model).websiteAppearance, onChange: model.chooseTheme)
             }
             .offset(y: ImportMetrics.listTop)
             PrimaryButton(title: "Continue", c: c, enabled: true) { model.continueFromPersonalization() }

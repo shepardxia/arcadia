@@ -314,6 +314,7 @@ final class SpaceListView: NSView, NSDraggingSource {
                 palette.textPrimary = Color(ArcThemeData.color(.title, theme: space.theme.shown, dark: false).rgb)
                 palette.selectedFill = .white.opacity(0.85)
             }
+            palette.semanticTitle = palette.textPrimary
         }
         let window = ui.windowID
         let drop = ui.listDrop

@@ -1200,7 +1200,7 @@ final class FavoritesEmptyCard: FavoritesDropTarget {
         guard let p = palette else { return }
         let dark = p.isDark
         let ink = NSColor(p.favoritesCard.badge)
-        let text = NSColor(p.favoritesCard.title)
+        let text = NSColor(p.semanticTitle)
         let lighter = targeted ? 0.32 : 0.14
         fill.fillColor = (dark ? NSColor.black.withAlphaComponent(targeted ? 0 : 0.135) : NSColor.white.withAlphaComponent(lighter)).cgColor
         border.strokeColor = ink.withAlphaComponent(0.3).cgColor

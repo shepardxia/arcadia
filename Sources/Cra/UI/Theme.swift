@@ -17,7 +17,8 @@ struct SpacePalette {
     }
     let gradientColors: [Color]
     var textPrimary: Color
-    let favoritesCard: (title: Color, badge: Color, glow: Color)
+    var semanticTitle: Color
+    let favoritesCard: (badge: Color, glow: Color)
     var textSecondary: Color
     let textTertiary: Color
     let hoverFill: Color
@@ -159,7 +160,8 @@ extension SpaceTheme {
             isDark: dark, backdrop: backdrop,
             gradientColors: stops,
             textPrimary: dark ? .white.opacity(0.92) : SpaceTheme.inkColor(self.accent ?? base[0]),
-            favoritesCard: (themeColor(.title), themeColor(.maxContrastColor), themeColor(.minContrastColor)),
+            semanticTitle: themeColor(.title),
+            favoritesCard: (themeColor(.maxContrastColor), themeColor(.minContrastColor)),
             textSecondary: dark ? .white.opacity(0.6) : .black.opacity(0.5),
             textTertiary: dark ? .white.opacity(0.38) : .black.opacity(0.38),
             // Arc 1.170 live: a hovered row darkens ~4.5% (220/210/171 → 210/200/163), it does not lighten.

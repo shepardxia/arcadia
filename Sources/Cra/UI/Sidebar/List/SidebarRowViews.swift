@@ -10,6 +10,7 @@ import SwiftUI
 struct SidebarColors: Equatable {
     var isDark = false
     var lightBlankDock = false
+    var semanticTitle = NSColor.labelColor
     var textPrimary = NSColor.labelColor
     var textSecondary = NSColor.secondaryLabelColor
     var textTertiary = NSColor.tertiaryLabelColor
@@ -26,6 +27,7 @@ struct SidebarColors: Equatable {
 
     init(_ p: SpacePalette) {
         isDark = p.isDark
+        semanticTitle = NSColor(p.semanticTitle)
         textPrimary = NSColor(p.textPrimary)
         textSecondary = NSColor(p.textSecondary)
         textTertiary = NSColor(p.textTertiary)
@@ -1026,7 +1028,7 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
         refreshIcon()
         slash.color = (colors.isDark ? NSColor.white : .black).withAlphaComponent(0.3)
         titleLabel.stringValue = m.title
-        titleLabel.textColor = colors.textPrimary
+        titleLabel.textColor = m.highlighted ? colors.textPrimary : colors.semanticTitle
         refreshSubtitle()
         setAccessibilityLabel(m.title)
         if m.editing != (renameField != nil) { m.editing ? beginRename(m.renameText) : endRename() }
@@ -1087,7 +1089,7 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
         let start = titleLabel.frame.minX + SidebarText.inset + 20
         let oldLabel = NSTextField.sidebarLabel(size: 14)
         oldLabel.stringValue = old
-        oldLabel.textColor = colors.textPrimary
+        oldLabel.textColor = titleLabel.textColor
         oldLabel.lineBreakMode = .byClipping
         oldLabel.cell?.truncatesLastVisibleLine = false
         oldLabel.frame = NSRect(x: titleLabel.frame.minX, y: titleLabel.frame.minY,
@@ -1545,7 +1547,7 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
         f.drawsBackground = false
         f.focusRingType = .none
         f.font = .systemFont(ofSize: 14)
-        f.textColor = colors.textPrimary
+        f.textColor = titleLabel.textColor
         f.delegate = self
         f.cell?.isScrollable = true
         renameField = f
@@ -1701,7 +1703,7 @@ final class FolderRowView: SidebarRowView, NSTextFieldDelegate {
         addSubview(glyph)
         addSubview(titleLabel)
         setAccessibilityElement(true)
-        setAccessibilityRole(.button)
+        setAccessibilityRole(.row)
         setAccessibilityEnabled(true)
     }
 
@@ -1718,8 +1720,10 @@ final class FolderRowView: SidebarRowView, NSTextFieldDelegate {
         glyph.show(expanded: m.expanded, peeked: m.peeked, emblem: emblem,
                    tint: m.tint, fillColor: m.fill, backColor: m.back, animated: toggled && window != nil)
         titleLabel.stringValue = m.title
-        titleLabel.textColor = colors.textPrimary
+        titleLabel.textColor = colors.semanticTitle
         setAccessibilityLabel(m.title)
+        setAccessibilityDisclosureLevel(m.depth)
+        if toggled { NSAccessibility.post(element: self, notification: m.expanded ? .rowExpanded : .rowCollapsed) }
         if m.editing != (renameField != nil) { m.editing ? beginRename(m.renameText) : endRename() }
         rebuildAccessory()
         refreshBackground()
@@ -1790,7 +1794,7 @@ final class FolderRowView: SidebarRowView, NSTextFieldDelegate {
         let h = bounds.height
         var x = CraMetrics.rowLeading + CGFloat(m.depth) * CraMetrics.indent
         glyph.frame = NSRect(x: x, y: (h - 20) / 2, width: CraMetrics.favicon, height: 20)
-        x += CraMetrics.favicon + 11
+        x += CraMetrics.favicon + 10
         var right = bounds.width
         if let a = accessory {
             let s = a.frame.size
@@ -1813,7 +1817,7 @@ final class FolderRowView: SidebarRowView, NSTextFieldDelegate {
         f.drawsBackground = false
         f.focusRingType = .none
         f.font = titleLabel.font
-        f.textColor = colors.textPrimary
+        f.textColor = titleLabel.textColor
         f.delegate = self
         f.cell?.isScrollable = true
         renameField = f
@@ -1861,6 +1865,16 @@ final class FolderRowView: SidebarRowView, NSTextFieldDelegate {
     }
 
     override func accessibilityPerformPress() -> Bool { toggleFolder() }
+
+    override func isAccessibilityDisclosed() -> Bool {
+        guard let m = model, let list else { return false }
+        return list.store.isExpanded(m.id, window: list.ui.windowID)
+    }
+
+    override func setAccessibilityDisclosed(_ disclosed: Bool) {
+        guard let m = model, let list, disclosed != isAccessibilityDisclosed() else { return }
+        list.store.setExpanded(m.id, disclosed, window: list.ui.windowID)
+    }
 
     private func toggleFolder() -> Bool {
         guard let m = model, let list else { return false }

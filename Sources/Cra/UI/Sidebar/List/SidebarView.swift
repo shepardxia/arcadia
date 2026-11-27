@@ -600,7 +600,7 @@ final class SidebarTopBarView: NSView {
         self.actions = actions
         super.init(frame: .zero)
         pill.actions = actions
-        pill.onCommit = { [weak actions] in actions?.commitAddress($0) }
+        pill.onCommit = { [weak actions] in actions?.commitAddress($0, $1) }
         addSubview(pill)
         sync()
     }
@@ -944,7 +944,7 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
     private(set) var editingTab: UUID?
     private var resignObserver: NSObjectProtocol?
     /// Return in the field, with what was typed.
-    var onCommit: (String) -> Void = { _ in }
+    var onCommit: (UUID, String) -> Void = { _, _ in }
     /// Scenarios (cra://debug?hover=SidebarURLPill): the pill as the pointer leaves it hovered (#293).
     func debugHover() { hovering = true }
     private var model: (pinned: [(String, String, NSImage?)], active: Bool)?
@@ -1269,6 +1269,8 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
     /// Return loads what was typed; Escape, or anything else that ends the edit, puts the address back.
     func endEditing(commit: Bool) {
         guard let f = field else { return }
+        let target = editingTab
+        editingTab = nil
         field = nil
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         resignObserver = nil
@@ -1279,7 +1281,7 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
         tip.isHidden = false
         refreshAccessories(animated: false)
         refreshFill()
-        if commit { onCommit(text) }
+        if commit, let target { onCommit(target, text) }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {

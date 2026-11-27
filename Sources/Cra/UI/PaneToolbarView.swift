@@ -58,6 +58,7 @@ final class PaneToolbarView: NSView {
         var stripeOpacity: CGFloat = 0
         /// The developer address field's selected text.
         var selection = NSColor.selectedTextBackgroundColor
+        var editAddressInPlace = false
         var tabID: UUID?
         /// The Chromium profile folder the bar's pinned extensions are listed for ("Default", "Profile <id>").
         var extensionProfile = "Default"
@@ -119,7 +120,13 @@ final class PaneToolbarView: NSView {
             guard let self else { return }
             // The normal bar edits in place only with Settings ▸ Tabs' switch (SidebarAddressEdit),
             // and Return goes where the sidebar's would; the developer bar loads in the tab (#42).
-            if self.model.kind == .normal, let id = self.model.tabID { self.actions.commitTabAddress(id, typed) } else { self.actions.loadTyped(typed) }
+            guard let id = self.model.tabID else { return }
+            if self.paneTabID == nil, self.store.selectedTabID(window: self.ui.windowID) != id { return }
+            if self.model.kind == .developer {
+                self.actions.loadTyped(id, typed)
+            } else if self.store.settings.editAddressInPlace {
+                self.actions.commitTabAddress(id, typed)
+            }
         }
         urlButton.onEditingChange = { [weak self] in
             self?.editVeil.isHidden = !$0
@@ -185,6 +192,7 @@ final class PaneToolbarView: NSView {
         var m = Model()
         let palette = store.focusedSpace(window: ui.windowID).theme.palette
         let item = paneTabID.flatMap { store.item($0) } ?? (paneTabID == nil ? store.selectedTab(window: ui.windowID) : nil)
+        m.editAddressInPlace = store.settings.editAddressInPlace
         m.inSplit = paneTabID != nil && ui.splitPaneIDs.count > 1
         m.focusedPane = paneTabID == nil || store.selectedTabID(window: ui.windowID) == paneTabID
         m.hovered = m.inSplit && hovered
@@ -523,7 +531,7 @@ final class PaneToolbarView: NSView {
         left = l
         right = r
 
-        if m.kind != old.kind || m.tabID != old.tabID || m.kind == .normal && !store.settings.editAddressInPlace {
+        if m.kind != old.kind || m.tabID != old.tabID || m.kind == .normal && !m.editAddressInPlace {
             urlButton.endEditing(commit: false)
         }
         switch m.kind {

@@ -531,23 +531,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             guard let self else { return }
             self.store.createTab(url: url, window: self.windowID)
         }
-        sidebarActions.loadTyped = { [weak self] typed in
-            guard let self else { return }
+        sidebarActions.loadTyped = { [weak self] id, typed in
+            guard let self, self.selectedTabID == id else { return }
             let t = typed.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !t.isEmpty else { return }
             self.loadInSelectedTab(SuggestionEngine.looksLikeURL(t) ? SuggestionEngine.urlFromInput(t) : self.commandBar.engine.searchURL(t))
         }
-        sidebarActions.commitAddress = { [weak self] typed in
-            guard let self else { return }
+        sidebarActions.commitAddress = { [weak self] id, typed in
+            guard let self, self.store.settings.editAddressInPlace else { return }
             // Edited in place while the field shows a Peek: the Peek loads it (#648).
             if let peek = self.sidebarPeek {
+                guard peek.peekID == id else { return }
                 if case .load(let url) = SidebarAddressEdit.commit(typed: typed, currentURL: peek.currentURL, pinned: false,
                                                                    searchURL: self.commandBar.engine.searchURL) {
                     peek.navigate(url)
                 }
                 return
             }
-            guard let id = self.selectedTabID else { return }
+            guard self.selectedTabID == id else { return }
             self.commitAddress(typed, in: id)
         }
         sidebarActions.commitTabAddress = { [weak self] id, typed in self?.commitAddress(typed, in: id) }

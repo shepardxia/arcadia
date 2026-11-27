@@ -17,7 +17,7 @@ struct GeneralPane: View {
                         Text("Automatically update my Arc")
                         Button {
                             actions.openURL("https://resources.arc.net/hc/en-us/articles/21489650267031-Update-Arc-for-Desktop")
-                        } label: { Image(systemName: "info.circle.fill").foregroundStyle(.secondary) }
+                        } label: { Image(systemName: "info.circle").foregroundStyle(.secondary) }
                         .buttonStyle(.plain).accessibilityLabel("Learn more about auto-updating")
                     }
                     .font(.system(size: 13))
@@ -37,24 +37,25 @@ struct GeneralPane: View {
                 }
             }
             SettingsCard {
-                SettingsCardRow {
+                SettingsCardRow(bottomPadding: 8) {
                     Text("Previews").font(.system(size: 13))
                 } trailing: {
                     Button("Previews Settings…") { showsPreviews = true }
                 }
                 SettingsCardDivider()
-                SettingsCardRow {
+                SettingsCardRow(topPadding: 5) {
                     Text("Manage your default search engine, Auto-Archive, and downloads in Profile Settings.")
                         .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
                 } trailing: {
                     Button("Profile Settings…") { nav.show(.profiles) }
                 }
             }
-            .padding(.top, 9)
+            .padding(.top, 8)
 
         }
+        .foregroundStyle(Color(nsColor: SettingsPalette.rowText))
         .buttonStyle(SettingsActionButtonStyle())
-        .sheet(isPresented: $showsPreviews) { PreviewsSheet().environment(store) }
+        .sheet(isPresented: $showsPreviews) { PreviewsSheet(openURL: actions.openURL).environment(store) }
     }
 }
 
@@ -106,33 +107,44 @@ struct SystemIntegrationSettings: View {
 /// favorite. All seven of Arc's, in its order (GitHub #376); Outlook and Notion Calendar read with the page's own
 /// sign-in, as the Google ones do, not Arc's Microsoft sign-in.
 private struct PreviewsSheet: View {
+    let openURL: (String) -> Void
     @Environment(SidebarStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         @Bindable var store = store
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Show Arc Previews:").font(.system(size: 13, weight: .semibold))
-            Text("Save a click! Hover your mouse over a Folder, Pinned, or Favorited tab to quickly preview what you need from that site!")
-                .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Show Arc Previews:").font(.system(size: 14, weight: .medium)).foregroundStyle(.white)
+            Text("Save a click! Hover your mouse over an Arc Folder, Pinned, or Favorited tab to quickly preview what you need from that site! [Learn more](https://resources.arc.net/hc/en-us/articles/19335284431639-Previews-Glance-Top-Sites)")
+                .font(.system(size: 12))
+                .foregroundStyle(DialogTheme.body)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+                .environment(\.openURL, OpenURLAction { url in openURL(url.absoluteString); return .handled })
             VStack(alignment: .leading, spacing: 12) {
-                Toggle("Arc Folders", isOn: $store.settings.folderPreviews)
-                Toggle("Google Calendar", isOn: $store.settings.calendarHoverPreview)
-                Toggle("Google Mail", isOn: $store.settings.favoritePreviews)
-                Toggle("Outlook Calendar", isOn: $store.settings.outlookCalendarPreviews)
-                Toggle("Outlook Mail", isOn: $store.settings.outlookMailPreviews)
-                Toggle("Recent pages on Linear, Notion, and Figma", isOn: $store.settings.recentPagesPreviews)
-                Toggle("Notion Calendar", isOn: $store.settings.notionCalendarPreviews)
+                choice("Arc Folders", isOn: $store.settings.folderPreviews)
+                choice("Google Calendar", isOn: $store.settings.calendarHoverPreview)
+                choice("Google Mail", isOn: $store.settings.favoritePreviews)
+                choice("Outlook Calendar", isOn: $store.settings.outlookCalendarPreviews)
+                choice("Outlook Mail", isOn: $store.settings.outlookMailPreviews)
+                choice("Recent pages on Linear, Notion, and Figma", isOn: $store.settings.recentPagesPreviews)
+                choice("Notion Calendar", isOn: $store.settings.notionCalendarPreviews)
             }
             .toggleStyle(.checkbox)
-            .padding(.top, 4)
+            .padding(.top, 14)
+            Spacer(minLength: 0)
             HStack {
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                DialogButton(title: "Done", key: "↩", enabled: true, style: .accent) { dismiss() }
+                    .keyboardShortcut(.defaultAction)
             }
-            .padding(.top, 14)
         }
         .padding(24)
-        .frame(width: 422)
+        .frame(width: 422, height: 372)
+        .modifier(DialogSurface())
+    }
+
+    private func choice(_ title: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) { Text(title).padding(.leading, 6) }
     }
 }

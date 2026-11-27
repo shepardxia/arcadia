@@ -264,7 +264,7 @@ private struct SettingsTabButton: View {
                 Text(tab.title(fullName: NSFullUserName())).font(.system(size: 12))
             }
             .foregroundStyle(selected ? Color.settingsBlue : Color.secondary)
-            .padding(.horizontal, 5.5)
+            .padding(.horizontal, 4)
             .frame(minWidth: SettingsMetrics.tabMinWidth, minHeight: SettingsMetrics.tabPillHeight)
             .background {
                 if selected {
@@ -275,6 +275,7 @@ private struct SettingsTabButton: View {
                         .shadow(color: .black.opacity(scheme == .light ? 0.12 : 0), radius: 6, y: 2)
                 }
             }
+            .frame(height: SettingsMetrics.tabBarHeight, alignment: .top)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

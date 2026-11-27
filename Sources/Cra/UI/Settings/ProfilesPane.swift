@@ -35,8 +35,9 @@ struct ProfilesPane: View {
     private func list(current: UUID?) -> some View {
         let name = store.profileName(current)
         return VStack(spacing: 0) {
-            Text("Your Profiles").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-                .padding(.leading, 12)
+            Text("Your Profiles").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.leading, 16)
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
             Rectangle().fill(Color.settingsHairline).frame(height: 1)
             ScrollView {
@@ -103,25 +104,30 @@ struct ProfilesPane: View {
         VStack(alignment: .leading, spacing: 0) {
             ProfileSearchCard(profile: profileID, actions: actions)
             SettingsCard {
-                ProfileArchiveRow(profileID: profileID)
+                ProfileArchiveRow(profileID: profileID, openURL: actions.openURL)
                 SettingsCardDivider()
                 // Arc's "New documents": the app the command bar's "New …" command opens (#375).
-                SettingsCardRow { Text("New documents").font(.system(size: 13)).fixedSize() } trailing: { documentPicker(profileID) }
-                SettingsCardDivider()
-                SettingsCardRow { Text("Download location").font(.system(size: 13)).fixedSize() } trailing: { downloadPicker(profileID) }
-            }
-            .padding(.top, 9)
-
-            SettingsHeader("Your Data and Settings").padding(.top, 14)
-            SettingsCard {
-                ForEach(Array(Self.dataPages.enumerated()), id: \.offset) { i, page in
-                    if i > 0 { SettingsCardDivider() }
-                    dataRow(page, profileID: profileID)
+                SettingsCardRow { Text("New documents").font(.system(size: 13)).fixedSize() } trailing: {
+                    documentPicker(profileID).frame(minWidth: SettingsMetrics.profilePickerColumn)
                 }
+                SettingsCardDivider()
+                SettingsCardRow { Text("Download location").font(.system(size: 13)).fixedSize() } trailing: {
+                    downloadPicker(profileID).frame(minWidth: SettingsMetrics.profilePickerColumn)
+                }
+            }
+            .padding(.top, 8)
+
+            SettingsHeader("Your Data and Settings").padding(.top, 12)
+            SettingsCard {
+                VStack(spacing: 0) {
+                    ForEach(Self.dataPages, id: \.url) { page in dataRow(page, profileID: profileID) }
+                }
+                .padding(.vertical, 5)
             }
 
         }
         .id("\(profileID?.uuidString ?? "default")-\(nav.shown)")  // read again each time Settings comes up: Chromium's page may have changed them
+        .foregroundStyle(Color(nsColor: SettingsPalette.rowText))
         .disabled(path == nil && profileID != nil)
     }
 
@@ -136,7 +142,7 @@ struct ProfilesPane: View {
 
     private func dataRow(_ page: (title: String, symbol: String, color: Color, url: String), profileID: UUID?) -> some View {
         Button { actions.openProfilePage(page.url, profileID) } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Image(systemName: page.symbol).font(.system(size: 12)).foregroundStyle(.white)
                     .frame(width: 24, height: 24)
                     .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(page.color))
@@ -225,6 +231,7 @@ struct ProfilesPane: View {
 
 private struct ProfileArchiveRow: View {
     let profileID: UUID?
+    let openURL: (String) -> Void
     var extended = false
     @Environment(SidebarStore.self) private var store
 
@@ -233,17 +240,27 @@ private struct ProfileArchiveRow: View {
         let arcChoices: [AutoArchiveThreshold] = [.twelveHours, .twentyFourHours, .sevenDays, .thirtyDays]
         // Keep a saved extended choice visible when returning to the standard pane.
         let choices = AutoArchiveThreshold.allCases.filter { extended || arcChoices.contains($0) || selected == .after($0) }
-        SettingsCardRow { Text("Archive tabs after").font(.system(size: 13)) } trailing: {
+        SettingsCardRow(minimumGap: 8) {
+            HStack(spacing: 4) {
+                Text("Archive tabs after")
+                Button {
+                    openURL("https://resources.arc.net/hc/en-us/articles/19228855311127-Auto-Archive-Clean-as-you-go")
+                } label: { Image(systemName: "info.circle").foregroundStyle(.secondary) }
+                .buttonStyle(.plain).accessibilityLabel("Learn more about Auto-Archive")
+            }
+            .font(.system(size: 13)).fixedSize()
+        } trailing: {
             Picker("Archive tabs after", selection: Binding(get: { selected }, set: {
                 store.settings.setAutoArchive($0, profileID: profileID, otherProfiles: store.profiles.map(\.id))
             })) {
-                ForEach(choices) { Text($0.label).tag(AutoArchiveChoice.after($0)) }
+                ForEach(choices) { Text($0 == .twelveHours ? "12 hours (default)" : $0.label).tag(AutoArchiveChoice.after($0)) }
                 if extended || selected == .never {
                     Divider()
                     Text("Never").tag(AutoArchiveChoice.never)
                 }
             }
             .labelsHidden().fixedSize()
+            .frame(minWidth: extended ? nil : SettingsMetrics.profilePickerColumn)
         }
     }
 }
@@ -270,7 +287,7 @@ struct AdditionalProfileSettings: View {
                     SettingsCardDivider()
                     spellCheckRow(profileID: profileID)
                     SettingsCardDivider()
-                    ProfileArchiveRow(profileID: profileID, extended: true)
+                    ProfileArchiveRow(profileID: profileID, openURL: actions.openURL, extended: true)
                 }
                 if profileID == nil, ArcProfileRebuilder.isAvailable {
                     // Spaces an Arc import left on Default, back on their Arc profiles (#131).
@@ -358,6 +375,7 @@ private struct ProfileSearchCard: View {
                     ForEach(choices, id: \.keyword) { Text($0.name).tag($0.keyword) }
                 }
                 .labelsHidden().disabled(!ready).fixedSize()
+                .frame(minWidth: SettingsMetrics.profilePickerColumn)
             }
             SettingsCardDivider()
             SettingsCardRow { Text("Manage search") } trailing: {

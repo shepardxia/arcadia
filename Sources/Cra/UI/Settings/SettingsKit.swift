@@ -20,6 +20,7 @@ enum SettingsMetrics {
     static let cardRowInset: CGFloat = 10
     static let cardRowHeight: CGFloat = 36
     static let controlHeight: CGFloat = 24
+    static let profilePickerColumn: CGFloat = 180
     static let switchSize = CGSize(width: 36, height: 16)
 }
 
@@ -31,18 +32,20 @@ enum SettingsPalette {
     private static func dynamic(dark: NSColor, light: NSColor) -> NSColor {
         NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light }
     }
-    static let window = dynamic(dark: p3(31, 30, 53), light: p3(255, 255, 255))
+    static let window = dynamic(dark: p3(39, 39, 39), light: p3(255, 255, 255))
     static let tabLine = dynamic(dark: p3(35, 35, 35), light: p3(230, 230, 230))
-    static let card = dynamic(dark: p3(34, 33, 56), light: p3(251, 251, 251))
-    static let hairline = dynamic(dark: p3(56, 55, 76), light: p3(226, 226, 226))
-    static let button = dynamic(dark: p3(45, 44, 66), light: p3(239, 239, 239))
+    static let card = dynamic(dark: p3(42, 42, 42), light: p3(251, 251, 251))
+    static let hairline = dynamic(dark: p3(60, 60, 60), light: p3(226, 226, 226))
+    static let button = dynamic(dark: p3(56, 56, 56), light: p3(239, 239, 239))
+    static let rowText = dynamic(dark: p3(196, 196, 196), light: .labelColor)
+    static let buttonText = dynamic(dark: p3(199, 199, 199), light: .labelColor)
     static let popup = dynamic(dark: p3(48, 47, 67), light: p3(236, 236, 236))
-    static let selectedTab = dynamic(dark: p3(38, 37, 65), light: .white)
+    static let selectedTab = dynamic(dark: p3(42, 42, 42), light: .white)
     static let selectedTabBorder = dynamic(dark: hairline, light: .white)
     static let selectedRow = dynamic(dark: p3(32, 38, 67), light: p3(237, 244, 255))
-    static let switchOn = dynamic(dark: p3(17, 125, 253), light: p3(0, 118, 245))
+    static let switchOn = dynamic(dark: p3(57, 120, 236), light: p3(0, 118, 245))
     static let switchOff = dynamic(dark: NSColor.white.withAlphaComponent(0.22), light: p3(224, 224, 224))
-    static let knobOn = dynamic(dark: p3(223, 235, 255), light: p3(255, 255, 255))
+    static let knobOn = dynamic(dark: p3(200, 218, 250), light: p3(255, 255, 255))
     static let knobOff = dynamic(dark: p3(200, 200, 205), light: p3(255, 255, 255))
 }
 
@@ -87,7 +90,8 @@ struct SettingsActionButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13))
-            .padding(.horizontal, 10)
+            .foregroundStyle(Color(nsColor: SettingsPalette.buttonText))
+            .padding(.horizontal, 12)
             .frame(height: 24)
             .background {
                 RoundedRectangle(cornerRadius: 5.75, style: .continuous)
@@ -103,7 +107,7 @@ struct SettingsActionButtonStyle: ButtonStyle {
     }
 }
 
-/// Arc's switch: 36 × 16 pt, a round knob 3 pt inside the track.
+/// Arc's 36 × 16 pt switch has an oblong thumb.
 struct SettingsSwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         let size = SettingsMetrics.switchSize
@@ -111,9 +115,9 @@ struct SettingsSwitchStyle: ToggleStyle {
             Capsule()
                 .fill(Color(nsColor: configuration.isOn ? SettingsPalette.switchOn : SettingsPalette.switchOff))
                 .overlay(alignment: configuration.isOn ? .trailing : .leading) {
-                    Circle()
+                    Capsule()
                         .fill(Color(nsColor: configuration.isOn ? SettingsPalette.knobOn : SettingsPalette.knobOff))
-                        .frame(width: size.height - 3, height: size.height - 3)
+                        .frame(width: 21, height: size.height - 3)
                         .padding(1.5)
                 }
                 .frame(width: size.width, height: size.height)
@@ -147,17 +151,21 @@ struct SettingsCard<Content: View>: View {
 
 /// One card row: label on the left, control on the right, 36 pt tall.
 struct SettingsCardRow<Leading: View, Trailing: View>: View {
+    var topPadding: CGFloat = 10
+    var bottomPadding: CGFloat = 10
+    var minimumGap: CGFloat = 24
     @ViewBuilder let leading: Leading
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 0) {
             leading
-            Spacer(minLength: 8)
+            Spacer(minLength: minimumGap)
             trailing
         }
         .padding(.horizontal, SettingsMetrics.cardRowInset)
-        .padding(.vertical, 10)
+        .padding(.top, topPadding)
+        .padding(.bottom, bottomPadding)
         .frame(minHeight: SettingsMetrics.cardRowHeight)
     }
 }

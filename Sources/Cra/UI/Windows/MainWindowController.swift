@@ -3481,17 +3481,28 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             if !answered { CraLog.note("capture: the page didn't say where it is scrolled, sent without") }
             finish(plain)
         }
-        let script = "[scrollX, scrollY, innerWidth, innerHeight]"
+        let navigation = b.navigationStarts
+        let script = """
+        (() => {
+          const v = window.visualViewport;
+          return [scrollX, scrollY, innerWidth, innerHeight, v?.offsetLeft ?? 0, v?.offsetTop ?? 0, v?.scale ?? 1];
+        })()
+        """
         let params = (try? JSONSerialization.data(withJSONObject: ["expression": script, "returnByValue": true])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-        b.sendDevToolsMethod("Runtime.evaluate", params: params) { result, _ in
-            let v = result.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        b.evaluate(inIsolatedWorld: PageScript.world, params: params) { result, _ in
+            let metrics = result.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
                 .flatMap { ($0["result"] as? [String: Any])?["value"] as? [Double] }
             DispatchQueue.main.async {
-                guard let v, v.count == 4, page.width > 0 else { finish(plain); return }
-                let k = v[2] / page.width  // CSS pixels per point (the page's zoom)
-                finish(Easel.Capture(url: url, title: title.isEmpty ? nil : title, image: "", captured: Date(),
+                guard !answered, b.navigationStarts == navigation, b.currentURL == url,
+                      let v = metrics, v.count == 7, v.allSatisfy(\.isFinite),
+                      page.width > 0, v[2] > 0, v[3] > 0, v[6] > 0 else { finish(plain); return }
+                // The live card restores the layout viewport. Its crop includes the pan inside
+                // that viewport and reverses the magnification used by the original screenshot.
+                let cssPerPoint = v[2] / page.width / v[6]
+                finish(Easel.Capture(url: url, title: plain.title, image: "", captured: plain.captured,
                                      viewport: .init(v[2], v[3]), scroll: .init(v[0], v[1]),
-                                     area: .init(x: rect.minX * k, y: rect.minY * k, width: rect.width * k, height: rect.height * k)))
+                                     area: .init(x: v[4] + rect.minX * cssPerPoint, y: v[5] + rect.minY * cssPerPoint,
+                                                 width: rect.width * cssPerPoint, height: rect.height * cssPerPoint)))
             }
         }
     }

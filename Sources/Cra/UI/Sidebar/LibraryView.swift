@@ -967,7 +967,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         case .archived(let e):
             let v = tableView.makeView(withIdentifier: .init("item"), owner: nil) as? LibraryItemCell ?? LibraryItemCell()
             v.identifier = .init("item")
-            v.showArchived(e, icon: favicons.image(forKey: e.item.tab?.faviconKey), colors: colors,
+            v.showArchived(e, icon: favicons.image(forKey: e.item.tab?.iconKey), colors: colors,
                            restore: { [actions] in actions.restoreArchived(e.id) },
                            remove: { [store] in store.removeFromArchive(e.id) })
             return v

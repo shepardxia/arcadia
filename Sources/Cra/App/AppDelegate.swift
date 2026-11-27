@@ -988,6 +988,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
     }
 
+    @discardableResult
+    func restoreArchivedTab(_ id: UUID, from window: UUID?) -> Bool {
+        guard let entry = store.archive.first(where: { $0.id == id }) else { return false }
+        let destination: UUID
+        if let existing = store.archiveRestoreWindow(for: entry, from: window) {
+            destination = existing
+        } else {
+            let normal = openNewWindow()
+            normal.commandBar.close()
+            destination = normal.windowID
+        }
+        guard store.restoreArchived(id, window: destination) != nil else { return false }
+        if destination != window {
+            store.activeWindowID = destination
+            mainWindows.first { $0.windowID == destination }?.showWindow(nil)
+        }
+        return true
+    }
+
     /// The window links from other apps, the Library and Little Windows go to: the
     /// normal window in use last, never an incognito or Blank Window.
     @discardableResult
@@ -4391,7 +4410,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             guard !main.isIncognito else { break }  // incognito tabs leave nothing to restore
             // Arc: ⇧⌘T brings back the tab closed last, whether pinned, archived or a closed Peek.
             let peek = main.closedPeek.map { ReopenClosedTab.ClosedPeek(url: $0.url, tabID: $0.tabID, closedAt: $0.at) }
-            let outcome = store.reopenLastClosed(in: main.windowID, peek: peek)
+            let source = main.windowID
+            let outcome = store.reopenLastClosed(in: source, peek: peek) { id in
+                self.restoreArchivedTab(id, from: source)
+            }
             if case .peek(let url, let tabID)? = outcome {
                 main.closedPeek = nil
                 if let tabID, store.item(tabID) != nil { store.selectTab(tabID, window: main.windowID) }

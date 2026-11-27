@@ -2680,13 +2680,26 @@ final class SidebarStore {
         return CloseSuccessor.afterPinned(closing: id, isSplit: splitContaining(id) != nil, previous: back, hasPage: hasPage)
     }
 
+    /// A Blank Window owns its Space. Ordinary Spaces and Little Arc entries use a normal window.
+    func archiveRestoreWindow(for entry: ArchivedItem, from windowID: UUID?) -> UUID? {
+        if let sid = entry.sourceSpaceID, let owner = spaces[sid]?.standaloneWindowID,
+           prefs.windows.contains(where: { $0.id == owner && $0.focusedSpaceID == sid }) {
+            return owner
+        }
+        let current = window(windowID).id
+        if !isStandalone(window: current) { return current }
+        let normal = prefs.windows.filter { !isStandalone(window: $0.id) }
+        return normal.first { $0.id == lastNormalWindowID }?.id ?? normal.first?.id
+    }
+
     @discardableResult
     func restoreArchived(_ id: UUID, select: Bool = true, window: UUID? = nil) -> SidebarItem? {
-        guard let idx = archive.firstIndex(where: { $0.id == id }) else { return nil }
+        guard let idx = archive.firstIndex(where: { $0.id == id }),
+              let targetWindow = archiveRestoreWindow(for: archive[idx], from: window) else { return nil }
         let entry = archive.remove(at: idx)
         var it = entry.item
-        let targetWindow = isStandalone(window: window) ? lastNormalWindowID : self.window(window).id
-        let sid = entry.sourceSpaceID.flatMap { spaces[$0] != nil ? $0 : nil } ?? focusedSpaceID(window: targetWindow)
+        let current = focusedSpaceID(window: targetWindow)
+        let sid = entry.sourceSpaceID.flatMap { spaces[$0] != nil && (!isStandalone(space: $0) || $0 == current) ? $0 : nil } ?? current
         let space = spaces[sid]!
         // Back into the folder it was closed from, if that's still in the space.
         let folder = entry.sourceFolderID.flatMap { items[$0]?.isFolder == true && spaceID(ofItem: $0) == sid ? $0 : nil }
@@ -2840,7 +2853,8 @@ final class SidebarStore {
     }
 
     @discardableResult
-    func reopenLastClosed(in windowID: UUID? = nil, peek: ReopenClosedTab.ClosedPeek? = nil) -> ReopenClosedTab.Restoration? {
+    func reopenLastClosed(in windowID: UUID? = nil, peek: ReopenClosedTab.ClosedPeek? = nil,
+                          restoreArchive: ((UUID) -> Bool)? = nil) -> ReopenClosedTab.Restoration? {
         let w = self.window(windowID).id
         let currentSelected = selectedTabID(window: w)
         // #601, not in Arc: only what was closed in the window's space, which ⇧⌘T then stays in.
@@ -2873,7 +2887,7 @@ final class SidebarStore {
             }
             selectTab(id, window: w)
         case .archived(let id):
-            restoreArchived(id)
+            guard restoreArchive?(id) ?? (restoreArchived(id, window: w) != nil) else { return nil }
         case .peek, .favorite:
             break
         }

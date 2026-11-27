@@ -11,7 +11,7 @@ final class LibraryGlyphView: NSView {
     /// The frame drawn last, and how many were drawn since the last hover change, for cra://debug.
     private(set) var drawn = LibraryGlyph.Frame(pose: LibraryGlyph.rest)
     private(set) var framesSinceChange = 0
-    var dark = false { didSet { if dark != oldValue { needsDisplay = true } } }
+    var colors = SidebarColors() { didSet { if colors != oldValue { needsDisplay = true } } }
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -59,19 +59,20 @@ final class LibraryGlyphView: NSView {
         let f = motion.frame(at: link?.targetTimestamp ?? CACurrentMediaTime())
         if f != drawn || framesSinceChange == 0 { framesSinceChange += 1 }
         drawn = f
-        let ink = dark ? NSColor.white.withAlphaComponent(0.55) : NSColor.black.withAlphaComponent(0.26)
+        let ink = colors.dockGlyph
         ctx.saveGState()
         ctx.translateBy(x: bounds.midX, y: bounds.midY)
         // One layer at the ink's alpha, so where the shapes meet is no darker than elsewhere.
         ctx.setAlpha(ink.alphaComponent)
         ctx.beginTransparencyLayer(auxiliaryInfo: nil)
         let solid = ink.withAlphaComponent(1).cgColor
-        ctx.setFillColor(solid)
+        ctx.setFillColor(colors.lightBlankDock ? ink.withAlphaComponent(0.90).cgColor : solid)
         ctx.addPath(LibraryGlyph.boxPath())
         ctx.fillPath(using: .evenOdd)
         ctx.saveGState()
         ctx.clip(to: CGRect(x: -bounds.width, y: -bounds.height, width: 2 * bounds.width,
                             height: bounds.height + LibraryGlyph.clipBottom))
+        ctx.setFillColor(solid)
         let star = LibraryGlyph.starPath(center: f.pose.star, angle: f.pose.starAngle)
         ctx.addPath(star)
         ctx.fillPath()
@@ -85,6 +86,7 @@ final class LibraryGlyphView: NSView {
         ctx.fillPath()
         ctx.restoreGState()
         if f.dotVisible {
+            ctx.setFillColor(solid)
             let r = LibraryGlyph.dotRadius
             ctx.fillEllipse(in: CGRect(x: f.pose.dot.x - r, y: f.pose.dot.y - r, width: 2 * r, height: 2 * r))
         }

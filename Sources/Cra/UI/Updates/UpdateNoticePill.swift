@@ -63,9 +63,15 @@ struct UpdateNoticePill: View {
         .font(.system(size: 12))
         .background(expanded ? (dark ? Color.black : .white).opacity(0.90) : ink.opacity(dark ? 0.10 : 0.03), in: shape)
         .overlay {
-            shape.stroke(ink.opacity(expanded ? 0.10 : dark ? 0.17 : 0.085), lineWidth: 1)
-                .padding(.vertical, expanded ? -0.5 : 0)
-                .allowsHitTesting(false)
+            Group {
+                if !dark && !expanded {
+                    shape.strokeBorder(ink.opacity(0.085), lineWidth: 0.5)
+                } else {
+                    shape.stroke(ink.opacity(expanded ? 0.10 : 0.17), lineWidth: 1)
+                        .padding(.vertical, expanded ? -0.5 : 0)
+                }
+            }
+            .allowsHitTesting(false)
         }
         .contentShape(shape)
         .onHover { expand($0) }

@@ -718,8 +718,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             shell.vibrancyLift.isHidden = !palette.vibrant
             shell.setTheme(vibrantDark: palette.isDark, vibrantLight: palette.vibrant && !palette.isDark, solid: palette.solid,
                            lightMaterial: palette.lightMaterial, darkGradient: palette.darkGradient, glass: palette.glass, material: palette.windowMaterial)
-            window?.isOpaque = !palette.vibrant
-            window?.backgroundColor = palette.vibrant ? .clear : NSColor(palette.gradientColors.first ?? .gray)
+            // The light material samples behind the window itself. An opaque backing keeps
+            // the native highlight along the top edge.
+            let opaque = !palette.vibrant || palette.windowMaterial == .light
+            window?.isOpaque = opaque
+            window?.backgroundColor = opaque ? NSColor(palette.gradientColors.first ?? .gray) : .clear
         }
 
         let ring = NSColor(space.theme.shadedDark)

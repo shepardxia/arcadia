@@ -1423,6 +1423,7 @@ final class SpaceDockView: NSView {
         var pending: SpaceCreationDraft?
         withObservationTracking {
             colors = SidebarColors(store.focusedSpace(window: ui.windowID).theme.palette)
+            colors.lightBlankDock = !colors.isDark && store.isBlank(window: ui.windowID)
             incognito = store.window(ui.windowID).isIncognito
             let f = store.focusedSpaceID(window: ui.windowID)
             focused = f
@@ -1439,6 +1440,7 @@ final class SpaceDockView: NSView {
         }
         library.colors = colors
         plus.colors = colors
+        plus.tint = colors.dockGlyph
         // Arc's dock while a space is being made: no Library or "+" button, and one more item at
         // the end for the new space, lit in place of the open one.
         creating = pending != nil
@@ -1935,7 +1937,7 @@ final class LibraryButtonView: NSView, NSDraggingSource {
     private var pressedFile: (path: String, media: DownloadHistory.Entry?, point: NSPoint)?
     private var draggedFile = false
     private var hovering = false { didSet { if hovering != oldValue { glyph.setHovered(hovering); refresh() } } }
-    var colors = SidebarColors() { didSet { if colors != oldValue { glyph.dark = colors.isDark; badge.colors = colors; refresh() } } }
+    var colors = SidebarColors() { didSet { if colors != oldValue { glyph.colors = colors; badge.colors = colors; refresh() } } }
     static let binOffset = CGSize(width: 9, height: -12)
     /// The download bin's frame, for Tidy Downloads' card to point at.
     var binFrame: NSRect { bin.frame }

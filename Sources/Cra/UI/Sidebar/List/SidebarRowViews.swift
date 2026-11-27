@@ -9,6 +9,7 @@ import SwiftUI
 /// The palette's colours as AppKit colours, converted once per list update.
 struct SidebarColors: Equatable {
     var isDark = false
+    var lightBlankDock = false
     var textPrimary = NSColor.labelColor
     var textSecondary = NSColor.secondaryLabelColor
     var textTertiary = NSColor.tertiaryLabelColor
@@ -38,6 +39,7 @@ struct SidebarColors: Equatable {
 
     /// SidebarIconButton's glyph tone outside the header (no active state).
     var glyph: NSColor { isDark ? NSColor.white.withAlphaComponent(0.55) : NSColor.black.withAlphaComponent(0.26) }
+    var dockGlyph: NSColor { lightBlankDock ? .black.withAlphaComponent(0.565) : glyph }
     /// The space header's title and a tab group's name, dimmer than other secondary text: white 0.45
     /// on dark themes (1 Nov), black 0.46 on light ones (Arc 1.172.1 at 1x, 9 Nov, GitHub #293).
     var sectionTitle: NSColor {
@@ -2594,20 +2596,21 @@ final class NewTabRowView: SidebarRowView {
     /// (CraCore NewTabRowLook, #788).
     private var look: NewTabRowLook { NewTabRowLook(hovered: isHovered, barOpen: active) }
 
+    private var restingLabelInk: NSColor { colors.isDark ? colors.textSecondary : .black.withAlphaComponent(0.30) }
+
     /// cra://debug?newTabRow (#788): the palette slots the row draws with now, "fill=<selected|hover|clear|other>
     /// ink=<primary|secondary|other> lifted=<0|1> hovered=<0|1>".
     var debugLook: String {
         let fill = baseFill()
         let f = fill == colors.selectedFill ? "selected" : fill == colors.hoverFill ? "hover" : fill == .clear ? "clear" : "other"
         let ink = label.textColor
-        let i = ink == colors.textPrimary ? "primary" : ink == colors.textSecondary ? "secondary" : "other"
+        let i = ink == colors.textPrimary ? "primary" : ink == restingLabelInk ? "secondary" : "other"
         return "fill=\(f) ink=\(i) lifted=\(look.lifted ? 1 : 0) hovered=\(isHovered ? 1 : 0)"
     }
 
     private func refreshColors() {
-        let c = look.ink == .primary ? colors.textPrimary : colors.textSecondary
-        plus.contentTintColor = c
-        label.textColor = c
+        plus.contentTintColor = look.ink == .primary ? colors.textPrimary : colors.textSecondary
+        label.textColor = look.ink == .primary ? colors.textPrimary : restingLabelInk
         preview.textColor = colors.textTertiary
     }
 

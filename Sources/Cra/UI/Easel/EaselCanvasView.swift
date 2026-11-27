@@ -876,8 +876,8 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
 
     var canPaste: Bool {
         let pb = NSPasteboard.general
-        return pb.data(forType: .craEaselItems) != nil || NSImage.canInit(with: pb)
-            || (pb.string(forType: .string)).flatMap(Easel.webAddress) != nil
+        return pb.availableType(from: [.craEaselItems]) != nil || NSImage.canInit(with: pb)
+            || (pb.string(forType: .URL) ?? pb.string(forType: .string)).flatMap(Easel.webAddress) != nil
     }
 
     func canvasMenu(at p: NSPoint) -> NSMenu {
@@ -1047,45 +1047,51 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     // MARK: Copy and paste (Arc's object menu: Cut, Copy, Paste, Duplicate)
 
     @objc func copy(_ sender: Any?) {
+        _ = copySelection(to: .general)
+    }
+
+    func copySelection(to pb: NSPasteboard) -> Bool {
         // Every picked item, bottom to top (#580).
         let items = document.items.filter { picked.contains($0.id) }
         let files = Set(items.flatMap(Easel.files))
-        let pictures = transientPictures?.filter { files.contains($0.key) }
-        guard let item = items.first, let data = try? JSONEncoder().encode(EaselClip(easel: document.id, items: items, pictures: pictures)) else { return }
-        let pb = NSPasteboard.general
+        var pictures: [String: Data] = [:]
+        for file in files where Easel.isPlainFileName(file) { pictures[file] = readPicture(file) }
+        guard let item = items.first, let data = try? JSONEncoder().encode(EaselClip(easel: document.id, items: items, pictures: pictures)) else { return false }
         pb.clearContents()
         // Cra's own type for pasting on an easel, and what other apps can take (for one item).
         var other: [NSPasteboard.PasteboardType: Data] = [:]
         if items.count == 1 {
             switch item.kind {
             case .link(let l): other[.string] = Data(l.url.utf8); other[.URL] = Data(l.url.utf8)
-            case .capture(let c): other[.png] = readPicture(c.image)
-            case .image(let f): other[.png] = readPicture(f)
+            case .capture(let c): other[.png] = pictures[c.image]
+            case .image(let f): other[.png] = pictures[f]
             case .text(let s, _): other[.string] = Data(s.utf8)
             default: break
             }
         }
         pb.declareTypes([.craEaselItems] + Array(other.keys), owner: nil)
-        pb.setData(data, forType: .craEaselItems)
+        guard pb.setData(data, forType: .craEaselItems) else { return false }
         for (type, value) in other { pb.setData(value, forType: type) }
+        return true
     }
 
     @objc func cut(_ sender: Any?) {
-        guard !picked.isEmpty else { return }
-        copy(sender)
-        deleteSelected()
+        if copySelection(to: .general) { deleteSelected() }
     }
 
     @objc func delete(_ sender: Any?) { deleteSelected() }
 
     /// Paste: easel items copied in Cra, else a web address as a link card, else a picture.
     @objc func paste(_ sender: Any?) {
-        let pb = NSPasteboard.general
+        paste(from: .general)
+    }
+
+    func paste(from pb: NSPasteboard) {
         if let data = pb.data(forType: .craEaselItems), let clip = try? JSONDecoder().decode(EaselClip.self, from: data) {
             pasteItems(clip)
             return
         }
-        if let text = pb.string(forType: .string) ?? pb.string(forType: .URL), let url = Easel.webAddress(text) {
+        if let text = pb.string(forType: .URL) ?? pb.string(forType: .string), let url = Easel.webAddress(text) {
             addLink(url, title: nil, at: nil)
             return
         }
@@ -1095,11 +1101,14 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
 
     private func pasteItems(_ clip: EaselClip) {
         // Pictures come along from the easel they were copied from.
-        func carry(_ file: String) -> String {
-            guard clip.easel != document.id else { return file }
+        var copiedFiles: [String: String] = [:]
+        func carry(_ file: String) -> String? {
+            if let existing = copiedFiles[file] { return existing }
+            if clip.easel == document.id, readPicture(file) != nil { return file }
+            let bytes = clip.pictures?[file] ?? (try? Data(contentsOf: EaselFiles.folder.appendingPathComponent(clip.easel.uuidString).appendingPathComponent(file)))
             let name = UUID().uuidString + "." + (file as NSString).pathExtension
-            let bytes = clip.pictures?[file] ?? (try? Data(contentsOf: EaselFiles.pictures(clip.easel).appendingPathComponent(file)))
-            if let bytes { _ = writePicture(bytes, as: name) }
+            guard let bytes, writePicture(bytes, as: name) else { return nil }
+            copiedFiles[file] = name
             return name
         }
         let visible = enclosingScrollView?.documentVisibleRect ?? bounds
@@ -1113,16 +1122,25 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             shift = .init(visible.midX - box.width / 2 - box.x, visible.midY - box.height / 2 - box.y)
         }
         for item in items {
-            var copy = Easel.copy(of: item)
-            if let shift { copy = Easel.copy(of: item, offset: 0).moved(by: shift) }
+            var copy = Easel.copy(of: item, offset: shift == nil ? 20 : 0)
+            if let shift { copy = copy.moved(by: shift) }
             switch copy.kind {
-            case .image(let f): copy.kind = .image(file: carry(f))
-            case .capture(var c): c.image = carry(c.image); copy.kind = .capture(c)
-            case .link(var l): l.image = l.image.map(carry); l.icon = l.icon.map(carry); copy.kind = .link(l)
+            case .image(let file):
+                guard let name = carry(file) else { continue }
+                copy.kind = .image(file: name)
+            case .capture(var capture):
+                guard let name = carry(capture.image) else { continue }
+                capture.image = name
+                copy.kind = .capture(capture)
+            case .link(var link):
+                link.image = link.image.flatMap(carry)
+                link.icon = link.icon.flatMap(carry)
+                copy.kind = .link(link)
             default: break
             }
             pasted.append(copy)
         }
+        guard !pasted.isEmpty else { return }
         commit("Paste") { $0.items.append(contentsOf: pasted) }
         for item in pasted { if case .text = item.kind { addTextField(for: item) } }
         picked = pasted.map(\.id)

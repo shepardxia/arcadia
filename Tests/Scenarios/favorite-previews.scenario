@@ -9,7 +9,7 @@ cra://debug?gmailPreview=9
 expect-log preview card shown: 238x270$
 cra://debug?previewDismiss=1
 cra://debug?gmailPreview=0
-expect-log preview card shown: 240x6[0-9]$
+expect-log preview card shown: 240x64$
 cra://debug?previewDismiss=1
 cra://debug?calendarPreview=1
 expect-log preview card shown: 238x255$
@@ -30,7 +30,7 @@ cra://debug?outlookPreview=mail&unread=3
 expect-log preview card shown: 238x254$
 cra://debug?previewDismiss=1
 cra://debug?outlookPreview=mail&unread=0
-expect-log preview card shown: 240x6[0-9]$
+expect-log preview card shown: 240x64$
 cra://debug?previewDismiss=1
 cra://debug?outlookPreview=calendar
 expect-log preview card shown: 238x255$

@@ -241,6 +241,15 @@ final class FavoritePreviewCard {
     private func showIfReady() {
         guard wantsShow, panel == nil, let tile, let window = tile.window, let view = content() else { return }
         let p = PreviewPanel(content: view)
+        position(p, at: tile, in: window)
+        window.addChildWindow(p, ordered: .above)
+        p.open()
+        panel = p
+        let size = p.cardFrame.size
+        CraLog.note("preview card shown: \(Int(size.width))x\(Int(size.height))\(target?.beside == nil ? "" : " pinned")")
+    }
+
+    private func position(_ p: PreviewPanel, at tile: NSView, in window: NSWindow) {
         let t = window.convertToScreen(tile.convert(tile.bounds, to: nil))
         if let list = target?.beside, list.window === window {
             // A pinned tab: right of the sidebar as Arc's folder preview is, level with the row,
@@ -255,16 +264,12 @@ final class FavoritePreviewCard {
             // With the sidebar on the right, its right edge 4 pt in from the tile's left one (#464).
             p.place(cardTopLeft: NSPoint(x: window.sidebarSide.cardMinX(beside: t, gap: -4, width: p.cardFrame.width), y: t.minY + 3.5))
         }
-        window.addChildWindow(p, ordered: .above)
-        p.open()
-        panel = p
-        let size = p.cardFrame.size
-        CraLog.note("preview card shown: \(Int(size.width))x\(Int(size.height))\(target?.beside == nil ? "" : " pinned")")
     }
 
     private func refreshPanel() {
-        guard let panel, let view = content() else { return }
+        guard let panel, let view = content(), let tile, let window = tile.window else { return }
         panel.replace(view)
+        position(panel, at: tile, in: window)
     }
 
     // MARK: Testing
@@ -480,6 +485,7 @@ private struct MeetingReminderView: View {
 private final class PreviewPanel: NSPanel {
     static let margin: CGFloat = 24
     private let card = NSView()
+    private let blur = NSVisualEffectView()
     private var host: NSHostingView<AnyView>
 
     init(content: AnyView) {
@@ -501,6 +507,13 @@ private final class PreviewPanel: NSPanel {
         card.layer?.shadowRadius = 10
         card.layer?.shadowOffset = CGSize(width: 0, height: -4)
         root.addSubview(card)
+        blur.appearance = NSAppearance(named: .darkAqua)
+        blur.material = .hudWindow
+        blur.blendingMode = .behindWindow
+        blur.state = .active
+        blur.alphaValue = 0.4
+        blur.maskImage = NSImage.roundedMask(radius: CardStyle.radius)
+        card.addSubview(blur)
         card.addSubview(host)
         fit()
     }
@@ -516,8 +529,9 @@ private final class PreviewPanel: NSPanel {
         let m = Self.margin
         setContentSize(NSSize(width: size.width + 2 * m, height: size.height + 2 * m))
         card.frame = NSRect(x: m, y: m, width: size.width, height: size.height)
+        blur.frame = card.bounds
         host.frame = card.bounds
-        card.layer?.shadowPath = CGPath(roundedRect: card.bounds, cornerWidth: 10, cornerHeight: 10, transform: nil)
+        card.layer?.shadowPath = CGPath(roundedRect: card.bounds, cornerWidth: CardStyle.radius, cornerHeight: CardStyle.radius, transform: nil)
         (contentView as? TrackingView)?.cardRect = card.frame
     }
 
@@ -610,17 +624,20 @@ private final class TrackingView: NSView {
 // MARK: - Views
 
 private enum CardStyle {
-    static let fill = Color(red: 25 / 255, green: 24 / 255, blue: 23 / 255)
-    static let edge = Color(red: 63 / 255, green: 62 / 255, blue: 60 / 255)
+    static let radius: CGFloat = 12
+    static let fill = Color(white: 17 / 255).opacity(0.88)
+    static let edge = Color(white: 60 / 255)
     static let line = Color.white.opacity(0.08)
     static let text = Color.white.opacity(0.9)
     static let secondary = Color.white.opacity(0.5)
     static let hover = Color.white.opacity(0.07)
 
     static func card<V: View>(_ v: V) -> some View {
-        v.background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(fill))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(edge, lineWidth: 1))
+        let shape = RoundedRectangle(cornerRadius: radius, style: .circular)
+        return v.background(shape.fill(fill))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.23), lineWidth: 1))
+            .overlay(shape.strokeBorder(edge, lineWidth: 0.5))
     }
 }
 
@@ -679,17 +696,16 @@ private struct GmailPreviewView: View {
         if inbox.mails.isEmpty { empty } else { list }
     }
 
-    /// Arc's "exhale" card (docs/screenshots/arc-gmail-preview-empty.png): 240 pt wide, the line
-    /// centred 23.5 pt down, the leaf 38.5 pt, the card 62.5 pt tall.
+    /// In Arc's 240 pt mail card the leaf wraps onto a second centered line.
     private var empty: some View {
         CardStyle.card(
-            VStack(spacing: -2) {
-                Text(GmailPreview.emptyText).font(.system(size: 13)).multilineTextAlignment(.center)
-                Text("🍃").font(.system(size: 14))
-            }
-            .foregroundStyle(.white.opacity(0.78))
-            .padding(.vertical, 15.5).padding(.horizontal, 16)
-            .frame(width: 240))
+            Text("\(GmailPreview.emptyText) 🍃")
+                .font(.system(size: 13))
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.white.opacity(0.7))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(16)
+                .frame(width: 240))
     }
 
     private var list: some View {

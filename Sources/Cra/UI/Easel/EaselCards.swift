@@ -132,11 +132,21 @@ enum EaselCards {
 
     /// Fits inside `r` (object-fit: contain).
     static func drawFitting(_ image: NSImage, in r: NSRect) {
-        guard image.size.width > 0, image.size.height > 0 else { return }
-        let k = min(r.width / image.size.width, r.height / image.size.height)
-        let size = NSSize(width: image.size.width * k, height: image.size.height * k)
-        image.draw(in: NSRect(x: r.midX - size.width / 2, y: r.midY - size.height / 2, width: size.width, height: size.height),
-                   from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        guard let frame = imageFrame(size: image.size, in: r) else { return }
+        image.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+
+    static func pointInCapture(_ point: Easel.Point, area: Easel.Rect, imageSize: NSSize, card: NSRect) -> Easel.Point? {
+        guard let frame = imageFrame(size: imageSize, in: card), frame.contains(NSPoint(x: point.x, y: point.y)) else { return nil }
+        return Easel.Point((point.x - frame.minX) * area.width / frame.width,
+                           (point.y - frame.minY) * area.height / frame.height)
+    }
+
+    private static func imageFrame(size: NSSize, in r: NSRect) -> NSRect? {
+        guard size.width > 0, size.height > 0, r.width > 0, r.height > 0 else { return nil }
+        let scale = min(r.width / size.width, r.height / size.height)
+        let width = size.width * scale, height = size.height * scale
+        return NSRect(x: r.midX - width / 2, y: r.midY - height / 2, width: width, height: height)
     }
 }
 

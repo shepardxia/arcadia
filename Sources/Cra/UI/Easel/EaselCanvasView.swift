@@ -238,6 +238,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     /// ⌘ or ⇧ was held when the drag started.
     private var extending = false
     /// A plain click on an item of a picked group: it alone is picked if the click doesn't become a drag.
+    private var liveClickOnUp: UUID?
     private var soloOnUp: UUID?
     /// A corner of the picked item being dragged (Arc's AspectRatioControlPoints).
     private var resizing: (corner: Easel.Corner, from: Easel.Rect)?
@@ -566,6 +567,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         dragLast = p
         dragBefore = nil
         band = nil
+        liveClickOnUp = nil
         soloOnUp = nil
         switch tool {
         case .pointer:
@@ -593,7 +595,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
                 return
             }
             // A capture's ↗ chip opens its page (Arc's hover bar).
-            if let hit, case .capture(let c) = hit.kind, hovered == hit.id, EaselCards.chipRect(in: rect(hit.frame)).contains(NSPoint(x: p.x, y: p.y)) {
+            if let hit, case .capture(let c) = hit.kind, hovered == hit.id, hit.frame.width > 80, hit.frame.height > 48, EaselCards.chipRect(in: rect(hit.frame)).contains(NSPoint(x: p.x, y: p.y)) {
                 openURL(c.url)
                 dragStart = nil
                 return
@@ -604,16 +606,9 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
                 dragStart = nil
                 return
             }
-            // A click on a picked live capture reaches its page.
-            if let hit, hit.id == selected, event.clickCount == 1, case .capture = hit.kind, let live = lives[hit.id] {
-                let f = hit.frame
-                if case .capture(let c) = hit.kind, let area = c.area, f.width > 0 {
-                    let k = area.width / f.width
-                    live.click(at: .init((p.x - f.x) * k, (p.y - f.y) * k)) { [weak self, weak live] url in
-                        guard let self, let live, self.lives[hit.id] === live else { return }
-                        self.openURL(url)
-                    }
-                }
+            // A press can still become a move. Deliver the page click only on release.
+            if let hit, hit.id == selected, event.clickCount == 1, liveImages[hit.id] != nil {
+                liveClickOnUp = hit.id
             }
             // A click on an item of a picked group keeps the group, to drag it; let go without a drag
             // and that item is picked alone.
@@ -647,6 +642,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
 
     override func mouseDragged(with event: NSEvent) {
         guard let start = dragStart, let last = dragLast else { return }
+        liveClickOnUp = nil
         // An edit near the edge scrolls the visible page.
         autoscroll(with: event)
         defer { onDragged() }
@@ -707,9 +703,18 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
 
     override func mouseUp(with event: NSEvent) {
-        defer { dragStart = nil; dragLast = nil; preview = nil; stroke = []; resizing = nil; dragBefore = nil; guides = []; band = nil; soloOnUp = nil }
+        defer { dragStart = nil; dragLast = nil; preview = nil; stroke = []; resizing = nil; dragBefore = nil; guides = []; band = nil; soloOnUp = nil; liveClickOnUp = nil }
         switch tool {
         case .pointer:
+            let p = point(event)
+            if let id = liveClickOnUp, id == selected, let hit = document.item(at: p), hit.id == id,
+               let live = lives[id], let image = liveImages[id], case .capture(let capture) = hit.kind, let area = capture.area,
+               let local = EaselCards.pointInCapture(p, area: area, imageSize: image.size, card: rect(hit.frame)) {
+                live.click(at: local) { [weak self, weak live] url in
+                    guard let self, let live, self.lives[id] === live else { return }
+                    self.openURL(url)
+                }
+            }
             if let solo = soloOnUp, dragBefore == nil { selected = solo }
             if let before = dragBefore, before != document {
                 history.record(before, resizing == nil ? "Move" : "Resize")

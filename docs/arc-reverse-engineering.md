@@ -3945,6 +3945,12 @@ properties {URL:…}`) on a local server that answers after 40 s; window capture
   second moves when the third comes and back when it goes). All 32 sets within 1/255 of Arc's (Arc writes
   extended sRGB, so a few saturated ones run past sRGB and are clipped here). In sRGB HSB the same turns read
   29–46°, which is why #170 kept Arc's page-2 seconds as a table.
+- The private fork preserves the extended-sRGB components of all 45 swatches. Using the
+  installed 1.174 catalog under AppKit, Brand6 at +40° and −40° in Display P3 gives all
+  three extended components of each companion in the imported yellow gradient fixture.
+  Its orange overlay has red 1.0189919471740723. A saturated green from a pad drag can
+  have negative red and blue. Both the stored backdrop and the editor reopening it keep
+  those components, including after changing the number of handles.
 - Cra (#632): `SpaceColorWheel` (CraCore) works in P3 (`padHSB` / `padHex`, which the pad also draws its knobs
   by), `offsets(_:count:)`, `adding(to:wheel:)`, `removing(from:wheel:)` and `placed(…, wheel:)`; the page sets the
   wheel (`SpaceColorPresets.Page.wheel`), page 2 is Arc's three colours (`brandThirds`), and the theme saves

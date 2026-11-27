@@ -10,6 +10,20 @@ public enum SpaceThemeVariants {
         return theme(key: key, intensity: intensity, noise: noise, appearance: appearance, wheel: wheel)
     }
 
+    public static func fromPad(stops: [SpaceThemeBackdrop.Stop], intensity: Double, noise: Double, wheel: SpaceThemeWheel? = nil) -> SpaceTheme {
+        var result = fromPad(key: stops.map(\.hex), intensity: intensity, noise: noise, wheel: wheel)
+        guard !stops.isEmpty else { return result }
+        var background = result.backdrop
+        background.base = Array(stops.prefix(2))
+        if stops.count == 3 { background.overlay = [.init(red: 0, green: 0, blue: 0, alpha: 0), stops[2]] }
+        if stops.count > 1 {
+            background.wheel = wheel
+            background.translucency = result.isDark ? .dark : .light
+        }
+        result.background = background
+        return result
+    }
+
     public static let defaultSpace = fromPad(key: [], intensity: 0.5, noise: 0)
 
     /// What the theme editor makes of its pad: both halves for Auto, one for Light or Dark.

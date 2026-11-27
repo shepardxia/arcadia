@@ -92,7 +92,11 @@ extension SpaceTheme {
     /// that, then `above` when it is darker than that; hue and saturation stay.
     private static func paletteTone(_ hex: String?, below: Double? = nil, above: Double? = nil) -> RGB {
         let c = HexColor.components(hex ?? "") ?? (0.5, 0.5, 0.5)
-        let p3 = displayP3(RGB(c.r, c.g, c.b))
+        return paletteTone(RGB(c.r, c.g, c.b), below: below, above: above)
+    }
+
+    private static func paletteTone(_ source: RGB, below: Double? = nil, above: Double? = nil) -> RGB {
+        let p3 = displayP3(source)
         var (h, s, l) = hsl(p3)
         func luminance(_ l: Double) -> Double { p3Luminance(fromHSL(h, s, l)) }
         // Bisect the lightness in lo...hi whose luminance is `target` (luminance rises with lightness).
@@ -153,10 +157,22 @@ extension SpaceTheme {
     /// The colour Arc builds the space's palette from.
     public var paletteSource: String? { accent ?? colors.first }
 
-    public var shadedDark: RGB { savedPalette?.primary["shadedDark"]?.rgb ?? Self.shadedDark(paletteSource) }
-    public var midTone: RGB { savedPalette?.primary["midTone"]?.rgb ?? Self.midTone(paletteSource) }
-    public var shaded: RGB { savedPalette?.primary["shaded"]?.rgb ?? Self.shaded(paletteSource) }
-    public var tintedLight: RGB { savedPalette?.primary["tintedLight"]?.rgb ?? Self.tintedLight(paletteSource) }
+    private var pickedColor: RGB? {
+        guard let key, !key.isEmpty else { return nil }
+        return background?.base.first?.rgb
+    }
+    public var shadedDark: RGB {
+        savedPalette?.primary["shadedDark"]?.rgb ?? pickedColor.map { Self.paletteTone($0, below: 0.1) } ?? Self.shadedDark(paletteSource)
+    }
+    public var midTone: RGB {
+        savedPalette?.primary["midTone"]?.rgb ?? pickedColor.map { Self.paletteTone($0, below: Self.shadedCeiling, above: 0.306) } ?? Self.midTone(paletteSource)
+    }
+    public var shaded: RGB {
+        savedPalette?.primary["shaded"]?.rgb ?? pickedColor.map { Self.paletteTone($0, below: Self.shadedCeiling) } ?? Self.shaded(paletteSource)
+    }
+    public var tintedLight: RGB {
+        savedPalette?.primary["tintedLight"]?.rgb ?? pickedColor.map { Self.paletteTone($0, above: 0.856) } ?? Self.tintedLight(paletteSource)
+    }
 }
 
 /// Arc's folder glyph colours (FolderIcon's ColorSpec, measured 4 Nov 2026 on offline-Arc 2x

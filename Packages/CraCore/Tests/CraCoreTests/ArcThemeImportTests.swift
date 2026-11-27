@@ -16,6 +16,30 @@ struct ArcThemeImportTests {
         ArcThemeImport.theme(from: spaces[name]!)
     }
 
+    @Test func pickedCatalogGradientPreservesArcsExtendedStopsAcrossEdits() throws {
+        let imported = try #require(Self.theme("gradientVibrantLight"))
+        let stops = SpaceColorPresets.pages[1].stops[5]
+        let theme = SpaceThemeVariants.fromPad(stops: stops, intensity: 0.25, noise: 0.35, wheel: .analogous)
+        let restored = try JSONDecoder().decode(SpaceTheme.self, from: JSONEncoder().encode(theme))
+        #expect(restored.editorStops == stops)
+        #expect(restored.backdrop.overlay?.last?.red == 1.0189919471740723)
+        for (selected, original) in zip(stops, imported.editorStops) {
+            #expect(abs(selected.red - original.red) < 1e-12)
+            #expect(abs(selected.green - original.green) < 1e-12)
+            #expect(abs(selected.blue - original.blue) < 1e-12)
+        }
+        let pair = SpaceColorWheel.resized(stops: imported.editorStops, count: 2, wheel: .analogous)
+        let three = SpaceColorWheel.resized(stops: pair, count: 3, wheel: .analogous)
+        #expect(three[0] == imported.editorStops[0])
+        #expect(abs(three[2].red - stops[2].red) < 1e-6)
+        let dragged = SpaceColorWheel.placing(stops: stops, handle: 0, hue: 120, saturation: 1, wheel: .analogous)
+        #expect(dragged[0].red < 0 && dragged[0].blue < 0)
+        let p = SpaceColorWheel.padHSB(dragged[0])
+        #expect(abs(p.hue - 120) < 0.001 && abs(p.saturation - 1) < 0.001)
+        let custom = SpaceThemeVariants.fromPad(stops: dragged, intensity: 0.5, noise: 0, wheel: .analogous)
+        #expect(try JSONDecoder().decode(SpaceTheme.self, from: JSONEncoder().encode(custom)).editorStops == dragged)
+    }
+
     @Test func reopenArcThemeInTheColorEditor() throws {
         let empty = try #require(Self.theme("gradientAppearanceBasedDark"))
         for dark in [false, true] {

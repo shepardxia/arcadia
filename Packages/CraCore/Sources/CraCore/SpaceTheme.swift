@@ -33,6 +33,11 @@ public struct SpaceThemeBackdrop: Codable, Equatable, Sendable {
             self.blue = blue
             self.alpha = alpha
         }
+        public var hex: String {
+            func byte(_ value: Double) -> Int { Int((min(1, max(0, value)) * 255).rounded()) }
+            return String(format: "#%02X%02X%02X", byte(red), byte(green), byte(blue))
+        }
+
         public init?(hex: String) {
             guard let c = HexColor.components(hex) else { return nil }
             self.init(red: c.r, green: c.g, blue: c.b)
@@ -57,6 +62,12 @@ public struct SpaceThemeBackdrop: Codable, Equatable, Sendable {
         ]
         return .init(base: stops, overlay: [], intensity: intensity, translucency: dark ? .dark : .light, wheel: .complimentary)
     }
+    var handles: [Stop] {
+        var result = Array(base.prefix(2))
+        if let third = overlay?.last(where: { $0.alpha > 0 }) { result.append(third) }
+        return result
+    }
+
     public init(base: [Stop], overlay: [Stop]?, intensity: Double?, translucency: Translucency? = nil, wheel: SpaceThemeWheel? = nil) {
         self.wheel = wheel
         self.translucency = translucency
@@ -170,8 +181,13 @@ public struct SpaceTheme: Codable, Equatable {
 
     /// Imported backgrounds store the first two handles as base stops and the third in the overlay.
     /// Arc's empty pad also draws two stops, using its fixed light or dark background.
-    public var editorColors: [String] {
-        if let key { return key }
+    public var editorColors: [String] { key ?? editorStops.map(\.hex) }
+
+    public var editorStops: [SpaceThemeBackdrop.Stop] {
+        if let key {
+            if let background, background.handles.map(\.hex) == key.map({ $0.uppercased() }) { return background.handles }
+            return key.compactMap(SpaceThemeBackdrop.Stop.init(hex:))
+        }
         let source = backdrop
         if !vibrant, !solid, source.base.count == 2, source.overlay?.isEmpty == true {
             let reference = SpaceThemeBackdrop.colourless(dark: appearance == "dark", intensity: 0)
@@ -179,15 +195,9 @@ public struct SpaceTheme: Codable, Equatable {
                 abs(a.red - b.red) < 1e-9 && abs(a.green - b.green) < 1e-9 && abs(a.blue - b.blue) < 1e-9 && a.alpha == b.alpha
             }) { return [] }
         }
-        guard let background, !background.base.isEmpty else {
-            return solid || Set(colors).count == 1 ? Array(colors.prefix(1)) : colors
-        }
-        var handles = Array(background.base.prefix(2))
-        if let third = background.overlay?.last(where: { $0.alpha > 0 }) { handles.append(third) }
-        return handles.map { stop in
-            func byte(_ value: Double) -> Int { Int((min(1, max(0, value)) * 255).rounded()) }
-            return String(format: "#%02X%02X%02X", byte(stop.red), byte(stop.green), byte(stop.blue))
-        }
+        if let background, !background.base.isEmpty { return background.handles }
+        let handles = solid || Set(colors).count == 1 ? Array(colors.prefix(1)) : colors
+        return handles.compactMap(SpaceThemeBackdrop.Stop.init(hex:))
     }
 
     /// Arc saves the third color-wheel handle as a transparent-to-color vertical overlay.

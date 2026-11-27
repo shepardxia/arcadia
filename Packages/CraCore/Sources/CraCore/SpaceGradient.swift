@@ -99,8 +99,8 @@ public enum SpaceGradient {
             let m = pow(L - 0.1055613458 * a - 0.0638541728 * b, 3)
             let s = pow(L - 0.0894841775 * a - 1.2914855480 * b, 3)
             func enc(_ v: Double) -> Double {
-                let x = max(0, min(1, v))
-                return x <= 0.0031308 ? x * 12.92 : 1.055 * pow(x, 1 / 2.4) - 0.055
+                let x = abs(v)
+                return x <= 0.0031308 ? v * 12.92 : copysign(1.055 * pow(x, 1 / 2.4) - 0.055, v)
             }
             return (enc(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
                     enc(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),

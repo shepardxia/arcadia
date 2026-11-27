@@ -134,6 +134,11 @@ extension SpaceTheme {
         let overMaterial = drawnOverMaterial || glass
         let pull = vibrant || solid || glass ? 0 : (1 - intensity) * (dark ? 0.35 : 0.6)
         var stops = base.map { SpaceTheme.mix($0, towardWhite: !dark, amount: pull) }
+        if key?.isEmpty == false, let background, !background.base.isEmpty {
+            stops = background.base.map { Color($0.rgb) }
+            if let last = background.overlay?.last(where: { $0.alpha > 0 }) { stops.append(Color(last.rgb)) }
+            if stops.count == 1 { stops.append(stops[0]) }
+        }
         if stops.count == 1 { stops.append(SpaceTheme.mix(base[0], towardWhite: !dark, amount: pull + 0.15)) }
 
         let folder = FolderTones(outline: dark ? tintedLight : shadedDark, front: dark ? shadedDark : tintedLight, back: midTone)
@@ -249,11 +254,11 @@ struct SpaceBackground: NSViewRepresentable {
 
     static func samples(_ palette: SpacePalette) -> [NSColor] {
         let stops = stops(palette).map { s -> SpaceGradient.RGBA in
-            let c = s.color.usingColorSpace(.sRGB) ?? .gray
+            let c = s.color.usingColorSpace(.extendedSRGB) ?? .gray
             return SpaceGradient.RGBA(r: c.redComponent, g: c.greenComponent, b: c.blueComponent, a: c.alphaComponent)
         }
         return SpaceGradient.samples(stops, count: sampleCount).map {
-            NSColor(srgbRed: $0.r, green: $0.g, blue: $0.b, alpha: $0.a)
+            NSColor(RGB($0.r, $0.g, $0.b), alpha: $0.a)
         }
     }
 
@@ -273,7 +278,7 @@ struct SpaceBackground: NSViewRepresentable {
             let top = palette.gradientAlpha * (palette.vibrant ? CraTuning.shared.gradientAlphaTopScale : 1)
             let bottom = palette.gradientAlphaBottom * (palette.vibrant ? CraTuning.shared.gradientAlphaBottomScale : 1)
             let a = min(1, (top + (bottom - top) * t) * scale)
-            let rgb = NSColor(c).usingColorSpace(.sRGB) ?? .gray
+            let rgb = NSColor(c).usingColorSpace(.extendedSRGB) ?? .gray
             return (rgb.withAlphaComponent(rgb.alphaComponent * a), t)
         }
     }
@@ -550,9 +555,9 @@ final class PagedGradientView: NSView {
     }
 
     private static func mix(_ x: NSColor, _ y: NSColor, _ f: Double) -> NSColor {
-        let x = x.usingColorSpace(.sRGB) ?? x, y = y.usingColorSpace(.sRGB) ?? y
+        let x = x.usingColorSpace(.extendedSRGB) ?? x, y = y.usingColorSpace(.extendedSRGB) ?? y
         let g = CGFloat(f)
-        return NSColor(srgbRed: x.redComponent + (y.redComponent - x.redComponent) * g,
+        return NSColor(red: x.redComponent + (y.redComponent - x.redComponent) * g,
                        green: x.greenComponent + (y.greenComponent - x.greenComponent) * g,
                        blue: x.blueComponent + (y.blueComponent - x.blueComponent) * g,
                        alpha: x.alphaComponent + (y.alphaComponent - x.alphaComponent) * g)

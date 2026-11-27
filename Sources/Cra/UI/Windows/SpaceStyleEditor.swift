@@ -20,7 +20,7 @@ struct SpaceStyleEditor: View {
         _theme = State(initialValue: theme)
         _appearance = appearance
         let key = theme.editorColors
-        _pad = State(initialValue: PadState(key: key, wheel: SpaceColorPresets.editorWheel(for: theme, colors: key),
+        _pad = State(initialValue: PadState(stops: theme.editorStops, wheel: SpaceColorPresets.editorWheel(for: theme, colors: key),
                                             intensity: theme.backdrop.intensity ?? theme.intensity, noise: theme.noise, texture: theme.texture))
         // The page with the space's colour, else the one shown last (Arc: currentThemeEditorPresetPage).
         let last = UserDefaults.standard.integer(forKey: Self.pageKey)
@@ -43,12 +43,12 @@ struct SpaceStyleEditor: View {
                 pageArrow("chevron.left", to: swatchPage - 1, label: "Move to previous preset page.")
                 HStack(spacing: 5.5) {
                     let page = SpaceColorPresets.pages[swatchPage]
-                    ForEach(Array(page.swatches.enumerated()), id: \.offset) { i, colors in
+                    ForEach(Array(page.stops.enumerated()), id: \.offset) { i, colors in
                         // Arc: a page-2 swatch is three colours on the analogous wheel, any other one
                         // colour that + takes across the wheel (#632).
-                        Button { pad.key = colors; pad.wheel = page.wheel } label: {
+                        Button { pad.stops = colors; pad.wheel = page.wheel } label: {
                             Circle()
-                                .fill(LinearGradient(colors: colors.map { Color(hex: $0) }, startPoint: .topLeading, endPoint: .bottomTrailing))
+                                .fill(LinearGradient(colors: colors.map { Color($0.rgb) }, startPoint: .topLeading, endPoint: .bottomTrailing))
                                 .frame(width: 24, height: 24)
                                 .contentShape(Circle())
                         }
@@ -86,8 +86,8 @@ struct SpaceStyleEditor: View {
         .environment(\.editorInk, lightCard ? .black : .white)
         .onChange(of: pad) { old, p in
             var updated = theme
-            if old.key != p.key || old.wheel != p.wheel {
-                updated = SpaceThemeVariants.fromPad(key: p.key, intensity: p.intensity, noise: p.noise, wheel: p.wheel)
+            if old.stops != p.stops || old.wheel != p.wheel {
+                updated = SpaceThemeVariants.fromPad(stops: p.stops, intensity: p.intensity, noise: p.noise, wheel: p.wheel)
                 updated.texture = p.texture
                 updated.dark?.texture = p.texture
             } else {
@@ -123,20 +123,20 @@ struct SpaceStyleEditor: View {
                SpaceColorPresets.pages.indices.contains(Int(v) / 10), (0..<9).contains(Int(v) % 10) {
                 let page = SpaceColorPresets.pages[Int(v) / 10]
                 swatchPage = Int(v) / 10
-                pad.key = page.swatches[Int(v) % 10]
+                pad.stops = page.stops[Int(v) % 10]
                 pad.wheel = page.wheel
                 pressed = true
             }
-            if note.userInfo?["add"] != nil { (pad.key, pad.wheel) = SpaceColorWheel.adding(to: pad.key, wheel: pad.wheel); pressed = true }
-            if note.userInfo?["remove"] != nil { pad.key = SpaceColorWheel.removing(from: pad.key, wheel: pad.wheel); pressed = true }
+            if note.userInfo?["add"] != nil { pad.add(); pressed = true }
+            if note.userInfo?["remove"] != nil { pad.remove(); pressed = true }
             // …or presses the pad that many points right of its centre, as ColorPad's press does (#754).
             if let d = note.userInfo?["press"] as? Double, d >= 0 {
-                pad.key = SpaceColorWheel.placed(pad.key, handle: 0, hue: 0, saturation: SpaceColorWheel.padSaturation(distance: d), wheel: pad.wheel)
+                pad.stops = SpaceColorWheel.placing(stops: pad.stops, handle: 0, hue: 0, saturation: SpaceColorWheel.padSaturation(distance: d), wheel: pad.wheel)
                 pressed = true
             }
             if pressed {
                 SpaceStyleTick.padPresses += 1
-                CraLog.note("theme editor pad \(SpaceStyleTick.padPresses): wheel=\(pad.wheel.rawValue) key=\(pad.key.joined(separator: ","))")
+                CraLog.note("theme editor pad \(SpaceStyleTick.padPresses): wheel=\(pad.wheel.rawValue) key=\(pad.stops.map(\.hex).joined(separator: ","))")
             }
         }
     }
@@ -180,12 +180,27 @@ private struct PageArrow: View {
 
 /// What the editor's controls set (Arc: SpaceStyleEditor.State's colours, factors and darkModeBiasSetting).
 struct PadState: Equatable {
-    var key: [String]
+    var stops: [SpaceThemeBackdrop.Stop]
     /// Where + , − and a drag put the second and third colours (Arc's `wheel`, #632).
     var wheel: SpaceColorWheel.Wheel
     var intensity: Double
     var noise: Double
     var texture: SpaceThemeTexture = .grain
+
+    var canAdd: Bool {
+        guard SpaceColorWheel.canAdd(stops.count), let first = stops.first else { return false }
+        return SpaceColorWheel.padHSB(first).saturation >= 0.01
+    }
+
+    mutating func add() {
+        guard canAdd else { return }
+        if stops.count == 1 { wheel = .complimentary }
+        stops = SpaceColorWheel.resized(stops: stops, count: stops.count + 1, wheel: wheel)
+    }
+
+    mutating func remove() {
+        stops = SpaceColorWheel.resized(stops: stops, count: stops.count - 1, wheel: wheel)
+    }
 }
 
 /// The dotted pad, a colour wheel: a handle's angle (clockwise from three o'clock) is its Display P3
@@ -216,16 +231,16 @@ private struct ColorPad: View {
                     ctx.fill(p, with: .color(ink.opacity(0.12)))
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                if pad.key.isEmpty {
+                if pad.stops.isEmpty {
                     Text("Tap to pick a color for this space")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(ink.opacity(0.85))
                         .allowsHitTesting(false)
                 }
-                ForEach(Array(pad.key.prefix(3).enumerated()), id: \.offset) { i, hex in
+                ForEach(Array(pad.stops.prefix(3).enumerated()), id: \.offset) { i, stop in
                     let main = i == 0
                     Circle()
-                        .fill(Color(hex: hex))
+                        .fill(Color(stop.rgb))
                         .overlay(Circle().strokeBorder(.white, lineWidth: main ? 4.5 : 2.5))
                         .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
                         .frame(width: main ? 44 : 27, height: main ? 44 : 27)
@@ -239,17 +254,17 @@ private struct ColorPad: View {
                         }
                         // Arc: an open hand over a knob, a closed one while dragging it.
                         .editorPointer(draggingKnob == i ? .grabbing : .grab)
-                        .position(Self.point(for: hex, centre: centre))
+                        .position(Self.point(for: stop, centre: centre))
                 }
                 VStack {
                     AppearanceToggles(appearance: $appearance).padding(.top, 24)
                     Spacer()
                     HStack(spacing: 16) {
                         // − takes the last colour too: an empty pad is Arc's colourless theme (#300).
-                        padButton("minus", label: "Remove a color", enabled: SpaceColorWheel.canRemove(pad.key.count)) {
-                            pad.key = SpaceColorWheel.removing(from: pad.key, wheel: pad.wheel)
+                        padButton("minus", label: "Remove a color", enabled: SpaceColorWheel.canRemove(pad.stops.count)) {
+                            pad.remove()
                         }
-                        padButton("plus", label: "Add a color", enabled: SpaceColorWheel.canAdd(pad.key)) { addColor() }
+                        padButton("plus", label: "Add a color", enabled: pad.canAdd) { pad.add() }
                     }
                     .padding(.bottom, 20)
                 }
@@ -272,7 +287,7 @@ private struct ColorPad: View {
 
     /// The knob a press at `p` takes: SpaceColorWheel.grabbedKnob over the knobs as drawn, main 44 pt, others 27 pt.
     private func grabbed(at p: CGPoint, centre: CGPoint) -> Int {
-        let knobs = pad.key.prefix(3).enumerated().map { i, hex in (centre: Self.point(for: hex, centre: centre), radius: CGFloat(i == 0 ? 22 : 13.5)) }
+        let knobs = pad.stops.prefix(3).enumerated().map { i, stop in (centre: Self.point(for: stop, centre: centre), radius: CGFloat(i == 0 ? 22 : 13.5)) }
         return SpaceColorWheel.grabbedKnob(at: p, knobs: Array(knobs))
     }
 
@@ -292,19 +307,13 @@ private struct ColorPad: View {
         let dx = p.x - c.x, dy = p.y - c.y
         let angle = Double(atan2(dy, dx) * 180 / .pi)
         let sat = SpaceColorWheel.padSaturation(distance: Double(hypot(dx, dy)))
-        pad.key = SpaceColorWheel.placed(pad.key, handle: i, hue: angle, saturation: sat, wheel: pad.wheel)
+        pad.stops = SpaceColorWheel.placing(stops: pad.stops, handle: i, hue: angle, saturation: sat, wheel: pad.wheel)
     }
 
-    private func addColor() { (pad.key, pad.wheel) = SpaceColorWheel.adding(to: pad.key, wheel: pad.wheel) }
-
-    private static func wheel(_ hex: String) -> (CGFloat, CGFloat) {
-        let w = SpaceColorWheel.padHSB(hex)
-        return (CGFloat(w.hue), CGFloat(w.saturation))
-    }
-
-    static func point(for hex: String, centre c: CGPoint) -> CGPoint {
-        let (h, _) = wheel(hex)
-        let a = h * .pi / 180, r = CGFloat(SpaceColorWheel.padDistance(hex))
+    static func point(for stop: SpaceThemeBackdrop.Stop, centre c: CGPoint) -> CGPoint {
+        let p = SpaceColorWheel.padHSB(stop)
+        let a = p.hue * .pi / 180
+        let r = p.saturation < 0.01 ? 0 : (1 - min(1, p.saturation)) * SpaceColorWheel.padFade
         return CGPoint(x: c.x + r * cos(a), y: c.y + r * sin(a))
     }
 }

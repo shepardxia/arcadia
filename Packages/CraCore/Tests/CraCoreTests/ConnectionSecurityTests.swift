@@ -1,8 +1,18 @@
 import CraCore
+import Foundation
 import Testing
 
 /// The Site Control Center's "Secure" badge follows the connection, not the URL (GitHub #90).
 struct ConnectionSecurityTests {
+    @Test func settingsOpenForTheExactOrigin() {
+        let base = "chrome://settings/content/siteDetails?site="
+        #expect(ConnectionSecurity.siteSettingsURL(for: "http://test.invalid:8094/path?q=1#section") == base + "http://test.invalid:8094/")
+        #expect(ConnectionSecurity.siteSettingsURL(for: "https://user:pass@test.invalid:443/private") == base + "https://test.invalid/")
+        let ipv6 = ConnectionSecurity.siteSettingsURL(for: "http://[::1]:8094/path")
+        #expect(ipv6.flatMap { URLComponents(string: $0)?.queryItems?.first?.value } == "http://[::1]:8094/")
+        #expect(ConnectionSecurity.siteSettingsURL(for: "about:blank") == nil)
+    }
+
     private func status(_ secure: Bool = true, cert: UInt = 0, content: UInt = 0) -> ConnectionSecurity.Status {
         ConnectionSecurity.Status(secureConnection: secure, certStatus: cert, contentStatus: content)
     }
@@ -13,7 +23,7 @@ struct ConnectionSecurityTests {
         #expect(ConnectionSecurity.isSecure(url: "https://example.com/", status: status(cert: 1 << 16 | 1 << 17)))
     }
 
-    /// An https page the user reached past a certificate warning reads "Not Secure".
+    /// An https page the user reached past a certificate warning reads "Insecure".
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/90")) func aCertificateErrorIsNotSecure() {
         #expect(!ConnectionSecurity.isSecure(url: "https://expired.badssl.com/", status: status(cert: 1 << 1)))
         #expect(!ConnectionSecurity.isSecure(url: "https://self-signed.badssl.com/", status: status(cert: 1 << 2)))

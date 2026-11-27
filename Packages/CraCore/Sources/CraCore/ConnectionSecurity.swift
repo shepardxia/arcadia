@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Site Control Center's connection badge, "Secure" or "Not Secure" (GitHub #90): Chrome's
+/// The Site Control Center's connection badge, "Secure" or "Insecure" (GitHub #90): Chrome's
 /// security level, read from the page's SSL status rather than its URL, in Arc's two states.
 ///
 /// An https page whose certificate has an error (the user went past the warning, or the warning
@@ -27,6 +27,26 @@ public enum ConnectionSecurity {
     static let certErrors: UInt = 0xFF00_FFFF & ~UInt(1 << 4 | 1 << 5)
     /// SSL_CONTENT_DISPLAYED_INSECURE_CONTENT, SSL_CONTENT_RAN_INSECURE_CONTENT.
     static let insecureContent: UInt = 1 << 0 | 1 << 1
+
+    /// Chromium keys site permissions by origin, including a non-default port.
+    public static func siteSettingsURL(for address: String) -> String? {
+        guard var origin = URLComponents(string: address),
+              let scheme = origin.scheme?.lowercased(), let host = origin.host, !host.isEmpty else { return nil }
+        origin.scheme = scheme
+        origin.user = nil
+        origin.password = nil
+        origin.path = "/"
+        origin.query = nil
+        origin.fragment = nil
+        if (scheme == "https" && origin.port == 443) || (scheme == "http" && origin.port == 80) { origin.port = nil }
+        guard let value = origin.string else { return nil }
+        var page = URLComponents()
+        page.scheme = "chrome"
+        page.host = "settings"
+        page.path = "/content/siteDetails"
+        page.queryItems = [URLQueryItem(name: "site", value: value)]
+        return page.string
+    }
 
     /// `status` is nil before a page has committed (or with no page at all): the URL decides.
     public static func isSecure(url: String, status: Status?) -> Bool {

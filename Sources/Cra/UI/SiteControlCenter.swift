@@ -191,11 +191,11 @@ final class SiteControlCenterView: NSView {
         let share = actions.share
         let second: (String, String, String, () -> Void) = actions.newBoost.map { ("boost.sparkle", BoostGlyph.symbol, "New Boost", $0) }
             ?? ("copy-url", "link", "Copy URL", actions.copyURL)
-        let buttons = [("share", "square.and.arrow.up", "Share", {}), second,
-                       ("window-screenshot-icon", "camera", "Capture a portion of this page", actions.capture),
+        let buttons: [(String?, String, String, () -> Void)] = [("share", "square.and.arrow.up", "Share", {}), second,
+                       (nil, "camera", "Capture a portion of this page", actions.capture),
                        ("capture-full-page", "text.viewfinder", "Capture the full page", actions.captureFullPage)]
         for (i, (artwork, symbol, help, run)) in buttons.enumerated() {
-            let b = SiteActionButton(artwork: artwork, symbol: symbol, help: help, colors: colors, action: run)
+            let b = SiteActionButton(artwork: artwork, symbol: symbol, help: help, offersPortrait: i == 3, colors: colors, action: run)
             if i == 0 { b.onClick = { [weak b] in if let b { share(b) } } }
             b.frame = NSRect(x: x + CGFloat(i) * (M.tile.width + M.gap), y: y, width: M.tile.width, height: M.tile.height)
             addSubview(b)
@@ -569,7 +569,17 @@ private final class SiteActionButton: SiteHoverView {
     private let outline = CAShapeLayer()
     private let glyph = NSImageView()
 
-    init(artwork: String, symbol: String, help: String, colors: SiteControlCenterColors, action: @escaping () -> Void) {
+    private let standardImage: NSImage?
+    private let standardLabel: String
+    private let offersPortrait: Bool
+    private var flagsMonitor: Any?
+    private static let portraitLabel = "Capture in Portrait Mode"
+
+    init(artwork: String?, symbol: String, help: String, offersPortrait: Bool, colors: SiteControlCenterColors, action: @escaping () -> Void) {
+        self.offersPortrait = offersPortrait
+        standardLabel = help
+        standardImage = artwork.flatMap(SiteControlArtwork.template)
+            ?? (symbol == BoostGlyph.symbol ? BoostGlyph.image(size: 15) : SidebarSymbols.image(symbol, size: 15))
         self.colors = colors
         super.init(frame: .zero)
         onClick = action
@@ -589,12 +599,12 @@ private final class SiteActionButton: SiteHoverView {
         outline.strokeColor = colors.actionOutline.cgColor
         outline.lineWidth = 0.5
         layer?.addSublayer(outline)
-        glyph.image = SiteControlArtwork.template(artwork)
-            ?? (symbol == BoostGlyph.symbol ? BoostGlyph.image(size: 15) : SidebarSymbols.image(symbol, size: 15))
+        glyph.image = standardImage
         glyph.contentTintColor = colors.text
         glyph.imageScaling = .scaleNone
         addSubview(glyph)
-        _ = ArcTooltipAnchorView.attach(to: self, help: help)
+        let tooltip = ArcTooltipAnchorView.attach(to: self, help: help)
+        if offersPortrait { tooltip.optionText = Self.portraitLabel }
         setAccessibilityElement(true)
         setAccessibilityLabel(help)
         setAccessibilityRole(.button)
@@ -602,6 +612,24 @@ private final class SiteActionButton: SiteHoverView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let flagsMonitor { NSEvent.removeMonitor(flagsMonitor) }
+        flagsMonitor = nil
+        guard offersPortrait, window != nil else { return }
+        updateCaptureMode(NSEvent.modifierFlags)
+        flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            self?.updateCaptureMode(event.modifierFlags)
+            return event
+        }
+    }
+
+    private func updateCaptureMode(_ flags: NSEvent.ModifierFlags) {
+        let portrait = flags.contains(.option)
+        glyph.image = portrait ? PortraitCapture.toolbarIcon : standardImage
+        setAccessibilityLabel(portrait ? Self.portraitLabel : standardLabel)
+    }
 
     override func refresh() {
         CATransaction.begin()
@@ -808,13 +836,14 @@ private final class SiteSecurityPill: SiteHoverView {
         layer?.cornerRadius = 8
         layer?.cornerCurve = .continuous
         layer?.backgroundColor = colors.footerFill.cgColor
+        let tint = secure ? colors.text : (colors.dark ? NSColor(hex: "#C5450A") : .systemOrange)
         let lock = NSImageView()
-        lock.image = SidebarSymbols.image(secure ? "lock.fill" : "lock.open.fill", size: 12, weight: .semibold)
-        lock.contentTintColor = colors.text
+        lock.image = SidebarSymbols.image(secure ? "lock.fill" : "lock.slash.fill", size: 12, weight: .semibold)
+        lock.contentTintColor = tint
         lock.imageScaling = .scaleNone
         let label = NSTextField.sidebarLabel(size: 14, weight: .semibold)
-        label.stringValue = secure ? "Secure" : "Not Secure"
-        label.textColor = colors.text
+        label.stringValue = secure ? "Secure" : "Insecure"
+        label.textColor = tint
         let lw = lock.image?.size.width ?? 10
         let tw = ceil(label.attributedStringValue.size().width)
         setFrameSize(NSSize(width: 10 + lw + 6 + tw + 10, height: 32))
@@ -824,7 +853,7 @@ private final class SiteSecurityPill: SiteHoverView {
         addSubview(label)
         _ = ArcTooltipAnchorView.attach(to: self, help: secure ? "Your connection to this site is secure" : "Your connection to this site is not secure")
         setAccessibilityElement(true)
-        setAccessibilityLabel(secure ? "Secure" : "Not Secure")
+        setAccessibilityLabel(label.stringValue)
         setAccessibilityRole(clickable ? .button : .staticText)
     }
 

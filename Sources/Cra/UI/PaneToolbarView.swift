@@ -460,8 +460,7 @@ final class PaneToolbarView: NSView {
                 return button
             case .capture:
                 return glyph("capture", "camera", help: "Capture", width: 28, iconSize: 14) { bar in
-                    if let id = bar.paneTabID { bar.actions.focusPane(id) }
-                    bar.actions.performAction("capturePage")
+                    if let id = bar.model.tabID { bar.actions.captureTab(id, false) }
                 }
             case .captureDivider:
                 return captureDivider
@@ -726,12 +725,11 @@ final class PaneToolbarView: NSView {
     /// Manage Extensions…, then Show Full URL / Hide Full URL for the normal bar (the developer
     /// bar always shows it). Shared Quotes can also be toggled here.
     private func addressMenu() -> NSMenu? {
-        guard model.kind == .normal || model.kind == .developer else { return nil }
+        guard model.kind == .normal || model.kind == .developer, let id = model.tabID else { return nil }
         let menu = NSMenu()
-        let focus = { [weak self] in if let id = self?.paneTabID { self?.actions.focusPane(id) } }
         menu.addItem(ToolbarMenuAction.item("Copy URL", shortcut: "copyURL", { [weak self] in self?.copyURL() }))
-        menu.addItem(ToolbarMenuAction.item("Capture…", shortcut: "capturePage", { [weak self] in focus(); self?.actions.performAction("capturePage") }))
-        menu.addItem(ToolbarMenuAction.item("Capture Full Page", shortcut: "captureFullPage", { [weak self] in focus(); self?.actions.performAction("captureFullPage") }))
+        menu.addItem(ToolbarMenuAction.item("Capture…", shortcut: "capturePage", { [weak self] in self?.actions.captureTab(id, false) }))
+        menu.addItem(ToolbarMenuAction.item("Capture Full Page", shortcut: "captureFullPage", { [weak self] in self?.actions.captureTab(id, true) }))
         menu.addItem(.separator())
         menu.addItem(ToolbarMenuAction.item("Manage Extensions…", { [weak self] in self?.actions.performAction("manageExtensions") }))
         menu.addItem(.separator())

@@ -314,6 +314,8 @@ final class SidebarActions {
     var commitTabAddress: (UUID, String) -> Void = { _, _ in }
     /// The toolbar's Copy Current URL button always copies the page whose address it displays.
     var copyTabURL: (UUID) -> Void = { _ in }
+    /// Capture the displayed tab, either interactively or as a full-page image.
+    var captureTab: (UUID, _ fullPage: Bool) -> Void = { _, _ in }
     /// A typed URL or search in a new tab (⌘ + New Tab pastes the clipboard's text).
     var openTyped: (String) -> Void = { _ in }
 }

@@ -650,6 +650,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                 browsers.performNowPlaying(id, action)
             }
         }
+        sidebarActions.captureTab = { [weak self] id, fullPage in
+            guard let self, self.store.visiblePaneTabIDs(in: self.focusedSpaceID, window: self.windowID).contains(id) else { return }
+            self.focusPaneNow(id)
+            guard self.browsers.visibleTabID == id else { return }
+            self.store.recordCommandUse(fullPage ? "captureFullPage" : "capturePage",
+                                        profile: self.store.profileID(space: self.focusedSpaceID), window: self.windowID)
+            if fullPage { self.captureFullPage() } else { self.capturePage() }
+        }
         sidebarActions.capturePortrait = { [weak self] button, quick in self?.capturePortrait(anchor: button, quick: quick) }
         sidebarActions.performAction = { [weak self] id in
             if id.hasPrefix("openInSplit:"), let uuid = UUID(uuidString: String(id.dropFirst(12))) {
@@ -4878,9 +4886,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// turn), so the focused card, the visible page and the profile are that pane's when the
     /// caller reads them.
     func focusPaneNow(_ id: UUID) {
-        guard selectedTabID != id else { return }
-        store.selectTab(id, window: windowID)
-        refresh()
+        if selectedTabID != id { store.selectTab(id, window: windowID) }
+        if browsers.visibleTabID != id { refresh() }
     }
 
     /// Arc's sliders button (toolbar and URL pill): the Site Control Center, hung under the

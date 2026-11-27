@@ -1548,17 +1548,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             ChromeDownloadAnimation.suppress()
             showDownloadInSidebar(download, name: name)
         }
+        let profile = known?.profile ?? browsers.downloadSourceTab.map(store.profileDirectoryName(item:)) ?? profileDirectoryName
         // Progress and failures show in the downloads list, as in Arc (it has no download toast).
         DownloadHistory.shared.report(id: download.identifier, name: name, path: download.fullPath, received: download.receivedBytes,
                                       total: download.totalBytes, percent: download.percent, complete: download.state == .complete,
                                       cancelled: download.state == .cancelled, failed: download.state == .interrupted,
-                                      paused: download.paused, sourceHost: sourceHost)
+                                      paused: download.paused, sourceHost: sourceHost, profile: profile)
         updateRecentDownload(download)
         if download.state == .cancelled || download.state == .interrupted || (download.state == .complete && download.fullPath.isEmpty) {
             TidyDownloadsService.shared.cancel(download.identifier, window: windowID)
         }
         if download.state == .complete, !download.fullPath.isEmpty, finishedDownloads.insert(download.identifier).inserted {
-            DownloadHistory.shared.add(path: download.fullPath, profile: browsers.downloadSourceTab.map(store.profileDirectoryName(item:)) ?? profileDirectoryName,
+            DownloadHistory.shared.add(path: download.fullPath, profile: profile,
                                        sourceHost: sourceHost ?? known?.sourceHost)
             // The address's scheme only, never the file: scenarios wait for this line.
             CraLog.note("Download finished from a \(URL(string: download.url)?.scheme ?? "unknown"): address")

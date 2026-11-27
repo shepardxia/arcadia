@@ -40,6 +40,7 @@ public enum DownloadList {
         public var name: String
         public var path: String
         public var sourceHost: String?
+        public var profile: String?
         public var started: Date
         public var received: Int64
         public var total: Int64
@@ -110,6 +111,12 @@ public enum DownloadList {
             switch self {
             case .finished(let e): return e.id.uuidString
             case .live(let l): return "live-\(l.id)"
+            }
+        }
+        public var profile: String? {
+            switch self {
+            case .finished(let entry): return entry.profile
+            case .live(let download): return download.profile
             }
         }
         public var date: Date {

@@ -622,8 +622,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             // Running, failed and cancelled downloads too, as in the tray (#245).
             let all = DownloadHistory.shared.library(query: "")
             let shown = (needle.isEmpty ? all : DownloadHistory.shared.library(query: query)).filter {
-                guard case .finished(let e) = $0 else { return downloadFilter.isEmpty }
-                return downloadFilter.shows(profile: e.profile ?? "Default")
+                downloadFilter.shows(profile: $0.profile ?? "Default")
             }
             for (label, entries) in Self.grouped(shown, date: \.date) {
                 out.append(.header(label))

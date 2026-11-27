@@ -125,20 +125,36 @@ public enum SidebarTabPreview: Equatable, Sendable {
     case notionCalendar
 
     public static func kind(for url: String, settings: AppSettings) -> SidebarTabPreview? {
-        if GmailPreview.feedURL(for: url) != nil { return settings.favoritePreviews ? .gmail : nil }
-        if CalendarPreview.isCalendar(url) { return settings.liveCalendar && settings.calendarHoverPreview ? .calendar : nil }
-        if let site = RecentPagesPreview.site(for: url) { return settings.recentPagesPreviews ? .recentPages(site) : nil }
-        switch OutlookPreview.kind(for: url) {
-        case .mail: return settings.outlookMailPreviews ? .outlookMail : nil
-        case .calendar: return settings.outlookCalendarPreviews ? .outlookCalendar : nil
-        case nil: break
-        }
-        if NotionCalendarPreview.isNotionCalendar(url) { return settings.notionCalendarPreviews ? .notionCalendar : nil }
-        return nil
+        guard let card = card(for: url), settings[keyPath: card.preference],
+              card != .calendar || settings.liveCalendar else { return nil }
+        return card
     }
 
-    /// The card an address gets whatever the checkboxes say (the card already open keeps its kind).
-    public static func card(for url: String) -> SidebarTabPreview? { kind(for: url, settings: AppSettings()) }
+    /// The service preference shared by the Previews sheet and Site Control Center.
+    public var preference: WritableKeyPath<AppSettings, Bool> {
+        switch self {
+        case .gmail: \.favoritePreviews
+        case .calendar: \.calendarHoverPreview
+        case .recentPages: \.recentPagesPreviews
+        case .outlookMail: \.outlookMailPreviews
+        case .outlookCalendar: \.outlookCalendarPreviews
+        case .notionCalendar: \.notionCalendarPreviews
+        }
+    }
+
+    /// Identify the card independently of its preference, so a disabled preview can be enabled again.
+    public static func card(for url: String) -> SidebarTabPreview? {
+        if GmailPreview.feedURL(for: url) != nil { return .gmail }
+        if CalendarPreview.isCalendar(url) { return .calendar }
+        if let site = RecentPagesPreview.site(for: url) { return .recentPages(site) }
+        switch OutlookPreview.kind(for: url) {
+        case .mail: return .outlookMail
+        case .calendar: return .outlookCalendar
+        case nil: break
+        }
+        if NotionCalendarPreview.isNotionCalendar(url) { return .notionCalendar }
+        return nil
+    }
 
     /// The calendar card's gear: the last item turns the preview off (Arc's Google Calendar says
     /// "Disable Live Calendar", which also stops the tile's countdown and Join link).
@@ -153,13 +169,7 @@ public enum SidebarTabPreview: Equatable, Sendable {
 
     /// That item's switch: Live Calendar for Google, the preview's own checkbox for the others.
     public func turnOff(_ settings: inout AppSettings) {
-        switch self {
-        case .gmail: settings.favoritePreviews = false
-        case .calendar: settings.liveCalendar = false
-        case .recentPages: settings.recentPagesPreviews = false
-        case .outlookMail: settings.outlookMailPreviews = false
-        case .outlookCalendar: settings.outlookCalendarPreviews = false
-        case .notionCalendar: settings.notionCalendarPreviews = false
-        }
+        if self == .calendar { settings.liveCalendar = false }
+        else { settings[keyPath: preference] = false }
     }
 }

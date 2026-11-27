@@ -46,6 +46,16 @@ enum SiteControlCenterMetrics {
     static let gap: CGFloat = 8
 }
 
+private enum SiteControlArtwork {
+    static let bundle = Bundle.main.url(forResource: "ARC_SiteControlCenter", withExtension: "bundle").flatMap(Bundle.init(url:))
+
+    static func template(_ name: String) -> NSImage? {
+        guard let image = bundle?.image(forResource: name)?.copy() as? NSImage else { return nil }
+        image.isTemplate = true
+        return image
+    }
+}
+
 /// The popover's content: built in one pass from the store and the extension list, and built
 /// again when either changes (pinning, a setting switch).
 @MainActor
@@ -179,11 +189,13 @@ final class SiteControlCenterView: NSView {
         var y: CGFloat = 9
         // The four raised action buttons.
         let share = actions.share
-        let second: (String, String, () -> Void) = actions.newBoost.map { (BoostGlyph.symbol, "New Boost", $0) } ?? ("link", "Copy URL", actions.copyURL)
-        for (i, (symbol, help, run)) in [("square.and.arrow.up", "Share", {}), second,
-                                         ("camera", "Capture this page", actions.capture),
-                                         ("text.viewfinder", "Capture the full page", actions.captureFullPage)].enumerated() {
-            let b = SiteActionButton(symbol: symbol, help: help, colors: colors, action: run)
+        let second: (String, String, String, () -> Void) = actions.newBoost.map { ("boost.sparkle", BoostGlyph.symbol, "New Boost", $0) }
+            ?? ("copy-url", "link", "Copy URL", actions.copyURL)
+        let buttons = [("share", "square.and.arrow.up", "Share", {}), second,
+                       ("window-screenshot-icon", "camera", "Capture a portion of this page", actions.capture),
+                       ("capture-full-page", "text.viewfinder", "Capture the full page", actions.captureFullPage)]
+        for (i, (artwork, symbol, help, run)) in buttons.enumerated() {
+            let b = SiteActionButton(artwork: artwork, symbol: symbol, help: help, colors: colors, action: run)
             if i == 0 { b.onClick = { [weak b] in if let b { share(b) } } }
             b.frame = NSRect(x: x + CGFloat(i) * (M.tile.width + M.gap), y: y, width: M.tile.width, height: M.tile.height)
             addSubview(b)
@@ -257,6 +269,13 @@ final class SiteControlCenterView: NSView {
             let active = store.settings.pausedFilterHosts?.contains(host) != true
             rowsSpec.insert(("shield.fill", "Ad Blocking", active ? "On" : "Off · Reload page",
                              active, { store.settings.toggleFilters(on: host) }), at: 1)
+        }
+        if !incognito, let preview = SidebarTabPreview.card(for: url) {
+            let preference = preview.preference
+            let enabled = store.settings[keyPath: preference]
+            rowsSpec.insert(("sidebar.left", "Sidebar Preview", enabled ? "On" : "Off", enabled, {
+                store.settings[keyPath: preference].toggle()
+            }), at: 0)
         }
         // A page that plays DRM, or one in WebKit: which engine plays this site, or for a mixed
         // site (YouTube) its protected videos or just this one (docs/protected-media.md).
@@ -550,7 +569,7 @@ private final class SiteActionButton: SiteHoverView {
     private let outline = CAShapeLayer()
     private let glyph = NSImageView()
 
-    init(symbol: String, help: String, colors: SiteControlCenterColors, action: @escaping () -> Void) {
+    init(artwork: String, symbol: String, help: String, colors: SiteControlCenterColors, action: @escaping () -> Void) {
         self.colors = colors
         super.init(frame: .zero)
         onClick = action
@@ -570,7 +589,8 @@ private final class SiteActionButton: SiteHoverView {
         outline.strokeColor = colors.actionOutline.cgColor
         outline.lineWidth = 0.5
         layer?.addSublayer(outline)
-        glyph.image = symbol == BoostGlyph.symbol ? BoostGlyph.image(size: 15) : SidebarSymbols.image(symbol, size: 15)
+        glyph.image = SiteControlArtwork.template(artwork)
+            ?? (symbol == BoostGlyph.symbol ? BoostGlyph.image(size: 15) : SidebarSymbols.image(symbol, size: 15))
         glyph.contentTintColor = colors.text
         glyph.imageScaling = .scaleNone
         addSubview(glyph)

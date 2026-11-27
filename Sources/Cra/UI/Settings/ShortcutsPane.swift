@@ -17,13 +17,14 @@ struct ShortcutsPane: View {
     @State private var recordingWindow: NSWindow?
     @State private var keyMonitor: Any?
 
+    private static let keyBlue = Color(.sRGB, red: 0, green: 122 / 255, blue: 1)
     private static let listWidth: CGFloat = 340
     private static let rowHeight: CGFloat = 47
 
     var body: some View {
         VStack(spacing: 30) {
             basics
-            HStack(alignment: .top, spacing: 16) {
+            HStack(alignment: .top, spacing: 15) {
                 list
                 detail
             }
@@ -60,9 +61,9 @@ struct ShortcutsPane: View {
             Text("Start with the basics").font(.system(size: 13)).foregroundStyle(.secondary)
             Button { actions.essentialShortcuts() } label: {
                 Label("Learn the Essential Shortcuts", systemImage: "command.circle.fill")
-                    .font(.system(size: 13, weight: .medium)).foregroundStyle(.white)
+                    .font(.system(size: 13)).foregroundStyle(.white)
                     .padding(.horizontal, 10).frame(height: 24)
-                    .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(Color.settingsBlue))
+                    .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(Self.keyBlue))
             }
             .buttonStyle(.plain)
         }
@@ -292,13 +293,17 @@ private struct BigKeyCap: View {
     let glyph: String
     var dim = false
     private static let smile = ShortcutSmile.load()
-    private static let rim = Color(.sRGB, red: 0.1, green: 0.38, blue: 0.9)
+    private static let blue = Color(.sRGB, red: 0, green: 122 / 255, blue: 1)
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Self.rim)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(LinearGradient(colors: [Color(.sRGB, red: 0.055, green: 0.43, blue: 0.88),
+                                              Color(.sRGB, red: 0.063, green: 0.39, blue: 0.80)],
+                                     startPoint: .top, endPoint: .bottom))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Self.blue, lineWidth: 1))
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(LinearGradient(colors: [Color(.sRGB, red: 0.86, green: 0.92, blue: 1), Color(.sRGB, red: 0.7, green: 0.8, blue: 0.97)], startPoint: .top, endPoint: .bottom))
+                .fill(LinearGradient(colors: [Color(.sRGB, red: 0.82, green: 0.88, blue: 0.98), Color(.sRGB, red: 0.736, green: 0.82, blue: 0.946)], startPoint: .top, endPoint: .bottom))
                 .padding(.init(top: 4, leading: 4, bottom: 8, trailing: 4))
             Group {
                 if glyph == "☺", let smile = Self.smile {
@@ -310,7 +315,7 @@ private struct BigKeyCap: View {
                         .lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 5)
                 }
             }
-            .foregroundStyle(Self.rim)
+            .foregroundStyle(Self.blue)
             .offset(y: -2)
         }
         .frame(width: 64, height: 64)

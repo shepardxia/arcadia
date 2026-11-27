@@ -13,18 +13,17 @@ struct GeneralPane: View {
         SettingsCardPane {
             SettingsCard {
                 SettingsCardRow {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 3) {
                         Text("Automatically update my Arc")
                         Button {
                             actions.openURL("https://resources.arc.net/hc/en-us/articles/21489650267031-Update-Arc-for-Desktop")
-                        } label: { Image(systemName: "info.circle").foregroundStyle(.secondary) }
+                        } label: { Image(systemName: "info.circle").foregroundStyle(Color(nsColor: SettingsPalette.rowText)) }
                         .buttonStyle(.plain).accessibilityLabel("Learn more about auto-updating")
                     }
                     .font(.system(size: 13))
                 } trailing: {
                     Toggle("Automatically update my Arc", isOn: $updater.automaticallyUpdates)
                         .toggleStyle(.arcSwitch).labelsHidden()
-                        .disabled(!updater.isAvailable).opacity(updater.isAvailable ? 1 : 0.5)
                 }
                 SettingsCardDivider()
                 SettingsCardRow {

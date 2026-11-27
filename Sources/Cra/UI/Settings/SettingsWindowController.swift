@@ -261,7 +261,7 @@ private struct SettingsTabButton: View {
     }
 
     private var labelColor: Color {
-        guard scheme == .dark else { return selected ? Color(hex: "#0070F5") : Color(white: 115 / 255) }
+        guard scheme == .dark else { return selected ? Color(hex: "#0070F5") : Color.black.opacity(0.55) }
         return selected ? Color(hex: "#0E87FF") : Color(hex: "#929393")
     }
 
@@ -283,7 +283,9 @@ private struct SettingsTabButton: View {
                 }
                 .frame(height: 24)
                 .foregroundStyle(iconColor)
-                let title = Text(tab.title(fullName: NSFullUserName())).font(.system(size: 11))
+                let title = Text(tab.title(fullName: NSFullUserName()))
+                    .font(.system(size: 11))
+                    .multilineTextAlignment(.center)
                 Group {
                     if scheme == .dark && !selected {
                         // Arc tints the rendered label. Drawing grey text directly thins its edges.

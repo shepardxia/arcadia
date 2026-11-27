@@ -75,8 +75,17 @@ final class SoftwareUpdater: NSObject {
     /// Arc's "Automatically update my Arc" (Dia: "Automatically update Dia"): download in
     /// the background and restart while the user is away. Off, a found update only shows a
     /// banner. Stored by Sparkle as SUAutomaticallyUpdate.
-    var automaticallyUpdates = true {
-        didSet { updater?.automaticallyDownloadsUpdates = automaticallyUpdates }
+    var automaticallyUpdates = (UserDefaults.standard.object(forKey: Keys.automatic) as? Bool)
+        ?? (Bundle.main.object(forInfoDictionaryKey: Keys.automatic) as? Bool)
+        ?? true {
+        didSet {
+            guard automaticallyUpdates != oldValue else { return }
+            if let updater {
+                updater.automaticallyDownloadsUpdates = automaticallyUpdates
+            } else {
+                UserDefaults.standard.set(automaticallyUpdates, forKey: Keys.automatic)
+            }
+        }
     }
     private(set) var isAvailable = false
     /// New or Stable (GitHub #476), each Mac's own, kept beside Sparkle's settings. A change takes effect at the next
@@ -120,6 +129,7 @@ final class SoftwareUpdater: NSObject {
     @ObservationIgnored private lazy var prewarmer = UpdatePrewarmer(clock: app?.composition.clock ?? LiveScheduler.shared)
 
     private enum Keys {
+        static let automatic = "SUAutomaticallyUpdate"
         static let pendingBuild = "updateSummaryPendingBuild"
         static let autoRelaunch = "automaticUpdateWillRelaunchApp"
         static let channel = "updateChannel"

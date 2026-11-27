@@ -89,6 +89,7 @@ struct SettingsActionButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .multilineTextAlignment(.center)
             .font(.system(size: 13))
             .foregroundStyle(Color(nsColor: SettingsPalette.buttonText))
             .padding(.horizontal, 12)
@@ -118,6 +119,7 @@ struct SettingsSwitchStyle: ToggleStyle {
                     Capsule()
                         .fill(Color(nsColor: configuration.isOn ? SettingsPalette.knobOn : SettingsPalette.knobOff))
                         .frame(width: 21, height: size.height - 3)
+                        .shadow(color: .black.opacity(0.09), radius: 7, y: 1.5)
                         .padding(1.5)
                 }
                 .frame(width: size.width, height: size.height)

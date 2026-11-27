@@ -24,7 +24,7 @@ public enum PeekLayout {
     public static let buttonGap: CGFloat = 13
     public static let buttonTop: CGFloat = 7.5
     public static let buttonPitch: CGFloat = 43.5
-    public static let buttonCount = 3
+    public static let buttonCount = PeekControl.allCases.count
     /// Arc 1.174 composites the page at 30% over the window. Measured on adjacent white and ochre areas.
     public static let pageAlpha: CGFloat = 0.30
     /// The page under a Peek also draws back a little, its margins widening, unless pages fill the
@@ -366,10 +366,11 @@ public enum PeekLayout {
 
     /// The column's buttons, top first, beside `card`.
     public static func buttons(beside card: CGRect) -> [CGRect] {
-        (0..<buttonCount).map { i in
+        PeekControl.allCases.enumerated().map { i, control in
+            let size = control.size
             let top = card.maxY - buttonTop - CGFloat(i) * buttonPitch
-            return CGRect(x: card.maxX + buttonGap, y: ((top - buttonSize.height) * 2).rounded() / 2,
-                          width: buttonSize.width, height: buttonSize.height)
+            return CGRect(x: card.maxX + buttonGap, y: ((top - size.height) * 2).rounded() / 2,
+                          width: size.width, height: size.height)
         }
     }
 

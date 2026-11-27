@@ -6,6 +6,14 @@ import Foundation
 public enum PeekControl: String, CaseIterable, Sendable {
     case close, expand, addToSplit
 
+    /// The first two faces cover 69 × 67 backing pixels at 2×. The split face covers 68 × 66.
+    public var size: CGSize {
+        switch self {
+        case .close, .expand: CGSize(width: 34.5, height: 33.5)
+        case .addToSplit: PeekLayout.buttonSize
+        }
+    }
+
     /// The button a menu or key action stands for while a Peek is key, so the shortcut presses it
     /// as a click would (GitHub #385): ⌘W is Close, ⌘O (Expand) is Expand. Add To Split has no
     /// shortcut, and every other action leaves the buttons alone.

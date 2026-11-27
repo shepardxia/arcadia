@@ -111,7 +111,7 @@ final class PeekControlsPanel: NSPanel {
     private var narrowing: DispatchWorkItem?
 
     init(buttons: [Button]) {
-        views = buttons.map { PeekControlButton(symbol: $0.symbol, help: $0.help, run: $0.run) }
+        views = buttons.map { PeekControlButton(control: $0.control, symbol: $0.symbol, help: $0.help, run: $0.run) }
         controls = buttons.map(\.control)
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isOpaque = false
@@ -192,6 +192,7 @@ final class PeekControlsPanel: NSPanel {
 /// spring. Close also widens into Arc's red Confirm pill while a close waits (GitHub #425): `face`
 /// grows from its left edge, its glyph stays put and "Confirm" slides in after it, inside `clip`.
 final class PeekControlButton: NSView {
+    private let control: PeekControl
     private let run: () -> Void
     private let symbol: String
     private let help: String
@@ -213,7 +214,8 @@ final class PeekControlButton: NSView {
     private static let labelFont = NSFont.systemFont(ofSize: PeekCloseHold.textSize, weight: .medium)
     private static let labelWidth = ceil((PeekCloseHold.text as NSString).size(withAttributes: [.font: labelFont]).width)
 
-    init(symbol: String, help: String, run: @escaping () -> Void) {
+    init(control: PeekControl, symbol: String, help: String, run: @escaping () -> Void) {
+        self.control = control
         self.run = run
         self.symbol = symbol
         self.help = help
@@ -241,12 +243,22 @@ final class PeekControlButton: NSView {
         layer?.addSublayer(scaler)
         show(.of(hovered: false, pressed: false), spring: nil)
         tooltip = ArcTooltipAnchorView.attach(to: self, help: help)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        let identifier: String = switch control {
+        case .close: "confirmCloseModal"
+        case .expand: "openInSpaceExpander"
+        case .addToSplit: "openInSplit"
+        }
+        setAccessibilityIdentifier(identifier)
+        setAccessibilityLabel(ArcTooltipLabel.split(help).0)
+        setAccessibilityHelp(help)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     /// The width of the Confirm pill, for a button of this height.
-    var pillWidth: CGFloat { PeekCloseHold.pillWidth(textWidth: Self.labelWidth, button: PeekLayout.buttonSize) }
+    var pillWidth: CGFloat { PeekCloseHold.pillWidth(textWidth: Self.labelWidth, button: control.size) }
     /// How long the pill takes to settle, open or shut.
     var holdSettling: TimeInterval {
         let s = PeekCloseHold.spring
@@ -284,7 +296,7 @@ final class PeekControlButton: NSView {
     }
 
     /// The round button's frame inside this view, which is wider while the pill is up.
-    private var roundFrame: CGRect { CGRect(x: 0, y: 0, width: min(bounds.width, PeekLayout.buttonSize.width), height: bounds.height) }
+    private var roundFrame: CGRect { CGRect(x: 0, y: 0, width: min(bounds.width, control.size.width), height: bounds.height) }
     private func faceWidth(_ hold: PeekCloseHold?) -> CGFloat { hold == nil ? roundFrame.width : max(roundFrame.width, pillWidth) }
 
     override func layout() {
@@ -302,18 +314,22 @@ final class PeekControlButton: NSView {
         clip.bounds = face.bounds
         clip.position = .zero
         clip.cornerRadius = face.cornerRadius
+        // The first two capsules have odd Retina dimensions. Arc rounds the glyph center
+        // toward the top right so the symbol bitmap lands on backing pixels.
+        let scale = window?.backingScaleFactor ?? 1
+        let center = CGPoint(x: (r.midX * scale).rounded() / scale, y: (r.midY * scale).rounded() / scale)
         for l in [glyph, holdGlyph] {
             l.bounds = r
-            l.position = CGPoint(x: r.midX, y: r.midY)
+            l.position = center
         }
         let size = label.preferredFrameSize()
         label.bounds = CGRect(origin: .zero, size: size)
-        label.position = CGPoint(x: PeekCloseHold.textMinX(button: r.size) + (hold == nil ? Self.labelHiddenShift : 0), y: r.midY)
+        label.position = CGPoint(x: PeekCloseHold.textMinX(button: r.size) + (hold == nil ? labelHiddenShift : 0), y: r.midY)
         CATransaction.commit()
     }
 
     /// Arc's `.move(edge: .leading)`: the text comes in from behind the glyph.
-    private static var labelHiddenShift: CGFloat { -(PeekCloseHold.textMinX(button: PeekLayout.buttonSize) + labelWidth) }
+    private var labelHiddenShift: CGFloat { -(PeekCloseHold.textMinX(button: control.size) + Self.labelWidth) }
 
     private static func capsule(width: CGFloat, height: CGFloat) -> CGPath {
         let radius = min(width, height) / 2
@@ -331,6 +347,8 @@ final class PeekControlButton: NSView {
     func showHold(_ hold: PeekCloseHold?) {
         guard hold != self.hold else { return }
         self.hold = hold
+        setAccessibilityLabel(hold == nil ? ArcTooltipLabel.split(help).0 : PeekCloseHold.text)
+        setAccessibilityHelp(hold?.help ?? help)
         if let hold {
             set(holdGlyph, symbol: hold.symbol, ink: .white, scale: window?.backingScaleFactor ?? 2)
             tooltip.map { ($0.text, $0.keys) = ArcTooltipLabel.split(hold.help) }
@@ -342,7 +360,7 @@ final class PeekControlButton: NSView {
         let r = roundFrame
         let width = faceWidth(hold)
         let on = hold != nil
-        let labelX = PeekCloseHold.textMinX(button: r.size) + (on ? 0 : Self.labelHiddenShift)
+        let labelX = PeekCloseHold.textMinX(button: r.size) + (on ? 0 : labelHiddenShift)
         animate([
             (face, "bounds.size.width", width),
             (face, "shadowPath", Self.capsule(width: width, height: r.height)),
@@ -364,6 +382,12 @@ final class PeekControlButton: NSView {
 
     override func mouseEntered(with event: NSEvent) { setState(hovered: true, pressed: pressed, spring: PeekControlLook.hoverSpring) }
     override func mouseExited(with event: NSEvent) { setState(hovered: false, pressed: pressed, spring: PeekControlLook.hoverSpring) }
+
+    override func accessibilityPerformPress() -> Bool {
+        pressBriefly()
+        run()
+        return true
+    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {

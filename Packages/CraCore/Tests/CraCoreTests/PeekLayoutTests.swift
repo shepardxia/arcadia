@@ -18,9 +18,10 @@ struct PeekLayoutTests {
         let buttons = PeekLayout.buttons(beside: card)
         // Arc's tops, 19 / 63 / 106 pt under the window's top (y down).
         let topsFromWindowTop = buttons.map { Self.window.height - $0.maxY }
-        #expect(buttons.allSatisfy { $0.minX == 1603 && $0.size == PeekLayout.buttonSize })
+        #expect(buttons.allSatisfy { $0.minX == 1603 })
+        #expect(buttons.map(\.size) == [CGSize(width: 34.5, height: 33.5), CGSize(width: 34.5, height: 33.5), CGSize(width: 34, height: 33)])
         #expect(zip(topsFromWindowTop, [19.0, 63, 106]).allSatisfy { abs($0 - $1) <= 0.5 })
-        #expect(PeekLayout.column(beside: card) == CGRect(x: 1603, y: buttons[2].minY, width: 34, height: buttons[0].maxY - buttons[2].minY))
+        #expect(PeekLayout.column(beside: card) == CGRect(x: 1603, y: buttons[2].minY, width: 34.5, height: buttons[0].maxY - buttons[2].minY))
     }
 
     @Test func clicksNearTheEdgeResizeLikeArc() {

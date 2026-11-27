@@ -46,12 +46,12 @@ struct PeekCloseConfirmTests {
 
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/425"))
     func thePillGrowsRightFromTheButton() {
-        let button = PeekLayout.buttonSize
+        let button = PeekControl.close.size
         // 8 pt of padding, the glyph, 4 pt, the text, 8 pt.
         let width: CGFloat = PeekCloseHold.pillWidth(textWidth: 52, button: button)
-        #expect(width == 90)
+        #expect(width == 90.5)
         // The glyph keeps its place: the text starts 4 pt past where the round button ends its glyph.
         let textX: CGFloat = PeekCloseHold.textMinX(button: button)
-        #expect(textX == 30)
+        #expect(textX == 30.5)
     }
 }

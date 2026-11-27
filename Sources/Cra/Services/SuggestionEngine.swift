@@ -306,7 +306,7 @@ final class SuggestionEngine {
     private func indexRows(profile: UUID?) -> IndexRows {
         let tabs = commandBarTabs().filter { $0.tab != nil }
         let archive = incognito ? [] : Array(store.archive.filter { $0.item.tab != nil && suggests($0, on: profile) })
-        let history = incognito ? [] : store.history.values.filter { CommandBarProfileScope.suggests($0, on: profile) }
+        let history = incognito ? [] : store.history.values.compactMap { $0.scoped(to: profile) }
         return IndexRows(tabs: tabs, archive: archive, history: history, profile: profile,
                          text: tabs.map { ($0.displayTitle, $0.tab!.url) } + archive.map { ($0.item.displayTitle, $0.item.tab!.url) }
                                + history.map { ($0.title, $0.url) },
@@ -347,7 +347,8 @@ final class SuggestionEngine {
 
     /// An archived tab is suggested on the profile of the space it was closed in (#609).
     private func suggests(_ entry: ArchivedItem, on profile: UUID?) -> Bool {
-        CommandBarProfileScope.suggests(archivedFrom: entry.sourceSpaceID.map { store.profileID(space: $0) }, on: profile)
+        if let key = entry.sourceProfileKey { return key == CommandBarProfileScope.key(profile) }
+        return CommandBarProfileScope.suggests(archivedFrom: entry.sourceSpaceID.map { store.profileID(space: $0) }, on: profile)
     }
 
     /// Which opening of the bar an index is for: one built for an earlier opening is dropped.
@@ -459,11 +460,7 @@ final class SuggestionEngine {
     func fetchHistory(for rawQuery: String, spaceShown: UUID? = nil, done: @escaping @MainActor () -> Void) {
         guard !incognito else { return }
         let profile = profile(spaceShown: spaceShown)
-        chromium.fetch(rawQuery, profile: profile, profilePath: store.profilePath(profile: profile),
-                       known: { [weak self] in
-                           guard let self, self.barProfile == profile else { return [] }
-                           return Set(self.searchIndex.history.map { $0.0.url })
-                       }, done: done)
+        chromium.fetch(rawQuery, profile: profile, profilePath: store.profilePath(profile: profile), done: done)
     }
 
     /// The engine's suggestions not already listed, as search rows (or site rows).
@@ -551,25 +548,30 @@ final class SuggestionEngine {
     private func historySuggestions(_ q: String, openURLs: Set<String>) -> [Suggestion] {
         var out: [Suggestion] = []
         let index = searchIndex
-        for (n, (h, key)) in index.history.enumerated() where !openURLs.contains(h.url) {
+        var engineRows = Dictionary(uniqueKeysWithValues: chromium.rows(for: q, profile: barProfile).map { ($0.entry.url, $0) })
+        func append(_ h: HistoryEntry, key: Searchable, id: String) {
             let text = Self.score(q, key)
             var score = text * 0.8
-            if score < 30 { continue }
+            guard score >= 30 else { return }
             score += min(Double(h.visitCount), 20) * 1.5 + recencyBoost(h.lastVisit) * 0.6
-            // Its favicon key (an address parse) comes in `finished`, for the rows shown (#617).
-            out.append(Suggestion(id: index.historyIDs[n], kind: .history, title: h.title.isEmpty ? Self.humanURL(h.url) : h.title,
+            out.append(Suggestion(id: id, kind: .history, title: h.title.isEmpty ? Self.humanURL(h.url) : h.title,
                                   subtitle: "", url: h.url, faviconKey: nil,
                                   symbol: "clock", trailing: nil, score: score, loose: text < Self.looseBelow))
         }
-        // The pages only the profile's Chromium history has (#730), ranked the same way.
-        for (h, key) in chromium.rows(for: q, profile: barProfile) where !openURLs.contains(h.url) {
-            let text = Self.score(q, key)
-            var score = text * 0.8
-            if score < 30 { continue }
-            score += min(Double(h.visitCount), 20) * 1.5 + recencyBoost(h.lastVisit) * 0.6
-            out.append(Suggestion(id: "hist:\(h.url)", kind: .history, title: h.title.isEmpty ? Self.humanURL(h.url) : h.title,
-                                  subtitle: "", url: h.url, faviconKey: nil,
-                                  symbol: "clock", trailing: nil, score: score, loose: text < Self.looseBelow))
+        for (n, (entry, localKey)) in index.history.enumerated() where !openURLs.contains(entry.url) {
+            var h = entry, key = localKey
+            if let engine = engineRows.removeValue(forKey: h.url) {
+                if !engine.entry.title.isEmpty && (h.title.isEmpty || engine.entry.lastVisit >= h.lastVisit) {
+                    h.title = engine.entry.title
+                    key = engine.key
+                }
+                h.visitCount = max(h.visitCount, engine.entry.visitCount)
+                h.lastVisit = max(h.lastVisit, engine.entry.lastVisit)
+            }
+            append(h, key: key, id: index.historyIDs[n])
+        }
+        for row in chromium.rows(for: q, profile: barProfile) where engineRows[row.entry.url] != nil && !openURLs.contains(row.entry.url) {
+            append(row.entry, key: row.key, id: "hist:\(row.entry.url)")
         }
         return out
     }
@@ -752,7 +754,9 @@ final class SuggestionEngine {
             let isCommand: Bool
             if case .command = s.kind { isCommand = true } else { isCommand = false }
             // A tab's, archived tab's or visited page's keys come from the index (#617).
-            let keys = isCommand ? nil : searchIndex.dedupeKeys[s.id]
+            var keys = isCommand ? nil : searchIndex.dedupeKeys[s.id]
+            // Chromium can return a newer title than the one in the local index.
+            if s.kind == .history, (keys?.count ?? 0) > 1 { keys = nil }
             return CommandBarDedupe.Row(keys: keys ?? CommandBarDedupe.keys(id: s.id, url: isCommand ? nil : s.url, title: s.title),
                                         score: s.score, isOpenTab: s.tabID != nil)
         }
@@ -770,12 +774,24 @@ final class SuggestionEngine {
     private func typedCompletion(_ q: String, items: inout [Suggestion]) -> (text: String, candidateID: String)? {
         guard !Self.looksLikeURL(q) || !q.contains("/") else { return nil }
         let index = searchIndex
-        guard !index.typedPages.isEmpty, let lead = TypedCompletion.lead(for: q, pages: index.typedPages) else { return nil }
+        let remoteTyped = chromium.rows(for: q, profile: barProfile).compactMap { row -> TypedCompletion.Page? in
+            guard let count = row.entry.typedCount, count > (index.typedEntries[row.entry.url]?.typedCount ?? 0) else { return nil }
+            return TypedCompletion.Page(url: row.entry.url, typedCount: count)
+        }
+        var pages = index.typedPages
+        if !remoteTyped.isEmpty {
+            let replaced = Set(remoteTyped.map(\.url))
+            pages.removeAll { replaced.contains($0.url) }
+            pages.append(contentsOf: remoteTyped)
+        }
+        guard let lead = TypedCompletion.lead(for: q, pages: pages) else { return nil }
         let page = CommandBarDedupe.comparableURL(lead.url)
-        func on(_ s: Suggestion) -> Bool { index.dedupeKeys[s.id]?.first == page }
+        func on(_ s: Suggestion) -> Bool {
+            (index.dedupeKeys[s.id]?.first ?? s.url.map(CommandBarDedupe.comparableURL)) == page
+        }
         if let tab = items.first(where: { $0.tabID != nil && on($0) }) { return (lead.completion, tab.id) }
         if let row = items.first(where: { $0.kind == .history && on($0) }) { return (lead.completion, row.id) }
-        guard let entry = index.typedEntries[lead.url] else { return nil }
+        guard let entry = index.typedEntries[lead.url] ?? chromium.rows(for: q, profile: barProfile).first(where: { $0.entry.url == lead.url })?.entry else { return nil }
         items.removeAll { if case .archived = $0.kind { return on($0) } else { return false } }
         let row = Suggestion(id: "hist:\(entry.url)", kind: .history, title: entry.title.isEmpty ? Self.humanURL(entry.url) : entry.title,
                              subtitle: "", url: entry.url, faviconKey: nil, symbol: "clock", trailing: nil, score: 100)

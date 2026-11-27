@@ -361,7 +361,11 @@ extension FavoritePreviewCard.Target {
                            open: @escaping (String) -> Void, openNewTab: @escaping (String) -> Void) -> Self {
         var t = Self(favorite: url, profilePath: store.profilePath(item: id), open: open, openNewTab: openNewTab,
                      turnOff: { SidebarTabPreview.card(for: url)?.turnOff(&store.settings) })
-        t.recentPages = { [weak store] in store.map { RecentPagesPreview.pages(for: url, history: Array($0.history.values)) } ?? [] }
+        t.recentPages = { [weak store] in
+            guard let store else { return [] }
+            let profile = store.profileID(item: id)
+            return RecentPagesPreview.pages(for: url, history: store.history.values.compactMap { $0.scoped(to: profile) })
+        }
         t.favicon = { [weak favicons] page in
             guard let favicons else { return nil }
             return favicons.image(for: page) ?? FaviconKey.key(for: page).flatMap { favicons.image(forKey: FaviconKey.siteKey(of: $0)) }

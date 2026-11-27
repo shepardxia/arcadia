@@ -182,14 +182,18 @@ final class SQLiteSnapshot {
     func scalar(_ sql: String) -> Any? { rows(sql).first?.values.first }
 
     /// Rows as [column: Int64 | Double | String | Data].
-    func rows(_ sql: String) -> [[String: Any]] { SQLite.rows(db, sql) }
+    func rows(_ sql: String, strings: [String] = []) -> [[String: Any]] { SQLite.rows(db, sql, strings: strings) }
 }
 
 enum SQLite {
-    static func rows(_ db: OpaquePointer?, _ sql: String) -> [[String: Any]] {
+    static func rows(_ db: OpaquePointer?, _ sql: String, strings: [String] = []) -> [[String: Any]] {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
         defer { sqlite3_finalize(stmt) }
+        for (offset, value) in strings.enumerated() {
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            guard sqlite3_bind_text(stmt, Int32(offset + 1), value, -1, transient) == SQLITE_OK else { return [] }
+        }
         var out: [[String: Any]] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
             var row: [String: Any] = [:]

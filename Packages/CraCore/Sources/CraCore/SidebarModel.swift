@@ -449,6 +449,8 @@ public struct ArchivedItem: Codable, Identifiable, Equatable {
     public var item: SidebarItem
     /// Arc keys its imported archive records by the original sidebar item's ID.
     public var importedArcItemID: String? = nil
+    /// Profile at closure. A Space can later move to a different profile or disappear.
+    public var sourceProfileKey: String? = nil
     /// Closed from a Little Window (Arc: archive source `littleArc`); never
     /// had a place in the sidebar, so restoring puts it in the focused space.
     public var fromLittleWindow: Bool? = nil
@@ -1013,6 +1015,23 @@ public struct HistoryEntry: Codable, Equatable {
     /// picked; not a search), as Chromium's typed_count: ⌘T completes a site's name to the address typed
     /// most on it (TypedCompletion, #667). nil for never, so older files load and save as they were.
     public var typedCount: Int? = nil
+
+    /// Only shared URLs need separate statistics. Single-profile and earlier files use the fields above.
+    public struct ProfileVisits: Codable, Equatable {
+        public var title: String
+        public var lastVisit: Date
+        public var visitCount: Int
+        public var typedCount: Int
+
+        public init(title: String, lastVisit: Date, visitCount: Int, typedCount: Int) {
+            self.title = title
+            self.lastVisit = lastVisit
+            self.visitCount = visitCount
+            self.typedCount = typedCount
+        }
+    }
+
+    public var profileVisits: [String: ProfileVisits]? = nil
 
     public init(url: String, title: String, lastVisit: Date, visitCount: Int) {
         self.url = url

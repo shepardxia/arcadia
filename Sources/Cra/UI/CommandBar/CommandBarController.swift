@@ -12,6 +12,7 @@ final class CommandBarController {
     var query = ""
     var result = SuggestionResult()
     var selectedIndex = 0
+    private var selectedByUser = false
     /// Text pushed into the field from outside (prefill); bump version to apply.
     var fieldText = ""
     var fieldTextVersion = 0
@@ -109,6 +110,7 @@ final class CommandBarController {
         fieldTextVersion += 1
         allowCompletion = false
         selectedIndex = 0
+        selectedByUser = false
         previewText = nil
         noticePressed = false
         observeSearchProfile()
@@ -159,6 +161,7 @@ final class CommandBarController {
 
     func update(query newQuery: String, allowCompletion: Bool) {
         query = newQuery
+        selectedByUser = false
         self.allowCompletion = allowCompletion
         if let scope {
             switch scope {
@@ -192,13 +195,14 @@ final class CommandBarController {
     /// Search suggestions or engines changed: list again, keeping the selected row where it still is.
     private func relist() {
         guard scope == nil else { return }
-        let selectedID = result.items.indices.contains(selectedIndex) ? result.items[selectedIndex].id : nil
+        let selectedID = selectedByUser && result.items.indices.contains(selectedIndex) ? result.items[selectedIndex].id : nil
         result = unscopedRows()
         if !allowCompletion { result.inlineCompletion = nil }
         if let i = result.items.firstIndex(where: { $0.id == selectedID }) {
             selectedIndex = i
         } else {
             selectedIndex = 0
+            selectedByUser = false
             if previewText != nil {
                 previewText = nil
                 previewVersion += 1
@@ -209,6 +213,7 @@ final class CommandBarController {
     func moveSelection(by delta: Int) {
         guard !result.items.isEmpty else { return }
         let n = result.items.count
+        selectedByUser = true
         selectedIndex = ((selectedIndex + delta) % n + n) % n
         // The top row is what was typed (plus its inline completion).
         previewText = selectedIndex == 0 ? nil : fillText(for: result.items[selectedIndex])
@@ -402,6 +407,7 @@ final class CommandBarController {
         let selectedID = i == selectedIndex ? nil : result.items.indices.contains(selectedIndex) ? result.items[selectedIndex].id : nil
         result = unscopedRows()
         if !allowCompletion { result.inlineCompletion = nil }
+        selectedByUser = true
         selectedIndex = result.items.firstIndex { $0.id == selectedID }
             ?? SuggestionDeletion.selection(afterDeleting: i, count: result.items.count)
         previewText = selectedIndex == 0 ? nil : result.items.indices.contains(selectedIndex) ? fillText(for: result.items[selectedIndex]) : nil
@@ -413,6 +419,7 @@ final class CommandBarController {
     /// rows last changed (CraCore HoverGate, #382).
     func hover(row index: Int) {
         guard hoverGate.isHover(pointerAt: NSEvent.mouseLocation), selectedIndex != index else { return }
+        selectedByUser = true
         selectedIndex = index
     }
 

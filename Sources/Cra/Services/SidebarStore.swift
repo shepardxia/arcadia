@@ -1042,9 +1042,11 @@ final class SidebarStore {
     /// A Little Window closed: its page goes to the Library like a closed tab
     /// (Arc archives Little Arcs with source `littleArc`). It never had a
     /// sidebar slot, so `sourceSpaceID` is nil and restore uses the focused space.
-    func archiveLittleWindowPage(url: String, title: String, reason: ArchiveReason = .manual) {
+    func archiveLittleWindowPage(url: String, title: String, reason: ArchiveReason = .manual, profile: UUID? = nil) {
         let it = SidebarItem.tab(url, title: title, parent: nil)
-        archive.insert(ArchivedItem(archivedAt: clock.now, reason: reason, sourceSpaceID: nil, wasPinned: false, item: it, fromLittleWindow: true), at: 0)
+        var entry = ArchivedItem(archivedAt: clock.now, reason: reason, sourceSpaceID: nil, wasPinned: false, item: it, fromLittleWindow: true)
+        entry.sourceProfileKey = CommandBarProfileScope.key(profile)
+        archive.insert(entry, at: 0)
         if ArchiveLimit.overflow(archive.count) > 0 { archive.removeLast(ArchiveLimit.overflow(archive.count)) }
         touch()
     }
@@ -2507,8 +2509,10 @@ final class SidebarStore {
         forgetClosedPinnedTab(id)
         // Empty panes never had a page and incognito pages leave no trace: nothing for the Library.
         if !it.isEmptyTab, !isIncognito(space: sid) {
-            archive.insert(ArchivedItem(archivedAt: clock.now, reason: reason, sourceSpaceID: sid, wasPinned: pinned, item: it,
-                                        sourceFolderID: folder, sourceIndex: index), at: 0)
+            var entry = ArchivedItem(archivedAt: clock.now, reason: reason, sourceSpaceID: sid, wasPinned: pinned, item: it,
+                                     sourceFolderID: folder, sourceIndex: index)
+            entry.sourceProfileKey = sid.map { CommandBarProfileScope.key(profileID(space: $0)) }
+            archive.insert(entry, at: 0)
             if ArchiveLimit.overflow(archive.count) > 0 { archive.removeLast(ArchiveLimit.overflow(archive.count)) }
         }
         if !selectedIn.isEmpty {
@@ -3339,10 +3343,7 @@ final class SidebarStore {
     func recordVisit(url: String, title: String, profile: UUID?) {
         guard url.hasPrefix("http") else { return }
         var e = history[url] ?? HistoryEntry(url: url, title: title, lastVisit: clock.now, visitCount: 0)
-        e.visited(in: profile)
-        e.visitCount += 1
-        e.lastVisit = clock.now
-        if !title.isEmpty { e.title = title }
+        e.record(in: profile, at: clock.now, visitTitle: title)
         history[url] = e
         if history.count > 5000 {
             let drop = history.values.sorted { $0.lastVisit < $1.lastVisit }.prefix(history.count - 5000)
@@ -3355,36 +3356,65 @@ final class SidebarStore {
     /// own Chromium histories say whose each page was (CommandBarProfileScope.attributing, #729). Once,
     /// off the main thread, at launch; nothing changes if a profile's History can't be read.
     func attributeHistoryProfiles(chromium root: URL = AppPaths.chromiumCache, done: (@MainActor () -> Void)? = nil) {
-        guard history.values.contains(where: { $0.profiles == nil }) else { done?(); return }
+        let old = history.filter { _, entry in
+            entry.profiles == nil || ((entry.profiles?.count ?? 0) > 1 && entry.profileVisits == nil)
+        }
+        guard !old.isEmpty else { done?(); return }
         let folders = [(CommandBarProfileScope.key(nil), "Default")]
             + profiles.map { (CommandBarProfileScope.key($0.id), $0.directoryName) }
         DispatchQueue.global(qos: .utility).async {
-            let urls = Self.chromiumHistoryURLs(root: root, folders: folders)
+            let recovered = Self.recoverHistoryProfiles(old, root: root, folders: folders)
             DispatchQueue.main.async { [weak self] in
-                if let self, let urls {
-                    let changed = CommandBarProfileScope.attributing(Array(self.history.values), chromiumURLs: urls)
-                    for e in changed { self.history[e.url] = e }
-                    if !changed.isEmpty {
-                        self.historyFile.save(Array(self.history.values), delay: 5)
-                        CraLog.note("history: \(changed.count) entries from before profiles took theirs from Chromium")
-                    }
+                if let self {
+                    // A visit or deletion during the read takes precedence over the snapshot.
+                    for e in recovered where self.history[e.url] == old[e.url] { self.history[e.url] = e }
+                    if !recovered.isEmpty { self.historyFile.save(Array(self.history.values), delay: 5) }
                 }
                 done?()
             }
         }
     }
 
-    /// The addresses each profile's Chromium History has, by CommandBarProfileScope.key; a profile
-    /// that never loaded a page has none. nil when a History is there but can't be read.
-    nonisolated static func chromiumHistoryURLs(root: URL, folders: [(key: String, folder: String)]) -> [String: Set<String>]? {
-        var out: [String: Set<String>] = [:]
+    /// Recover only the legacy addresses this install still lists. Chromium's last_visit_time is
+    /// microseconds since 1601. Older URL-only fixtures can establish membership without counts.
+    nonisolated private static func recoverHistoryProfiles(_ old: [String: HistoryEntry], root: URL,
+            folders: [(key: String, folder: String)]) -> [HistoryEntry] {
+        var ownership: [String: Set<String>] = [:]
+        var visits: [String: [String: HistoryEntry.ProfileVisits]] = [:]
+        let urls = Array(old.keys)
         for (key, folder) in folders {
+            ownership[key] = []
             let file = root.appendingPathComponent(folder, isDirectory: true).appendingPathComponent("History")
-            guard FileManager.default.fileExists(atPath: file.path) else { out[key] = []; continue }
-            guard let db = SQLiteSnapshot(copying: file), db.columns(of: "urls").contains("url") else { return nil }
-            out[key] = Set(db.rows("SELECT url FROM urls").compactMap { $0["url"] as? String })
+            guard FileManager.default.fileExists(atPath: file.path) else { continue }
+            guard let db = SQLiteSnapshot(copying: file) else { return [] }
+            let columns = db.columns(of: "urls")
+            guard columns.contains("url") else { return [] }
+            let details = ["title", "visit_count", "typed_count", "last_visit_time"]
+            let fields = details.allSatisfy(columns.contains) ? "url, " + details.joined(separator: ", ") : "url"
+            for offset in stride(from: 0, to: urls.count, by: 300) {
+                let chunk = Array(urls[offset..<min(offset + 300, urls.count)])
+                let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ",")
+                for row in db.rows("SELECT \(fields) FROM urls WHERE url IN (\(placeholders))", strings: chunk) {
+                    guard let url = row["url"] as? String else { continue }
+                    ownership[key, default: []].insert(url)
+                    if let time = row["last_visit_time"] as? Int64, let count = row["visit_count"] as? Int64,
+                       let typed = row["typed_count"] as? Int64 {
+                        visits[url, default: [:]][key] = .init(title: row["title"] as? String ?? "",
+                            lastVisit: Date(timeIntervalSince1970: Double(time) / 1_000_000 - 11_644_473_600),
+                            visitCount: Int(count), typedCount: Int(typed))
+                    }
+                }
+            }
         }
-        return out
+        var entries = old
+        for entry in CommandBarProfileScope.attributing(Array(old.values), chromiumURLs: ownership) { entries[entry.url] = entry }
+        return entries.values.compactMap { entry in
+            var recovered = entry
+            if let profiles = entry.profiles, profiles.count > 1 {
+                recovered.profileVisits = (visits[entry.url] ?? [:]).filter { profiles.contains($0.key) }
+            }
+            return recovered == old[entry.url] ? nil : recovered
+        }
     }
 
     /// An address entered in the command bar in `profile` (typed, or an Open URL or visited-page row picked;
@@ -3394,8 +3424,7 @@ final class SidebarStore {
         guard url.hasPrefix("http"), !window(id).isIncognito else { return }
         let key = TypedCompletion.key(url)
         var e = history[key] ?? HistoryEntry(url: key, title: "", lastVisit: clock.now, visitCount: 0)
-        e.visited(in: profile)
-        e.typedCount = (e.typedCount ?? 0) + 1
+        e.record(in: profile, at: clock.now, visitTitle: nil)
         history[key] = e
         historyFile.save(Array(history.values), delay: 5)
     }
@@ -3412,9 +3441,28 @@ final class SidebarStore {
 
     /// Chrome's Delete browsing data deleted history: the command bar forgets it too, and the
     /// archive (Cra's History) drops the tabs closed in that time.
-    func clearHistory(_ range: BrowsingDataClear.Range) {
-        (history, ranking) = BrowsingDataClear.clearing(range, history: history, ranking: ranking)
-        archive = BrowsingDataClear.keptArchive(archive, clearing: range)
+    func clearHistory(_ range: BrowsingDataClear.Range, profile: UUID?) {
+        let key = CommandBarProfileScope.key(profile)
+        var removedURLs = Set<String>()
+        for (url, entry) in history {
+            guard let scoped = entry.scoped(to: profile), range.contains(scoped.lastVisit) else { continue }
+            history[url] = entry.removingVisits(in: profile)
+            if history[url] == nil { removedURLs.insert(url) }
+        }
+        let onlyProfile = profiles.isEmpty && profile == nil
+        ranking.queriesToSelected = ranking.queriesToSelected.filter {
+            !(onlyProfile && range == .allTime) && !removedURLs.contains($0.value)
+        }
+        for (id, times) in ranking.recentlySwitchedToTabs {
+            guard onlyProfile || (items[id] != nil && profileID(item: id) == profile) else { continue }
+            let kept = times.filter { !range.contains($0) }
+            ranking.recentlySwitchedToTabs[id] = kept.isEmpty ? nil : kept
+        }
+        archive.removeAll { entry in
+            guard range.contains(entry.archivedAt) else { return false }
+            let owner = entry.sourceProfileKey ?? entry.sourceSpaceID.flatMap { self.spaces[$0] }.map { CommandBarProfileScope.key($0.profileID) }
+            return owner == key || (owner == nil && onlyProfile)
+        }
         historyFile.saveNow(Array(history.values))
         rankingFile.saveNow(ranking)
         archiveFile.saveNow(archive)

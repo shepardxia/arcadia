@@ -1052,6 +1052,8 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// One wait per page (a second load finds the first); the page answers once, then it waits
     /// again.
     private func watchClearBrowsingData(_ browser: CraBrowser) {
+        guard !browser.isIncognito, let tabID = tabID(of: browser) else { return }
+        let profile = store.profileID(item: tabID)
         let js = """
         (() => {
           if (typeof chrome === 'undefined' || typeof chrome.send !== 'function') return null;
@@ -1073,7 +1075,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         browser.sendDevToolsMethod("Runtime.evaluate", params: json) { [weak self, weak browser] result, _ in
             DispatchQueue.main.async {
                 guard let self, let browser, let message = Self.stringResult(result) else { return }
-                if let range = BrowsingDataClear.historyRange(messageJSON: message, now: self.clock.now) { self.store.clearHistory(range) }
+                if let range = BrowsingDataClear.historyRange(messageJSON: message, now: self.clock.now) { self.store.clearHistory(range, profile: profile) }
                 if browser.currentURL.hasPrefix("chrome://settings") { self.watchClearBrowsingData(browser) }
             }
         }

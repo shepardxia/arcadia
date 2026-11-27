@@ -24,10 +24,12 @@ public enum ChromiumHistorySearch {
     public struct Page: Equatable {
         public let url: String
         public let title: String
+        public let typedCount: Int
         public let visitCount: Int
         public let lastVisit: Date
 
-        public init(url: String, title: String, visitCount: Int, lastVisit: Date) {
+        public init(url: String, title: String, visitCount: Int, lastVisit: Date, typedCount: Int = 0) {
+            self.typedCount = typedCount
             self.url = url
             self.title = title
             self.visitCount = visitCount
@@ -39,20 +41,20 @@ public enum ChromiumHistorySearch {
             guard let url = row["url"] as? String, !url.isEmpty else { return nil }
             self.url = url
             title = row["title"] as? String ?? ""
+            typedCount = (row["typedCount"] as? NSNumber)?.intValue ?? 0
             visitCount = (row["visitCount"] as? NSNumber)?.intValue ?? 0
             lastVisit = Date(timeIntervalSince1970: (row["lastVisit"] as? NSNumber)?.doubleValue ?? 0)
         }
     }
 
-    /// The visited-page rows the engine adds: its web pages that the bar's own history (`known`, the
-    /// addresses history.json suggests in this bar) doesn't list, as entries of `profile`. One that
-    /// history.json has keeps its row there, with what Cra recorded about it.
+    /// Return each web address once for this profile. Callers can exclude addresses they already have.
     public static func entries(_ pages: [Page], known: Set<String>, profile: UUID?) -> [HistoryEntry] {
         var seen = known
         var out: [HistoryEntry] = []
         for page in pages where page.url.hasPrefix("http://") || page.url.hasPrefix("https://") {
             guard seen.insert(page.url).inserted else { continue }
             var entry = HistoryEntry(url: page.url, title: page.title, lastVisit: page.lastVisit, visitCount: max(page.visitCount, 1))
+            entry.typedCount = page.typedCount > 0 ? page.typedCount : nil
             entry.visited(in: profile)
             out.append(entry)
         }

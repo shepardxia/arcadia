@@ -1782,7 +1782,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     func archivePage(reason: ArchiveReason = .manual) {
         // A Peek is a look at a link, not a page to keep.
         guard hasPage, !promoted, !isPeek else { return }
-        store.archiveLittleWindowPage(url: currentURL, title: browser?.currentTitle ?? state.title, reason: reason)
+        store.archiveLittleWindowPage(url: currentURL, title: browser?.currentTitle ?? state.title, reason: reason, profile: state.profileID)
         if let favicon, let key = FaviconKey.key(for: currentURL) { app.favicons.store(favicon, forKey: key) }
         promoted = true  // archived once; a later close must not archive again
     }

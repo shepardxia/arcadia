@@ -22,6 +22,7 @@ struct ChromiumHistorySearchTests {
         ]
         let pages = rows.compactMap(ChromiumHistorySearch.Page.init(row:))
         #expect(pages.count == 6)
+        #expect(ChromiumHistorySearch.entries(pages, known: [], profile: work).first { $0.title == "Known" }?.typedCount == 1)
         let entries = ChromiumHistorySearch.entries(pages, known: ["https://known.example.com/"], profile: work)
         #expect(entries.map(\.url) == ["https://deep.example.com/old", "http://plain.example.com/"])
         let deep = try #require(entries.first)

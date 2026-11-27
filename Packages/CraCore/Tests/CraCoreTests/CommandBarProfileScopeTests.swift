@@ -30,6 +30,22 @@ struct CommandBarProfileScopeTests {
         #expect(CommandBarProfileScope.suggests(archivedFrom: nil, on: work) && CommandBarProfileScope.suggests(archivedFrom: nil, on: nil))
     }
 
+    @Test func sharedAddressRetainsEachProfilesTitleAndCounts() throws {
+        var e = entry(["default"])
+        let date = e.lastVisit.addingTimeInterval(60)
+        e.record(in: nil, at: date, visitTitle: nil)
+        e.record(in: work, at: date, visitTitle: "Work dashboard")
+        e.record(in: work, at: date, visitTitle: nil)
+        e.record(in: work, at: date, visitTitle: nil)
+        let saved = try JSONDecoder().decode(HistoryEntry.self, from: JSONEncoder().encode(e))
+        #expect(saved.scoped(to: work)?.title == "Work dashboard")
+        #expect(saved.scoped(to: work)?.typedCount == 2)
+        let home = try #require(saved.removingVisits(in: work))
+        #expect(home.title == "Example")
+        #expect(home.visitCount == 1 && home.typedCount == 1)
+        #expect(home.scoped(to: work) == nil && home.profileVisits == nil)
+    }
+
     /// A visit adds its profile once; history.json from before #609 loads with none and saves as it was.
     @Test func visitsAddTheirProfileAndOldFilesStayTheSame() throws {
         var e = entry(nil)

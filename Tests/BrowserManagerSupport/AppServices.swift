@@ -117,7 +117,7 @@ enum TestRoot { case today }
     /// The URLs a finished load counted as visits, in order.
     var visits: [String] = []
     func recordVisit(url: String, title: String, profile: UUID?) { visits.append(url) }
-    func clearHistory(_ range: BrowsingDataClear.Range) {}
+    func clearHistory(_ range: BrowsingDataClear.Range, profile: UUID?) {}
     /// The tabs selected, in order (Picture in Picture's Back to Tab selects; Minimize doesn't).
     private(set) var selections: [UUID] = []
     func selectTab(_ id: UUID, window: UUID?) { selections.append(id) }

@@ -25,6 +25,73 @@ public enum CommandBarProfileScope {
 }
 
 public extension HistoryEntry {
+    private var totals: ProfileVisits {
+        ProfileVisits(title: title, lastVisit: lastVisit, visitCount: visitCount, typedCount: typedCount ?? 0)
+    }
+
+    private func visits(forKey key: String) -> ProfileVisits {
+        if let detail = profileVisits?[key] { return detail }
+        if profiles == [key] || profiles == nil { return totals }
+        // Old files combined multiple profiles. The URL is known to belong here, but its
+        // title and counts may be from a different login at that address.
+        return ProfileVisits(title: "", lastVisit: .distantPast, visitCount: 0, typedCount: 0)
+    }
+
+    func scoped(to profile: UUID?) -> HistoryEntry? {
+        guard CommandBarProfileScope.suggests(self, on: profile) else { return nil }
+        let key = CommandBarProfileScope.key(profile)
+        let stats = visits(forKey: key)
+        var entry = HistoryEntry(url: url, title: stats.title, lastVisit: stats.lastVisit, visitCount: stats.visitCount)
+        entry.profiles = [key]
+        entry.typedCount = stats.typedCount > 0 ? stats.typedCount : nil
+        return entry
+    }
+
+    /// A loaded page has a title (possibly empty). A typed address precedes the actual visit.
+    mutating func record(in profile: UUID?, at date: Date, visitTitle: String?) {
+        let key = CommandBarProfileScope.key(profile)
+        var stats = visits(forKey: key)
+        if let previous = profiles, !previous.isEmpty, previous != [key], profileVisits == nil {
+            profileVisits = previous.count == 1 ? [previous[0]: totals] : [:]
+        }
+        visited(in: profile)
+        if let visitTitle {
+            stats.visitCount += 1
+            stats.lastVisit = date
+            visitCount += 1
+            lastVisit = date
+            if !visitTitle.isEmpty {
+                stats.title = visitTitle
+                title = visitTitle
+            }
+        } else {
+            stats.typedCount += 1
+            if stats.lastVisit == .distantPast { stats.lastVisit = date }
+            typedCount = (typedCount ?? 0) + 1
+        }
+        if profileVisits != nil { profileVisits?[key] = stats }
+    }
+
+    func removingVisits(in profile: UUID?) -> HistoryEntry? {
+        let key = CommandBarProfileScope.key(profile)
+        guard let profiles else { return nil }
+        guard profiles.contains(key) else { return self }
+        let left = profiles.filter { $0 != key }
+        guard !left.isEmpty else { return nil }
+        let stats = left.map(visits(forKey:))
+        var entry = self
+        entry.profiles = left
+        entry.profileVisits?.removeValue(forKey: key)
+        if left.count == 1 { entry.profileVisits = nil }
+        let newest = stats.max { $0.lastVisit < $1.lastVisit }!
+        entry.title = newest.title
+        entry.lastVisit = newest.lastVisit
+        entry.visitCount = stats.reduce(0) { $0 + $1.visitCount }
+        let typed = stats.reduce(0) { $0 + $1.typedCount }
+        entry.typedCount = typed == 0 ? nil : typed
+        return entry
+    }
+
     /// The entry after a visit in `profile`.
     mutating func visited(in profile: UUID?) {
         let k = CommandBarProfileScope.key(profile)

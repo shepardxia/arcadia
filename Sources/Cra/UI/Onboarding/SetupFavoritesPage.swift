@@ -2,42 +2,19 @@ import SwiftUI
 
 struct SetupFavoritesPage: View {
     let model: ImportFlowModel
-    @Environment(\.colorScheme) private var scheme
     private let blue = Color(hex: "#3937EC")
 
     var body: some View {
-        ZStack {
-            SetupWelcomeBackdrop(showsSetupCard: true)
-            HStack(spacing: 0) {
-                SetupInstructions(title: "Choose the\napps you use\nmost.",
-                                  subtitle: "Select your favorite apps to keep them handy in your sidebar.",
-                                  accent: blue, buttonText: .white,
-                                  back: { model.go(.personalization) },
-                                  next: { model.continueFromPinnedTabs() },
-                                  skip: { model.continueFromPinnedTabs(skipping: true) })
-                ZStack(alignment: .topLeading) {
-                    Color(hex: "#9797AB")
-                    Image(nsImage: ImportColors.artwork?.image(forResource: "grain") ?? NoiseTexture.image)
-                        .resizable(resizingMode: .tile).blendMode(.softLight)
-                    mockBrowser.offset(x: 98, y: 24)
-                }
-                .frame(width: 440, height: 397)
-                .clipped()
-                .overlay(alignment: .leading) {
-                    Canvas { context, size in
-                        var edge = Path()
-                        edge.move(to: .zero)
-                        for y in stride(from: CGFloat.zero, to: size.height, by: 10) {
-                            edge.addQuadCurve(to: CGPoint(x: 2, y: y + 5), control: CGPoint(x: 4, y: y + 2))
-                            edge.addQuadCurve(to: CGPoint(x: 0, y: y + 10), control: CGPoint(x: -1, y: y + 8))
-                        }
-                        edge.closeSubpath()
-                        context.fill(edge, with: .color(scheme == .dark ? Color(white: 0.118) : .white))
-                    }
-                    .frame(width: 4).allowsHitTesting(false).accessibilityHidden(true)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        SetupPanel(instructions: SetupInstructions(
+            title: "Choose the\napps you use\nmost.",
+            subtitle: "Select your favorite apps to keep them handy in your sidebar.",
+            accent: blue, buttonText: .white,
+            back: { model.go(.personalization) },
+            next: { model.continueFromPinnedTabs() },
+            skip: { model.continueFromPinnedTabs(skipping: true) }
+        )) {
+            mockBrowser.frame(width: 440, height: 397, alignment: .topLeading)
+                .offset(x: 98, y: 24)
         }
         .onAppear { model.loadPinCandidates() }
     }
@@ -52,8 +29,8 @@ struct SetupFavoritesPage: View {
                 .padding(.top, 30)
                 .padding(.bottom, 20)
                 ScrollView {
-                    VStack(spacing: 20) {
-                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(68), spacing: 9), count: 3), spacing: 9) {
+                    VStack(alignment: .leading, spacing: 20) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(68), spacing: 9), count: 3), alignment: .leading, spacing: 9) {
                             ForEach(model.pinCandidates) { pin in
                                 SetupFavoriteTile(name: pin.name, icon: model.pinIcons[pin.host],
                                                   selected: model.selectedPins.contains(pin.host)) {

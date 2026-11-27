@@ -223,6 +223,25 @@ final class ImportFlowModel {
 
     // MARK: Source
 
+    func startSetupImport(from choice: ImportSource?) {
+        guard let choice else {
+            source = nil
+            plan = nil
+            exportTopSites = []
+            loadError = nil
+            needsFullDiskAccess = false
+            skipImport()
+            return
+        }
+        guard sources.contains(choice) else { return }
+        if source == choice && needsFullDiskAccess {
+            openFullDiskAccessSettings()
+            return
+        }
+        if source != choice || loadError != nil { load(choice) }
+        continueFromSource()
+    }
+
     func select(_ s: ImportSource) {
         // Only a browser with something to bring over; the others are listed dimmed (ImportSourceList).
         guard s != source, sources.contains(s) else { return }

@@ -27,6 +27,10 @@ struct ImportFlowView: View {
             switch model.step {
             case .cover:
                 SetupWelcomePage(start: model.continueFromCover)
+            case .source where model.firstRun:
+                SetupImportPage(model: model, sources: model.sources)
+            case .outro:
+                OutroStep(model: model)
             case .pinnedTabs:
                 SetupFavoritesPage(model: model)
             case .privacy, .defaultBrowser:
@@ -38,41 +42,40 @@ struct ImportFlowView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(ImportColors(dark: scheme == .dark, firstRun: model.firstRun).background)
         .ignoresSafeArea()
+        // Back from System Settings with Full Disk Access on: read the picked browser again.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.recheckFullDiskAccess()
+        }
     }
 
     @ViewBuilder private var importContent: some View {
         let c = ImportColors(dark: scheme == .dark, firstRun: model.firstRun)
         ZStack(alignment: .topLeading) {
             c.background
-            if model.step == .outro {
-                OutroStep(model: model, c: c)
-                    .transition(.opacity)
-            } else {
-                ImportArtPanel(model: model, colors: c)
-                    .frame(width: ImportWindowController.size.width - ImportMetrics.artX, height: ImportWindowController.size.height)
-                    .offset(x: ImportMetrics.artX)
-                    .transition(.opacity)
-                Group {
-                    switch model.step {
-                    case .cover, .defaultBrowser, .privacy, .pinnedTabs: EmptyView()
-                    case .max: OnboardingMaxStep(model: model, c: c)
-                    case .source: SourceStep(model: model, c: c)
-                    case .safariExport, .passwordsFile: ExportedFileStep(model: model, c: c)
-                    case .unlock: UnlockStep(model: model, c: c)
-                    case .spaces: SpacesStep(model: model, c: c)
-                    case .extensions: ExtensionsStep(model: model, c: c)
-                    case .progress: ProgressStep(model: model, c: c)
-                    case .credentialsResult: CredentialsResultStep(model: model, c: c)
-                    case .personalization: PersonalizationStep(model: model, c: c)
-                    case .outro: EmptyView()
-                    }
+            ImportArtPanel(model: model, colors: c)
+                .frame(width: ImportWindowController.size.width - ImportMetrics.artX, height: ImportWindowController.size.height)
+                .offset(x: ImportMetrics.artX)
+                .transition(.opacity)
+            Group {
+                switch model.step {
+                case .cover, .defaultBrowser, .privacy, .pinnedTabs: EmptyView()
+                case .max: OnboardingMaxStep(model: model, c: c)
+                case .source: SourceStep(model: model, c: c)
+                case .safariExport, .passwordsFile: ExportedFileStep(model: model, c: c)
+                case .unlock: UnlockStep(model: model, c: c)
+                case .spaces: SpacesStep(model: model, c: c)
+                case .extensions: ExtensionsStep(model: model, c: c)
+                case .progress: ProgressStep(model: model, c: c)
+                case .credentialsResult: CredentialsResultStep(model: model, c: c)
+                case .personalization: PersonalizationStep(model: model, c: c)
+                case .outro: EmptyView()
                 }
-                .frame(width: ImportMetrics.columnWidth + 2, height: ImportWindowController.size.height, alignment: .topLeading)
-                .offset(x: ImportMetrics.inset)
-                .id(model.step)
-                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(x: model.forward ? 16 : -16)),
-                                        removal: .opacity.combined(with: .offset(x: model.forward ? -16 : 16))))
             }
+            .frame(width: ImportMetrics.columnWidth + 2, height: ImportWindowController.size.height, alignment: .topLeading)
+            .offset(x: ImportMetrics.inset)
+            .id(model.step)
+            .transition(.asymmetric(insertion: .opacity.combined(with: .offset(x: model.forward ? 16 : -16)),
+                                    removal: .opacity.combined(with: .offset(x: model.forward ? -16 : 16))))
             if !model.firstRun && (model.step != .progress || model.finished) {
                 CloseButton(c: c) { model.onClose() }
                     .offset(x: 887, y: 16)
@@ -80,10 +83,6 @@ struct ImportFlowView: View {
         }
         .frame(width: ImportWindowController.size.width, height: ImportWindowController.size.height)
         .ignoresSafeArea()
-        // Back from System Settings with Full Disk Access on: read the picked browser again.
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            model.recheckFullDiskAccess()
-        }
     }
 }
 
@@ -116,7 +115,7 @@ private struct SourceStep: View {
     let c: ImportColors
     var body: some View {
         ZStack(alignment: .topLeading) {
-            StepHeader(title: model.firstRun ? "Get us up to speed." : "Import from another browser",
+            StepHeader(title: "Import from another browser",
                        subtitle: "Bring your most important tabs, passwords, history, and bookmarks with you.", c: c)
             let cols = [GridItem(.fixed(ImportMetrics.card.width), spacing: ImportMetrics.gap),
                         GridItem(.fixed(ImportMetrics.card.width))]
@@ -148,18 +147,8 @@ private struct SourceStep: View {
             let title = model.needsFullDiskAccess ? "Open Full Disk Access" : "Continue"
             let enabled = model.needsFullDiskAccess || model.canContinueFromSource
             let action = { model.needsFullDiskAccess ? model.openFullDiskAccessSettings() : model.continueFromSource() }
-            if model.firstRun {
-                // Dia's onboarding offers "skip the importing process" beside Continue.
-                HStack(spacing: 6) {
-                    SecondaryButton(title: "Skip", c: c) { model.skipImport() }.frame(width: 146)
-                    PrimaryButton(title: title, c: c, enabled: enabled, width: 290, action: action)
-                }
-                .frame(width: ImportMetrics.columnWidth + 2)
+            PrimaryButton(title: title, c: c, enabled: enabled, action: action)
                 .offset(x: -1, y: ImportMetrics.buttonTop)
-            } else {
-                PrimaryButton(title: title, c: c, enabled: enabled, action: action)
-                    .offset(x: -1, y: ImportMetrics.buttonTop)
-            }
         }
     }
 }

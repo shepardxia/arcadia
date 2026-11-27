@@ -349,21 +349,21 @@ struct LayoutArt: View {
 
 struct OutroStep: View {
     let model: ImportFlowModel
-    let c: ImportColors
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
-        HStack(spacing: 54) {
-            VStack(alignment: .leading, spacing: 18) {
-                let firstName = NSFullUserName().split(whereSeparator: \.isWhitespace).first.map(String.init)
-                Text(firstName.map { "Welcome to Arc, \($0)" } ?? "Welcome to Arc")
-                    .font(.system(size: 34, weight: .regular, design: .serif)).foregroundStyle(c.title)
-                Text("Here’s your Arc Card. Show it off to the world or keep it to yourself.")
-                    .font(.system(size: 15)).foregroundStyle(c.body)
-                PrimaryButton(title: "Start browsing", c: c, enabled: true, width: 260) { model.finish() }
-                    .padding(.top, 10)
-            }
-            .frame(width: 345, alignment: .leading)
-            MemberCardColumn().frame(width: MemberCardFace.size.width)
+        let name = NSFullUserName().split(whereSeparator: \.isWhitespace).first
+        let theme = model.setupTheme
+        SetupPanel(theme: theme, instructions: SetupInstructions(
+            title: name.map { "Welcome to Arc, \($0)" } ?? "Welcome to Arc",
+            subtitle: "Here’s your Arc Card. Show it off to the world or keep it to yourself.",
+            detail: "And with that, you’re now ready to experience your upgraded internet.",
+            accent: Color(scheme == .dark ? theme.tintedLight : theme.shaded),
+            buttonTitle: "Get Started", next: model.finish
+        )) {
+            MemberCardColumn(isFirstRun: true)
+                .scaleEffect(0.725)
+                .frame(width: 174, height: 300)
         }
-        .frame(width: ImportWindowController.size.width, height: ImportWindowController.size.height)
     }
 }

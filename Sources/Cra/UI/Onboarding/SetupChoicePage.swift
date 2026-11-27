@@ -14,9 +14,12 @@ private enum SetupTypography {
 struct SetupInstructions: View {
     let title: String
     let subtitle: String
+    var detail: String? = nil
+    var boldDetail = false
     let accent: Color
     var buttonText: Color? = nil
-    let back: () -> Void
+    var back: (() -> Void)? = nil
+    var buttonTitle = "Next"
     let next: () -> Void
     var skip: (() -> Void)? = nil
     @Environment(\.colorScheme) private var scheme
@@ -25,24 +28,31 @@ struct SetupInstructions: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button(action: back) {
-                Label("Back", systemImage: "arrow.left")
-                    .font(.system(size: 10, weight: .medium))
+            if let back {
+                Button(action: back) {
+                    Label("Back", systemImage: "arrow.left")
+                        .font(.system(size: 10, weight: .medium))
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
             Text(title)
                 .font(SetupTypography.heading(24))
                 .tracking(-0.85)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 11)
+                .padding(.top, back == nil ? 0 : 11)
             Text(subtitle)
                 .font(.system(size: 11.5))
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 17)
+            if let detail {
+                Text(detail).font(.system(size: 11.5, weight: boldDetail ? .bold : .regular))
+                    .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 16)
+            }
             Spacer(minLength: 0)
             Button(action: next) {
-                Text("Next").font(.system(size: 11, weight: .semibold))
+                Text(buttonTitle).font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(buttonText ?? paper)
                     .frame(maxWidth: .infinity).frame(height: 29)
                     .background(accent, in: RoundedRectangle(cornerRadius: 6))
@@ -64,6 +74,66 @@ struct SetupInstructions: View {
     }
 }
 
+/// The first-run pages share a 700-point card inset in a full-window backdrop.
+struct SetupPanel<Content: View>: View {
+    var theme: SpaceTheme? = nil
+    var backdrop: SetupWelcomeBackdrop.Stage = .favorites
+    var scalloped = true
+    let instructions: SetupInstructions
+    @ViewBuilder let content: () -> Content
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ZStack {
+            if let theme {
+                Color(hex: theme.paletteSource ?? "#5666F2")
+            } else {
+                SetupWelcomeBackdrop(stage: backdrop)
+            }
+            HStack(spacing: 0) {
+                instructions
+                content()
+                    .frame(width: 440, height: 397)
+                    .background {
+                        ZStack {
+                            if let theme {
+                                let base = NSColor(hex: theme.paletteSource ?? "#5666F2")
+                                if scheme == .dark {
+                                    Color(hue: base.hueComponent, saturation: min(1, base.saturationComponent * 2.7),
+                                          brightness: base.brightnessComponent * 0.15)
+                                } else {
+                                    Color(nsColor: base).blendedToward(.white, 0.75)
+                                }
+                            } else {
+                                Color(hex: "#8D90A8")
+                            }
+                            Image(nsImage: ImportColors.artwork?.image(forResource: "grain") ?? NoiseTexture.image)
+                                .resizable(resizingMode: .tile)
+                                .opacity(theme == nil ? 0.4 : scheme == .dark ? 0.7 : 0.25)
+                        }
+                    }
+                    .clipped()
+                    .overlay(alignment: .leading) { if scalloped { edge } }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+    }
+
+    private var edge: some View {
+        Canvas { context, size in
+            var edge = Path()
+            edge.move(to: .zero)
+            for y in stride(from: CGFloat.zero, to: size.height, by: 10) {
+                edge.addQuadCurve(to: CGPoint(x: 2, y: y + 5), control: CGPoint(x: 4, y: y + 2))
+                edge.addQuadCurve(to: CGPoint(x: 0, y: y + 10), control: CGPoint(x: -1, y: y + 8))
+            }
+            edge.closeSubpath()
+            context.fill(edge, with: .color(scheme == .dark ? Color(white: 0.118) : .white))
+        }
+        .frame(width: 4).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
 /// Arc's two-option setup pages share one centered card inside the Space color.
 struct SetupChoicePage: View {
     @Bindable var model: ImportFlowModel
@@ -75,40 +145,21 @@ struct SetupChoicePage: View {
     private var accent: Color { scheme == .dark ? Color(theme.tintedLight) : Color(theme.shaded) }
 
     var body: some View {
-        ZStack {
-            Color(hex: theme.paletteSource ?? "#5666F2")
-            HStack(spacing: 0) {
-                SetupInstructions(
-                    title: blocker ? "No more ads or trackers." : "Go steady with Arc?",
-                    subtitle: blocker
-                        ? "We can include our built-in ad blocker so you don’t need to worry about invasive trackers or intrusive pop-ups."
-                        : "Make Arc your default browser so links open here. We’ll treat your links nicely — you won’t regret it, we promise!",
-                    accent: accent,
-                    back: { model.go(blocker ? (model.offersPinnedTabs ? .pinnedTabs : .personalization) : .max) },
-                    next: { if blocker { model.continueFromPrivacy() } else { model.continueFromDefaultBrowser() } }
-                )
-                VStack(spacing: 15) {
-                    choice(true, detail: blocker ? ", block away!" : ", make Arc default.")
-                    choice(false, detail: blocker ? ", I was looking for new socks." : ", still exploring my options.")
-                }
-                .frame(width: 440, height: 397)
-                .background {
-                    ZStack {
-                        let base = NSColor(hex: theme.paletteSource ?? "#5666F2")
-                        if scheme == .dark {
-                            Color(hue: base.hueComponent, saturation: min(1, base.saturationComponent * 2.1),
-                                  brightness: base.brightnessComponent * 0.2)
-                        } else {
-                            Color(nsColor: base).blendedToward(.white, 0.75)
-                        }
-                        Image(nsImage: ImportColors.artwork?.image(forResource: "grain") ?? NoiseTexture.image)
-                            .resizable(resizingMode: .tile).blendMode(.softLight)
-                    }
-                }
+        SetupPanel(theme: theme, scalloped: false, instructions: SetupInstructions(
+            title: blocker ? "No more ads or trackers." : "Go steady with Arc?",
+            subtitle: blocker
+                ? "We can include our built-in ad blocker so you don’t need to worry about invasive trackers or intrusive pop-ups."
+                : "Make Arc your default browser so links open here. We’ll treat your links nicely — you won’t regret it, we promise!",
+            accent: accent,
+            back: { model.go(blocker ? (model.offersPinnedTabs ? .pinnedTabs : .personalization) : .max) },
+            next: { if blocker { model.continueFromPrivacy() } else { model.continueFromDefaultBrowser() } }
+        )) {
+            VStack(spacing: 15) {
+                choice(true, detail: blocker ? ", block away!" : ", make Arc default.")
+                choice(false, detail: blocker ? ", I was looking for new socks." : ", still exploring my options.")
             }
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .disabled(model.applyingSystemOptions)
         }
+        .disabled(model.applyingSystemOptions)
     }
 
     private func choice(_ value: Bool, detail: String) -> some View {
@@ -143,7 +194,8 @@ struct SetupChoicePage: View {
 }
 
 struct SetupWelcomeBackdrop: View {
-    var showsSetupCard = false
+    enum Stage { case welcome, source, favorites }
+    var stage: Stage = .welcome
     private static let backdrop = ImportColors.artwork?.url(forResource: "static-bg", withExtension: "png")
         .flatMap(NSImage.init(contentsOf:))
 
@@ -152,15 +204,23 @@ struct SetupWelcomeBackdrop: View {
             if #available(macOS 15, *) {
                 let columns: [Float] = [0, 0.25, 0.5, 0.75, 1]
                 let rows: [Float] = [0, 0.33, 0.67, 1]
-                let colors = showsSetupCard
-                    ? ["#3938B7", "#484EED", "#4B53EE", "#656CE9", "#3835DF",
+                let colors: [String] = switch stage {
+                case .source:
+                    ["#3D58AD", "#3D4FDF", "#393EDA", "#445EE4", "#3840E2",
+                     "#496DE3", "#4F64E5", "#4145E2", "#404EDF", "#3538DB",
+                     "#474BE0", "#4B50E3", "#4751E4", "#414FE4", "#3242E0",
+                     "#3334DF", "#656AE9", "#4C55EF", "#4A51EF", "#27289D"]
+                case .favorites:
+                    ["#3938B7", "#484EED", "#4B53EE", "#656CE9", "#3835DF",
                        "#302FCA", "#4144E5", "#5159EE", "#626CEB", "#454DEA",
                        "#3038D9", "#343BDD", "#4348E2", "#4655E2", "#597BEF",
                        "#3230D8", "#3332D4", "#3938D8", "#3231D0", "#3854BE"]
-                    : ["#2C34AF", "#424AE6", "#4A52F0", "#4C51E8", "#333AE0",
+                case .welcome:
+                    ["#2C34AF", "#424AE6", "#4A52F0", "#4C51E8", "#333AE0",
                                       "#313CDA", "#536EEB", "#4950E8", "#4345E5", "#3937DE",
                                       "#5079F1", "#628FF2", "#3B48D7", "#3842D9", "#303EE3",
                                       "#5B8AE8", "#6199F2", "#4975ED", "#4369EA", "#3858B8"]
+                }
                 MeshGradient(width: 5, height: 4,
                              points: rows.flatMap { y in columns.map { SIMD2($0, y) } },
                              colors: colors.map(Color.init(hex:)))

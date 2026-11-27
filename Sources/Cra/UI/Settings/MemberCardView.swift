@@ -59,6 +59,7 @@ private struct DefaultBrowserBanner: View {
 
 /// The card and Arc's three buttons under it: share it, save it as a picture, copy it.
 struct MemberCardColumn: View {
+    var isFirstRun = false
     @State private var copied = false
 
     private var card: MemberCard {
@@ -72,13 +73,13 @@ struct MemberCardColumn: View {
 
     var body: some View {
         let card = card
-        VStack(spacing: 18) {
+        VStack(spacing: isFirstRun ? 33 : 18) {
             MemberCardFace(card: card)
                 .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
-            HStack(spacing: 34) {
+            HStack(spacing: isFirstRun ? 27 : 34) {
                 if let image = Self.render(card) {
-                    ShareLink(item: Image(nsImage: image), message: Text(ShareCra.text),
-                              preview: SharePreview("My Cra card", image: Image(nsImage: image))) {
+                    ShareLink(item: Image(nsImage: image), message: Text(isFirstRun ? "I just signed up for Arc by The Browser Company!" : ShareCra.text),
+                              preview: SharePreview(isFirstRun ? "My Arc Card" : "My Cra card", image: Image(nsImage: image))) {
                         Image(systemName: "square.and.arrow.up")
                     }
                     .help("Share your card")
@@ -90,7 +91,7 @@ struct MemberCardColumn: View {
             }
             .buttonStyle(.plain)
             .font(.system(size: 16))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(isFirstRun ? Color.primary : Color.secondary)
         }
     }
 
@@ -104,7 +105,7 @@ struct MemberCardColumn: View {
         guard let image = Self.render(card), let tiff = image.tiffRepresentation,
               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return }
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "My Cra Card.png"
+        panel.nameFieldStringValue = isFirstRun ? "My Arc Card.png" : "My Cra Card.png"
         panel.allowedContentTypes = [.png]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         try? png.write(to: url)

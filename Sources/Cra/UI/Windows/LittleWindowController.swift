@@ -69,7 +69,7 @@ enum LittleMetrics {
     static let pillLeft: CGFloat = 83
     static let pillGap: CGFloat = 8             // pill → button
     static let rightMargin: CGFloat = 7
-    static let chevronWidth: CGFloat = 29
+    static let chevronWidth: CGFloat = 28.5
     /// From the pill's right end to the profile chip's: past the link and puzzle buttons, 5 pt clear.
     static let profileChipTrailing: CGFloat = 64
     /// Arc's window corners; used when the system radius can't be read (see LittleWindow).
@@ -3278,6 +3278,44 @@ private final class LittlePopupShadowView: NSView {
 
 // MARK: - Strip
 
+private struct LittleToolbarGradient: View {
+    var colors: [Color] = []
+    var light = false
+
+    var body: some View {
+        LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing)
+            .drawingGroup(opaque: true, colorMode: light ? .nonLinear : .extendedLinear)
+            .overlay(alignment: .bottom) {
+                // The page casts a soft shadow onto the last six points of the strip.
+                LinearGradient(colors: [.clear, .black.opacity(0.025), .black.opacity(0.10)],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: 6)
+            }
+            .environment(\.layoutDirection, .leftToRight)
+    }
+}
+
+private struct LittleOpenTitle: View, Equatable {
+    var name = ""
+    var labelInk = RGB.white
+    var nameInk = RGB.white
+
+    var body: some View {
+        HStack(spacing: 3.5) {
+            Text(verbatim: "Open in").foregroundStyle(Color(labelInk))
+            Text(verbatim: name).foregroundStyle(Color(nameInk))
+        }
+        .font(.system(size: 13, weight: .medium))
+        .fixedSize()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityHidden(true)
+    }
+}
+
+private final class LittleToolbarHostingView<Content: View>: NSHostingView<Content> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 /// The strip's controls, drawn by AppKit: the address pill (search glyph, centred URL, the
 /// extensions and copy-link icons) and the "Open in <Space> ⌘O | ⌄" button. Hover comes from
 /// the shell's tracking (`state.hover`); clicks land here. They work on the first click even
@@ -3288,7 +3326,7 @@ final class LittleToolbarView: NSView {
     private let state: LittleWindowState
     private let actions: LittleWindowActions
     private let store: SidebarStore
-    private let gradient = CAGradientLayer()
+    private let background = LittleToolbarHostingView(rootView: LittleToolbarGradient())
     private let pill = NSView()
     /// The magnifier, or the open padlock for a page that isn't served over https (#330).
     private let search = NSImageView()
@@ -3297,16 +3335,10 @@ final class LittleToolbarView: NSView {
     /// address's colour, the strip's gradient ends and the space name's colour as drawn (#549), the padlock and the
     /// pill's text.
     var debugReadout: String {
-        func hex(_ c: Any?) -> String {
-            guard let c, CFGetTypeID(c as CFTypeRef) == CGColor.typeID else { return "-" }
-            return NSColor(cgColor: c as! CGColor).map { Color(nsColor: $0).hexString } ?? "-"
-        }
-        let label = openLabel.attributedStringValue
-        let name = label.length > 0 ? label.attribute(.foregroundColor, at: label.length - 1, effectiveRange: nil) as? NSColor : nil
         let lights = window?.standardWindowButton(.closeButton)?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
         return "light=\(tones?.light == true ? 1 : 0) buttons=\(lights == .aqua ? "light" : lights == .darkAqua ? "dark" : "-") "
             + "text=\(urlLabel.textColor.map { Color(nsColor: $0).hexString } ?? "-") "
-            + "gradient=\(hex(gradient.colors?.first))-\(hex(gradient.colors?.last)) name=\(name.map { Color(nsColor: $0).hexString } ?? "-") "
+            + "gradient=\(background.rootView.colors.first?.hexString ?? "-")-\(background.rootView.colors.last?.hexString ?? "-") name=\(Color(openLabel.rootView.nameInk).hexString) "
             + "padlock=\(isInsecure ? 1 : 0) address=\(urlLabel.stringValue)"
     }
     /// The colours the strip is drawn in, from the page's colour and the Mac's appearance.
@@ -3315,14 +3347,15 @@ final class LittleToolbarView: NSView {
     var onStrip: ((LittleChromeTones) -> Void)? { didSet { if let tones { onStrip?(tones) } } }
     private let urlLabel = NSTextField.sidebarLabel(size: 13)
     var extensionsButton: NSView { puzzle }
-    private let puzzle = LittleIconView(symbol: "puzzlepiece.extension", size: 16)
-    private let link = LittleIconView(symbol: "link", size: 14)
+    private let puzzle = LittleIconView(image: SidebarSymbols.image("puzzlepiece.extension", size: 16, weight: .medium))
+    private let link = LittleIconView(image: IcoMoonSymbols.littleToolbarCopy)
     private let profileChip = LittleProfileChip()
+    private let openRim = CALayer()
     private let openButton = NSView()
     private let openPart = LittleToolbarActionView()
-    private let openLabel = NSTextField.sidebarLabel(size: 13, weight: .medium)
+    private let openLabel = LittleToolbarHostingView(rootView: LittleOpenTitle())
     private let badge = NSView()
-    private let badgeLabel = NSTextField.sidebarLabel(size: 12.5, weight: .semibold)
+    private let badgeLabel = NSTextField.sidebarLabel(size: 13, weight: .medium)
     private let divider = NSView()
     private let chevronPart = LittleToolbarActionView()
     private let chevron = NSImageView()
@@ -3335,9 +3368,9 @@ final class LittleToolbarView: NSView {
         self.store = store
         super.init(frame: .zero)
         wantsLayer = true
-        gradient.startPoint = CGPoint(x: 0, y: 0.5)
-        gradient.endPoint = CGPoint(x: 1, y: 0.5)
-        layer?.insertSublayer(gradient, at: 0)
+        background.safeAreaRegions = []
+        background.setAccessibilityElement(false)
+        addSubview(background)
         pill.wantsLayer = true
         pill.layer?.cornerRadius = 8
         pill.layer?.cornerCurve = .continuous
@@ -3357,11 +3390,19 @@ final class LittleToolbarView: NSView {
         pill.addSubview(puzzle)
         pill.addSubview(link)
         pill.addSubview(profileChip)
+        openRim.cornerRadius = 7.5
+        openRim.cornerCurve = .continuous
+        openRim.borderWidth = 0.5
+        openRim.shadowColor = NSColor.black.cgColor
+        openRim.shadowOpacity = 0.18
+        openRim.shadowRadius = 1
+        openRim.shadowOffset = CGSize(width: 0, height: 0.5)
+        layer?.addSublayer(openRim)
         openButton.wantsLayer = true
         openButton.layer?.cornerRadius = 7
         openButton.layer?.cornerCurve = .continuous
         openButton.layer?.masksToBounds = true
-        openButton.layer?.borderWidth = 1
+        openButton.layer?.borderWidth = 0.5
         addSubview(openButton)
         openPart.configure(label: "Open in Space") { [weak self] in
             guard let self, !self.state.url.isEmpty else { return }
@@ -3370,6 +3411,7 @@ final class LittleToolbarView: NSView {
         chevronPart.configure(label: "Choose Space") { [weak self] in self?.actions.togglePopup() }
         openPart.wantsLayer = true
         openButton.addSubview(openPart)
+        openLabel.safeAreaRegions = []
         openPart.addSubview(openLabel)
         badge.wantsLayer = true
         badge.layer?.cornerRadius = 4
@@ -3416,12 +3458,9 @@ final class LittleToolbarView: NSView {
         profileChip.name = profile ?? ""
         profileChip.hovered = hover == .profile
         let openTitle = SpaceMenuTitle.named(space.title, prefix: "Open in ")
-        let text = NSMutableAttributedString(string: "Open in ", attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium),
-                                                                             .foregroundColor: NSColor(tones.label)])
-        text.append(NSAttributedString(string: openTitle.displayedName, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold),
-                                                                         .foregroundColor: NSColor(tones.spaceName)]))
-        openLabel.attributedStringValue = text
-        openPart.setAccessibilityLabel(text.string)
+        let title = LittleOpenTitle(name: openTitle.displayedName, labelInk: tones.label, nameInk: tones.spaceName)
+        if openLabel.rootView != title { openLabel.rootView = title }
+        openPart.setAccessibilityLabel("Open in " + openTitle.displayedName)
         openPart.setAccessibilityEnabled(!url.isEmpty)
         openButton.toolTip = "Open this page in \(space.title) as a tab (⌘O)"
         openPart.layer?.backgroundColor = hover == .open ? NSColor(tones.buttonHover).cgColor : nil
@@ -3435,9 +3474,11 @@ final class LittleToolbarView: NSView {
         self.tones = tones
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        gradient.colors = [NSColor(tones.left).cgColor, NSColor(tones.right).cgColor]
+        let stops = tones.light ? [tones.left, tones.right] : [tones.left, LittleStripTones.stripMiddle, tones.right]
+        background.rootView = LittleToolbarGradient(colors: stops.map { Color($0) }, light: tones.light)
         openButton.layer?.backgroundColor = NSColor(tones.button).cgColor
         openButton.layer?.borderColor = NSColor(tones.buttonBorder).cgColor
+        openRim.borderColor = (tones.light ? NSColor.black : .white).withAlphaComponent(0.08).cgColor
         badge.layer?.backgroundColor = NSColor(tones.badge).cgColor
         divider.layer?.backgroundColor = NSColor(tones.buttonBorder).cgColor
         CATransaction.commit()
@@ -3463,25 +3504,29 @@ final class LittleToolbarView: NSView {
 
     override func layout() {
         super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        gradient.frame = bounds
-        CATransaction.commit()
+        background.frame = bounds
         let w = bounds.width, ch = LittleMetrics.controlHeight, y = (bounds.height - ch) / 2
-        let tw = openLabel.attributedStringValue.size().width.rounded(.up)
-        let bw = badgeLabel.attributedStringValue.size().width.rounded(.up) + 8
-        let partW = 6 + tw + 4 + bw + 4
+        let tw = openLabel.fittingSize.width.rounded(.up)
+        let bw = badgeLabel.attributedStringValue.size().width.rounded(.up) + 6
+        let badgeX = 6 + tw + 4.5
+        let partW = badgeX + bw + 6
         let line: CGFloat = 1.5
         let openW = partW + (state.showsChevron ? line + LittleMetrics.chevronWidth : 0)
         if state.openButtonWidth != openW { state.openButtonWidth = openW }
-        openButton.frame = NSRect(x: w - LittleMetrics.rightMargin - openW, y: y, width: openW, height: ch)
-        openPart.frame = NSRect(x: 0, y: 0, width: partW, height: ch)
-        openLabel.frame = NSRect(x: 6 - SidebarText.inset, y: (ch - 16) / 2 + 0.5, width: tw + 2 * SidebarText.inset, height: 16)
-        badge.frame = NSRect(x: 6 + tw + 4, y: (ch - 17) / 2, width: bw, height: 17)
-        badgeLabel.frame = NSRect(x: 4 - SidebarText.inset, y: 0.5, width: bw - 8 + 2 * SidebarText.inset, height: 16)
-        divider.frame = NSRect(x: partW, y: 6, width: line, height: ch - 13)
-        chevronPart.frame = NSRect(x: partW + line, y: 0, width: LittleMetrics.chevronWidth, height: ch)
-        chevron.frame = chevronPart.bounds.offsetBy(dx: 0.5, dy: 0)
+        let buttonHeight = ch - 1
+        openButton.frame = NSRect(x: w - LittleMetrics.rightMargin - openW, y: y, width: openW, height: buttonHeight)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        openRim.frame = openButton.frame.insetBy(dx: -0.5, dy: -0.5)
+        openRim.shadowPath = CGPath(roundedRect: openRim.bounds, cornerWidth: 7.5, cornerHeight: 7.5, transform: nil)
+        CATransaction.commit()
+        openPart.frame = NSRect(x: 0, y: 0, width: partW, height: buttonHeight)
+        openLabel.frame = NSRect(x: 6, y: (buttonHeight - 20) / 2, width: tw, height: 20)
+        badge.frame = NSRect(x: badgeX, y: (buttonHeight - 17) / 2, width: bw, height: 17)
+        badgeLabel.frame = NSRect(x: 3 - SidebarText.inset, y: -0.5, width: bw - 6 + 2 * SidebarText.inset, height: 17)
+        divider.frame = NSRect(x: partW, y: 6, width: line, height: buttonHeight - 12)
+        chevronPart.frame = NSRect(x: partW + line, y: 0, width: LittleMetrics.chevronWidth, height: buttonHeight)
+        chevron.frame = chevronPart.bounds
         // The pill fills the rest from x 83.
         let pillW = max(0, openButton.frame.minX - LittleMetrics.pillGap - LittleMetrics.pillLeft)
         pill.frame = NSRect(x: LittleMetrics.pillLeft, y: y, width: pillW, height: ch)
@@ -3643,12 +3688,12 @@ private final class LittleIconView: LittleToolbarActionView {
         layer?.backgroundColor = hovered ? NSColor(tones.iconHover).cgColor : nil
     }
 
-    init(symbol: String, size: CGFloat) {
+    init(image: NSImage?) {
         super.init(frame: NSRect(x: 0, y: 0, width: 26, height: 26))
         wantsLayer = true
         layer?.cornerRadius = 6
         layer?.cornerCurve = .continuous
-        glyph.image = SidebarSymbols.image(symbol, size: size, weight: .medium)
+        glyph.image = image
         glyph.imageScaling = .scaleNone
         glyph.frame = bounds
         glyph.autoresizingMask = [.width, .height]

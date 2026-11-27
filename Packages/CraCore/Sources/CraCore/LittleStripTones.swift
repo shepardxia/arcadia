@@ -8,10 +8,10 @@ import Foundation
 /// colour (Arc: `semanticColorPalette.dark.foregroundPrimary`; Victor → #FCEDBC). #549 reported the
 /// unthemed strip as a bug; it stays as Arc has it.
 public struct LittleStripTones: Equatable, Sendable {
-    /// Arc 1.172.1's strip, left to right (10 Nov 2026, 2x window captures of a 1185 pt window: #242438 at
-    /// the left end, #26243A, #292839 and #2C2439 between, #312339 at the right).
-    public static let stripLeft = RGB(0x24 / 255, 0x24 / 255, 0x38 / 255)
-    public static let stripRight = RGB(0x31 / 255, 0x23 / 255, 0x39 / 255)
+    /// Dark Little Arc 1.174, sampled across the dithered gradient above the address field.
+    public static let stripLeft = RGB(37 / 255, 37.5 / 255, 56 / 255)
+    public static let stripMiddle = RGB(42 / 255, 37.5 / 255, 56 / 255)
+    public static let stripRight = RGB(51.5 / 255, 36.5 / 255, 55.5 / 255)
 
     public var left: RGB
     public var right: RGB

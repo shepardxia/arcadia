@@ -78,6 +78,7 @@ final class SpacesManagerView: NSView {
         let ids = withObservationTracking { store.orderedSpaces.filter { !store.isIncognito(space: $0.id) }.map(\.id) } onChange: { [weak self] in
             Task { @MainActor in self?.sync() }
         }
+        if let dragging, !ids.contains(dragging.id) { self.dragging = nil }
         for id in cards.keys where !ids.contains(id) { cards.removeValue(forKey: id)?.removeFromSuperview() }
         for id in ids where cards[id] == nil {
             let c = SpaceManagerCard(spaceID: id, store: store, ui: ui, actions: actions, favicons: favicons)
@@ -95,15 +96,23 @@ final class SpacesManagerView: NSView {
     private var dragging: (id: UUID, dx: CGFloat)?
 
     private func drag(_ id: UUID, by dx: CGFloat) {
+        if dragging?.id != id, let c = cards[id] { document.addSubview(c, positioned: .above, relativeTo: nil) }
         dragging = (id, dx)
-        if let c = cards[id] { document.addSubview(c, positioned: .above, relativeTo: nil) }
         needsLayout = true
         layoutSubtreeIfNeeded()
     }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil, dragging != nil {
+            dragging = nil
+            needsLayout = true
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     /// Where the dragged card's centre is, among the others, is its new place.
     private func drop(_ id: UUID) {
-        guard let d = dragging, let from = order.firstIndex(of: id) else { return }
+        guard let d = dragging, d.id == id, let from = order.firstIndex(of: id) else { return }
         dragging = nil
         let pitch = SpacesManagerMetrics.card + SpacesManagerMetrics.gap
         let to = min(max(0, from + Int((d.dx / pitch).rounded())), order.count - 1)
@@ -193,13 +202,16 @@ private final class SpaceManagerCard: NSView, NSTextFieldDelegate {
             emoji.stringValue = s.emoji
             symbol.image = SpaceIconImage.glyph(for: s, points: 13)
             if !title.isEditable { title.stringValue = s.title }
-            background.palette = s.theme.palette
-            colors = SidebarColors(s.theme.palette)
+            let palette = s.theme.palette
+            let name: NSAppearance.Name = palette.isDark ? .darkAqua : .aqua
+            if appearance?.name != name { appearance = NSAppearance(named: name) }
+            background.palette = palette
+            colors = SidebarColors(palette)
         } onChange: { [weak self] in
             Task { @MainActor in self?.sync() }
         }
         title.textColor = title.isEditable ? colors.textPrimary : colors.textSecondary
-        symbol.contentTintColor = colors.textSecondary
+        symbol.contentTintColor = symbol.image?.isTemplate == true ? colors.textSecondary : nil
         for b in [brush, more] { b.colors = colors }
         move.tint = colors.isDark ? NSColor.white.withAlphaComponent(0.55) : colors.glyph
         needsLayout = true
@@ -305,16 +317,27 @@ private final class SpaceMoveHandle: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
     override func mouseDown(with event: NSEvent) {
-        start = event.locationInWindow.x
+        guard let document = enclosingScrollView?.documentView else { return }
+        start = document.convert(event.locationInWindow, from: nil).x
         NSCursor.closedHand.push()
     }
     override func mouseDragged(with event: NSEvent) {
-        if let start { onDrag(event.locationInWindow.x - start) }
+        guard let start, let document = enclosingScrollView?.documentView else { return }
+        document.autoscroll(with: event)
+        onDrag(document.convert(event.locationInWindow, from: nil).x - start)
     }
-    override func mouseUp(with event: NSEvent) {
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { endDrag() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+    private func endDrag() {
         guard start != nil else { return }
         start = nil
         NSCursor.pop()
+    }
+    override func mouseUp(with event: NSEvent) {
+        guard start != nil else { return }
+        endDrag()
         onEnd()
     }
 }

@@ -918,8 +918,8 @@ Arc 1.172 binary (otool/llvm-objdump on the arm64 slice, 8 Nov, #246):
   minimizing this PIP window, but .shouldHidePIP has not been received yet" and `userRequestedMinimize`
   say it leaves PiP and the video plays on; the sidebar card (`isBackToPIPButtonEnabled`,
   `backToPipClicked`) then has it. The #246 reporter's Arc windows had no Minimize at 224 and 277 pt
-  wide and had it at 396. Cra (#434): Minimize 6 pt left of Close at every window size (from 280 pt
-  until #462, when the maintainer chose to show it on tiny windows too, which have the room); it leaves PiP without pausing and without selecting the tab (`exitPictureInPicture`), so
+  wide and had it at 396. The local build shows Minimize 6 pt left of Close from 280 pt wide.
+  It leaves PiP without pausing or selecting the tab (`exitPictureInPicture`), so
   the tab's card comes back in the sidebar player. No per-site switch, and no `offscreen` stash.
 - [O static] Scrubber: 5 pt capsule (15 pt drag area) 8 pt above the bottom (4 when tiny), white over
   white 30 %; dragging upwards slows seeking by 2^round(dy / 60 pt), down to 1/16. Cra draws it
@@ -935,11 +935,9 @@ Arc 1.172 binary (otool/llvm-objdump on the arm64 slice, 8 Nov, #246):
   was rather than jumping to the press; whether a plain press seeks, and the speed label's words
   and look, are not settled: Arc's hover controls don't show while a script drives the pointer with
   Arc in the background, and its PiP window hides when Arc is made active.
-Cra follows the limits, the scrim, the fade, the insets and the Back to Tab words
-(`PictureInPictureLayout` in CraCore) and keeps its 782×440-on-1728×1117 opening size.
-Size and displays (12 Nov, the maintainer's decision; not Arc's numbers): Cra's window can grow to
-the display's whole visible frame, not Arc's 61.7 % of the screen's width. It always rests on one
-display: let go across two, it slides onto the one most of it is on; dragged to another display, it
+The local build keeps the native opening width inside Arc’s limits and restores saved placements.
+It uses Arc’s GoBack and GoForward artwork when available and scales a pressed button to 95%.
+The window rests on one display. When let go across two, it slides onto the one most of it is on; dragged to another display, it
 takes the same share of that display's width; a display unplugged or changed, it goes back onto one
 (`PictureInPictureLayout.rest`). Past the screen's edge it still springs into the corner (#332).
 [U] A user reports that Arc shows the window on one display at a time during a drag and moves it

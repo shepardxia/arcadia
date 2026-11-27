@@ -114,22 +114,18 @@ public enum PictureInPictureLayout {
 
     /// 10 pt from the top and right edges of the visible frame when it first opens.
     public static let edgeMargin: CGFloat = 10
-    /// Arc on a 1728×1117 display (24 Oct): 782×440 for a 16:9 video. Arc's code has no fixed
-    /// default (it keeps the size the window starts with, inside its limits), and a 223×125 Arc
-    /// window is its minimum, not a fresh one (#246).
-    public static let defaultHeightFraction: CGFloat = 440.0 / 1084.0
 
     /// Where the window opens: the frame the user last left it at (Arc's "absolute" placement),
     /// keeping its width and following this video's aspect ratio, or else Arc's default in the
     /// top-right corner of the visible frame; inside Arc's size limits either way. AppKit screen
     /// coordinates (y up).
-    public static func initialFrame(aspect: CGFloat, screen: CGRect, visible: CGRect, remembered: CGRect?) -> CGRect {
+    public static func initialFrame(aspect: CGFloat, openingWidth: CGFloat = 0, screen: CGRect, visible: CGRect, remembered: CGRect?) -> CGRect {
         let limits = sizeLimits(aspect: aspect, screen: screen, visible: visible)
         if let r = remembered, !r.isEmpty, visible.intersects(r) {
             let size = clamp(width: r.width, aspect: aspect, limits: limits)
             return CGRect(x: r.minX, y: r.maxY - size.height, width: size.width, height: size.height)
         }
-        let size = clamp(width: (visible.height * defaultHeightFraction * aspect).rounded(), aspect: aspect, limits: limits)
+        let size = clamp(width: openingWidth.isFinite ? openingWidth : limits.min.width, aspect: aspect, limits: limits)
         return CGRect(x: visible.maxX - edgeMargin - size.width, y: visible.maxY - edgeMargin - size.height,
                       width: size.width, height: size.height)
     }
@@ -178,24 +174,24 @@ extension PictureInPictureLayout {
     /// or that display unplugged) Arc's default corner of `current`, the display Chromium opened it on.
     /// A remembered frame partly off the screen (0.1.38 kept wherever a drag let it go, or the
     /// displays changed since) opens in the nearest corner instead, as a drop there lands (#332).
-    public static func initialFrame(aspect: CGFloat, displays: [Display], current: Display, remembered: Placement?) -> CGRect {
-        let frame = rememberedFrame(aspect: aspect, displays: displays, current: current, remembered: remembered)
+    public static func initialFrame(aspect: CGFloat, openingWidth: CGFloat = 0, displays: [Display], current: Display, remembered: Placement?) -> CGRect {
+        let frame = rememberedFrame(aspect: aspect, openingWidth: openingWidth, displays: displays, current: current, remembered: remembered)
         return rest(afterDropping: frame, from: nil, displays: displays.isEmpty ? [current] : displays)?.frame ?? frame
     }
 
-    static func rememberedFrame(aspect: CGFloat, displays: [Display], current: Display, remembered: Placement?) -> CGRect {
+    static func rememberedFrame(aspect: CGFloat, openingWidth: CGFloat, displays: [Display], current: Display, remembered: Placement?) -> CGRect {
         if let r = remembered, !r.frame.isEmpty {
             if let id = r.display, let d = displays.first(where: { $0.id == id }) {
                 let was = r.displayFrame ?? d.frame
                 let frame = r.frame.offsetBy(dx: d.frame.minX - was.minX, dy: d.frame.maxY - was.maxY)
-                return initialFrame(aspect: aspect, screen: d.frame, visible: d.visible, remembered: frame)
+                return initialFrame(aspect: aspect, openingWidth: openingWidth, screen: d.frame, visible: d.visible, remembered: frame)
             }
             if r.display == nil, let d = displays.max(by: { overlap($0.visible, r.frame) < overlap($1.visible, r.frame) }),
                overlap(d.visible, r.frame) > 0 {
-                return initialFrame(aspect: aspect, screen: d.frame, visible: d.visible, remembered: r.frame)
+                return initialFrame(aspect: aspect, openingWidth: openingWidth, screen: d.frame, visible: d.visible, remembered: r.frame)
             }
         }
-        return initialFrame(aspect: aspect, screen: current.frame, visible: current.visible, remembered: nil)
+        return initialFrame(aspect: aspect, openingWidth: openingWidth, screen: current.frame, visible: current.visible, remembered: nil)
     }
 
     static func overlap(_ a: CGRect, _ b: CGRect) -> CGFloat {

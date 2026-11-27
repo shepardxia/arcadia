@@ -462,8 +462,7 @@ final class PictureInPictureChrome {
             cv.layer?.cornerCurve = .continuous
             cv.layer?.masksToBounds = true
         }
-        let aspect = window.frame.width / max(window.frame.height, 1)
-        window.setFrame(initialFrame(aspect: aspect, screen: window.screen ?? NSScreen.main), display: true)
+        window.setFrame(initialFrame(size: window.frame.size, screen: window.screen ?? NSScreen.main), display: true)
         window.invalidateShadow()
         // Chrome's own title strip (favicon, host, top scrim) stays hidden because CraCEF starts
         // Chromium with every video PiP trusted (VideoPipForceTrustedForMediaPlaybackForTesting,
@@ -472,7 +471,8 @@ final class PictureInPictureChrome {
 
     /// Last frame the user left the window at, on the display it was left on (#316), else Arc's
     /// default on `screen` (PictureInPictureLayout).
-    func initialFrame(aspect: CGFloat, screen: NSScreen?) -> NSRect {
+    func initialFrame(size: CGSize, screen: NSScreen?) -> NSRect {
+        let aspect = size.width > 0 && size.height > 0 ? size.width / size.height : 16.0 / 9
         let current = screen.map(Self.display) ?? .init(id: nil, frame: NSRect(x: 0, y: 0, width: 1728, height: 1117),
                                                          visible: NSRect(x: 0, y: 0, width: 1728, height: 1084))
         let saved = Self.saved()
@@ -481,7 +481,8 @@ final class PictureInPictureChrome {
                                              displayFrame: saved[Self.displayFrameKey].map(NSRectFromString))
         }
         let displays = NSScreen.screens.map(Self.display)
-        let frame = PictureInPictureLayout.initialFrame(aspect: aspect, displays: displays, current: current, remembered: remembered)
+        let frame = PictureInPictureLayout.initialFrame(aspect: aspect, openingWidth: size.width, displays: displays,
+                                                       current: current, remembered: remembered)
         let on = displays.firstIndex { $0.frame.intersects(frame) }.map { "display \($0 + 1)/\(displays.count)" } ?? "no display"
         CraLog.note("pip: opens at \(Int(frame.width))×\(Int(frame.height)) on \(on)\(remembered == nil ? "" : " (remembered)")")
         return frame

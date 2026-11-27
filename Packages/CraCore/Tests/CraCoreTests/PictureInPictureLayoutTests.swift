@@ -135,7 +135,7 @@ struct PictureInPictureLayoutTests {
     func unpluggedDisplayFallsBackToTheCorner() {
         let placement = PictureInPictureLayout.Placement(frame: CGRect(x: 1728 + 100, y: 300, width: 480, height: 270), display: "EXTERNAL",
                                                          displayFrame: external.frame)
-        let f = PictureInPictureLayout.initialFrame(aspect: 16.0 / 9, displays: [builtIn], current: builtIn, remembered: placement)
+        let f = PictureInPictureLayout.initialFrame(aspect: 16.0 / 9, openingWidth: 782, displays: [builtIn], current: builtIn, remembered: placement)
         #expect(f == CGRect(x: 1728 - 10 - 782, y: 1084 - 10 - 440, width: 782, height: 440))
     }
 
@@ -325,9 +325,16 @@ struct PictureInPictureLayoutTests {
     }
 
     @Test func firstOpensTopRightTenPointsIn() {
-        let f = PictureInPictureLayout.initialFrame(aspect: 16.0 / 9, screen: CGRect(x: 0, y: 0, width: 1728, height: 1117),
-                                                    visible: CGRect(x: 0, y: 0, width: 1728, height: 1084), remembered: nil)
-        #expect(f == CGRect(x: 1728 - 10 - 782, y: 1084 - 10 - 440, width: 782, height: 440))
+        for display in [builtIn, external] {
+            for width: CGFloat in [160, 320, 782] {
+                let f = PictureInPictureLayout.initialFrame(aspect: 16.0 / 9, openingWidth: width,
+                                                            displays: [display], current: display, remembered: nil)
+                let w = max(224, width)
+                #expect(f.size == CGSize(width: w, height: (w * 9 / 16).rounded()))
+                #expect(f.maxX == display.visible.maxX - 10)
+                #expect(f.maxY == display.visible.maxY - 10)
+            }
+        }
     }
 
     /// The centre cluster follows Arc's size classes (#262). Arc's glyphs, measured on its windows:

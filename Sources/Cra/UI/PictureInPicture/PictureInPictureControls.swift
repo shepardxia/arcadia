@@ -307,6 +307,7 @@ final class PictureInPictureButton: NSView {
     private var isPressed = false { didSet { updateBackground() } }
     private var pointSize: CGFloat
     private var diameter: CGFloat
+    private let face = NSView()
     private let image = NSImageView()
     private let text = NSTextField(labelWithString: "")
     /// Words after the glyph: the button becomes a pill (Arc's Back to Tab on a wide window,
@@ -316,7 +317,7 @@ final class PictureInPictureButton: NSView {
             guard label != oldValue else { return }
             text.stringValue = label ?? ""
             text.isHidden = label == nil
-            layer?.cornerRadius = label == nil ? diameter / 2 : 6
+            face.layer?.cornerRadius = label == nil ? diameter / 2 : 6
             needsLayout = true
         }
     }
@@ -335,19 +336,22 @@ final class PictureInPictureButton: NSView {
         self.diameter = diameter
         self.tip = tip
         super.init(frame: NSRect(x: 0, y: 0, width: diameter, height: diameter))
-        wantsLayer = true
-        layer?.cornerRadius = diameter / 2
+        face.wantsLayer = true
+        face.frame = bounds
+        addSubview(face)
+        face.layer?.cornerRadius = diameter / 2
         image.image = Self.image(symbol, pointSize)
         image.contentTintColor = .white
         image.imageScaling = .scaleNone
         image.frame = bounds
-        addSubview(image)
+        face.addSubview(image)
         text.font = .systemFont(ofSize: 12, weight: .medium)
         text.textColor = .white
         text.isHidden = true
-        addSubview(text)
-        layer?.cornerCurve = .continuous
+        face.addSubview(text)
+        face.layer?.cornerCurve = .continuous
         tipAnchor = ArcTooltipAnchorView.attach(to: self, help: tip)
+        setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(tip)
         updateBackground()
@@ -361,12 +365,15 @@ final class PictureInPictureButton: NSView {
         self.pointSize = pointSize
         self.diameter = diameter
         image.image = Self.image(symbol, pointSize)
-        if label == nil { layer?.cornerRadius = diameter / 2 }
+        if label == nil { face.layer?.cornerRadius = diameter / 2 }
         setFrameSize(NSSize(width: diameter, height: diameter))
     }
 
     override func layout() {
         super.layout()
+        // Shrink the artwork around its centre while the button keeps its full hit area.
+        face.frame = isPressed ? bounds.insetBy(dx: bounds.width * 0.025, dy: bounds.height * 0.025) : bounds
+        face.bounds = bounds
         guard label != nil else { image.frame = bounds; return }
         let g = image.image?.size.width ?? 14
         image.frame = NSRect(x: 10, y: 0, width: g, height: bounds.height)
@@ -381,14 +388,32 @@ final class PictureInPictureButton: NSView {
         ceil(field.cell?.cellSize.width ?? field.intrinsicContentSize.width)
     }
 
+    private static let artwork = Bundle.main.url(forResource: "ARC_PictureInPicture", withExtension: "bundle")
+        .flatMap { Bundle(url: $0) }
+
     private static func image(_ name: String, _ size: CGFloat) -> NSImage? {
+        let skips = ["gobackward.15": "GoBack", "goforward.15": "GoForward"]
+        if let asset = skips[name], let image = artwork?.image(forResource: asset)?.copy() as? NSImage {
+            // The 54 pt rendition has 43 pt of horizontal ink. Arc's visible circle is about 31 pt.
+            image.size = NSSize(width: 39, height: 39)
+            image.isTemplate = true
+            return image
+        }
         let config = NSImage.SymbolConfiguration(pointSize: size, weight: .semibold)
         return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
     }
 
     private func updateBackground() {
         let alpha: CGFloat = isPressed ? 0.32 : (isHovered ? 0.2 : 0)
-        layer?.backgroundColor = NSColor.white.withAlphaComponent(alpha).cgColor
+        needsLayout = true
+        face.layer?.backgroundColor = NSColor.white.withAlphaComponent(alpha).cgColor
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard !isHiddenOrHasHiddenAncestor else { return false }
+        onPress()
+        onClick()
+        return true
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

@@ -1506,7 +1506,8 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
             background.backgroundColor = NSColor(hex: hex).cgColor
             shade.backgroundColor = (m.selected || hovering ? (dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.07)) : .clear).cgColor
         } else {
-            background.backgroundColor = NSColor(palette.pillFill).cgColor
+            let fill = hovering && !m.selected ? palette.pillHoverFill : palette.pillFill
+            background.backgroundColor = NSColor(fill).cgColor
             shade.backgroundColor = m.selected ? NSColor.white.withAlphaComponent(dark ? 0.45 : 0.8).cgColor : nil
         }
         let opacity: Float = dark ? (hovering ? 0.3 : 0.2) : (hovering ? 0.1 : 0)

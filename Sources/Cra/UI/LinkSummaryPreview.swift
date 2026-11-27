@@ -52,7 +52,7 @@ final class LinkSummaryPreviewController {
         hover = nil
         resting?.cancel()
         resting = nil
-        if panel?.containsPointer != true { stop() }
+        if panel?.containsPointer != true { pointerLeftCard() }
     }
 
     func linkHoverChanged(_ new: Hover) {
@@ -105,6 +105,7 @@ final class LinkSummaryPreviewController {
         let request = h.context.request
         let p = panel ?? LinkSummaryPanel()
         panel = p
+        p.cardView.pointerLeft = { [weak self] in self?.pointerLeftCard() }
         p.anchor = rect
         p.pointer = NSEvent.mouseLocation
         p.cardView.favicon = h.favicon
@@ -158,7 +159,7 @@ final class LinkSummaryPreviewController {
     }
 
     func pointerLeftCard() {
-        if hover == nil { stop() }
+        if hover == nil, panel?.cardView.shareMenu == nil { stop() }
     }
 
     func stop() {
@@ -391,6 +392,8 @@ final class LinkSummaryCardView: NSView {
     private var rows: [(icon: NSImageView, text: NSTextField)] = []
     private var bars: [CALayer] = []
     private let share = LinkSummaryShareButton()
+    fileprivate private(set) var shareMenu: NSMenu?
+    var pointerLeft: () -> Void = {}
     private var link: URL?
     private var shown: (result: LinkSummaryResult, image: NSImage?)?
     /// The site's favicon, for the copied image's footer.
@@ -439,6 +442,7 @@ final class LinkSummaryCardView: NSView {
 
     /// A closing/invalidated presentation keeps its pixels for the fade, but cannot share old data.
     func invalidateSharing() {
+        shareMenu?.cancelTracking()
         link = nil
         shown = nil
         share.isHidden = true
@@ -594,11 +598,11 @@ final class LinkSummaryCardView: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
-        LinkSummaryPreviewController.shared.pointerLeftCard()
+        pointerLeft()
     }
 
     /// Arc's share menu: Copy as Text, Copy as Image, Share ▸, opened where the button was clicked.
-    private func showShareMenu(_ event: NSEvent) {
+    private func showShareMenu(_ point: NSPoint) {
         guard let link else { return }
         let menu = NSMenu()
         menu.appearance = NSAppearance(named: .darkAqua)
@@ -621,7 +625,10 @@ final class LinkSummaryCardView: NSView {
         }
         shareItem.submenu = services
         menu.addItem(shareItem)
-        menu.popUp(positioning: nil, at: share.convert(event.locationInWindow, from: nil), in: share)
+        shareMenu = menu
+        menu.popUp(positioning: nil, at: point, in: share)
+        shareMenu = nil
+        if let panel = window as? LinkSummaryPanel, panel.isOpen, !panel.containsPointer { pointerLeft() }
     }
 
     /// The services that can share the link. NSSharingServicePicker only offers a sheet or its own
@@ -662,7 +669,7 @@ final class LinkSummaryCardView: NSView {
 
 /// Arc's share button: a 32 pt grey circle with the share glyph.
 final class LinkSummaryShareButton: NSView {
-    var onPress: ((NSEvent) -> Void)?
+    var onPress: ((NSPoint) -> Void)?
     private let glyph = CALayer()
 
     override init(frame: NSRect) {
@@ -700,7 +707,17 @@ final class LinkSummaryShareButton: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseUp(with event: NSEvent) {
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { onPress?(event) }
+        let point = convert(event.locationInWindow, from: nil)
+        if bounds.contains(point) { onPress?(point) }
+    }
+
+    override func isAccessibilityElement() -> Bool { !isHidden }
+    override func accessibilityRole() -> NSAccessibility.Role? { .menuButton }
+    override func accessibilityLabel() -> String? { "Share" }
+    override func accessibilityPerformPress() -> Bool {
+        guard !isHiddenOrHasHiddenAncestor, let onPress else { return false }
+        onPress(NSPoint(x: bounds.midX, y: bounds.midY))
+        return true
     }
 }
 

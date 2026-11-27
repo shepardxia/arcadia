@@ -52,7 +52,14 @@ enum LinkSummaryPanelTests {
         expect(p.cardFrame.maxY == top, "the card grows down: its top edge stays under the link")
         expect(p.cardFrame.width == 300, "the answer card stays 300 pt wide")
 
+        let share = p.cardView.subviews.compactMap { $0 as? LinkSummaryShareButton }.first!
+        var pressPoint: NSPoint?
+        share.onPress = { pressPoint = $0 }
+        expect(share.accessibilityPerformPress() && pressPoint == NSPoint(x: share.bounds.midX, y: share.bounds.midY),
+               "the accessible Share action targets the centre of the visible button")
+
         p.cardView.show(.loading, theme: theme)
+        expect(!share.accessibilityPerformPress(), "a loading card cannot open a share menu")
         let retainedCopy = Mirror(reflecting: p.cardView).children.first { $0.label == "shown" }!
         expect(Mirror(reflecting: retainedCopy.value).children.isEmpty, "a reused loading card cannot retain the previous copy result")
 

@@ -105,10 +105,14 @@ enum LinkSummaryShareImage {
         let mid = separator + footerHeight / 2
         favicon?.draw(in: NSRect(x: L.margin + 2, y: mid - 8, width: 16, height: 16), from: .zero, operation: .sourceOver, fraction: 1,
                       respectFlipped: true, hints: nil)
-        let host = NSAttributedString(string: r.host, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: muted])
-        host.draw(at: NSPoint(x: L.rowIndent + 2, y: mid - host.size().height / 2))
         let name = NSAttributedString(string: LinkSummaryShare.brand, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .bold), .foregroundColor: muted])
-        name.draw(at: NSPoint(x: width - 18 - name.size().width, y: mid - name.size().height / 2))
+        let nameX = width - 18 - name.size().width
+        let hostStyle = NSMutableParagraphStyle()
+        hostStyle.lineBreakMode = .byTruncatingMiddle
+        let host = NSAttributedString(string: r.host, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: muted, .paragraphStyle: hostStyle])
+        let hostX = L.rowIndent + 2
+        host.draw(in: NSRect(x: hostX, y: mid - host.size().height / 2, width: nameX - 8 - hostX, height: ceil(host.size().height)))
+        name.draw(at: NSPoint(x: nameX, y: mid - name.size().height / 2))
         NSGraphicsContext.restoreGraphicsState()
         let out = NSImage(size: size)
         out.addRepresentation(rep)

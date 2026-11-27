@@ -82,6 +82,15 @@ enum LinkSummaryShareImageTests {
         expect(plainRep.pixelsHigh < rep.pixelsHigh - 400, "no picture, no banner (\(plainRep.pixelsHigh) px)")
         expect((0..<30).allSatisfy { near(pixel(plainRep, 456, $0), 0xFFFFFF) }, "no picture: white above the summary")
 
+        var longHost = result
+        longHost.host = String(repeating: "long-subdomain.", count: 8) + "example.org"
+        let longImage = LinkSummaryShareImage.render(longHost, image: nil, favicon: nil)!
+        let longHostRep = longImage.representations.first as! NSBitmapImageRep
+        let creditWidth = NSAttributedString(string: LinkSummaryShare.brand, attributes: [.font: NSFont.boldSystemFont(ofSize: 13)]).size().width
+        let creditStart = Int((304 - 18 - creditWidth - 6) * 3)
+        expect((creditStart..<plainRep.pixelsWide).allSatisfy { x in
+            (plainRep.pixelsHigh-100..<plainRep.pixelsHigh-50).allSatisfy { y in pixel(longHostRep, x, y) == pixel(plainRep, x, y) }
+        }, "a long hostname leaves the footer credit and its gap identical")
         // More rows make a taller copy; none cut off.
         var long = result
         long.details.append(.init(label: "Extra", icon: "star", info: "One more row of text that is long enough to wrap onto a second line."))

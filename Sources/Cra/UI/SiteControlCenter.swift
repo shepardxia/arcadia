@@ -16,6 +16,7 @@ struct SiteControlCenterActions {
     var copyURL: () -> Void = {}
     var capture: () -> Void = {}
     var captureFullPage: () -> Void = {}
+    var capturePortrait: () -> Void = {}
     var runExtension: (String) -> Void = { _ in }
     var addExtension: () -> Void = {}
     var manageExtensions: () -> Void = {}
@@ -64,6 +65,7 @@ final class SiteControlCenterView: NSView {
     private let url: String
     /// The connection badge (ConnectionSecurity).
     private let secure: Bool
+    private let isErrorDocument: Bool
     private let colors: SiteControlCenterColors
     private let actions: SiteControlCenterActions
     private let store: SidebarStore
@@ -82,12 +84,13 @@ final class SiteControlCenterView: NSView {
     /// The tiles by extension ID, whose icons follow the extensions' own changes in place.
     private var extensionTiles: [String: SiteExtensionTile] = [:]
 
-    init(url: String, secure: Bool, dark: Bool, profile: String, incognito: Bool = false, tab: UUID?, protectedMedia: String? = nil,
+    init(url: String, secure: Bool, isErrorDocument: Bool, dark: Bool, profile: String, incognito: Bool = false, tab: UUID?, protectedMedia: String? = nil,
          safariEngine: SafariEngineRow? = nil, actions: SiteControlCenterActions, store: SidebarStore) {
         self.protectedMedia = protectedMedia
         self.safariEngine = safariEngine
         self.url = url
         self.secure = secure
+        self.isErrorDocument = isErrorDocument
         self.profile = profile
         self.incognito = incognito
         self.tab = tab
@@ -191,11 +194,11 @@ final class SiteControlCenterView: NSView {
         let share = actions.share
         let second: (String, String, String, () -> Void) = actions.newBoost.map { ("boost.sparkle", BoostGlyph.symbol, "New Boost", $0) }
             ?? ("copy-url", "link", "Copy URL", actions.copyURL)
-        let buttons: [(String?, String, String, () -> Void)] = [("share", "square.and.arrow.up", "Share", {}), second,
+        let buttons: [(String?, String, String, () -> Void)] = [(nil, "square.and.arrow.up", "Share", {}), second,
                        (nil, "camera", "Capture a portion of this page", actions.capture),
                        ("capture-full-page", "text.viewfinder", "Capture the full page", actions.captureFullPage)]
         for (i, (artwork, symbol, help, run)) in buttons.enumerated() {
-            let b = SiteActionButton(artwork: artwork, symbol: symbol, help: help, offersPortrait: i == 3, colors: colors, action: run)
+            let b = SiteActionButton(artwork: artwork, symbol: symbol, help: help, portraitAction: i == 3 ? actions.capturePortrait : nil, colors: colors, action: run)
             if i == 0 { b.onClick = { [weak b] in if let b { share(b) } } }
             b.frame = NSRect(x: x + CGFloat(i) * (M.tile.width + M.gap), y: y, width: M.tile.width, height: M.tile.height)
             addSubview(b)
@@ -253,7 +256,7 @@ final class SiteControlCenterView: NSView {
             addSubview(section)
             y += CGFloat(h) + 15
         }
-        // Settings: three switch rows.
+        // A Chromium error document has no site permissions. Developer Mode belongs to the requested host.
         let settings = SiteSectionView(title: "Settings", hoverText: nil, colors: colors, onHeaderClick: {})
         let developer = store.settings.isDeveloperMode(url: url)
         // Per site like Arc (#326); Settings ▸ Tabs keeps the default for the others.
@@ -261,16 +264,18 @@ final class SiteControlCenterView: NSView {
         let store = store, url = url
         var rowsSpec: [(String, String, String, Bool, () -> Void)] = [
             ("hammer.fill", "Developer Mode", developer ? "On" : "Off", developer, { store.settings.toggleDeveloperMode(url: url) }),
-            ("gearshape.fill", "Automatic Picture-In-Picture", autoPiP ? "Allowed" : "Disabled",
-             autoPiP, { store.settings.toggleAutoPictureInPicture(url: url) }),
         ]
         // Chromium's blocker doesn't see a WebKit page: no switch that does nothing there.
-        if protectedMedia == nil, let host = AppSettings.filterHost(url) {
+        if !isErrorDocument, protectedMedia == nil, let host = AppSettings.filterHost(url) {
             let active = store.settings.pausedFilterHosts?.contains(host) != true
-            rowsSpec.insert(("shield.fill", "Ad Blocking", active ? "On" : "Off · Reload page",
-                             active, { store.settings.toggleFilters(on: host) }), at: 1)
+            rowsSpec.append(("shield.fill", "Block Ads & Trackers", active ? "On" : "Off · Reload page",
+                             active, { store.settings.toggleFilters(on: host) }))
         }
-        if !incognito, let preview = SidebarTabPreview.card(for: url) {
+        if !isErrorDocument {
+            rowsSpec.append(("gearshape.fill", "Automatic Picture-In-Picture", autoPiP ? "Allowed" : "Disabled",
+                             autoPiP, { store.settings.toggleAutoPictureInPicture(url: url) }))
+        }
+        if !isErrorDocument, !incognito, let preview = SidebarTabPreview.card(for: url) {
             let preference = preview.preference
             let enabled = store.settings[keyPath: preference]
             rowsSpec.insert(("sidebar.left", "Sidebar Preview", enabled ? "On" : "Off", enabled, {
@@ -336,11 +341,12 @@ struct SiteControlCenterColors {
     /// The pin glyph: cut out of the badge in the panel colour (dark), white on light themes.
     var pinGlyph: NSColor { dark ? background : .white }
     func actionFill(hovered: Bool) -> [NSColor] {
-        dark ? [NSColor(hex: hovered ? "#3C3C3C" : "#363636"), NSColor(hex: hovered ? "#272727" : "#212121")]
+        dark ? [NSColor(hex: hovered ? "#323232" : "#282828"), NSColor(hex: hovered ? "#202020" : "#161616")]
              : [NSColor(hex: hovered ? "#FFFFFF" : "#FDFDFD"), NSColor(hex: hovered ? "#F2F2F2" : "#EDEDED")]
     }
-    var actionHighlight: NSColor { dark ? NSColor(hex: "#69696A") : .white }
-    var actionOutline: NSColor { dark ? NSColor(hex: "#141115") : .black.withAlphaComponent(0.14) }
+    var actionInk: NSColor { dark ? .white.withAlphaComponent(0.80) : text }
+    var actionHighlight: NSColor { dark ? NSColor(hex: "#575757") : .white }
+    var actionOutline: NSColor { .black.withAlphaComponent(dark ? 0.50 : 0.14) }
 }
 
 /// A view that tracks the pointer and acts on release, the base of the popover's controls.
@@ -570,21 +576,36 @@ private final class SiteActionButton: SiteHoverView {
     private let glyph = NSImageView()
 
     private let standardImage: NSImage?
+    private let glyphOffset: CGPoint
     private let standardLabel: String
-    private let offersPortrait: Bool
+    private let standardAction: () -> Void
+    private let portraitAction: (() -> Void)?
+    private var showingPortrait = false
     private var flagsMonitor: Any?
     private static let portraitLabel = "Capture in Portrait Mode"
 
-    init(artwork: String?, symbol: String, help: String, offersPortrait: Bool, colors: SiteControlCenterColors, action: @escaping () -> Void) {
-        self.offersPortrait = offersPortrait
+    init(artwork: String?, symbol: String, help: String, portraitAction: (() -> Void)?, colors: SiteControlCenterColors, action: @escaping () -> Void) {
+        self.portraitAction = portraitAction
+        standardAction = action
         standardLabel = help
+        // The optical centers of the standalone symbols differ from their AppKit image boxes.
+        switch symbol {
+        case "square.and.arrow.up": glyphOffset = CGPoint(x: 0, y: -0.5)
+        case "camera": glyphOffset = CGPoint(x: 0.5, y: 0.5)
+        case "text.viewfinder": glyphOffset = CGPoint(x: -0.5, y: 0.5)
+        default: glyphOffset = .zero
+        }
         standardImage = artwork.flatMap(SiteControlArtwork.template)
-            ?? (symbol == BoostGlyph.symbol ? BoostGlyph.image(size: 15) : SidebarSymbols.image(symbol, size: 15))
+            ?? (symbol == BoostGlyph.symbol ? BoostGlyph.image(size: 15) : SidebarSymbols.image(symbol, size: 16))
         self.colors = colors
         super.init(frame: .zero)
         onClick = action
         wantsLayer = true
-        fill.cornerRadius = 7
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowRadius = 3
+        layer?.shadowOffset = CGSize(width: 0, height: -1.5)
+        layer?.shadowOpacity = colors.dark ? 0.18 : 0.10
+        fill.cornerRadius = 6
         fill.cornerCurve = .continuous
         fill.masksToBounds = true
         layer?.addSublayer(fill)
@@ -597,14 +618,13 @@ private final class SiteActionButton: SiteHoverView {
         layer?.addSublayer(highlight)
         outline.fillColor = nil
         outline.strokeColor = colors.actionOutline.cgColor
-        outline.lineWidth = 0.5
         layer?.addSublayer(outline)
         glyph.image = standardImage
-        glyph.contentTintColor = colors.text
+        glyph.contentTintColor = colors.actionInk
         glyph.imageScaling = .scaleNone
         addSubview(glyph)
         let tooltip = ArcTooltipAnchorView.attach(to: self, help: help)
-        if offersPortrait { tooltip.optionText = Self.portraitLabel }
+        if portraitAction != nil { tooltip.optionText = Self.portraitLabel }
         setAccessibilityElement(true)
         setAccessibilityLabel(help)
         setAccessibilityRole(.button)
@@ -617,7 +637,7 @@ private final class SiteActionButton: SiteHoverView {
         super.viewDidMoveToWindow()
         if let flagsMonitor { NSEvent.removeMonitor(flagsMonitor) }
         flagsMonitor = nil
-        guard offersPortrait, window != nil else { return }
+        guard portraitAction != nil, window != nil else { return }
         updateCaptureMode(NSEvent.modifierFlags)
         flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             self?.updateCaptureMode(event.modifierFlags)
@@ -626,9 +646,12 @@ private final class SiteActionButton: SiteHoverView {
     }
 
     private func updateCaptureMode(_ flags: NSEvent.ModifierFlags) {
-        let portrait = flags.contains(.option)
-        glyph.image = portrait ? PortraitCapture.toolbarIcon : standardImage
-        setAccessibilityLabel(portrait ? Self.portraitLabel : standardLabel)
+        guard let portraitAction else { return }
+        showingPortrait = flags.contains(.option)
+        glyph.image = showingPortrait ? PortraitCapture.siteControlIcon : standardImage
+        setAccessibilityLabel(showingPortrait ? Self.portraitLabel : standardLabel)
+        onClick = showingPortrait ? portraitAction : standardAction
+        needsLayout = true
     }
 
     override func refresh() {
@@ -648,11 +671,16 @@ private final class SiteActionButton: SiteHoverView {
         fill.endPoint = CGPoint(x: 0.5, y: 1)
         highlight.frame = bounds
         highlight.startPoint = CGPoint(x: 0.5, y: 0)
-        highlight.endPoint = CGPoint(x: 0.5, y: 0.5)
-        highlightMask.path = CGPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 6.5, cornerHeight: 6.5, transform: nil)
-        outline.path = CGPath(roundedRect: bounds, cornerWidth: 7, cornerHeight: 7, transform: nil)
+        highlight.endPoint = CGPoint(x: 0.5, y: 0.46)
+        highlightMask.path = CGPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 5.5, cornerHeight: 5.5, transform: nil)
+        let hairline = 1 / (window?.backingScaleFactor ?? 2)
+        outline.lineWidth = hairline
+        let border = bounds.insetBy(dx: -hairline / 2, dy: -hairline / 2)
+        outline.path = CGPath(roundedRect: border, cornerWidth: 6 + hairline / 2, cornerHeight: 6 + hairline / 2, transform: nil)
+        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: 6, cornerHeight: 6, transform: nil)
         CATransaction.commit()
-        glyph.frame = bounds
+        let offset = showingPortrait ? CGPoint(x: 0, y: 0.5) : glyphOffset
+        glyph.frame = bounds.offsetBy(dx: offset.x, dy: offset.y)
     }
 }
 
@@ -952,7 +980,7 @@ final class SiteControlCenterPopover: NSObject, NSPopoverDelegate {
         return closedByThisClick
     }
 
-    func show(relativeTo rect: NSRect, of view: NSView, url: String, secure: Bool, dark: Bool, profile: String, incognito: Bool = false, tab: UUID?,
+    func show(relativeTo rect: NSRect, of view: NSView, url: String, secure: Bool, isErrorDocument: Bool, dark: Bool, profile: String, incognito: Bool = false, tab: UUID?,
               protectedMedia: String? = nil, safariEngine: SafariEngineRow? = nil, toggleChecked: Bool = false,
               store: SidebarStore, actions: SiteControlCenterActions) {
         if !toggleChecked, closesInstead() { endPicking(); return }
@@ -969,6 +997,7 @@ final class SiteControlCenterPopover: NSObject, NSPopoverDelegate {
         acts.copyURL = closing(actions.copyURL)
         acts.capture = closing(actions.capture)
         acts.captureFullPage = closing(actions.captureFullPage)
+        acts.capturePortrait = closing(actions.capturePortrait)
         acts.runExtension = { [weak p] id in p?.performClose(nil); actions.runExtension(id) }
         acts.addExtension = closing(actions.addExtension)
         acts.manageExtensions = closing(actions.manageExtensions)
@@ -982,7 +1011,7 @@ final class SiteControlCenterPopover: NSObject, NSPopoverDelegate {
         acts.newBoost = actions.newBoost.map(closing)
         acts.editBoost = { [weak p] id in p?.performClose(nil); actions.editBoost(id) }
         acts.manageBoosts = closing(actions.manageBoosts)
-        let content = SiteControlCenterView(url: url, secure: secure, dark: dark, profile: profile, incognito: incognito, tab: tab, protectedMedia: protectedMedia,
+        let content = SiteControlCenterView(url: url, secure: secure, isErrorDocument: isErrorDocument, dark: dark, profile: profile, incognito: incognito, tab: tab, protectedMedia: protectedMedia,
                                             safariEngine: safariEngine, actions: acts, store: store)
         let host = NSViewController()
         host.view = content

@@ -7,12 +7,15 @@ import SwiftUI
 enum PortraitCapture {
     private static var popover: NSPopover?
     private static let artwork = Bundle.main.url(forResource: "CaptureArtwork", withExtension: "bundle").flatMap(Bundle.init(url:))
-    static let toolbarIcon: NSImage? = {
-        let icon = artwork?.image(forResource: "window-screenshot-icon")
-        icon?.size = NSSize(width: 18, height: 14)
+    static let toolbarIcon = icon(size: NSSize(width: 18, height: 14))
+    static let siteControlIcon = icon(size: NSSize(width: 22, height: 17))
+
+    private static func icon(size: NSSize) -> NSImage? {
+        let icon = artwork?.image(forResource: "window-screenshot-icon")?.copy() as? NSImage
+        icon?.size = size
         icon?.isTemplate = true
         return icon
-    }()
+    }
     fileprivate static let marks = ["off", "on"].map { artwork?.image(forResource: "window-screenshot-watermark-" + $0) }
 
     static func show(_ pageImage: CGImage, in window: NSWindow, anchor: NSView?, page: NSRect?,

@@ -4907,9 +4907,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         actions.share = { [weak self] anchor in self?.shareCurrentPage(from: anchor) }
         actions.copyURL = { [weak self] in self?.app.perform("copyURL") }
         actions.capture = { [weak self] in self?.capturePage() }
-        actions.captureFullPage = { [weak self] in
-            if NSEvent.modifierFlags.contains(.option) { self?.capturePortrait() } else { self?.captureFullPage() }
-        }
+        actions.captureFullPage = { [weak self] in self?.captureFullPage() }
+        actions.capturePortrait = { [weak self] in self?.capturePortrait() }
         // Opened from the sidebar's URL field (toolbar hidden): the popup hangs under that field from the
         // sliders, as a pin in the sidebar's grid hangs it from its own button. It hung at the page's top
         // right, away from a floating sidebar, which then slid away under it (#531).
@@ -4949,28 +4948,31 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             actions.manageBoosts = { [weak self] in self?.showLibrary(.boosts) }
         }
         siteControlCenterSpaceID = focusedSpaceID
-        let show = { [weak self] (safariEngine: SafariEngineRow?) in
-            guard let self, let window = self.window, window.isVisible else { return }
-            self.siteControlCenter.show(relativeTo: rect, of: content, url: url, secure: secure, dark: SystemAppearance.shared.isDark,
-                                        profile: self.profileDirectoryName, incognito: self.pageIsIncognito, tab: self.selectedTabID,
-                                        protectedMedia: self.browsers.visibleTabID.flatMap { self.sidebarUI.navState(for: $0).protectedMedia },
+        let tab = selectedTabID
+        let show = { [weak self] (safariEngine: SafariEngineRow?, isErrorDocument: Bool) in
+            guard let self, let window = self.window, window.isVisible, self.selectedTabID == tab else { return }
+            self.siteControlCenter.show(relativeTo: rect, of: content, url: url, secure: secure, isErrorDocument: isErrorDocument,
+                                        dark: SystemAppearance.shared.isDark, profile: self.profileDirectoryName, incognito: self.pageIsIncognito, tab: tab,
+                                        protectedMedia: tab.flatMap { self.sidebarUI.navState(for: $0).protectedMedia },
                                         safariEngine: safariEngine, toggleChecked: true, store: self.store, actions: actions)
         }
-        // The Safari's Engine row (ProtectedVideoPages.row): on for a WebKit page, or what moved it
-        // there for one video; for a mixed site's Chromium page what Cra saw it ask and what was
-        // chosen for the site; for any other Chromium page only once it asked for Widevine
-        // (PageScript's `drm`), else no row. That one is asked in Cra's world; a page that doesn't
-        // answer within 0.3 s opens without it.
-        guard let b = currentBrowser, url.hasPrefix("http") else { return show(nil) }
-        if b is WebKitBrowser || PageEngines.sites.mixedSite(for: b.currentURL) != nil { return show(safariEngineRow()) }
+        guard let b = currentBrowser, url.hasPrefix("http") else { return show(nil, false) }
+        if b is WebKitBrowser { return show(safariEngineRow(), false) }
+        // A failed main-frame navigation retains the requested address in the sidebar. Its
+        // Chromium document is chrome-error://chromewebdata/, including when an extension blocks a load.
         var shown = false
-        let once = { [weak self] (drm: Bool) in if !shown { shown = true; show(self?.safariEngineRow(askedForWidevine: drm)) } }
-        b.evaluate(inIsolatedWorld: PageScript.world, params: #"{"expression":"window.__cra?.drm === true","returnByValue":true}"#) { result, _ in
-            let drm = result.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
-                .flatMap { $0["result"] as? [String: Any] }?["value"] as? Bool == true
-            DispatchQueue.main.async { once(drm) }
+        let once = { [weak self] (drm: Bool, failed: Bool) in
+            guard !shown else { return }
+            shown = true
+            show(failed ? nil : self?.safariEngineRow(askedForWidevine: drm), failed)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { once(false) }
+        let probe = #"{"expression":"({drm: window.__cra?.drm === true, failed: document.documentURI === 'chrome-error://chromewebdata/'})","returnByValue":true}"#
+        b.evaluate(inIsolatedWorld: PageScript.world, params: probe) { result, _ in
+            let state = result.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+                .flatMap { $0["result"] as? [String: Any] }?["value"] as? [String: Bool]
+            DispatchQueue.main.async { once(state?["drm"] == true, state?["failed"] == true) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { once(false, false) }
     }
 
     func debugChooseSafariEngine(_ on: Bool) {

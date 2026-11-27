@@ -1,0 +1,22 @@
+# Network error pages retain the requested host in the sidebar. Developer Mode still
+# targets that host, while the error document has no website settings of its own.
+budget rss=700 stalls50=15
+pace 0.5
+seed settings.json {"disabledDefaultDeveloperHosts":[],"hasSeenImportPrompt":true}
+cra://open?url=http://127.0.0.1:1/site-controls
+expect-log failed to load: net error
+cra://debug?siteControls=1
+wait 0.6
+cra://debug?siteControlsRead=unreachable
+expect-log site controls settings: Developer Mode, On$
+cra://debug?siteControlsPress=Developer Mode, On
+wait 0.3
+cra://debug?siteControlsRead=toggled
+expect-log site controls settings: Developer Mode, Off$
+cra://debug?siteControls=1
+cra://navigate?url=${PAGE}?n=site-controls
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://debug?siteControls=1
+wait 0.6
+cra://debug?siteControlsRead=loaded
+expect-log site controls settings: Developer Mode, Off\|Block Ads & Trackers, On\|Automatic Picture-In-Picture, Allowed$

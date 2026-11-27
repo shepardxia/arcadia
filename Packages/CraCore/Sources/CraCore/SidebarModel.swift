@@ -939,6 +939,9 @@ public struct WindowSession: Codable, Equatable, Identifiable {
     public var id = UUID()
     public var focusedSpaceID: UUID?
     public var selectedTabPerSpace: [UUID: UUID] = [:]
+    /// Sidebar presentation belongs to this window. Missing keys are the default expanded/undismissed state.
+    public var collapsedPinnedSpaces: Set<UUID>?
+    public var dismissedFavoritesProfiles: Set<String>?
     public var frame: String?
     public var sidebarVisible = true
     /// In macOS full screen (the green button, ⌃⌘F; not a page's video), so the window opens in
@@ -963,8 +966,7 @@ public struct WindowPrefs: Codable, Equatable {
     public var sidebarWidth: Double
     public var expandedFolders: Set<UUID> = []
     public var collapsedPinnedSpaces: Set<UUID> = []
-    /// Arc's topAppsEmptyStateDismissedForProfiles: favorites containers whose empty-state card
-    /// ("Drag to add Favorites") was closed with its ×. It stays closed.
+    /// Legacy global dismissals, identified by the Favorites container. Migrated at startup.
     public var favoritesEmptyStateDismissed: Set<UUID> = []
     /// Arc's commandBarSearchSuggestionsPrivacyHasBeenExplicitlyDismissed: Dismiss on the command bar's
     /// "We talk to your search engine…" banner. The (i) that opens it stays gone (SearchSuggestionsNotice).
@@ -1278,6 +1280,8 @@ extension WindowSession {
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         focusedSpaceID = try c.decodeIfPresent(UUID.self, forKey: .focusedSpaceID)
         selectedTabPerSpace = try c.decodeIfPresent([UUID: UUID].self, forKey: .selectedTabPerSpace) ?? [:]
+        collapsedPinnedSpaces = try c.decodeIfPresent(Set<UUID>.self, forKey: .collapsedPinnedSpaces)
+        dismissedFavoritesProfiles = try c.decodeIfPresent(Set<String>.self, forKey: .dismissedFavoritesProfiles)
         frame = try c.decodeIfPresent(String.self, forKey: .frame)
         sidebarVisible = try c.decodeIfPresent(Bool.self, forKey: .sidebarVisible) ?? true
         fullScreen = try c.decodeIfPresent(Bool.self, forKey: .fullScreen) ?? false

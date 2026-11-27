@@ -2814,26 +2814,27 @@ enum StoreTests {
     }
 
     // promise: #157
-    /// Arc's "Drag to add Favorites" card (#157): its × closes it for that space's favorites only,
-    /// for good, and readers see the change.
+    /// Dismissal follows the profile across Spaces in the originating window.
     @MainActor
     private static func favoritesEmptyState() {
         let store = AppComposition(clock: ManualScheduler()).store
-        let home = store.focusedSpaceID
-        let work = store.createSpace(title: "Work", emoji: "💼", focus: false).id
-        guard let homeFavorites = store.space(home)?.favoritesContainerID,
-              let workFavorites = store.space(work)?.favoritesContainerID else { return expect(false, "both spaces have favorites") }
-        expect(!store.isFavoritesEmptyStateDismissed(homeFavorites), "a space starts with the card")
+        let home = store.focusedSpaceID, first = store.activeWindowID
+        let side = store.createSpace(title: "Side", emoji: "", focus: false).id
+        let profile = store.createProfile(name: "Work")
+        let work = store.createSpace(title: "Work", emoji: "", profileID: profile.id, focus: false).id
+        let other = store.addWindow(spaceID: home, frame: nil).id
+        expect(!store.isFavoritesEmptyStateDismissed(in: home, window: first), "a new window shows the card")
         final class Flag: @unchecked Sendable { var on = false }
         let changed = Flag()
-        withObservationTracking { _ = store.isFavoritesEmptyStateDismissed(homeFavorites) } onChange: { changed.on = true }
-        store.dismissFavoritesEmptyState(homeFavorites)
-        expect(changed.on && store.isFavoritesEmptyStateDismissed(homeFavorites), "the × closes it, and the grid hears about it")
-        expect(!store.isFavoritesEmptyStateDismissed(workFavorites), "another space keeps its card")
+        withObservationTracking { _ = store.isFavoritesEmptyStateDismissed(in: side, window: first) } onChange: { changed.on = true }
+        store.dismissFavoritesEmptyState(in: home, window: first)
+        expect(changed.on && store.isFavoritesEmptyStateDismissed(in: side, window: first), "another Space in the same profile redraws")
+        expect(!store.isFavoritesEmptyStateDismissed(in: work, window: first), "another profile keeps its card")
+        expect(!store.isFavoritesEmptyStateDismissed(in: home, window: other), "another window keeps its card")
         store.saveAll()
         let restored = AppComposition(clock: ManualScheduler()).store
-        expect(restored.isFavoritesEmptyStateDismissed(homeFavorites) && !restored.isFavoritesEmptyStateDismissed(workFavorites),
-               "and it stays closed after a relaunch")
+        expect(restored.isFavoritesEmptyStateDismissed(in: home, window: first) && !restored.isFavoritesEmptyStateDismissed(in: home, window: other),
+               "window choices survive a relaunch")
     }
 
     // promise: #617
@@ -3444,7 +3445,9 @@ enum StoreTests {
         expect(listed() == [mail.id], "only the last pinned tab stays, not every one you were on")
 
         let other = store.addWindow(spaceID: space.id, frame: nil)
-        expect(store.listedPinnedItems(in: store.focusedSpace, window: other.id).isEmpty, "another window keeps its own")
+        expect(!store.isPinnedCollapsed(space.id, window: other.id), "another window starts expanded")
+        store.togglePinnedCollapsed(space.id, window: other.id)
+        expect(store.listedPinnedItems(in: space, window: other.id).isEmpty && listed() == [mail.id], "each collapsed window keeps its own pinned row")
 
         store.togglePinnedCollapsed(space.id)
         store.togglePinnedCollapsed(space.id)

@@ -480,7 +480,7 @@ final class SpaceListView: NSView, NSDraggingSource {
         // With nothing pinned the list takes no room; a drag opens a real target. Not when
         // collapsed: the placeholder would claim an empty list and open under the pointer,
         // taking drops meant for the top of Today.
-        if pinnedKids.isEmpty && drop != nil && !blank {
+        if pinnedKids.isEmpty && drop != nil && !blank && !store.isPinnedCollapsed(spaceID, window: window) {
             out.append(Row(key: .placeholder, content: .placeholder(active: section == .pinned)))
         }
         let pinnedCount = out.count

@@ -920,7 +920,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         func rows(in v: NSView) -> [TabRowView] {
             (v as? TabRowView).map { [$0] } ?? v.subviews.flatMap { rows(in: $0) }
         }
-        let listed = store.listedTabIDs(in: focusedSpaceID)
+        let listed = store.listedTabIDs(in: focusedSpaceID, window: windowID)
         guard listed.count >= count, let first = listed.first,
               let row = window?.contentView.flatMap(rows(in:))?.first(where: { $0.model?.id == first })
         else { CraLog.note("picked menu \(label): no row"); return }
@@ -965,7 +965,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             let splits = found.compactMap { $0 as? SplitRowView }.sorted { $0.convert($0.bounds, to: nil).maxY > $1.convert($1.bounds, to: nil).maxY }
             row = splits.indices.contains(n - 1) ? splits[n - 1] : nil
         } else {
-            let listed = store.listedTabIDs(in: focusedSpaceID)
+            let listed = store.listedTabIDs(in: focusedSpaceID, window: windowID)
             row = listed.indices.contains(n - 1) ? found.first { ($0 as? TabRowView)?.model?.id == listed[n - 1] } : nil
         }
         guard let row else { CraLog.note("\(kind) \(label): no row \(n)"); return }
@@ -1068,7 +1068,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// picks nothing), then presses ⇧⌘C as a key event, so the menu's key equivalent runs as
     /// typed, and logs what reached the clipboard (#322). The clipboard gets its old contents back.
     func testPickedCopy(clicks: String, label: String) {
-        let listed = store.listedTabIDs(in: focusedSpaceID)
+        let listed = store.listedTabIDs(in: focusedSpaceID, window: windowID)
         sidebarUI.clearPicks()
         for click in clicks.split(separator: ",") {
             guard let n = Int(click.dropFirst()), listed.indices.contains(n - 1) else { CraLog.note("picked copy \(label): no row \(click)"); return }
@@ -5313,7 +5313,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// open tab's folders and pinned section open, and scrolls to it.
     func revealSelectedTab() {
         guard let id = selectedTabID else { return }
-        store.revealInSidebar(store.splitContaining(id)?.id ?? id)
+        store.revealInSidebar(store.splitContaining(id)?.id ?? id, window: windowID)
         if sidebarUI.libraryPage != nil { closeLibrary() }
         if !sidebarVisible { toggleSidebar() }
         let ui = sidebarUI, space = focusedSpaceID
@@ -5672,7 +5672,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             if let t = selectedTabID { store.moveTabAndFollow(t, toSpace: id, window: windowID) }
         case .revealFolder(let id):
             guard store.spaceID(ofItem: id) == focusedSpaceID else { return }
-            store.revealInSidebar(id)
+            store.revealInSidebar(id, window: windowID)
             store.setExpanded(id, true)
             if sidebarUI.libraryPage != nil { closeLibrary() }
             if !sidebarVisible { toggleSidebar() }

@@ -29,8 +29,8 @@ Legend: [O] observed in shipped artifact or data file, [I] inference, [U] unknow
   - itemContainer { containerType: topApps{profile} | spaceItems{spaceID} }
   - [O strings only] easel, splitView, arcDocument, tabGroup also exist.
 - [O] Favorites = the "topApps" container, one per profile, shared by all spaces (StorableSidebar.topAppsContainerIDs).
-  Cra keeps favorites per space by default; Settings ▸ Tabs ▸ "Share Favorites across Spaces with the same profile"
-  (#154) does it Arc's way (see "Favorites per profile").
+  Cra shares Favorites per profile on a fresh install. Existing per-Space lists can be kept
+  (see "Favorites per profile").
 - [O] Every space owns one pinned container and one unpinned ("Today") container; ordering = childrenIds; folders nest via parentID.
 - [O] A pinned tab keeps savedURL/savedTitle as its home; strings: resetTab, resetCurrentTab, replacePinnedTab,
   PinnedTabNavigationProfile, renamePinnedTabsEnabled=1.
@@ -42,7 +42,7 @@ Legend: [O] observed in shipped artifact or data file, [I] inference, [U] unknow
   a separate spaceHeaderContextMenu, analytics event pinnedSectionToggled, onResetVisiblePinnedTabsRequested.
   StorableWindows.json keeps windows[].spacesWithCollapsedPinnedSections (per window). [I] Clicking the space
   name toggles it and the active pinned tab stays visible; not observed live (Arc's window sat on another
-  macOS Space and ignored synthetic input, 26 Oct). Cra: WindowPrefs.collapsedPinnedSpaces, SpaceHeader.
+  macOS Space and ignored synthetic input, 26 Oct). Cra: WindowSession.collapsedPinnedSpaces, SpaceHeaderView.
   [O 1 Nov] A click on the name does toggle it (see "Space header row" below).
 
 ## Window state (StorableWindows.json)
@@ -1337,10 +1337,9 @@ javascript` to scroll), window captures by id (Display P3, 2x), the bar read at 
     from <display name>" under it and the two links. Cra: FolderShareLink.picked titles its page "N Items".
   - With a picked tab playing sound, Mute is enabled; after Mute the row says Unmute.
 - [?] Not measured: the drag-over fill on a dark theme, coloured dark themes (the star's colour there), 1x.
-- Cra: FavoritesEmptyCard, dismissed per favorites container (WindowPrefs.favoritesEmptyStateDismissed, since
-  Cra's favorites are per space). Badge, title, subtitle and × land within 1 px of Arc's at 2x. The dashed line
-  runs on the fill's outer point, not just outside it: the card sits at the top of the space pager, which clips,
-  so a line outside the fill lost its top edge.
+- The arm64 fields of both Arc.WindowState and Arc.PersistedWindowState include
+  topAppsEmptyStateDismissedForProfiles, a set of profiles. Cra's FavoritesEmptyCard now keeps the same scope.
+  The 1 pt stroke sits outside the fill in the space pager's overhang.
 
 ### Space header row (Arc 1.171, live, 1 Nov, issue #39)
 - [O] At rest: the space icon, then the title; nothing else. A space with an emoji shows it (the issue's

@@ -146,6 +146,7 @@ final class SidebarStore {
         }
         activeWindowID = prefs.windows[0].id
         lastNormalWindowID = prefs.windows.first { !isStandalone(window: $0.id) }?.id ?? activeWindowID
+        migrateWindowSidebarPreferences()
         splitSharedFavorites(doc.favoritesContainerID)
         rankings = rankingFile.load(or: { ProfileRankings() })
         if let legacy = rankings.legacy {
@@ -165,6 +166,25 @@ final class SidebarStore {
         }
         // Lists as the setting has them, also in a file an older Cra or a hand edit wrote.
         settings.sharedFavorites ? shareFavorites() : unshareFavorites()
+    }
+
+    private func migrateWindowSidebarPreferences() {
+        let collapsed = prefs.collapsedPinnedSpaces
+        let dismissed = prefs.favoritesEmptyStateDismissed
+        guard !collapsed.isEmpty || !dismissed.isEmpty else { return }
+        var keys = Set(profileFavorites.filter { dismissed.contains($0.containerID) }.map { CommandBarProfileScope.key($0.profileID) })
+        for space in spaces.values where dismissed.contains(space.favoritesContainerID) {
+            keys.insert(CommandBarProfileScope.key(space.profileID))
+        }
+        var migrated = prefs
+        for i in migrated.windows.indices where !migrated.windows[i].isIncognito {
+            if !collapsed.isEmpty { migrated.windows[i].collapsedPinnedSpaces = (migrated.windows[i].collapsedPinnedSpaces ?? []).union(collapsed) }
+            if !keys.isEmpty { migrated.windows[i].dismissedFavoritesProfiles = (migrated.windows[i].dismissedFavoritesProfiles ?? []).union(keys) }
+        }
+        migrated.collapsedPinnedSpaces.removeAll()
+        migrated.favoritesEmptyStateDismissed.removeAll()
+        prefs = migrated
+        prefsStore.saveNow(migrated.withoutIncognito)
     }
 
     /// Make sure every space has its containers and no item points at a
@@ -596,23 +616,26 @@ final class SidebarStore {
 
     /// Tab rows of a space's pinned and today lists in sidebar order, open
     /// folders included (what a ⇧-click range spans).
-    func listedTabIDs(in spaceID: UUID) -> [UUID] {
+    func listedTabIDs(in spaceID: UUID, window: UUID? = nil) -> [UUID] {
         guard let space = spaces[spaceID] else { return [] }
         var out: [UUID] = []
-        func walk(_ id: UUID) {
-            for c in children(of: id) {
-                if c.isTab { out.append(c.id) } else if c.isFolder, isExpanded(c.id) { walk(c.id) }
+        func append(_ item: SidebarItem) {
+            if item.isTab { out.append(item.id) }
+            else if item.isFolder, isExpanded(item.id) {
+                children(of: item.id).forEach(append)
+            } else if item.isFolder {
+                out.append(contentsOf: peekedTabs(in: item.id).map(\.id))
             }
         }
-        walk(space.pinnedContainerID)
-        walk(space.todayContainerID)
+        listedPinnedItems(in: space, window: window).forEach(append)
+        children(of: space.todayContainerID).forEach(append)
         return out
     }
 
     /// The top-level pinned rows a space's list draws. Collapsed, only the pinned row of the open
     /// tab stays, and the one last open after a favorite or a Today tab is picked (PinnedPeek).
     func listedPinnedItems(in space: Space, window: UUID? = nil) -> [SidebarItem] {
-        guard isPinnedCollapsed(space.id) else { return children(of: space.pinnedContainerID) }
+        guard isPinnedCollapsed(space.id, window: window) else { return children(of: space.pinnedContainerID) }
         let open = selectedTabID(in: space.id, window: window).flatMap { pinnedRow(of: $0, in: space.id) }
         let peek = pinnedPeeks[self.window(window).id]?[space.id]
         return PinnedPeek.listed(open: open, peek: peek, pinnedRows: pinnedRows(in: space)).compactMap { items[$0] }
@@ -2030,7 +2053,7 @@ final class SidebarStore {
     }
 
     @discardableResult
-    func createFolder(named name: String, in parent: UUID, index: Int? = nil) -> SidebarItem {
+    func createFolder(named name: String, in parent: UUID, index: Int? = nil, window: UUID? = nil) -> SidebarItem {
         var folder = SidebarItem.folder(name, parent: parent)
         folder.parentID = parent
         items[folder.id] = folder
@@ -2039,7 +2062,7 @@ final class SidebarStore {
         items[parent] = p
         prefs.expandedFolders.insert(folder.id)
         // A collapsed pinned list would hide the new folder (and its rename field).
-        if case .pinned(let sid)? = rootContainer(of: parent) { prefs.collapsedPinnedSpaces.remove(sid) }
+        if case .pinned(let sid)? = rootContainer(of: parent), isPinnedCollapsed(sid, window: window) { togglePinnedCollapsed(sid, window: window) }
         touch()
         return folder
     }
@@ -2170,14 +2193,15 @@ final class SidebarStore {
 
     private func notifyItemReaders(of old: WindowPrefs) {
         for id in old.expandedFolders.symmetricDifference(prefs.expandedFolders) { items.notify(id) }
-        for id in old.collapsedPinnedSpaces.symmetricDifference(prefs.collapsedPinnedSpaces) { items.notify(id) }
-        for id in old.favoritesEmptyStateDismissed.symmetricDifference(prefs.favoritesEmptyStateDismissed) { items.notify(id) }
         for id in Set(old.peekedFolders.keys).union(prefs.peekedFolders.keys) where old.peekedFolders[id] != prefs.peekedFolders[id] {
             items.notify(id)
         }
         let first = spaceOrder.first
         for w in prefs.windows {
             let was = old.windows.first { $0.id == w.id }
+            if w.collapsedPinnedSpaces != was?.collapsedPinnedSpaces || w.dismissedFavoritesProfiles != was?.dismissedFavoritesProfiles {
+                items.notify(w.id)
+            }
             var changed: Set<UUID?> = []
             let before = was.flatMap { Self.openTab(in: $0, firstSpace: first) }, now = Self.openTab(in: w, firstSpace: first)
             if before != now { changed.formUnion([before, now]) }
@@ -2211,34 +2235,45 @@ final class SidebarStore {
 
     /// Arc's Reveal Tab in Sidebar (⌃Space): open the folders the tab sits in, and its space's
     /// pinned section when that is collapsed and the tab is in it.
-    func revealInSidebar(_ id: UUID) {
+    func revealInSidebar(_ id: UUID, window: UUID? = nil) {
         for f in folderChain(of: id) where !isExpanded(f) { setExpanded(f, true) }
-        if isPinned(id), let sid = spaceID(ofItem: id), isPinnedCollapsed(sid) { togglePinnedCollapsed(sid) }
+        if isPinned(id), let sid = spaceID(ofItem: id), isPinnedCollapsed(sid, window: window) { togglePinnedCollapsed(sid, window: window) }
     }
 
     /// Arc's spacesWithCollapsedPinnedSections: clicking the space name hides its pinned tabs.
-    func isPinnedCollapsed(_ spaceID: UUID) -> Bool {
-        items.observe(spaceID)
-        return _prefs.collapsedPinnedSpaces.contains(spaceID)
+    func isPinnedCollapsed(_ spaceID: UUID, window: UUID? = nil) -> Bool {
+        let session = untrackedWindow(window)
+        items.observe(session.id)
+        return session.collapsedPinnedSpaces?.contains(spaceID) == true
     }
-    func togglePinnedCollapsed(_ spaceID: UUID) {
-        guard prefs.collapsedPinnedSpaces.remove(spaceID) == nil else { return }
-        prefs.collapsedPinnedSpaces.insert(spaceID)
-        // Collapsed, each window keeps only its open tab's row in sight, as a closed folder does.
-        for w in prefs.windows {
-            let open = w.selectedTabPerSpace[spaceID].flatMap { pinnedRow(of: $0, in: spaceID) }
-            pinnedPeeks[w.id, default: [:]][spaceID] = PinnedPeek.collapsing(openPinnedRow: open)
+
+    func togglePinnedCollapsed(_ spaceID: UUID, window: UUID? = nil) {
+        let current = untrackedWindow(window)
+        if current.collapsedPinnedSpaces?.contains(spaceID) != true {
+            let open = current.selectedTabPerSpace[spaceID].flatMap { pinnedRow(of: $0, in: spaceID) }
+            pinnedPeeks[current.id, default: [:]][spaceID] = PinnedPeek.collapsing(openPinnedRow: open)
+        }
+        updateWindow(window) { session in
+            var collapsed = session.collapsedPinnedSpaces ?? []
+            if collapsed.remove(spaceID) == nil { collapsed.insert(spaceID) }
+            session.collapsedPinnedSpaces = collapsed.isEmpty ? nil : collapsed
         }
     }
 
-    /// Arc's topAppsEmptyStateDismissedForProfiles: the × on the empty Favorites card closes it
-    /// for that set of favorites, for good.
-    func isFavoritesEmptyStateDismissed(_ favoritesID: UUID) -> Bool {
-        items.observe(favoritesID)
-        return _prefs.favoritesEmptyStateDismissed.contains(favoritesID)
+    /// Arc's PersistedWindowState records topAppsEmptyStateDismissedForProfiles.
+    func isFavoritesEmptyStateDismissed(in space: UUID, window: UUID?) -> Bool {
+        let session = untrackedWindow(window)
+        items.observe(session.id)
+        return session.dismissedFavoritesProfiles?.contains(CommandBarProfileScope.key(profileID(space: space))) == true
     }
-    func dismissFavoritesEmptyState(_ favoritesID: UUID) {
-        prefs.favoritesEmptyStateDismissed.insert(favoritesID)
+
+    func dismissFavoritesEmptyState(in space: UUID, window: UUID?) {
+        let profile = CommandBarProfileScope.key(profileID(space: space))
+        updateWindow(window) { session in
+            var dismissed = session.dismissedFavoritesProfiles ?? []
+            dismissed.insert(profile)
+            session.dismissedFavoritesProfiles = dismissed
+        }
     }
 
     // MARK: Live folders
@@ -3137,6 +3172,7 @@ final class SidebarStore {
         var windows = prefs.windows
         for i in windows.indices {
             windows[i].selectedTabPerSpace[id] = nil
+            windows[i].collapsedPinnedSpaces?.remove(id)
             if windows[i].focusedSpaceID == id { windows[i].focusedSpaceID = spaceOrder.first }
         }
         prefs.windows = windows
@@ -3315,6 +3351,9 @@ final class SidebarStore {
             .flatMap { tabs(under: $0.containerID).map(\.id) })
         defer { notifyAskProfileChanges(previousAskProfiles) }
         profiles.removeAll { $0.id == id }
+        for i in prefs.windows.indices where prefs.windows[i].dismissedFavoritesProfiles?.contains(id.uuidString) == true {
+            prefs.windows[i].dismissedFavoritesProfiles?.remove(id.uuidString)
+        }
         rankings.dataByProfile.removeValue(forKey: CommandBarProfileScope.key(id))
         rankingFile.save(rankings)
         // Its favorites go with it.

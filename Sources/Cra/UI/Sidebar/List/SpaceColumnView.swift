@@ -117,6 +117,15 @@ enum BlankHeader {
     static let moveToEnd: CGFloat = 25.5 - 10.5
 }
 
+/// Arc's More control keeps a narrow accessible button when the header is at rest.
+private final class SpaceHeaderMenuTarget: NSView {
+    var showMenu: (NSEvent?) -> Void = { _ in }
+    override func accessibilityPerformPress() -> Bool { showMenu(nil); return true }
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { showMenu(event) }
+    }
+}
+
 final class SpaceHeaderView: NSView, NSTextFieldDelegate {
     private let spaceID: UUID
     private let store: SidebarStore
@@ -130,6 +139,7 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
     /// Holds the chevron at a fixed 20 pt frame, so it turns about its own centre while layout
     /// moves the box.
     private let chevronBox = NSView()
+    private let moreTarget = SpaceHeaderMenuTarget()
     private lazy var more = SidebarGlyphButton(symbol: "ellipsis", size: 24, height: 24, iconSize: 13, weight: .semibold, help: "", colors: colors) { [weak self] in
         self?.showMenu(NSApp.currentEvent)
     }
@@ -176,7 +186,17 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
         moveToPill.wantsLayer = true
         moveToPill.layer?.cornerRadius = 8
         moveToPill.isHidden = true
-        for v in [emoji, symbol, title, chevronBox, more, done, moveToPill, moveTo] { addSubview(v) }
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        title.setAccessibilityIdentifier("sidebarSpaceName")
+        moreTarget.setAccessibilityElement(true)
+        moreTarget.setAccessibilityRole(.button)
+        moreTarget.setAccessibilityLabel("More")
+        moreTarget.setAccessibilityIdentifier("sidebarSpaceEditButton")
+        moreTarget.showMenu = { [weak self] event in self?.showMenu(event) }
+        more.setAccessibilityElement(false)
+        moreTarget.addSubview(more)
+        for v in [emoji, symbol, title, chevronBox, moreTarget, done, moveToPill, moveTo] { addSubview(v) }
         sync()
     }
 
@@ -209,9 +229,10 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
             emoji.stringValue = space.emoji
             symbol.image = SpaceIconImage.glyph(for: space, points: 13)
             title.stringValue = space.title
+            setAccessibilityLabel(space.title)
             blank = space.standaloneWindowID != nil
             colors = SidebarColors(space.theme.palette)
-            collapsed = store.isPinnedCollapsed(spaceID)
+            collapsed = store.isPinnedCollapsed(spaceID, window: ui.windowID)
             hide = store.hidesSpaceHeader(spaceID)
             _ = ui.renamingSpaceID
         } onChange: { [weak self] in
@@ -255,7 +276,9 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
         symbol.alphaValue = showsChevron ? 0 : 1
         symbol.contentTintColor = colors.textSecondary
         more.colors = colors
-        more.isHidden = !lit || renameField != nil || blank
+        moreTarget.isHidden = renameField != nil || blank
+        more.isHidden = !lit
+        setAccessibilityExpanded(!collapsed)
         done.isHidden = renameField == nil
         moveTo.textColor = colors.textTertiary
         moveTo.isHidden = !blank || !(columnHovering || hovering || menuOpen)
@@ -302,7 +325,9 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
         // Turned right, Arc's chevron sits a little higher than chevron.down turned about its centre.
         let (cx, cy): (CGFloat, CGFloat) = collapsed ? (18.5, h / 2 - 0.25) : (18.25, h / 2 + 0.5)
         chevronBox.frame = NSRect(x: cx - 10, y: cy - 10, width: 20, height: 20)
-        more.frame = NSRect(x: w - 18.5 - 12, y: (h - 24) / 2 + 0.5, width: 24, height: 24)
+        let targetWidth: CGFloat = more.isHidden ? 2 : 26
+        moreTarget.frame = NSRect(x: w - 5.5 - targetWidth, y: (h - 26) / 2 + 0.5, width: targetWidth, height: 26)
+        more.frame = NSRect(x: 1, y: 1, width: 24, height: 24)
         let dw = ceil(done.attributedStringValue.size().width) + 2 * SidebarText.inset
         let dh = done.intrinsicContentSize.height
         done.frame = NSRect(x: w - 5.5 - dw + SidebarText.inset, y: (h - dh) / 2, width: dw, height: dh)
@@ -348,7 +373,13 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
             if done.frame.insetBy(dx: -6, dy: -6).contains(p) { commitRename() }
             return
         }
-        store.togglePinnedCollapsed(spaceID)
+        _ = accessibilityPerformPress()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard !blank, renameField == nil else { return false }
+        store.togglePinnedCollapsed(spaceID, window: ui.windowID)
+        return true
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -359,12 +390,16 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
     /// pointer, not under the button). The button acts on mouse-up, and a context menu needs a
     /// mouse-down to place itself, so it gets one at the same point.
     private func showMenu(_ event: NSEvent?) {
-        guard let event, let m = makeSpaceMenu(),
-              let down = NSEvent.mouseEvent(with: .rightMouseDown, location: event.locationInWindow, modifierFlags: [],
-                                            timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil,
-                                            eventNumber: 0, clickCount: 1, pressure: 1) else { return }
+        guard let m = makeSpaceMenu() else { return }
         menuOpen = true
-        NSMenu.popUpContextMenu(m, with: down, for: self)
+        if let event, event.window === window, [.leftMouseUp, .rightMouseUp, .leftMouseDown, .rightMouseDown].contains(event.type),
+           let down = NSEvent.mouseEvent(with: .rightMouseDown, location: event.locationInWindow, modifierFlags: [],
+                                         timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil,
+                                         eventNumber: 0, clickCount: 1, pressure: 1) {
+            NSMenu.popUpContextMenu(m, with: down, for: self)
+        } else {
+            m.popUp(positioning: nil, at: NSPoint(x: moreTarget.frame.midX, y: moreTarget.frame.maxY), in: self)
+        }
         menuOpen = false
         if let w = window { hovering = bounds.contains(convert(w.mouseLocationOutsideOfEventStream, from: nil)) }
     }
@@ -507,7 +542,7 @@ enum SpaceMenu {
         case .newFolder:
             MenuItems.add(m, action: "newFolder") {
                 open()
-                ui.renamingID = store.createFolder(named: "New Folder", in: space.pinnedContainerID, index: 0).id
+                ui.renamingID = store.createFolder(named: "New Folder", in: space.pinnedContainerID, index: 0, window: ui.windowID).id
             }
         case .liveFolders:
             SidebarMenus.addLiveFolderPlugins(to: MenuItems.submenu(m, "Live Folders"), space: id, store: store, window: anchor.window)
@@ -625,7 +660,6 @@ final class FavoritesGridView: NSView {
     private let card = FavoritesEmptyCard()
     private var extensionButtons: [String: ToolbarGlyphButton] = [:]
     private var extensionOrder: [String] = []
-    private var favoritesID: UUID?
     private(set) var palette: SpacePalette?
     private var syncQueued = false
     /// Keep notes above the tiles and pinned extensions so they can drift over the row above.
@@ -652,6 +686,7 @@ final class FavoritesGridView: NSView {
         self.actions = actions
         self.favicons = favicons
         super.init(frame: .zero)
+        clipsToBounds = false
         strip.onDrop = { [weak self] id in
             guard let self else { return false }
             self.store.addToFavorites(id, in: self.spaceID)
@@ -666,8 +701,8 @@ final class FavoritesGridView: NSView {
         card.accepts = strip.accepts
         card.onDrop = strip.onDrop
         card.onDismiss = { [weak self] in
-            guard let self, let id = self.favoritesID else { return }
-            self.store.dismissFavoritesEmptyState(id)
+            guard let self else { return }
+            self.store.dismissFavoritesEmptyState(in: self.spaceID, window: self.ui.windowID)
         }
         card.isHidden = true
         addSubview(strip)
@@ -706,8 +741,7 @@ final class FavoritesGridView: NSView {
                     }
                 }
             }
-            favoritesID = space.favoritesContainerID
-            dismissed = store.isStandalone(space: spaceID) || store.isFavoritesEmptyStateDismissed(space.favoritesContainerID)
+            dismissed = store.isStandalone(space: spaceID) || store.isFavoritesEmptyStateDismissed(in: spaceID, window: ui.windowID)
             // A favorite split is one tile with a cell per pane (Arc: AppItem.childItems).
             let logoOutline = store.settings.favoriteLogoOutline
             let soundPlaying = ui.soundPlayingTabIDs
@@ -1089,7 +1123,7 @@ final class FavoritesDropStrip: FavoritesDropTarget {
 /// "Drag to add Favorites" and a line on what they are, in the space's own ink. It takes a dragged
 /// tab, and its × (sidebarFavoritesEmptyStateDismissButton) closes it for good. Measured at 2x:
 /// the fill sits where the first tile would (8 pt in, 12 pt corners) and is 93.5 pt tall; a 1 pt
-/// dashed line (5.5 on, 4.5 off) runs just outside it (in Cra, on its edge: see layout); the header goes 4 pt further down than
+/// dashed line (5.5 on, 4.5 off) runs just outside it; the header goes 4 pt further down than
 /// under a row of tiles. No hover state; a tab dragged over it makes the line solid, lightens the
 /// fill and dims the rest to half.
 final class FavoritesEmptyCard: FavoritesDropTarget {
@@ -1107,6 +1141,7 @@ final class FavoritesEmptyCard: FavoritesDropTarget {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        clipsToBounds = false
         layer?.masksToBounds = false
         fill.lineWidth = 0
         border.fillColor = nil
@@ -1171,10 +1206,8 @@ final class FavoritesEmptyCard: FavoritesDropTarget {
         fill.frame = bounds
         border.frame = bounds
         fill.path = CGPath(roundedRect: card, cornerWidth: 12, cornerHeight: 12, transform: nil)
-        // Arc's line runs just outside the fill, but the card sits at the top of the space pager,
-        // which clips its pages for swipes, so a line outside the fill loses its top edge. It runs
-        // on the fill's outer point instead, 1 pt in from Arc's.
-        border.path = CGPath(roundedRect: card.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 11.5, cornerHeight: 11.5, transform: nil)
+        // The pager leaves room above the first tile for overhanging content.
+        border.path = CGPath(roundedRect: card.insetBy(dx: -0.5, dy: -0.5), cornerWidth: 12.5, cornerHeight: 12.5, transform: nil)
         content.frame = card
         // Arc's centres and frames, from the fill's top-left: badge centre 19.75 pt down, title 33.5–49.5,
         // subtitle 53–83 (two 15 pt lines, 150 pt wide), × centred 15 pt in from the top-right corner.

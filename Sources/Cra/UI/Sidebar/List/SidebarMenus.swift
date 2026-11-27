@@ -295,7 +295,7 @@ enum SidebarMenus {
         }
         add(menu, "New Nested Folder…") {
             guard store.item(id)?.isFolder == true else { return }
-            let f = store.createFolder(named: "New Folder", in: id, index: 0)
+            let f = store.createFolder(named: "New Folder", in: id, index: 0, window: list.ui.windowID)
             store.setExpanded(id, true)
             ui.renamingID = f.id
         }

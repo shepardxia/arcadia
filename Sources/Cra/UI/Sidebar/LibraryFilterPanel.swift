@@ -5,11 +5,11 @@ import SwiftUI
 /// a Done pill (59 × 36 pt); then each question (12.5 pt semibold, faded) over a wrapping row of
 /// 33 pt chips, 6 pt apart, light until picked, dark with white text once picked.
 struct LibraryFilterPanel: View {
-    struct Chip: Identifiable {
+    struct Chip: Identifiable, Equatable {
         var id: String
         var label: String
-        var icon: String? = nil
-        var on: Bool
+        var icon: SpaceIcon = .none
+        var on = false
     }
 
     struct Section: Identifiable {
@@ -27,6 +27,21 @@ struct LibraryFilterPanel: View {
     let done: () -> Void
 
     private var ink: Color { dark ? .white : .black }
+
+    @ViewBuilder private func chipIcon(_ icon: SpaceIcon) -> some View {
+        switch icon {
+        case .emoji(let emoji): Text(emoji).font(.system(size: 13))
+        case .symbol(let name):
+            if let glyph = SpaceIconImage.symbol(name, points: 13) {
+                Image(nsImage: glyph).renderingMode(.template)
+            }
+        case .image(let data):
+            if let image = SpaceIconImage.image(data, points: 16) {
+                Image(nsImage: image).renderingMode(.original)
+            }
+        case .none: EmptyView()
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -50,7 +65,7 @@ struct LibraryFilterPanel: View {
                     ForEach(s.chips) { c in
                         Button { toggle(c.id) } label: {
                             HStack(spacing: 5) {
-                                if let icon = c.icon { Text(icon).font(.system(size: 13)) }
+                                chipIcon(c.icon)
                                 Text(c.label).font(.system(size: 14, weight: c.on ? .semibold : .regular))
                             }
                             .foregroundStyle(c.on ? (dark ? Color.black : .white) : ink.opacity(0.7))

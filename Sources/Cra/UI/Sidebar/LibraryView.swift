@@ -461,7 +461,14 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             reload()
         }
     }
-    var colors = SidebarColors() { didSet { if colors != oldValue { refresh(); table.reloadData() } } }
+    var colors = SidebarColors() {
+        didSet {
+            guard colors != oldValue else { return }
+            if colors.isDark != oldValue.isDark { refreshFilterPanel() }
+            refresh()
+            table.reloadData()
+        }
+    }
     /// A boost's switch (Arc: the theme's dark shade, a light knob).
     var switchTint = NSColor.controlAccentColor
     var switchKnob = NSColor.white
@@ -554,6 +561,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         scroll.automaticallyAdjustsContentInsets = false
         addSubview(scroll)
         addSubview(empty)
+        observeFilterChoices()
         observe()
     }
 
@@ -833,6 +841,43 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
     private var hasFilter: Bool { page == .archive || page == .downloads }
     private var filterActive: Bool { page == .archive ? !archiveFilter.isEmpty : page == .downloads ? !downloadFilter.isEmpty : false }
 
+    private var spaceChoices: [LibraryFilterPanel.Chip] = []
+    private var profileChoices: [LibraryFilterPanel.Chip] = []
+
+    private func observeFilterChoices() {
+        typealias Chip = LibraryFilterPanel.Chip
+        observeChanges(of: { [weak store] in
+            guard let store else { return [Chip]() }
+            return store.spaceOrder.compactMap { id in
+                store.space(id).map { Chip(id: "space:" + id.uuidString, label: $0.title, icon: $0.icon) }
+            }
+        }) { [weak self] choices in
+            guard let self else { return }
+            spaceChoices = choices
+            archiveFilter.places = archiveFilter.places.filter { place in
+                guard case .space(let id) = place else { return true }
+                return self.store.spaceOrder.contains(id)
+            }
+            if page == .archive { refreshFilterPanel(); reload() }
+        }
+        observeChanges(of: { [weak store] in
+            guard let store else { return [Chip]() }
+            return [Chip(id: "Default", label: store.profileName(nil))]
+                + store.profiles.map { Chip(id: $0.directoryName, label: $0.name) }
+        }) { [weak self] choices in
+            guard let self else { return }
+            profileChoices = choices
+            downloadFilter.profiles.formIntersection(choices.map(\.id))
+            if page == .downloads { refreshFilterPanel(); reload() }
+        }
+    }
+
+    private func refreshFilterPanel() {
+        guard let filterHost else { return }
+        filterHost.rootView = filterPanel()
+        needsLayout = true
+    }
+
     private func filterPanel() -> LibraryFilterPanel {
         typealias Chip = LibraryFilterPanel.Chip
         var sections: [LibraryFilterPanel.Section] = []
@@ -843,15 +888,22 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
                 Chip(id: "manual", label: "Manually Closed", on: f.closed.contains(.manual)),
             ]))
             var places = [Chip(id: "little", label: "Little Window", on: f.places.contains(.littleWindow))]
-            for id in store.spaceOrder {
-                guard let sp = store.space(id) else { continue }
-                places.append(Chip(id: "space:" + id.uuidString, label: sp.title, icon: sp.emoji.isEmpty ? nil : sp.emoji,
-                                   on: f.places.contains(.space(id))))
+            let selectedSpaces = Set(f.places.compactMap { place -> String? in
+                guard case .space(let id) = place else { return nil }
+                return "space:" + id.uuidString
+            })
+            places += spaceChoices.map { choice in
+                var chip = choice
+                chip.on = selectedSpaces.contains(choice.id)
+                return chip
             }
             sections.append(.init(title: "Where was the tab?", chips: places))
         } else {
-            var chips = [Chip(id: "Default", label: store.profileName(nil), on: downloadFilter.profiles.contains("Default"))]
-            for p in store.profiles { chips.append(Chip(id: p.directoryName, label: p.name, on: downloadFilter.profiles.contains(p.directoryName))) }
+            let chips = profileChoices.map { choice in
+                var chip = choice
+                chip.on = downloadFilter.profiles.contains(choice.id)
+                return chip
+            }
             sections.append(.init(title: "Profiles", chips: chips))
         }
         return LibraryFilterPanel(title: page == .archive ? "Filter Archived Tabs" : "Filter Downloads…", sections: sections, width: max(200, bounds.width),

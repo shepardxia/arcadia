@@ -22,7 +22,7 @@ xcrun clang -fobjc-arc -Wno-incomplete-implementation -Wno-protocol -Wno-objc-pr
 xcrun swiftc -swift-version 5 -parse-as-library ${CRA_TEST_SWIFTC_FLAGS:-} -module-cache-path "$TEST_DIR/cache" -I "$TEST_DIR/bridge" \
   Packages/CraCore/Sources/CraCore/Easel.swift Packages/CraCore/Sources/CraCore/EaselResize.swift Packages/CraCore/Sources/CraCore/EaselObjects.swift Packages/CraCore/Sources/CraCore/EaselHistory.swift Packages/CraCore/Sources/CraCore/EaselSnap.swift Packages/CraCore/Sources/CraCore/EaselLinkMetadata.swift Packages/CraCore/Sources/CraCore/EaselToolbar.swift Packages/CraCore/Sources/CraCore/EaselTextBox.swift Packages/CraCore/Sources/CraCore/EaselSelection.swift Packages/CraCore/Sources/CraCore/EaselCanvas.swift \
   Packages/CraCore/Sources/CraCore/SpaceTheme.swift Sources/Cra/UI/Easel/EaselCanvasView.swift Sources/Cra/UI/Easel/EaselCards.swift \
-  Sources/Cra/UI/Easel/EaselBrowser.swift Tests/EaselCanvasSupport/BrowserServices.swift \
+  Sources/Cra/Services/WebKit/NativeBrowser.swift Sources/Cra/UI/Easel/EaselBrowser.swift Tests/EaselCanvasSupport/BrowserServices.swift \
   Tests/EaselBrowserTests.swift "$TEST_DIR/bridge.o" -o "$TEST_DIR/easel-browser-tests"
 CRA_DATA_DIR="$TEST_DIR/data" "$TEST_DIR/easel-browser-tests"
 [ -z "${CRA_TEST_KEEP:-}" ] || cp "$TEST_DIR/easel-browser-tests" "$CRA_TEST_KEEP/"

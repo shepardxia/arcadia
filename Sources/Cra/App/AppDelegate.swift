@@ -126,8 +126,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let startOnNewTab = LaunchStart.startsOnNewTab(enabled: store.settings.startOnNewTab, launch: launch)
         CraLog.note("launch: \(launch)\(startOnNewTab ? ", on a new tab" : "")")
         if startOnNewTab { store.selectTab(nil, window: store.activeWindowID) }
-        // Before any page is made: an easel's tab opens its canvas.
-        EaselBrowser.register()
+        PageEngines.isNativePage = { $0 == GettingStartedBrowser.address || Easel.id(fromURL: $0) != nil }
+        PageEngines.nativePage = { [weak self] frame, url, delegate, incognito, profilePath in
+            if url == GettingStartedBrowser.address {
+                return GettingStartedBrowser(frame: frame, delegate: delegate, shortcuts: { [weak self] in
+                    self?.perform("essentialShortcuts")
+                }, help: { [weak self] in self?.openHelpPage("https://resources.arc.net/") })
+            }
+            guard Easel.id(fromURL: url) != nil else { return nil }
+            return EaselBrowser(frame: frame, url: url, delegate: delegate, incognito: incognito, profilePath: profilePath)
+        }
         CaptureOverlay.makeEditor = { data, size in CaptureImageEditor(data: data, size: size)?.present }
         CaptureOverlay.easels = { EaselFiles.all().map { CaptureMenuLayout.Destination(id: $0.id, title: $0.title) } }
         EaselBrowser.registerServices(self)
@@ -4397,9 +4405,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         case "appearanceLight": store.settings.websiteAppearance = .light
         case "appearanceDark": store.settings.websiteAppearance = .dark
         case "gettingStarted":
-            GettingStartedWindow.shared.show(shortcuts: { [weak self] in self?.perform("essentialShortcuts") }, help: { [weak self] in
-                self?.openHelpPage(SiteLinks.tagged("https://crabrowser.app/help", from: .helpMenu))
-            })
+            let target = useNormalWindow()
+            let space = target.focusedSpaceID
+            if let tab = store.allTabs().first(where: { $0.tab?.url == GettingStartedBrowser.address && store.isInSpace($0.id, space) }) {
+                store.selectTab(tab.id, window: target.windowID)
+            } else {
+                store.createTab(url: GettingStartedBrowser.address, title: GettingStartedBrowser.title,
+                                in: space, window: target.windowID)
+            }
+            target.showWindow(nil)
         case "essentialShortcuts":
             EssentialShortcutsWindow.shared.show(bindings: bindings) { [weak self] in
                 self?.showSettingsWindow()

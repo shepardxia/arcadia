@@ -145,6 +145,7 @@ enum PageEngines {
     static func handoffTarget(from browser: CraBrowser, to url: String, method: String, tab: UUID? = nil) -> PageEngine? {
         // An easel hands every other address to the engine that address gets.
         if let page = browser as? NativePage { return page.owns(url) ? nil : sites.engine(for: url) }
+        if method == "GET", isNativePage?(url) == true { return sites.engine(for: url) }
         let current = engine(of: browser)
         switch current {
         case .chromium: return sites.handoff(from: current, to: url, method: method)

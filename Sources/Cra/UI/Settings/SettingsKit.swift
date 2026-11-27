@@ -21,7 +21,6 @@ enum SettingsMetrics {
     static let cardRowHeight: CGFloat = 36
     static let controlHeight: CGFloat = 24
     static let profilePickerColumn: CGFloat = 180
-    static let switchSize = CGSize(width: 36, height: 16)
 }
 
 /// Display P3 samples of Arc's Settings window in Aqua and Dark Aqua.
@@ -43,10 +42,6 @@ enum SettingsPalette {
     static let selectedTab = dynamic(dark: p3(42, 42, 42), light: .white)
     static let selectedTabBorder = dynamic(dark: hairline, light: .white)
     static let selectedRow = dynamic(dark: p3(32, 38, 67), light: p3(237, 244, 255))
-    static let switchOn = dynamic(dark: p3(57, 120, 236), light: p3(60, 122, 238))
-    static let switchOff = dynamic(dark: NSColor.white.withAlphaComponent(0.22), light: p3(224, 224, 224))
-    static let knobOn = dynamic(dark: p3(200, 218, 250), light: p3(225, 234, 250))
-    static let knobOff = dynamic(dark: p3(200, 200, 205), light: p3(255, 255, 255))
 }
 
 extension Color {
@@ -108,26 +103,22 @@ struct SettingsActionButtonStyle: ButtonStyle {
     }
 }
 
-/// Arc's 36 × 16 pt switch has an oblong thumb.
+/// Arc's Settings rows use the system mini switch.
 struct SettingsSwitchStyle: ToggleStyle {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.controlActiveState) private var activeState
+    @Environment(\.isEnabled) private var enabled
+
     func makeBody(configuration: Configuration) -> some View {
-        let size = SettingsMetrics.switchSize
-        Button { configuration.isOn.toggle() } label: {
-            Capsule()
-                .fill(Color(nsColor: configuration.isOn ? SettingsPalette.switchOn : SettingsPalette.switchOff))
-                .overlay(alignment: configuration.isOn ? .trailing : .leading) {
-                    Capsule()
-                        .fill(Color(nsColor: configuration.isOn ? SettingsPalette.knobOn : SettingsPalette.knobOff))
-                        .frame(width: 21, height: size.height - 3)
-                        .shadow(color: .black.opacity(0.09), radius: 7, y: 1.5)
-                        .padding(1.5)
-                }
-                .frame(width: size.width, height: size.height)
-                .animation(.easeOut(duration: 0.12), value: configuration.isOn)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
+        let accent = Color(nsColor: .controlAccentColor)
+        let highlighted = configuration.isOn && enabled && activeState != .inactive
+        let track = scheme == .dark ? accent.blendedToward(Color(white: 0.72), 0.11) : accent.blendedToward(.white, 0.15)
+        Toggle(configuration)
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .tint(track)
+            // Arc's on thumb picks up some of the track color while the window is active.
+            .colorMultiply(highlighted ? Color.white.blendedToward(accent, 0.125) : .white)
     }
 }
 

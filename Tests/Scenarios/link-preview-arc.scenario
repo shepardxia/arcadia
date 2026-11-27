@@ -14,6 +14,7 @@ wait 2
 
 cra://debug?cdp=Input.dispatchMouseEvent&params={"type":"mouseMoved","x":120,"y":70}
 wait 1
+cra://debug?linkPreviewKeys=0
 cra://debug?linkPreview=plain
 expect-log Cra link preview plain: shown=yes text=example\.com/hovered bright=- height=24 radius=12 fill=black$
 snapshot StatusBubbleView link-preview-plain

@@ -68,7 +68,7 @@ public enum PageHostStrip {
 /// screenshot apps took over the page (#346).
 public enum StatusBubbleStrip {
     public static let maxWidth: CGFloat = 540
-    public static let height: CGFloat = 34
+    public static let height: CGFloat = 44
 
     /// The strip in `page`'s coordinates, which run up from the bottom left (AppKit's).
     public static func frame(inPage page: CGRect) -> CGRect {

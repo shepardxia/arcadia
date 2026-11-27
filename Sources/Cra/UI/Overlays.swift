@@ -29,16 +29,16 @@ final class OverlayState {
 /// the pointer crosses.
 final class StatusBubbleView: NSView {
     /// Measured on the reporter's Arc screenshots (2x): 24 pt tall, 1 pt border at white 20 % on
-    /// black, 12 pt medium text 10 pt in from each end, dim text at 175/255 and the address white.
+    /// black, 12 pt medium text 9 pt in from each end, dim text at 179/255 and the address white.
     static let height: CGFloat = 24
-    static let padding: CGFloat = 10
+    static let padding: CGFloat = 9
+    private static let pageInset: CGFloat = 10
     static let font = NSFont.systemFont(ofSize: 12, weight: .medium)
-    /// Opaque: the capsule is opaque black, and white at 69 % drew twice came out at 230.
-    static let dim = NSColor(srgbRed: 175.0 / 255, green: 175.0 / 255, blue: 175.0 / 255, alpha: 1)
+    static let dim = NSColor(srgbRed: 179.0 / 255, green: 179.0 / 255, blue: 179.0 / 255, alpha: 1)
     static let bright = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
 
     private let overlay: OverlayState
-    private let bubble = NSView()
+    private let bubble = CALayer()
     private let label = NSTextField.sidebarLabel(size: 12, weight: .medium)
     /// Settings ▸ Links' Shift-click Peek for this window's pages; false in incognito (no Peek).
     var peekOnShiftClick: () -> Bool = { true }
@@ -49,14 +49,19 @@ final class StatusBubbleView: NSView {
     init(overlay: OverlayState) {
         self.overlay = overlay
         super.init(frame: .zero)
-        bubble.wantsLayer = true
-        bubble.layer?.backgroundColor = NSColor.black.cgColor
-        bubble.layer?.cornerRadius = Self.height / 2
-        bubble.layer?.cornerCurve = .continuous
-        bubble.layer?.borderWidth = 1
-        bubble.layer?.borderColor = NSColor(white: 1, alpha: 0.2).cgColor
+        wantsLayer = true
+        alphaValue = 0
+        bubble.backgroundColor = NSColor.black.cgColor
+        bubble.cornerRadius = Self.height / 2
+        bubble.cornerCurve = .circular
+        bubble.shadowColor = NSColor.black.cgColor
+        bubble.shadowOpacity = 0.14
+        bubble.shadowRadius = 6
+        bubble.shadowOffset = .zero
+        bubble.borderWidth = 1
+        bubble.borderColor = NSColor(white: 1, alpha: 0.2).cgColor
         label.lineBreakMode = .byTruncatingMiddle
-        addSubview(bubble)
+        layer?.addSublayer(bubble)
         addSubview(label)
         observe()
     }
@@ -91,6 +96,8 @@ final class StatusBubbleView: NSView {
     private func render() {
         let status = overlay.status
         text = LinkPreview.text(status, modifiers: modifiers.rawValue, peekOnShiftClick: peekOnShiftClick())
+        setVisible(!status.isEmpty)
+        guard !status.isEmpty else { return } // Keep the last label on screen during fade-out.
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingMiddle
         let shown = NSMutableAttributedString()
@@ -98,27 +105,49 @@ final class StatusBubbleView: NSView {
             shown.append(NSAttributedString(string: part, attributes: [.font: Self.font, .foregroundColor: color, .paragraphStyle: paragraph]))
         }
         label.attributedStringValue = shown
-        bubble.isHidden = status.isEmpty
-        label.isHidden = status.isEmpty
         needsLayout = true
+    }
+
+    private func setVisible(_ visible: Bool) {
+        let target: CGFloat = visible ? 1 : 0
+        guard alphaValue != target else { return }
+        label.setAccessibilityElement(visible)
+        let opacity = layer?.presentation()?.opacity ?? Float(alphaValue)
+        // The label and capsule fade as one. Resuming from the on-screen opacity also
+        // handles the pointer crossing a second link while the first is fading out.
+        alphaValue = target
+        guard let layer else { return }
+        layer.removeAnimation(forKey: "linkVisibility")
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = opacity
+        fade.toValue = target
+        fade.duration = 0.25
+        fade.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0, 0.25, 1)
+        layer.add(fade, forKey: "linkVisibility")
     }
 
     override func layout() {
         super.layout()
         let s = label.attributedStringValue.size()
-        let w = min(ceil(s.width) + 2 * Self.padding, max(0, bounds.width - 12))
+        let w = min(ceil(s.width) + 2 * Self.padding, max(0, bounds.width - 2 * Self.pageInset))
         let h = Self.height
-        bubble.frame = NSRect(x: 6, y: 6, width: w, height: h)
+        let inset = Self.pageInset
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        bubble.frame = NSRect(x: inset, y: inset, width: w, height: h)
+        bubble.shadowPath = CGPath(roundedRect: bubble.bounds, cornerWidth: h / 2, cornerHeight: h / 2, transform: nil)
+        CATransaction.commit()
         let th = ceil(s.height)
-        label.frame = NSRect(x: 6 + Self.padding - SidebarText.inset, y: 6 + (h - th) / 2,
+        label.frame = NSRect(x: inset + Self.padding - SidebarText.inset, y: inset + (h - th) / 2,
                              width: max(0, w - 2 * Self.padding) + 2 * SidebarText.inset, height: th)
     }
 
     /// For scenarios (#689): what the preview shows, its parts and its capsule.
     func readout(_ label: String) -> String {
-        let shown = !bubble.isHidden && !overlay.status.isEmpty
+        let shown = !overlay.status.isEmpty
         return "Cra link preview \(label): shown=\(shown ? "yes" : "no") text=\(text.string) bright=\(text.emphasis.isEmpty ? "-" : text.emphasis)"
-            + " height=\(Int(bubble.frame.height)) radius=\(Int(bubble.layer?.cornerRadius ?? 0)) fill=\(bubble.layer?.backgroundColor == NSColor.black.cgColor ? "black" : "other")"
+            + " height=\(Int(bubble.frame.height)) radius=\(Int(bubble.cornerRadius)) fill=\(bubble.backgroundColor == NSColor.black.cgColor ? "black" : "other")"
     }
 }
 
@@ -153,14 +182,8 @@ final class FindBarView: NSView, NSTextFieldDelegate {
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        let findFont = NSFont.systemFont(ofSize: 13)
-        field.font = findFont
-        let placeholderInk = NSColor(name: nil) { appearance in
-            let ink: NSColor = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .white : .black
-            return ink.withAlphaComponent(0.25)
-        }
-        field.placeholderAttributedString = NSAttributedString(string: "Find in page...",
-            attributes: [.font: findFont, .foregroundColor: placeholderInk])
+        field.font = .systemFont(ofSize: 13)
+        field.placeholderString = "Find in page..."
         field.setAccessibilityLabel("Find in page")
         field.usesSingleLineMode = true
         field.cell?.isScrollable = true

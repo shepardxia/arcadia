@@ -373,7 +373,6 @@ final class ShellView: NSView {
         vibrancy.state = (t.forceActiveBlur || windowActive) ? .active : .inactive
         vibrancy.appearance = NSAppearance(named: t.darkBlur ? .darkAqua : .aqua)
     }
-    var statusVisible = false
     var findVisible = false
     private var trackingArea: NSTrackingArea?
 
@@ -462,10 +461,9 @@ final class ShellView: NSView {
         sidePanelHandle.isHidden = true
         contentContainer.addSubview(sidePanel)
         contentContainer.addSubview(sidePanelHandle)
-        for h in [statusHost, findHost] as [NSView] {
-            h.isHidden = true
-            contentContainer.addSubview(h)
-        }
+        contentContainer.addSubview(statusHost)
+        findHost.isHidden = true
+        contentContainer.addSubview(findHost)
         // Start with the no-tab card so the toolbar exists from the first frame.
         let card = PaneCardView(tabID: ShellView.noTabID, toolbar: toolbar)
         card.hasPage = false
@@ -1306,7 +1304,6 @@ final class ShellView: NSView {
                 contentContainer.addSubview(h, positioned: .above, relativeTo: nil)
             }
         }
-        statusHost.isHidden = !statusVisible
         // In the overlay panel this fills it: the panel is just this strip of the page (#346).
         statusHost.frame = StatusBubbleStrip.frame(inPage: wb)
         if findHost.superview === overlayParent {

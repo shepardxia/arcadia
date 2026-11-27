@@ -16,5 +16,5 @@ expect-log screenshot pick at 760,400: main window
 cra://debug?screenshotPick=1100,780
 expect-log screenshot pick at 1100,780: main window
 cra://debug?screenshotPick=340,780
-expect-log screenshot pick at 340,780: window [0-9]+ 540x34
+expect-log screenshot pick at 340,780: window [0-9]+ 540x44
 reject-log fault:

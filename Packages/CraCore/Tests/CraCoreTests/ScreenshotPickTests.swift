@@ -50,7 +50,7 @@ struct ScreenshotPickTests {
     }
 
     @Test func theStripIsTheBubbleAtThePagesBottomLeft() {
-        #expect(StatusBubbleStrip.frame(inPage: CGRect(x: 0, y: 0, width: 862, height: 780)) == CGRect(x: 0, y: 0, width: 540, height: 34))
+        #expect(StatusBubbleStrip.frame(inPage: CGRect(x: 0, y: 0, width: 862, height: 780)) == CGRect(x: 0, y: 0, width: 540, height: 44))
         #expect(StatusBubbleStrip.frame(inPage: CGRect(x: 20, y: 30, width: 300, height: 20)) == CGRect(x: 20, y: 30, width: 300, height: 20))
         #expect(StatusBubbleStrip.frame(inPage: .zero) == .zero)
     }

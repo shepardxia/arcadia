@@ -1433,8 +1433,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
     func browserManager(statusMessage: String, tabID: UUID?) {
         overlay.status = statusMessage
-        shell.statusVisible = !statusMessage.isEmpty
-        shell.layoutContentChildren()
         linkHovered(statusMessage, tabID: tabID)
     }
 

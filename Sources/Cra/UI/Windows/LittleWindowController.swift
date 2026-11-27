@@ -1434,7 +1434,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         case .navigate:
             let address = TypedURL.navigation(typed: typed, rowURL: s.url, rowIsForTyped: typed == query)
             open(address ?? commandBar.engine.searchURL(typed), address: address != nil)
-        case .search:
+        case .search, .askChatGPT:
             open(s.url ?? commandBar.engine.searchURL(typed))
         case .history, .topDomain:
             open(s.url ?? "", address: true)

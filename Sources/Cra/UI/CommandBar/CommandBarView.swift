@@ -23,6 +23,13 @@ private struct CommandBarInk {
 /// so a keystroke costs the search and a few labels, not a SwiftUI pass over the bar.
 @MainActor
 final class CommandBarView: NSView {
+    fileprivate static let chatGPTMark: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "OpenAIIconTemplate", withExtension: "tiff", subdirectory: "brand"),
+              let image = NSImage(contentsOf: url) else { return nil }
+        image.isTemplate = true
+        return image
+    }()
+
     static let rowHeight: CGFloat = 46
     static let fieldHeight: CGFloat = 64
     static func height(forRows n: Int) -> CGFloat { fieldHeight + (n == 0 ? 0 : CGFloat(n) * rowHeight + CGFloat(n - 1) * 4 + 18) }
@@ -285,6 +292,12 @@ final class CommandBarView: NSView {
             leadingIcon.contentTintColor = developer.glyphTint
             leadingIcon.layer?.masksToBounds = false
             leadingIcon.frame.size = NSSize(width: 22, height: 22)
+        } else if row?.kind == .askChatGPT, let mark = Self.chatGPTMark {
+            leadingIcon.image = mark
+            leadingIcon.imageScaling = .scaleProportionallyUpOrDown
+            leadingIcon.contentTintColor = inks.primary
+            leadingIcon.layer?.masksToBounds = false
+            leadingIcon.frame.size = NSSize(width: 16, height: 16)
         } else if case .favicon(let key) = glyph, let img = favicons.image(forKey: key) {
             leadingIcon.imageScaling = .scaleProportionallyUpOrDown
             leadingIcon.image = img
@@ -329,7 +342,7 @@ final class CommandBarView: NSView {
             r.isHidden = false
             let s = items[i]
             let icon = s.faviconKey.flatMap { favicons.image(forKey: $0) }
-            if icon == nil, let url = s.url {
+            if icon == nil, s.kind != .askChatGPT, let url = s.url {
                 let incognito = c.store.window().isIncognito || s.tabID.map(c.store.isIncognito(item:)) == true
                 SiteIconLoader.shared.want(.init(url: url, iconKey: s.faviconKey, preset: s.isPresetSite, incognito: incognito), into: favicons)
             }
@@ -645,6 +658,9 @@ final class CommandBarRowView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityEnabled(true)
         wantsLayer = true
         layer?.cornerRadius = 6
         layer?.cornerCurve = .continuous
@@ -691,7 +707,14 @@ final class CommandBarRowView: NSView {
         let inks = CommandBarInk(dark: dark)
         let ink: NSColor = selected ? .white : inks.primary
         let secondaryInk = selected ? NSColor.white.withAlphaComponent(0.85) : inks.secondary
-        if let image {
+        if s.kind == .askChatGPT, let mark = CommandBarView.chatGPTMark {
+            iconBox.isHidden = true
+            emoji.isHidden = true
+            icon.isHidden = false
+            icon.image = mark
+            icon.imageScaling = .scaleProportionallyUpOrDown
+            icon.contentTintColor = ink
+        } else if let image {
             icon.isHidden = false
             emoji.isHidden = true
             iconBox.isHidden = !selected
@@ -726,25 +749,28 @@ final class CommandBarRowView: NSView {
             t.append(NSAttributedString(string: Self.detail(s), attributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: secondaryInk]))
         }
         label.attributedStringValue = t
-        let isTab = s.tabID != nil
-        if isTab {
+        let hasArrow = s.tabID != nil || s.kind == .askChatGPT
+        if hasArrow {
             trailing.font = .systemFont(ofSize: size, weight: .semibold)
-            trailing.stringValue = otherSpace ?? "Switch to Tab"
+            trailing.stringValue = s.kind == .askChatGPT ? s.trailing ?? "" : otherSpace ?? "Switch to Tab"
         } else {
             trailing.font = .systemFont(ofSize: 13, weight: .medium)
             trailing.stringValue = s.trailing ?? ""
         }
-        arrowBox.isHidden = !isTab
-        arrow.isHidden = !isTab
+        arrowBox.isHidden = !hasArrow
+        arrow.isHidden = !hasArrow
         trailing.textColor = selected ? .white : secondaryInk
         // Arc: the arrow (189,189,189) on a white-5 % tile; selected, the row's colour on a white tile.
         arrow.contentTintColor = selected ? highlight.withAlphaComponent(1) : inks.accessoryForeground
         arrowBox.layer?.backgroundColor = (selected ? NSColor.white : inks.accessoryBackground).cgColor
-        deleteTile.isHidden = !(deletable && selected && !isTab)
+        deleteTile.isHidden = !(deletable && selected && !hasArrow)
         // Arc's ✕ is the arrow's tile (the reporter's Arc 1.172 capture: same 24 pt tile, same place, the arrow's
         // unselected look on a hovered row), so on the selected row it takes the arrow's selected look.
         deleteTile.contentTintColor = highlight.withAlphaComponent(1)
         deleteTile.layer?.backgroundColor = NSColor.white.cgColor
+        setAccessibilityLabel([label.stringValue, trailing.stringValue].filter { !$0.isEmpty }.joined(separator: ", "))
+        setAccessibilitySelected(selected)
+
         needsLayout = true
     }
 
@@ -757,7 +783,7 @@ final class CommandBarRowView: NSView {
 
     private static func detail(_ s: Suggestion) -> String {
         switch s.kind {
-        case .switchToTab, .search, .command, .switchSpace, .moveToSpace, .moveToFolder: return ""
+        case .switchToTab, .search, .askChatGPT, .command, .switchSpace, .moveToSpace, .moveToFolder: return ""
         case .archived: return s.subtitle.isEmpty ? "" : " — \(s.subtitle)"
         default:
             guard let url = s.url else { return "" }
@@ -802,6 +828,21 @@ final class CommandBarRowView: NSView {
         super.updateTrackingAreas()
         for t in trackingAreas where t.owner === self { removeTrackingArea(t) }
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard !isHidden else { return false }
+        onClick()
+        return true
+    }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction] {
+        guard !deleteTile.isHidden else { return [] }
+        return [NSAccessibilityCustomAction(name: "Delete Suggestion") { [weak self] in
+            guard let self, !isHidden, !deleteTile.isHidden else { return false }
+            onDelete()
+            return true
+        }]
     }
 
     override func mouseEntered(with event: NSEvent) { onHover() }

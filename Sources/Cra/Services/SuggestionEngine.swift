@@ -7,6 +7,7 @@ enum SuggestionKind: Equatable {
     case history
     case navigate
     case search
+    case askChatGPT
     case topDomain
     case command(String)
     case switchSpace(UUID)
@@ -146,6 +147,16 @@ final class SuggestionEngine {
             let exact = !named.isEmpty
             items.insert(contentsOf: ranked, at: exact ? 0 : min(items.count, 2))
             if exact { completion = nil }
+        }
+        // Arc's AskGPTCandidateProvider counts literal spaces in the input and offers the
+        // message after the second. Choosing it opens ChatGPT in the current profile.
+        if case .search = typed.kind, rawQuery.lazy.filter({ $0 == " " }).prefix(2).count == 2,
+           let chat = ChatGPTCommandSearch.shared.engine(profile: barProfile, store: store, keywords: engines.keywords),
+           let index = items.firstIndex(where: { $0.id == typed.id }) {
+            let ask = Suggestion(id: "askChatGPT", kind: .askChatGPT, title: query, subtitle: "",
+                                 url: chat.searchURL(query), symbol: "bubble.left", trailing: "Ask ChatGPT",
+                                 score: typed.score, keepsSearchProfile: true)
+            items.insert(ask, at: index + 1)
         }
         if suggestionsEnabled {
             let at = items.firstIndex(where: \.loose) ?? items.count

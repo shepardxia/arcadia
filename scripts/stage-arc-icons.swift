@@ -63,3 +63,9 @@ for (bundleName, names) in settingsImages {
         try data.write(to: settings.appendingPathComponent(name + ".tiff"))
     }
 }
+
+if let url = app.url(forResource: "ARC_CommandBar", withExtension: "bundle"),
+   let icon = Bundle(url: url)?.image(forResource: "OpenAIIconTemplate"),
+   let data = icon.tiffRepresentation(using: .lzw, factor: 1) {
+    try data.write(to: output.appendingPathComponent("brand/OpenAIIconTemplate.tiff"))
+}

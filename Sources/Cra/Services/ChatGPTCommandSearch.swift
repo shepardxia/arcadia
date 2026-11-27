@@ -11,11 +11,12 @@ final class ChatGPTCommandSearch {
     private(set) var pending: Set<String> = []
     private(set) var errors: [String: String] = [:]
 
-    func engine(profile: UUID?, store: SidebarStore) -> ChromiumSearchEngine? {
+    func engine(profile: UUID?, store: SidebarStore, keywords: [ChromiumSearchEngine]? = nil) -> ChromiumSearchEngine? {
         let key = DownloadLocation.key(profileID: profile)
         guard let record = store.settings.chatGPTSearches[key] else { return nil }
         guard !record.guid.isEmpty || pending.contains(key) else { return nil }
-        return SearchEngines.shared.keywords(profilePath: store.profilePath(profile: profile)).first {
+        let rows = keywords ?? SearchEngines.shared.keywords(profilePath: store.profilePath(profile: profile))
+        return rows.first {
             $0.id == record.id && (record.guid.isEmpty || $0.syncGUID == record.guid) && $0.keyword == record.keyword
                 && $0.name == "ChatGPT" && $0.url == Self.template && $0.takesTab
         }

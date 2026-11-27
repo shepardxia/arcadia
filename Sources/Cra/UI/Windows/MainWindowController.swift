@@ -5658,7 +5658,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         case .navigate:
             let address = TypedURL.navigation(typed: typed, rowURL: s.url, rowIsForTyped: typed == commandBar.query)
             open(address ?? commandBar.engine.searchURL(typed), address: address != nil)
-        case .search:
+        case .search, .askChatGPT:
             open(s.url ?? commandBar.engine.searchURL(typed))
         case .history, .topDomain:
             open(s.url ?? "", address: true)
@@ -5778,7 +5778,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             url = typed.isEmpty ? nil : SuggestionEngine.looksLikeURL(typed) ? SuggestionEngine.urlFromInput(typed) : commandBar.engine.searchURL(typed)
         case .navigate?:
             url = TypedURL.navigation(typed: typed, rowURL: s?.url, rowIsForTyped: typed == commandBar.query) ?? commandBar.engine.searchURL(typed)
-        case .search?:
+        case .search?, .askChatGPT?:
             url = s?.url ?? commandBar.engine.searchURL(typed)
         case .switchToTab?, .archived?, .history?, .topDomain?:
             url = s?.url

@@ -262,11 +262,13 @@ final class LinkSummaryPanel: NSPanel {
 
     /// Whether the card hangs above its link (no room under it): it then grows and squashes
     /// toward its bottom edge, the link's side.
-    private var above: Bool { anchor.map { cardFrame.minY >= $0.maxY } ?? false }
+    private var above: Bool { insets.bottom == Self.linkSideMargin }
+    private var presentationID = UUID()
 
     /// Arc's card grows down from its top edge (from about a tenth of its height), opaque after
     /// its first frames.
     func open(over parent: NSWindow) {
+        presentationID = UUID()
         if self.parent !== parent {
             self.parent?.removeChildWindow(self)
             parent.addChildWindow(self, ordered: .above)
@@ -283,8 +285,15 @@ final class LinkSummaryPanel: NSPanel {
     /// New content: the card takes its new height, its link-side edge staying put.
     func fit() {
         guard isOpen else { return }
+        let wasAbove = above
         let target = targetFrame()
-        guard abs(target.height - frame.height) > 0.5 || abs(target.minY - frame.minY) > 0.5 else { return }
+        guard target != frame else { return }
+        if wasAbove != above {
+            // Moving a growing panel across the link would intercept its own pointer.
+            setFrame(target, display: true)
+            layoutShell()
+            return
+        }
         // The shell keeps its margins by autoresizing while the window animates. (An NSWindow
         // setFrame override runs on the animator proxy here, not the window, and crashed.)
         NSAnimationContext.runAnimationGroup { ctx in
@@ -301,8 +310,12 @@ final class LinkSummaryPanel: NSPanel {
     func closeCard() {
         guard isOpen else { return }
         isOpen = false
-        squash(from: 1, to: L.closeScale, opacity: [1, 1, 0], at: [0, 0.5, 1], duration: L.closeDuration, timing: .easeIn) { [weak self] in
-            guard let self, !self.isOpen else { return }
+        let closingID = presentationID
+        let visible = shell.layer?.presentation()
+        let scale = visible?.transform.m22 ?? 1
+        let opacity = visible?.opacity ?? 1
+        squash(from: scale, to: min(scale, L.closeScale), opacity: [opacity, opacity, 0], at: [0, 0.5, 1], duration: L.closeDuration, timing: .easeIn) { [weak self] in
+            guard let self, self.presentationID == closingID, !self.isOpen else { return }
             self.parent?.removeChildWindow(self)
             self.orderOut(nil)
             self.shell.layer?.removeAllAnimations()

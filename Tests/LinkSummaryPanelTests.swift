@@ -73,6 +73,19 @@ enum LinkSummaryPanelTests {
         p.closeCard()
         pump(0.4)
         expect(!p.isVisible, "the small card closes")
+        // The short loading state fits below this link. The streamed answer has to move above.
+        p.anchor = NSRect(x: low.minX, y: -11924, width: low.width, height: low.height)
+        p.cardView.show(.loading, theme: theme)
+        p.open(over: parent)
+        expect(p.cardFrame.maxY == p.anchor!.minY - 6, "loading fits below the low link")
+        p.cardView.show(.summary(card), theme: theme)
+        p.fit()
+        expect(p.cardFrame.minY == p.anchor!.maxY + 6, "growth flips above immediately without crossing the link")
+        p.closeCard()
+        p.open(over: parent)
+        p.closeCard()
+        pump(0.4)
+        expect(!p.isVisible && p.parent == nil, "an interrupted close detaches the latest presentation")
         print("Link summary panel: \(checks) checks passed")
     }
 }

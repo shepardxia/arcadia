@@ -312,6 +312,8 @@ final class SidebarActions {
     var commitAddress: (UUID, String) -> Void = { _, _ in }
     /// The toolbar's address edited in place: the same, for the tab its bar shows (a split pane's own).
     var commitTabAddress: (UUID, String) -> Void = { _, _ in }
+    /// The toolbar's Copy Current URL button always copies the page whose address it displays.
+    var copyTabURL: (UUID) -> Void = { _ in }
     /// A typed URL or search in a new tab (⌘ + New Tab pastes the clipboard's text).
     var openTyped: (String) -> Void = { _ in }
 }

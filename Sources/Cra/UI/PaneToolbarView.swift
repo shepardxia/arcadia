@@ -209,10 +209,18 @@ final class PaneToolbarView: NSView {
             m.tabID = item.id
             m.kind = !m.inSplit && store.settings.isDeveloperMode(url: t.url) ? .developer : .normal
             m.url = t.url
-            let human = SuggestionEngine.humanURL(t.url)
-            m.host = AppSettings.siteKey(for: t.url) ?? human
-            // Arc shows the host only unless "Show Full URL" is on (#88).
-            m.path = store.settings.toolbarShowsFullURL && human.hasPrefix(m.host) ? String(human.dropFirst(m.host.count)) : ""
+            if let parts = URLComponents(string: t.url), let host = parts.host, !host.isEmpty {
+                m.host = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+                if store.settings.toolbarShowsFullURL {
+                    let port = parts.port.map { ":\($0)" } ?? ""
+                    let query = parts.percentEncodedQuery.map { "?" + $0 } ?? ""
+                    let fragment = parts.percentEncodedFragment.map { "#" + $0 } ?? ""
+                    let path = parts.percentEncodedPath
+                    m.path = port + (path == "/" && query.isEmpty && fragment.isEmpty ? "" : path) + query + fragment
+                }
+            } else {
+                m.host = t.url
+            }
             // An easel's bar shows its name (Arc 1.172.1).
             if Easel.id(fromURL: t.url) != nil { m.host = item.displayTitle; m.path = "" }
         }
@@ -437,7 +445,7 @@ final class PaneToolbarView: NSView {
                 } : nil
                 return b
             case .copyURL:
-                return glyph("copy", "link", help: "Copy URL (⇧⌘C)", width: 28, iconSize: 14) { $0.actions.performAction("copyURL") }
+                return glyph("copy", "link", help: "Copy URL (⇧⌘C)", width: 28, iconSize: 14) { $0.copyURL() }
             case .divider:
                 return devDivider
             case .portraitCapture:
@@ -709,8 +717,9 @@ final class PaneToolbarView: NSView {
     }
 
     private func copyURL() {
-        if let id = paneTabID { actions.focusPane(id) }
-        actions.performAction("copyURL")
+        guard let id = model.tabID else { return }
+        if paneTabID != nil { actions.focusPane(id) }
+        actions.copyTabURL(id)
     }
 
     /// Arc's menu on the toolbar address (Arc 1.172.1): Copy URL, Capture…, Capture Full Page,

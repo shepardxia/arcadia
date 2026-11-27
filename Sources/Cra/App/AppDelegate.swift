@@ -4425,11 +4425,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             let ids = CleanURL.tabsToCopy(picked: main.sidebarUI.multiSelection,
                                           listed: store.listedTabIDs(in: main.focusedSpaceID, window: main.windowID), open: current)
             let urls = ids.compactMap { store.item($0)?.tab?.url }
-            if !urls.isEmpty {
-                let result = CleanURL.Copy(urls)
-                copy(result.text)
-                main.showToast(result.confirmation, action: urls.count == 1 ? .share(result.text) : nil)
-            }
+            copyTabURLs(urls, in: main)
         case "copyURLMarkdown":
             if let c = current, let it = store.item(c), let url = it.tab?.url {
                 copy("[\(it.displayTitle)](\(CleanURL.withoutTrackers(url)))")
@@ -4599,6 +4595,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                              build: info?["CFBundleVersion"] as? String ?? "",
                              engine: EngineVersion.label(chromium: CraCEFRuntime.chromiumVersion(), cef: CraCEFRuntime.cefVersion())))
         settingsController?.showToast("Cra version copied to clipboard", colors: ShinyToast.colors(main.focusedSpace.theme))
+    }
+
+    func copyTabURLs(_ urls: [String], in window: MainWindowController) {
+        guard !urls.isEmpty else { return }
+        let result = CleanURL.Copy(urls)
+        copy(result.text)
+        window.showToast(result.confirmation, action: urls.count == 1 ? .share(result.text) : nil)
     }
 
     private func copy(_ s: String) {

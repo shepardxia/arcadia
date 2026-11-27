@@ -551,6 +551,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             guard self.selectedTabID == id else { return }
             self.commitAddress(typed, in: id)
         }
+        sidebarActions.copyTabURL = { [weak self] id in
+            guard let self, let url = self.store.item(id)?.tab?.url else { return }
+            self.app.copyTabURLs([url], in: self)
+        }
         sidebarActions.commitTabAddress = { [weak self] id, typed in self?.commitAddress(typed, in: id) }
         sidebarActions.openTyped = { [weak self] typed in
             guard let self else { return }

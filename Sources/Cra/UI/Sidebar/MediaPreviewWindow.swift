@@ -10,8 +10,6 @@ import CoreImage
 @MainActor
 final class MediaPreviewController {
     static let shared = MediaPreviewController()
-    /// A file was hidden from the preview: the grid reads again.
-    static let hidden = Notification.Name("CraMediaHidden")
     private var overlay: MediaPreviewOverlay?
 
     var isShown: Bool { overlay != nil }
@@ -193,7 +191,6 @@ private final class MediaPreviewOverlay: NSWindow {
             if self.files.isEmpty { self.close(animated: true); return }
             self.index = min(self.index, self.files.count - 1)
             self.panel.show(self.files[self.index], canBack: self.index > 0, canForward: self.index < self.files.count - 1)
-            NotificationCenter.default.post(name: MediaPreviewController.hidden, object: nil)
         }
         m.popUp(positioning: nil, at: point, in: panel)
     }

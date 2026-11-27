@@ -474,7 +474,6 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
     var switchKnob = NSColor.white
     private var query = ""
     private var rows: [Row] = []
-    private var mediaHiddenObserver: NSObjectProtocol?
     /// The width the grid rows were last sized for.
     private var gridWidth: CGFloat = 0
     private let searchBox = NSView()
@@ -590,6 +589,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             _ = EaselFiles.Changes.shared.count
             _ = store.settings.mediaLibraryEnabled
             _ = store.settings.showLibraryCaptures
+            _ = store.settings.mediaHidden
             _ = store.settings.mediaFolders
         } onChange: { [weak self] in
             Task { @MainActor in self?.observe() }
@@ -609,20 +609,16 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             if store.settings.showLibraryCaptures { directories.append(CaptureLibrary.directory) }
             MediaScanner.shared.rescan(directories)
             let visibleDirectories = Set(directories.map { $0.standardizedFileURL.path })
+            let hidden = Set(store.settings.mediaHidden)
             let all = MediaScanner.shared.files.filter {
-                visibleDirectories.contains(URL(fileURLWithPath: $0.path).deletingLastPathComponent().standardizedFileURL.path)
+                !hidden.contains($0.path) && visibleDirectories.contains(URL(fileURLWithPath: $0.path).deletingLastPathComponent().standardizedFileURL.path)
             }
             if !external && all.isEmpty {
                 showMediaCard()
                 empty.show(symbol: "photo.on.rectangle", title: "", detail: nil)
                 break
             }
-            if mediaHiddenObserver == nil {
-                mediaHiddenObserver = NotificationCenter.default.addObserver(forName: MediaPreviewController.hidden, object: nil, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { if self?.page == .media { self?.reload() } }
-                }
-            }
-            let shown = MediaLibrary.shown(all, query: query, hidden: Set(store.settings.mediaHidden))
+            let shown = MediaLibrary.shown(all, query: query)
             out = MediaLibrary.rows(shown).map { .media($0) }
             empty.show(symbol: "photo.on.rectangle", title: all.isEmpty ? "Nothing here yet!" : "No matches",
                        detail: all.isEmpty ? "Save media to your Documents, Desktop, and Download Folders to see them here, alongside your Captures in Arc." : nil)
@@ -1017,7 +1013,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
                 let files = self.rows.flatMap { row -> [MediaLibrary.File] in if case .media(let f) = row { return f } else { return [] } }
                 MediaPreviewController.shared.show(files, at: files.firstIndex(of: file) ?? 0, from: thumbnail, over: window)
             }
-            v.fileMenu = { [weak self, store] file in MediaMenu.make(for: file, store: store) { if $0 == .hide { self?.reload() } } }
+            v.fileMenu = { [store] file in MediaMenu.make(for: file, store: store) }
             v.show(files, ink: colors.isDark ? .white : .black)
             return v
         case .download(let e):

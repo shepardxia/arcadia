@@ -428,21 +428,24 @@ final class SidebarGlyphButton: NSView {
 /// FaviconView for AppKit rows: the cached favicon, one-colour glyphs flipped to suit the fill,
 /// a globe while there is none.
 final class SidebarFaviconView: NSImageView {
-    private static let darkFileIcon = fileIcon(color: NSColor(red: 0.88, green: 0.88, blue: 0.94, alpha: 0.30))
-    private static let lightFileIcon = fileIcon(color: NSColor.black.withAlphaComponent(0.24))
+    private static let darkPageIcon = placeholder(color: NSColor(red: 0.88, green: 0.88, blue: 0.94, alpha: 0.30))
+    private static let lightPageIcon = placeholder(color: NSColor.black.withAlphaComponent(0.24))
 
-    static func filePlaceholder(for url: String?, dark: Bool) -> NSImage? {
-        guard url?.hasPrefix("file:") == true else { return nil }
-        return dark ? darkFileIcon : lightFileIcon
+    static func pagePlaceholder(for url: String?, dark: Bool) -> NSImage? {
+        guard let url, url.hasPrefix("file:") || url.hasPrefix("https:") || url.hasPrefix("http:") else { return nil }
+        return dark ? darkPageIcon : lightPageIcon
     }
 
-    private static func fileIcon(color: NSColor) -> NSImage {
+    private static func placeholder(color: NSColor) -> NSImage {
         NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in
             color.setFill()
             NSBezierPath(roundedRect: NSRect(x: 1, y: 1, width: 14, height: 14), xRadius: 3, yRadius: 3).fill()
             return true
         }
     }
+
+    static let darkPeekPlaceholder = placeholder(color: NSColor.white.withAlphaComponent(0.15))
+    static let lightPeekPlaceholder = placeholder(color: NSColor.black.withAlphaComponent(0.15))
 
     private var shown: (NSImage?, Bool, Bool)?
 
@@ -489,6 +492,34 @@ final class SidebarFaviconView: NSImageView {
         image = mark
         contentTintColor = color ?? colors.monoGlyph
         layer?.masksToBounds = false
+    }
+}
+
+/// A badge exists while a Peek is open or parked, including while its favicon is loading.
+struct SidebarPeekIcon: Equatable {
+    var icon: NSImage?
+    var flip: Bool
+}
+
+private final class TabPeekBadge: NSView {
+    private let favicon = SidebarFaviconView()
+
+    init(side: CGFloat) {
+        super.init(frame: NSRect(x: 0, y: 0, width: side, height: side))
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        layer?.cornerCurve = .continuous
+        favicon.setFrameOrigin(NSPoint(x: (side - favicon.frame.width) / 2, y: (side - favicon.frame.height) / 2))
+        addSubview(favicon)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func show(_ peek: SidebarPeekIcon, colors: SidebarColors) {
+        layer?.backgroundColor = colors.hoverFill.cgColor
+        let placeholder = colors.isDark ? SidebarFaviconView.darkPeekPlaceholder : SidebarFaviconView.lightPeekPlaceholder
+        favicon.show(peek.icon ?? placeholder, flip: peek.flip, colors: colors)
     }
 }
 
@@ -895,7 +926,7 @@ struct TabRowModel: Equatable {
     var homeIcon: NSImage?
     var homeFlipIcon: Bool
     /// The favicon of a Peek opened from this tab (Arc: modalIcon), in the close button's place.
-    var peekIcon: NSImage?
+    var peekIcon: SidebarPeekIcon?
     /// Tidy Tab Titles just renamed it: the row plays Arc's rename once.
     var tidyRename: TidyTitlesService.Effect? = nil
 }
@@ -1331,7 +1362,7 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
     private static let soundSymbol = "speaker.wave.3"
     private static let soundGlyphWidth: CGFloat = 17.5
     private var showsSound = false
-    private lazy var peekBadge = SidebarFaviconView()
+    private lazy var peekBadge = TabPeekBadge(side: Self.closeSize)
     private lazy var agentFace = AgentFaceView()
     private lazy var unreadDot: NSView = {
         let dot = NSView(frame: NSRect(x: 0, y: 0, width: 6, height: 6))
@@ -1380,7 +1411,7 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
             shown.append(agentFace)
         }
         if let peek = m.peekIcon, !isHovered {
-            peekBadge.show(peek, flip: false, colors: colors)
+            peekBadge.show(peek, colors: colors)
             shown.append(peekBadge)
         }
         if m.unread && !m.selected && !isHovered {

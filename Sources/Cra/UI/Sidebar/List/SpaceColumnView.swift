@@ -768,7 +768,7 @@ final class FavoritesGridView: NSView {
                                                   selectionColors: logoOutline ? favicons.selectionColors(forKey: key) : nil)
                 }
                 let open = panes.first { store.isSelected($0.id, inSpace: spaceID, window: ui.windowID) }?.id
-                let peek = panes.lazy.compactMap { self.ui.peekBadges[$0.id] }.first.map { badge -> FavoriteTileModel.Peek in
+                let peek = panes.lazy.compactMap { self.ui.peekBadges[$0.id] }.first.map { badge -> SidebarPeekIcon in
                     let icon = favicons.image(forKey: badge.iconKey)
                     return .init(icon: icon, flip: icon != nil && favicons.glyphIsDark(forKey: badge.iconKey) == space.theme.palette.isDark)
                 }
@@ -1277,12 +1277,7 @@ struct FavoriteTileModel: Equatable {
     var logoOutline = false
     /// A Peek open or waiting on one of the favorite's panes: the peeked page's favicon, worn as
     /// a badge on the tile's top right corner (Arc's AppItem.badgeIcon, GitHub #381).
-    var peek: Peek?
-    struct Peek: Equatable {
-        var icon: NSImage?
-        /// A one-colour glyph that would vanish into the badge's fill is drawn in the other tone.
-        var flip: Bool
-    }
+    var peek: SidebarPeekIcon?
 }
 
 /// The Peek's favicon on a favorite's tile (GitHub #381), Arc 1.172.2's AppTrayItemBadgeView as its
@@ -1600,7 +1595,7 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
 
     /// Arc puts the badge on when a Peek starts from the favorite and takes it off when the
     /// Peek ends, springing it in from and out to a tenth of its size.
-    private func showPeekBadge(_ peek: FavoriteTileModel.Peek?, dark: Bool, colors: SidebarColors) {
+    private func showPeekBadge(_ peek: SidebarPeekIcon?, dark: Bool, colors: SidebarColors) {
         guard let peek else {
             guard let b = peekBadge else { return }
             peekBadge = nil

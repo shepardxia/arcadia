@@ -19,12 +19,17 @@ public enum BlankWindow {
     public static let theme: SpaceTheme = {
         var dark = SpaceThemeVariants.colourless(intensity: 1, noise: 0, appearance: "dark")
         dark.background?.intensity = 1
-        return SpaceTheme(light: light, dark: dark)
+        var theme = SpaceTheme(light: light, dark: dark)
+        theme.savedPalette = dark.savedPalette
+        return theme
     }()
     private static let previousTheme = SpaceTheme(light: light, dark: SpaceTheme(colors: ["#222337", "#2B273A"], intensity: 0.9, noise: 0.08, appearance: "dark"))
 
     public static func restoredTheme(_ saved: SpaceTheme) -> SpaceTheme {
-        saved == previousTheme ? theme : saved
+        if saved == previousTheme { return theme }
+        var previous = theme
+        previous.savedPalette = nil
+        return saved == previous ? theme : saved
     }
 
     /// The space a new Blank Window shows, with its three containers.

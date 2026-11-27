@@ -132,8 +132,8 @@ final class PeekControlsPanel: NSPanel {
     func place(_ frames: [NSRect], theme: SpaceTheme) {
         self.frames = frames
         layoutFrames(wide: hold != nil)
-        let tones = TooltipTones(theme: theme)
-        let fill = NSColor(srgbRed: tones.fill.r, green: tones.fill.g, blue: tones.fill.b, alpha: 1)
+        let background = ArcThemeData.color(.backgroundExtra, theme: theme, dark: true).rgb
+        let fill = NSColor(srgbRed: background.r, green: background.g, blue: background.b, alpha: 1)
         let ink = NSColor(LittlePalette.spaceName(theme))
         for v in views { v.paint(fill: fill, ink: ink, scale: backingScaleFactor) }
     }
@@ -145,7 +145,9 @@ final class PeekControlsPanel: NSPanel {
         if wide, let i = controls.firstIndex(of: .close), i < placed.count {
             placed[i].size.width = views[i].pillWidth
         }
-        let all = placed.reduce(NSRect.null) { $0.union($1) }.insetBy(dx: -margin, dy: -margin)
+        // The window server places the panel on whole points. Keep half-point button
+        // positions in its content view, where a Retina display can draw them.
+        let all = placed.reduce(NSRect.null) { $0.union($1) }.insetBy(dx: -margin, dy: -margin).integral
         setFrame(all, display: false)
         for (v, f) in zip(views, placed) {
             v.frame = NSRect(x: f.minX - all.minX, y: f.minY - all.minY, width: f.width, height: f.height)

@@ -22,7 +22,7 @@ public enum PeekLayout {
     public static let barHeight: CGFloat = 32
     public static let buttonSize = CGSize(width: 34, height: 33)
     public static let buttonGap: CGFloat = 13
-    public static let buttonTop: CGFloat = 7
+    public static let buttonTop: CGFloat = 7.5
     public static let buttonPitch: CGFloat = 43.5
     public static let buttonCount = 3
     /// The page under a Peek (Arc: 233/240/254 → 178/172/151 over the window's background).
@@ -359,7 +359,7 @@ public enum PeekLayout {
 
     public static func card(in area: CGRect) -> CGRect {
         let w = (area.width * widthFraction).rounded()
-        return CGRect(x: (area.midX - w / 2).rounded(), y: area.minY + verticalInset,
+        return CGRect(x: area.midX - w / 2, y: area.minY + verticalInset,
                       width: w, height: max(0, area.height - 2 * verticalInset))
     }
 

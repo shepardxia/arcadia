@@ -1024,7 +1024,8 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         case .archived(let e):
             let v = tableView.makeView(withIdentifier: .init("item"), owner: nil) as? LibraryItemCell ?? LibraryItemCell()
             v.identifier = .init("item")
-            v.showArchived(e, icon: favicons.image(forKey: e.item.tab?.iconKey), colors: colors,
+            let icon = e.item.tab.flatMap { favicons.image(forKey: $0.iconKey) ?? favicons.image(for: $0.url) }
+            v.showArchived(e, icon: icon, colors: colors,
                            restore: { [actions] in actions.restoreArchived(e.id) },
                            remove: { [store] in store.removeFromArchive(e.id) })
             return v
@@ -1242,6 +1243,7 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(e.item.displayTitle)
+        setAccessibilityHelp(nil)
         setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "Remove from Archive") { [weak self] in
             guard let remove = self?.remove else { return false }
             remove()
@@ -1267,9 +1269,8 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
         self.colors = colors
         isDownloadRow = true
         self.listed = listed
-        setAccessibilityElement(false)
-        setAccessibilityRole(.unknown)
-        setAccessibilityLabel(nil)
+        setAccessibilityElement(true)
+        setAccessibilityLabel(listed.name)
         setAccessibilityCustomActions(nil)
         restore = nil
         remove = nil
@@ -1302,6 +1303,8 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
             tile.layer?.contents = nil
             tile.layer?.backgroundColor = ink.withAlphaComponent(0.04).cgColor
         }
+        setAccessibilityRole(download == nil ? .group : .button)
+        setAccessibilityHelp(detail.stringValue)
         title.stringValue = listed.name
         title.lineBreakMode = .byTruncatingMiddle
         tip?.text = ""
@@ -1357,6 +1360,7 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
     }
 
     override func accessibilityPerformPress() -> Bool {
+        if let download { return NSWorkspace.shared.open(URL(fileURLWithPath: download.path)) }
         guard let restore else { return false }
         restore()
         return true
@@ -1395,7 +1399,7 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
             if let menu = downloadMenu() { NSMenu.popUpContextMenu(menu, with: event, for: self) }
             return
         }
-        if let download { NSWorkspace.shared.open(URL(fileURLWithPath: download.path)) } else if !isDownloadRow { restore?() }
+        _ = accessibilityPerformPress()
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {

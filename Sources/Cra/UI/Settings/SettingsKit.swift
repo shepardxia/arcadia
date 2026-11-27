@@ -5,11 +5,11 @@ import SwiftUI
 /// cards 556 pt wide with a 64 pt margin.
 enum SettingsMetrics {
     static let windowSize = CGSize(width: 684, height: 650)
-    /// The tabs sit 32 pt down (under the title bar); the selected one's pill is 47 pt tall and the bar ends,
+    /// The tabs sit 32 pt down (under the title bar); the selected one's pill is 48 pt tall and the bar ends,
     /// with its hairline, at y 88.
     static let tabBarTop: CGFloat = 32
     static let tabBarHeight: CGFloat = 56
-    static let tabPillHeight: CGFloat = 47
+    static let tabPillHeight: CGFloat = 48
     static let tabMinWidth: CGFloat = 55
     static let tabCorner: CGFloat = 7
     /// Cards sit 64 pt from the window's sides, 20 pt below the bar.

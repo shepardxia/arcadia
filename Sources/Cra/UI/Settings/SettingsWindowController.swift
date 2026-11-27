@@ -19,7 +19,7 @@ struct SettingsActions {
 }
 
 extension SettingsTab {
-    /// The glyph over the tab's name. Arc draws its own; these are the SF Symbols closest to them.
+    /// The system symbols in the Settings toolbar and the fallbacks for its custom artwork.
     var symbol: String {
         switch self {
         // Arc's Account glyph, the person on a card beside an @ (macOS 13+); a plain person card before it.
@@ -163,6 +163,7 @@ struct SettingsRoot: View {
     let nav: SettingsNavigation
     let actions: SettingsActions
     let titleChanged: (SettingsTab) -> Void
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(spacing: 0) {
@@ -181,8 +182,9 @@ struct SettingsRoot: View {
         .background(Color.settingsWindow)
         // Arc's title, the tab's name, centred and dimmed in the title bar (the system's would sit beside the buttons).
         .overlay(alignment: .top) {
-            Text(nav.tab.title(fullName: NSFullUserName())).font(.system(size: 13, weight: .bold)).foregroundStyle(.secondary)
-                .frame(height: 28)
+            Text(nav.tab.title(fullName: NSFullUserName())).font(.system(size: 13, weight: .bold))
+                .foregroundStyle(scheme == .dark ? Color(white: 163 / 255) : Color.secondary)
+                .frame(height: 30)
                 .allowsHitTesting(false)
         }
         .ignoresSafeArea(.container, edges: .top)
@@ -245,33 +247,59 @@ private struct SettingsTabButton: View {
     let action: () -> Void
     @Environment(\.colorScheme) private var scheme
 
+    private var tabWidth: CGFloat {
+        switch tab {
+        case .shortcuts: return 63
+        case .advanced: return 64
+        default: return SettingsMetrics.tabMinWidth
+        }
+    }
+
+    private var iconColor: Color {
+        guard scheme == .dark else { return selected ? .settingsBlue : .secondary }
+        return selected ? Color(hex: "#007AFF") : Color(white: 163 / 255)
+    }
+
+    private var labelColor: Color {
+        guard scheme == .dark else { return selected ? .settingsBlue : .secondary }
+        return selected ? Color(hex: "#0E87FF") : Color(hex: "#929393")
+    }
+
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 3) {
+            VStack(spacing: 1) {
                 Group {
                     switch tab {
-                    case .general, .links:
-                        Image(nsImage: tab == .general ? SettingsArtwork.general : SettingsArtwork.links)
-                            .renderingMode(.template).resizable().frame(width: 24, height: 24)
                     case .max where SettingsArtwork.maxIcon != nil, .icon where SettingsArtwork.arcIcon != nil:
                         if let icon = tab == .max ? SettingsArtwork.maxIcon : SettingsArtwork.arcIcon {
-                            Image(nsImage: icon).renderingMode(.template).resizable().scaledToFit().frame(width: 24, height: 24)
+                            Image(nsImage: icon).renderingMode(.template).resizable().scaledToFit()
+                                .frame(width: tab == .icon ? 22 : 24, height: 24)
                         }
                     default:
                         Image(systemName: tab.symbol).font(.system(size: 18, weight: .medium))
                     }
-                }.frame(height: 24)
-                Text(tab.title(fullName: NSFullUserName())).font(.system(size: 12))
+                }
+                .frame(height: 24)
+                .foregroundStyle(iconColor)
+                Text(tab.title(fullName: NSFullUserName()))
+                    .font(Font(NSFont.systemFont(ofSize: 11, weight: selected ? .regular : NSFont.Weight(0.15))))
+                    .foregroundStyle(labelColor)
             }
-            .foregroundStyle(selected ? Color.settingsBlue : Color.secondary)
+            .offset(y: -0.5)
             .padding(.horizontal, 4)
-            .frame(minWidth: SettingsMetrics.tabMinWidth, minHeight: SettingsMetrics.tabPillHeight)
+            .frame(minWidth: tabWidth, minHeight: SettingsMetrics.tabPillHeight)
             .background {
                 if selected {
                     RoundedRectangle(cornerRadius: SettingsMetrics.tabCorner, style: .continuous)
                         .fill(Color(nsColor: SettingsPalette.selectedTab))
                         .overlay(RoundedRectangle(cornerRadius: SettingsMetrics.tabCorner, style: .continuous)
                             .strokeBorder(Color(nsColor: SettingsPalette.selectedTabBorder), lineWidth: 1))
+                        .overlay {
+                            if scheme == .dark {
+                                RoundedRectangle(cornerRadius: SettingsMetrics.tabCorner, style: .continuous)
+                                    .strokeBorder(Color(white: 75 / 255), lineWidth: 0.5)
+                            }
+                        }
                         .shadow(color: .black.opacity(scheme == .light ? 0.12 : 0), radius: 6, y: 2)
                 }
             }

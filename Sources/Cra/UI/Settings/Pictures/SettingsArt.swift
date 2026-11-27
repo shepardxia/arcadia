@@ -1,8 +1,6 @@
 import SwiftUI
 
 enum SettingsArtwork {
-    static let general = image("PrefsGeneral")
-    static let links = image("LinksPrefPaneIcon")
     static let linksHeader = image("LittleArcHeroImage")
     static let max = image("MaxBanner")
 

@@ -1,28 +1,26 @@
 import AppKit
 import SwiftUI
 
-/// Arc 1.170's tab switcher, measured on a 1× display (27 Oct 2026, see
-/// docs/arc-reverse-engineering.md "Tab switcher").
+/// Arc 1.174's switcher uses contiguous cards, a 12 pt inset around each preview,
+/// and 16 pt of padding around the whole row.
 enum TabSwitcherMetrics {
     static let maxItems = 5
     /// ⌃Tab to panel: Arc showed it 0.18–0.26 s after the key; a 0.13 s tap never showed it.
     static let showDelay: TimeInterval = 0.15
-    static let card = CGSize(width: 180, height: 158)
-    static let thumbnail = CGSize(width: 158, height: 105)
-    static let thumbnailOrigin = CGPoint(x: 11.5, y: 12)
-    static let cardSpacing: CGFloat = 2
-    static let paddingH: CGFloat = 16.5
-    static let paddingV: CGFloat = 16
+    static let thumbnail = CGSize(width: 157.5, height: 105)
+    static let thumbnailOrigin = CGPoint(x: 12, y: 12)
+    static let card = CGSize(width: thumbnail.width + 2 * thumbnailOrigin.x, height: 158)
+    static let padding: CGFloat = 16
     static let cornerRadius: CGFloat = 24
     static let cardCornerRadius: CGFloat = 8
-    static let thumbnailCornerRadius: CGFloat = 6.5
+    static let thumbnailCornerRadius: CGFloat = 6
     static let favicon: CGFloat = 16
     /// A split's card (#554, Arc 1.172): its frame fills the thumbnail's place, the panes' own
     /// thumbnails inside it (SwitcherSplitLayout) have these corners.
     static let paneCornerRadius: CGFloat = 4.5
     static func panelSize(count: Int) -> CGSize {
         let n = CGFloat(max(count, 1))
-        return CGSize(width: paddingH * 2 + n * card.width + (n - 1) * cardSpacing, height: paddingV * 2 + card.height)
+        return CGSize(width: ceil(padding * 2 + n * card.width), height: padding * 2 + card.height)
     }
 
 }
@@ -108,7 +106,7 @@ final class TabSwitcherView: NSView {
         innerLine.frame = panel.bounds.insetBy(dx: 1, dy: 1)
         CATransaction.commit()
         for (i, c) in cards.enumerated() {
-            c.frame = NSRect(x: M.paddingH + CGFloat(i) * (M.card.width + M.cardSpacing), y: M.paddingV,
+            c.frame = NSRect(x: M.padding + CGFloat(i) * M.card.width, y: M.padding,
                              width: M.card.width, height: M.card.height)
         }
     }
@@ -124,6 +122,7 @@ private final class TabSwitcherCardView: NSView {
     var onHover: () -> Void = {}
     var onClick: () -> Void = {}
     private let lift = CALayer()
+    private let contactShadow = CALayer()
     private let thumb = CALayer()
     private let favicon = NSImageView()
     private let placeholder = NSView()
@@ -144,8 +143,14 @@ private final class TabSwitcherCardView: NSView {
         layer?.cornerRadius = M.cardCornerRadius
         layer?.cornerCurve = .continuous
         lift.shadowColor = NSColor.black.cgColor
-        lift.shadowRadius = 7
-        lift.shadowOffset = CGSize(width: 0, height: -3)
+        lift.shadowRadius = 9
+        lift.shadowOpacity = 0.2
+        lift.shadowOffset = CGSize(width: 0, height: -2)
+        contactShadow.shadowColor = NSColor.black.cgColor
+        contactShadow.shadowRadius = 2
+        contactShadow.shadowOpacity = 0.06
+        contactShadow.shadowOffset = lift.shadowOffset
+        lift.addSublayer(contactShadow)
         lift.cornerRadius = M.thumbnailCornerRadius
         lift.cornerCurve = .continuous
         thumb.cornerRadius = M.thumbnailCornerRadius
@@ -178,7 +183,6 @@ private final class TabSwitcherCardView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer?.backgroundColor = selected ? highlight.cgColor : nil
-        lift.shadowOpacity = dark ? 0.4 : 0.15
         if split {
             // Arc's split frame measured #161616 on the dark switcher, selected or not.
             thumb.contents = nil
@@ -284,6 +288,8 @@ private final class TabSwitcherCardView: NSView {
         lift.frame = NSRect(x: M.thumbnailOrigin.x, y: h - M.thumbnailOrigin.y - M.thumbnail.height,
                               width: M.thumbnail.width, height: M.thumbnail.height)
         lift.shadowPath = CGPath(roundedRect: lift.bounds, cornerWidth: M.thumbnailCornerRadius, cornerHeight: M.thumbnailCornerRadius, transform: nil)
+        contactShadow.frame = lift.bounds
+        contactShadow.shadowPath = lift.shadowPath
         thumb.frame = lift.bounds
         let panes = SwitcherSplitLayout.paneFrames(in: M.thumbnail, widths: paneWidths, orientation: orientation)
         for (l, f) in zip(paneThumbs, panes) {
@@ -293,7 +299,8 @@ private final class TabSwitcherCardView: NSView {
         // The title row fills what is left under the thumbnail, centred.
         let rowTop = M.thumbnailOrigin.y + M.thumbnail.height
         let mid = h - (rowTop + (h - rowTop) / 2)
-        let f = NSRect(x: 13.5, y: mid - M.favicon / 2, width: M.favicon, height: M.favicon)
+        let iconInset = M.thumbnailOrigin.x + 2
+        let f = NSRect(x: iconInset, y: mid - M.favicon / 2, width: M.favicon, height: M.favicon)
         favicon.frame = f
         placeholder.frame = f
         // Favicons read left to right below the card, including for stacked pages.
@@ -303,7 +310,7 @@ private final class TabSwitcherCardView: NSView {
             views.icon.frame = r
             views.placeholder.frame = r
         }
-        let tx = 13.5 + M.favicon + 8
+        let tx = f.maxX + 8
         title.frame = NSRect(x: tx - SidebarText.inset, y: mid - 17 / 2, width: bounds.width - tx - 10.5 + 2 * SidebarText.inset, height: 17)
         if !spacePill.isHidden {
             let pad: CGFloat = 6, icon: CGFloat = spaceIcon.isHidden ? 0 : 12, gap: CGFloat = spaceIcon.isHidden ? 0 : 4

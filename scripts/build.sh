@@ -128,6 +128,9 @@ if [ "${CRA_RELEASE:-}" != 1 ] && [ "${CRA_SIGN_IDENTITY:--}" = - ] && [ -d "$AR
   if [ -d "$ARC_REFERENCE/Contents/Resources/ARC_SiteControlCenter.bundle" ]; then
     cp -R "$ARC_REFERENCE/Contents/Resources/ARC_SiteControlCenter.bundle" "$APP/Contents/Resources/"
   fi
+  if [ -d "$ARC_REFERENCE/Contents/Resources/ARC_SidebarPlusButton.bundle" ]; then
+    cp -R "$ARC_REFERENCE/Contents/Resources/ARC_SidebarPlusButton.bundle" "$APP/Contents/Resources/"
+  fi
   if [ -d "$ARC_REFERENCE/Contents/Resources/ARC_SpaceCreation.bundle" ]; then
     cp -R "$ARC_REFERENCE/Contents/Resources/ARC_SpaceCreation.bundle" "$APP/Contents/Resources/"
   fi

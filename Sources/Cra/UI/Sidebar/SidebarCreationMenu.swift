@@ -53,6 +53,7 @@ struct SidebarCreationMenuColors {
 struct SidebarCreationMenuItem {
     let title: String
     let symbol: String
+    var artwork: String? = nil
     let shortcut: String
     let enabled: Bool
     let action: () -> Void
@@ -251,6 +252,33 @@ private final class SidebarCreationMenuWindow: NSWindow, CAAnimationDelegate {
 
 @MainActor
 final class SidebarCreationMenuView: NSView, ArcMenuContent {
+    private static let artworkBundle = Bundle.main.url(forResource: "ARC_SidebarPlusButton", withExtension: "bundle").flatMap(Bundle.init(url:))
+    // The reference folder has a full-width fold across its face.
+    private static let folderIcon: NSImage = {
+        let image = NSImage(size: .init(width: 24, height: 24), flipped: true) { _ in
+            let outline = NSBezierPath()
+            outline.move(to: .init(x: 2.85, y: 7.5))
+            outline.curve(to: .init(x: 5, y: 5.15), controlPoint1: .init(x: 2.85, y: 5.9), controlPoint2: .init(x: 3.5, y: 5.15))
+            outline.line(to: .init(x: 7.7, y: 5.15))
+            outline.curve(to: .init(x: 10.8, y: 6.65), controlPoint1: .init(x: 9.2, y: 5.15), controlPoint2: .init(x: 9.1, y: 6.65))
+            outline.line(to: .init(x: 18.95, y: 6.65))
+            outline.curve(to: .init(x: 21.05, y: 8.85), controlPoint1: .init(x: 20.5, y: 6.65), controlPoint2: .init(x: 21.05, y: 7.3))
+            outline.line(to: .init(x: 21.05, y: 17.1))
+            outline.curve(to: .init(x: 18.95, y: 19.15), controlPoint1: .init(x: 21.05, y: 18.55), controlPoint2: .init(x: 20.45, y: 19.15))
+            outline.line(to: .init(x: 5, y: 19.15))
+            outline.curve(to: .init(x: 2.85, y: 17.1), controlPoint1: .init(x: 3.45, y: 19.15), controlPoint2: .init(x: 2.85, y: 18.5))
+            outline.close()
+            outline.move(to: .init(x: 2.85, y: 10.05))
+            outline.line(to: .init(x: 21.05, y: 10.05))
+            outline.lineWidth = 1.7
+            NSColor.black.setStroke()
+            outline.stroke()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
+
     private let items: [SidebarCreationMenuItem]
     private let onPick: (Int?) -> Void
     private let rowOrigins: [CGFloat] = [8, 48, 105, 145, 202, 242]
@@ -278,9 +306,20 @@ final class SidebarCreationMenuView: NSView, ArcMenuContent {
             row.target = self
             row.action = #selector(choose(_:))
             row.tag = index
-            let icon = NSImageView(frame: NSRect(x: 9, y: 8, width: 24, height: 24))
-            icon.image = NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 20, weight: .medium))
+            let icon = NSImageView(frame: NSRect(x: 8, y: 8, width: 24, height: 24))
+            if let artwork = item.artwork.flatMap({ Self.artworkBundle?.image(forResource: $0) }) {
+                icon.image = artwork
+            } else if item.symbol == "folder" {
+                icon.image = Self.folderIcon
+            } else if item.symbol == "scribble" {
+                icon.image = NSImage(systemSymbolName: "scribble", accessibilityDescription: nil)?
+                    .withSymbolConfiguration(.init(pointSize: 24, weight: .semibold))
+                // The scribble sits low inside its symbol box. Centre its ink on the title line.
+                icon.frame.origin.y -= 1
+            } else {
+                icon.image = NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil)?
+                    .withSymbolConfiguration(.init(pointSize: 20, weight: .medium))
+            }
             icon.contentTintColor = item.enabled ? colors.ink : colors.disabled
             icon.imageScaling = .scaleProportionallyDown
             row.addSubview(icon)
@@ -318,27 +357,24 @@ final class SidebarCreationMenuView: NSView, ArcMenuContent {
         }
         colors.separator.setFill()
         for y: CGFloat in [96, 193] {
-            NSRect(x: 10, y: y, width: bounds.width - 20, height: 1).fill()
+            NSRect(x: 12, y: y, width: bounds.width - 24, height: 1).fill()
         }
         for (index, item) in items.enumerated() {
             let rect = rowRect(index)
             let ink = item.enabled ? colors.ink : colors.disabled
             let shortcutInk = item.enabled ? colors.shortcut : colors.disabled
             let text = item.title as NSString
-            let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: ink]
+            let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: ink]
             let height = text.size(withAttributes: attributes).height
             text.draw(at: NSPoint(x: 50, y: rect.midY - height / 2), withAttributes: attributes)
-            let shortcut = Self.shortcutText(item.shortcut) as NSString
-            let shortcutAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: shortcutInk,
-                                                                     .kern: 2.5]
+            let shortcut = item.shortcut as NSString
+            let shortcutAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: shortcutInk,
+                                                                     .kern: 2]
             let size = shortcut.size(withAttributes: shortcutAttributes)
-            // The kern also trails the last glyph; Arc's shortcuts end 21 pt from the edge.
-            shortcut.draw(at: NSPoint(x: bounds.width - 21 - size.width + 2.5, y: rect.midY - size.height / 2), withAttributes: shortcutAttributes)
+            // NSString includes its trailing kern in the measured width.
+            shortcut.draw(at: NSPoint(x: bounds.width - 20 - size.width + 2, y: rect.midY - size.height / 2), withAttributes: shortcutAttributes)
         }
     }
-
-    /// Arc's menu shows the key equivalents of its main menu: ⌃⇧= reads "⌃+".
-    static func shortcutText(_ display: String) -> String { display.replacingOccurrences(of: "⇧=", with: "+") }
 
     @objc private func choose(_ sender: NSButton) {
         if items[sender.tag].enabled { onPick(sender.tag) }

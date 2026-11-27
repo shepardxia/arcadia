@@ -27,7 +27,7 @@ enum SidebarCreationMenuTests {
         let entries = [
             ("New Space", "plus.rectangle.on.rectangle", "", true),
             ("New Folder", "folder", "", true),
-            ("New Easel", "scribble.variable", "⌃⇧E", true),
+            ("New Easel", "scribble", "⌃⇧E", true),
             ("New Boost", "paintbrush.pointed", "", false),
             ("New Split", "rectangle.split.2x1", "⌃⇧=", false),
             ("New Tab", "plus.rectangle", "⌘T", true),
@@ -51,8 +51,6 @@ enum SidebarCreationMenuTests {
         expect(picks.last == 5, "Up wraps from the first row to the last")
         _ = menu.handleKey(key(53))
         expect(picks.count == 5 && picks[4] == nil, "Escape dismisses without choosing a row")
-        expect(SidebarCreationMenuView.shortcutText("⌃⇧=") == "⌃+" && SidebarCreationMenuView.shortcutText("⌃⇧E") == "⌃⇧E",
-               "Arc shows Add Split View's ⌃⇧= as ⌃+")
         expect(!menu.handleKey(key(0, characters: "a")), "unhandled keys can reach the browser's shortcuts")
         let buttons = menu.subviews.compactMap { $0 as? NSButton }
         buttons[2].performClick(nil)

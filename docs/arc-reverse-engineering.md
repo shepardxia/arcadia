@@ -2621,12 +2621,16 @@ strings "Opens the tab switcher, where you can cycle through recent tabs like Co
   hover at 0.48 over it, shortcuts subtitle, disabled (121,120,129); titles 13 pt semibold white 51 pt in,
   shortcuts end 21 pt from the edge. Timings (static, disassembly): open 0.1 s scale from 0.95 + 0.05 s fade,
   close 0.07 s, curve (0.215, 0.61, 0.355, 1). The + (14×14, 2 pt arms) turns 45° into × with ≈13 % overshoot,
-  settled ≈0.18 s. Glyphs for Space, Tab, Split and Boost are Arc's own PDFs; Cra uses the nearest SF Symbols.
+  settled ≈0.18 s. Glyphs for Space, Tab, Split and Boost are Arc's own PDFs. The private build loads the four templates
+  from ARC_SidebarPlusButton.bundle.
   Cra: SidebarCreationMenu, CraCore ArcMenuTones.
 - [O live, 26 Nov 2026, Arc 1.174.2 offline copy, #822] The + menu follows the Mac's appearance, not only the space: the same
   light gold space opened it dark in Dark mode and light in Light mode (the copy run with -NSRequiresAquaSystemAppearance YES).
   Light: fill light.backgroundExtra (254,253,253), separators light.hover (226,220,198), shortcuts light.subtitle, titles and
   glyphs black, disabled rows ARC_ArcMenu.bundle's MenuDisabledText light value (171,171,171) (dark (121,120,129)).
+  The reporter’s Retina screenshot also shows the 24 pt icon frames centred 28 pt from the panel’s left,
+  13 pt medium titles, separators inset 12 pt, and the actual Split binding (⌃⇧=). Folder has a horizontal
+  fold across its face. The panel displays a customized binding as entered.
   Cra: ArcMenuTones(theme:dark:) from SystemAppearance, scenario plus-menu-appearance.
 - [O capture, Victor's screenshot] pressed cell: 34×32, ~6 pt circular corners, fill 39,33,51 over 21,14,34, i.e. white
   at ~7.8%.

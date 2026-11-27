@@ -1471,16 +1471,16 @@ final class SpaceDockView: NSView {
         let url = selected.flatMap { store.item($0)?.tab?.url }.flatMap(URL.init(string:))
         let canBoost = ["http", "https"].contains(url?.scheme?.lowercased() ?? "") && url?.host != nil
         let canSplit = selected.map { store.paneTabIDs(for: $0).count < store.splitPaneLimit } ?? false
-        let entries: [(String, String, String, Bool)] = [
-            ("newSpace", "New Space", "plus.rectangle.on.rectangle", true),
-            ("newFolder", "New Folder", "folder", true),
-            ("newEasel", "New Easel", "scribble", true),
-            ("newBoost", "New Boost", "paintbrush.pointed", canBoost),
-            ("addSplitView", "New Split", "rectangle.split.2x1", canSplit),
-            ("newTab", "New Tab", "plus.rectangle", true),
+        let entries: [(String, String, String, String?, Bool)] = [
+            ("newSpace", "New Space", "plus.rectangle.on.rectangle", "add-space", true),
+            ("newFolder", "New Folder", "folder", nil, true),
+            ("newEasel", "New Easel", "scribble", nil, true),
+            ("newBoost", "New Boost", "paintbrush.pointed", "boost_legacy", canBoost),
+            ("addSplitView", "New Split", "rectangle.split.2x1", "split-add-right", canSplit),
+            ("newTab", "New Tab", "plus.rectangle", "add-tab", true),
         ]
-        let items = entries.map { id, title, symbol, enabled in
-            SidebarCreationMenuItem(title: title, symbol: symbol, shortcut: KeyBindingRegistry.shared.action(id)?.primary?.display ?? "",
+        let items = entries.map { id, title, symbol, artwork, enabled in
+            SidebarCreationMenuItem(title: title, symbol: symbol, artwork: artwork, shortcut: KeyBindingRegistry.shared.action(id)?.primary?.display ?? "",
                                     enabled: enabled) { [actions] in actions.performAction(id) }
         }
         creationMenu.toggle(from: plus, items: items, colors: creationMenuColors()) { [weak plus] open in

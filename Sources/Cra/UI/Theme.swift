@@ -523,7 +523,7 @@ final class PagedGradientView: NSView {
             }
         } else {
             if swipe != 0 || !sameSpaces { stopTracking(); gradient.removeAnimation(forKey: Self.settleKey) }
-            noise.apply(textureAmounts)
+            noise.apply(textureAmounts, preserveSettle: swipe == 0 && sameSpaces)
             setColors(target)
         }
         drawBackdrop()

@@ -49,7 +49,7 @@ final class ThemeNoiseView: NSView {
         alphaValue = window.map { $0.isKeyWindow || $0.isMainWindow ? 1 : 0.25 } ?? 1
     }
 
-    func apply(_ opacities: [SpaceThemeTexture: Double], spring: CASpringAnimation? = nil) {
+    func apply(_ opacities: [SpaceThemeTexture: Double], spring: CASpringAnimation? = nil, preserveSettle: Bool = false) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -67,6 +67,7 @@ final class ThemeNoiseView: NSView {
                 layer?.addSublayer(tile)
                 patterns[texture] = tile
             }
+            if preserveSettle && tile.opacity == target { continue }
             let start = tile.presentation()?.opacity ?? tile.opacity
             tile.opacity = target
             if let animation = spring?.copy() as? CASpringAnimation, start != target {

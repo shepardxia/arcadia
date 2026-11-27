@@ -84,6 +84,14 @@ enum ThemeNoiseTests {
         check(opacities == [0.075, 0.60], "both textures are visible during a swipe")
         noise.apply([.denim: 0.30])
         check(noise.layer!.sublayers!.map(\.opacity).sorted() == [0, 0.30], "swipe reaches the new texture")
+        let spring = CASpringAnimation()
+        spring.duration = 1
+        noise.apply([.denim: 1], spring: spring)
+        let denim = noise.layer!.sublayers!.first { $0.opacity == 1 }!
+        noise.apply([.denim: 1], preserveSettle: true)
+        check(denim.animation(forKey: "settle") != nil, "a layout pass keeps the texture settling")
+        noise.apply([.denim: 1])
+        check(denim.animation(forKey: "settle") == nil, "resuming a gesture immediately takes over the texture")
         check(noise.hitTest(NSPoint(x: 5, y: 5)) == nil, "clicks pass through")
     }
 

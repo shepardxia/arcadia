@@ -413,6 +413,19 @@ final class SpaceListView: NSView, NSDraggingSource {
                 guard let img = self.favicons.image(forKey: key) else { return (nil, false) }
                 return (img, self.favicons.glyphIsDark(forKey: key) == palette.isDark)
             }
+            @MainActor func pageIcon(_ tab: TabData, showsIcon: Bool = true) -> (NSImage?, Bool) {
+                if Easel.id(fromURL: tab.url) != nil && tab.customIconKey == nil {
+                    return (NSImage(systemSymbolName: "pencil.and.scribble", accessibilityDescription: "Easel"), false)
+                }
+                let result = icon(tab.iconKey)
+                if result.0 == nil && showsIcon {
+                    let visible = self.placed(row).intersects(self.scrollView.contentView.bounds)
+                        && store.showsSpace(self.spaceID, in: self, window: window)
+                    SiteIconLoader.shared.want(.init(url: tab.url, iconKey: tab.iconKey, visible: visible, incognito: incognito),
+                                               into: self.favicons)
+                }
+                return result
+            }
             switch row.kind {
             case .folder:
                 let glyph = palette.folderColors(item.folderIcon)
@@ -428,17 +441,7 @@ final class SpaceListView: NSView, NSDraggingSource {
                 guard let tab = item.tab else { return nil }
                 let selected = row.selected, pinned = row.pinned
                 let navigatedAway = pinned && tab.url != tab.savedURL && !tab.savedURL.isEmpty
-                // An easel's row has an easel glyph, not a favicon (Arc's EaselCellView).
-                let (img, flip) = Easel.id(fromURL: tab.url) != nil && tab.customIconKey == nil
-                    ? (NSImage(systemSymbolName: "pencil.and.scribble", accessibilityDescription: "Easel"), false) : icon(tab.iconKey)
-                if img == nil {
-                    // A tab that never loaded here: its site's icon, the rows on screen before those near it
-                    // and those of spaces paged out of view.
-                    let visible = self.placed(row).intersects(self.scrollView.contentView.bounds)
-                        && store.showsSpace(self.spaceID, in: self, window: window)
-                    SiteIconLoader.shared.want(.init(url: tab.url, iconKey: tab.iconKey, visible: visible, incognito: incognito),
-                                               into: self.favicons)
-                }
+                let (img, flip) = pageIcon(tab)
                 let (homeImg, homeFlip) = navigatedAway ? icon(tab.customIconKey ?? FaviconKey.key(for: tab.savedURL)) : (img, flip)
                 let developerMode = store.settings.isDeveloperMode(url: tab.url)
                 // Tidy Tab Titles' rename: "Double-click to rename" under the new name for a few seconds.
@@ -466,10 +469,13 @@ final class SpaceListView: NSView, NSDraggingSource {
                     tidyRename: tidyRename))
             case .split:
                 let children = store.children(of: item.id).filter(\.isTab)
-                let cells = children.map { c -> SplitRowModel.Cell in
-                    let (img, flip) = icon(c.tab?.iconKey)
-                    let title = c.title == nil ? c.tab.map { TidyTitleRules.arc.tidy(c.displayTitle, url: $0.url) } ?? c.displayTitle : c.displayTitle
-                    return .init(id: c.id, title: title, icon: img ?? SidebarFaviconView.pagePlaceholder(for: c.tab?.url, dark: palette.isDark),
+                let splitIcon = item.split.flatMap { SpaceMenuIcon.image(emoji: $0.emoji ?? "", symbol: $0.symbol) }
+                let showsPaneIcons = item.title == nil && splitIcon == nil && renaming != item.id
+                let cells = children.compactMap { c -> SplitRowModel.Cell? in
+                    guard let tab = c.tab else { return nil }
+                    let (img, flip) = pageIcon(tab, showsIcon: showsPaneIcons)
+                    let title = c.title ?? TidyTitleRules.arc.tidy(c.displayTitle, url: tab.url)
+                    return .init(id: c.id, title: title, icon: img ?? SidebarFaviconView.pagePlaceholder(for: tab.url, dark: palette.isDark),
                                  flipIcon: flip, capturing: capturing.contains(c.id))
                 }
                 let selected = row.selected
@@ -480,7 +486,7 @@ final class SpaceListView: NSView, NSDraggingSource {
                     selected: selected, highlighted: selected && !placeholder,
                     focusRing: focusID.map { f in children.contains { $0.id == f } } ?? false,
                     cells: cells,
-                    icon: item.split.flatMap { SpaceMenuIcon.image(emoji: $0.emoji ?? "", symbol: $0.symbol) }))
+                    icon: splitIcon))
             default:
                 return nil
             }

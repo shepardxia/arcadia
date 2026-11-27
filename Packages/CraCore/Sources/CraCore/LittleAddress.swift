@@ -18,6 +18,16 @@ public enum LittleAddress {
     /// network at all (about:blank, a file, an internal page) are not warned about.
     public static func isInsecure(_ url: String) -> Bool {
         guard let parsed = URL(string: url), parsed.scheme?.lowercased() == "http" else { return false }
-        return parsed.host?.isEmpty == false
+        guard var host = parsed.host?.lowercased(), !host.isEmpty else { return false }
+        if host.hasSuffix(".") { host.removeLast() }
+        if host == "localhost" || host.hasSuffix(".localhost") { return false }
+        var v4 = in_addr()
+        if inet_aton(host, &v4) == 1 { return UInt32(bigEndian: v4.s_addr) >> 24 != 127 }
+        var v6 = in6_addr()
+        if inet_pton(AF_INET6, host, &v6) == 1 {
+            var loopback = in6addr_loopback
+            return memcmp(&v6, &loopback, MemoryLayout<in6_addr>.size) != 0
+        }
+        return true
     }
 }

@@ -443,7 +443,7 @@ final class CommandBarView: NSView {
         if let card {
             let s = LittleCard.closeSize
             closeTile.frame = NSRect(x: b.width - card.closeTrailing - s, y: (fh - s) / 2, width: s, height: s)
-            right = closeTile.frame.minX - 14
+            right = closeTile.frame.minX - 8
             end = closeTile.frame.minX - 8 + 21
         }
         if !info.isHidden {
@@ -477,6 +477,8 @@ final class CommandBarView: NSView {
         } else if compact {
             let th = ceil(text.field.intrinsicContentSize.height)
             text.field.frame = NSRect(x: x - 1.5, y: mid - th / 2, width: max(0, right - x), height: th)
+        } else if card != nil {
+            text.field.frame = NSRect(x: x - 1, y: mid - 11.5, width: max(0, right - x + 0.5), height: 21)
         } else if browserField {
             text.field.frame = NSRect(x: x, y: mid - 10.5, width: max(0, right - x), height: 21)
         } else {

@@ -40,6 +40,11 @@ struct LittleAddressTests {
     @Test func warnsOnlyAboutPlainHTTP() {
         #expect(LittleAddress.isInsecure("http://cra-measure.lvh.me:47110/page?e=link1"))
         #expect(LittleAddress.isInsecure("HTTP://EXAMPLE.COM/"))
+        #expect(LittleAddress.isInsecure("http://127.0.0.1.example.com/"))
+        #expect(LittleAddress.isInsecure("http://[fe80::1]/"))
+        for host in ["127.0.0.1", "127.1.2.3", "[::1]", "[0:0:0:0:0:0:0:1]", "localhost.", "sub.localhost"] {
+            #expect(!LittleAddress.isInsecure("http://\(host):8080/"), "\(host)")
+        }
         #expect(!LittleAddress.isInsecure("https://example.com/"))
         for url in ["about:blank", "chrome://version", "file:///Users/me/notes.html", "data:text/html,hello", "http:", ""] {
             #expect(!LittleAddress.isInsecure(url), "\(url)")

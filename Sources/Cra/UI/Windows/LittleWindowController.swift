@@ -56,6 +56,7 @@ final class LittleWindowActions {
     var promote: (UUID?) -> Void = { _ in }
     var togglePopup: () -> Void = {}
     var closePopup: () -> Void = {}
+    var showExtensions: (NSView) -> Void = { _ in }
     var showProfileMenu: (NSView) -> Void = { _ in }
     /// A two-finger swipe over the address bar let go (#495).
     var swipe: (LittleBarSwipe.Direction) -> Void = { _ in }
@@ -63,7 +64,7 @@ final class LittleWindowActions {
 
 /// Arc's Little Arc chrome, measured at 2x (window 1688×1010, profile "default").
 enum LittleMetrics {
-    static let barHeight: CGFloat = 46
+    static let barHeight: CGFloat = 47
     static let controlHeight: CGFloat = 30      // pill and button: y 8…38
     static let pillLeft: CGFloat = 83
     static let pillGap: CGFloat = 10            // pill → button
@@ -130,11 +131,10 @@ private extension NSColor {
 }
 
 extension LittleWindowState {
-    /// The strip's and the "Open in" menu's colours now: the page's colour, the space "Open in" names
-    /// and the Mac's appearance.
+    /// The toolbar follows macOS and the destination name follows its Space.
     func chromeTones(store: SidebarStore) -> LittleChromeTones {
         let space = store.space(targetSpaceID) ?? store.focusedSpace
-        return LittleChromeTones(page: themeColor, target: space.theme, systemDark: SystemAppearance.shared.isDark)
+        return LittleChromeTones(target: space.theme, systemDark: SystemAppearance.shared.isDark)
     }
 }
 
@@ -153,6 +153,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     private var keyboardLockEscape = KeyboardLockEscape()
     private let shell: LittleShellView
     /// The page's permission cards up (#371); each asks until it is answered or the window closes.
+    private var extensionsPopover: NSPopover?
     private var permissionCards: [PermissionPopover] = []
     private var favicon: NSImage?
     private var promoted = false
@@ -357,6 +358,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         actions.promote = { [weak self] sid in self?.promote(to: sid) }
         actions.togglePopup = { [weak self] in self?.togglePopup() }
         actions.closePopup = { [weak self] in self?.closePopup() }
+        actions.showExtensions = { [weak self] button in self?.showExtensions(from: button) }
         actions.showProfileMenu = { [weak self] v in self?.showProfileMenu(from: v) }
         // A swipe over the bar goes where Back (closing the window on its first page) and Forward go (#495).
         actions.swipe = { [weak self] direction in
@@ -772,7 +774,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
 
     /// A button held down (a drag begun on the bar), the "Open in" list or the command bar keeps the bar out.
     private var barHeld: Bool {
-        barTracker.shown && (NSEvent.pressedMouseButtons != 0 || state.popupOpen || commandBar.isOpen)
+        barTracker.shown && (NSEvent.pressedMouseButtons != 0 || state.popupOpen || extensionsPopover?.isShown == true || commandBar.isOpen)
     }
 
     /// The bar shows what the tracker says; `due` is when the tracker wants another look.
@@ -1734,6 +1736,51 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
 
     var profileName: String { store.profileName(state.profileID) }
 
+    var extensionProfile: String { store.profile(state.profileID)?.directoryName ?? "Default" }
+
+    var extensionEntries: [ExtensionStore.Entry] { ExtensionStore.shared.entries(inProfile: extensionProfile) }
+
+    private func showExtensions(from button: NSView) {
+        if let pop = extensionsPopover, pop.isShown { pop.performClose(nil); return }
+        let pop = NSPopover()
+        pop.behavior = .transient
+        pop.appearance = NSAppearance(named: SystemAppearance.shared.isDark ? .darkAqua : .aqua)
+        let entries = extensionEntries.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let list = LittleExtensionsList(entries: entries) { [weak self, weak pop] entry in
+            pop?.performClose(nil)
+            self?.runExtensionAction(entry.extensionID)
+        }
+        let host = NSHostingController(rootView: list)
+        pop.contentViewController = host
+        pop.contentSize = host.view.fittingSize
+        extensionsPopover = pop
+        pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    }
+
+    func runExtensionAction(_ id: String) {
+        guard let browser, let window, let toolbar = shell.toolbarHost as? LittleToolbarView,
+              let entry = extensionEntries.first(where: { $0.extensionID == id }) else { return }
+        let button = toolbar.extensionsButton
+        let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+        let anchor = NSPoint(x: frame.maxX, y: frame.minY)
+        let profile = extensionProfile
+        Task { [weak self] in
+            if await ExtensionActions.shared.run(id, on: browser, anchor: anchor, inDefaultProfile: profile == "Default") { return }
+            guard let self, self.browser === browser, self.extensionProfile == profile, window.isVisible,
+                  self.extensionEntries.contains(where: { $0.extensionID == id }) else { return }
+            let fallback = ExtensionLaunch.Extension(id: id, popupPath: entry.popupPath, optionsPath: entry.optionsPath)
+            switch ExtensionLaunch.fallback(fallback) {
+            case .popupWindow(let url):
+                ExtensionPageWindow.open(url: url, anchor: anchor, app: self.app, profilePath: browser.profilePath)
+            case .openTab(let url):
+                let main = self.app.useNormalWindow()
+                self.app.openExtensionPage(url, window: main.windowID, profile: profile)
+                main.showWindow(nil)
+            default: break
+            }
+        }
+    }
+
     /// The indicator's menu (LittleBrowserToolbarAction.showChangeProfileMenu): every profile,
     /// the page's ticked (ChangeProfileMenuOption.isCurrent).
     func showProfileMenu(from view: NSView) {
@@ -2027,6 +2074,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     func windowWillClose(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
         handBackFocus()  // closes that skip windowShouldClose: the page's own window.close()
+        extensionsPopover?.performClose(nil)
         stopBarLook()
         endPeek()
         if browser == nil { app.removeLittleWindow(self) }
@@ -2216,7 +2264,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         if !loading { state.progress = 0 }
         peekParent?.syncPeekAddress()
         // Peek's bar takes the page's colour as the main window's does (#629): its top-right corner.
-        if !loading, browser === self.browser {
+        if isPeek, !loading, browser === self.browser {
             ToolbarSampler.sample(browser, background: { [weak self] in self?.pageBackground }) { [weak self, weak browser] hex in
                 guard let self, let browser, browser === self.browser, !browser.isLoading else { return }
                 self.stripColor.sampled(hex)
@@ -2289,6 +2337,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
 
     func browser(_ browser: CraBrowser, didReportThemeColor hex: String) {
+        guard isPeek, browser === self.browser else { return }
         stripColor.sampled(hex)
         state.themeColor = stripColor.hex
     }
@@ -2299,7 +2348,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// The page window trails the shell during a fast resize; the gap shows the page's colour
     /// (Arc's canvas while a new page has none yet).
     func browser(_ browser: CraBrowser, didReportBackgroundColor hex: String) {
-        if browser === self.browser {
+        if isPeek, browser === self.browser {
             pageBackground = hex
             stripColor.background(hex)
             if state.themeColor != stripColor.hex { state.themeColor = stripColor.hex }
@@ -2885,7 +2934,7 @@ final class LittleShellView: NSView {
             CATransaction.commit()
         }
         toolbarHost.frame = barFrame(in: b)
-        let inset = fullscreen || isPeek ? 0 : LittleMetrics.edgeInset
+        let inset = floatsBar && !fullscreen && !isPeek ? LittleMetrics.edgeInset : 0
         // A floating bar takes no room: the page reaches the rim at the top as on the other sides.
         let top = floatsBar ? inset : barHeight
         page.frame = NSRect(x: inset, y: b.minY + inset, width: max(0, b.width - 2 * inset), height: max(0, b.height - top - inset))
@@ -2901,7 +2950,7 @@ final class LittleShellView: NSView {
     var pageCornerRadius: CGFloat {
         if isPeek { return PeekLayout.cornerRadius }
         guard let window = window as? LittleWindow, !window.styleMask.contains(.fullScreen) else { return 0 }
-        return max(0, window.systemCornerRadius - LittleMetrics.edgeInset)
+        return max(0, window.systemCornerRadius - (floatsBar ? LittleMetrics.edgeInset : 0))
     }
 }
 
@@ -3055,8 +3104,8 @@ final class LittleWindow: NSPanel {
         guard !styleMask.contains(.fullScreen) else { return }
         for (i, type) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
             guard let b = standardWindowButton(type), let sv = b.superview else { continue }
-            let target = NSPoint(x: 17 + CGFloat(i) * 22 - b.frame.width / 2, y: sv.bounds.height - LittleMetrics.barHeight / 2 - b.frame.height / 2)
-            if abs(b.frame.origin.x - target.x) > 0.5 || abs(b.frame.origin.y - target.y) > 0.5 { b.setFrameOrigin(target) }
+            let target = NSPoint(x: 17 + CGFloat(i) * 23 - b.frame.width / 2, y: sv.bounds.height - LittleMetrics.barHeight / 2 - b.frame.height / 2)
+            if abs(b.frame.origin.x - target.x) >= 0.5 || abs(b.frame.origin.y - target.y) >= 0.5 { b.setFrameOrigin(target) }
         }
     }
 }
@@ -3238,6 +3287,7 @@ final class LittleToolbarView: NSView {
     /// Told the strip's colours, for the window behind the page's rim and its traffic lights; at once when set.
     var onStrip: ((LittleChromeTones) -> Void)? { didSet { if let tones { onStrip?(tones) } } }
     private let urlLabel = NSTextField.sidebarLabel(size: 13)
+    var extensionsButton: NSView { puzzle }
     private let puzzle = LittleIconView(symbol: "puzzlepiece.extension", size: 15)
     private let link = LittleIconView(symbol: "link", size: 14)
     private let profileChip = LittleProfileChip()
@@ -3273,6 +3323,10 @@ final class LittleToolbarView: NSView {
         pill.addSubview(search)
         urlLabel.alignment = .center
         pill.addSubview(urlLabel)
+        puzzle.configure(label: "Extensions") { [weak self] in
+            if let self { self.actions.showExtensions(self.puzzle) }
+        }
+        link.configure(label: "Copy URL") { [weak self] in self?.actions.copyURL() }
         pill.addSubview(puzzle)
         pill.addSubview(link)
         pill.addSubview(profileChip)
@@ -3380,7 +3434,7 @@ final class LittleToolbarView: NSView {
         CATransaction.setDisableActions(true)
         gradient.frame = bounds
         CATransaction.commit()
-        let w = bounds.width, ch = LittleMetrics.controlHeight, y: CGFloat = 8
+        let w = bounds.width, ch = LittleMetrics.controlHeight, y = (bounds.height - ch) / 2
         // Open button: 10 + "Open in <space>" + 6 + ⌘O (5 + text + 5) + 8 | 1 | 29 (no ⌄ with one space).
         let tw = ceil(openLabel.attributedStringValue.size().width)
         let bw = ceil(badgeLabel.attributedStringValue.size().width) + 10
@@ -3462,7 +3516,8 @@ final class LittleToolbarView: NSView {
             let q = pill.convert(p, from: self)
             if link.frame.contains(q) { actions.copyURL() }
             else if !profileChip.isHidden, profileChip.frame.contains(q) { actions.showProfileMenu(profileChip) }
-            else if !puzzle.frame.contains(q) { actions.openCommandBar() }
+            else if puzzle.frame.contains(q) { actions.showExtensions(puzzle) }
+            else { actions.openCommandBar() }
         }
     }
 }
@@ -3548,6 +3603,17 @@ private final class LittleIconView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    private var press: (() -> Void)?
+
+    func configure(label: String, action: @escaping () -> Void) {
+        press = action
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(label)
+    }
+
+    override func accessibilityPerformPress() -> Bool { press?(); return press != nil }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

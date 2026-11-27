@@ -22,8 +22,9 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
         menu.removeAllItems()
         let store = ExtensionStore.shared
         store.reload()
-        let entries = app.main.extensionEntries.sorted { $0.name < $1.name }
-        let profile = app.main.profileDirectoryName, tab = app.main.selectedTabID
+        let little = app.keyLittleWindow.flatMap { $0.isPeek ? nil : $0 }
+        let entries = (little?.extensionEntries ?? app.main.extensionEntries).sorted { $0.name < $1.name }
+        let profile = little?.extensionProfile ?? app.main.profileDirectoryName, tab = little == nil ? app.main.selectedTabID : nil
         for e in entries {
             let item = NSMenuItem(title: e.name, action: #selector(runExtension(_:)), keyEquivalent: "")
             item.target = self
@@ -262,7 +263,8 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
     /// Dia runs the extension's toolbar action on the current tab (Chrome's popup, hung
     /// under the toolbar's right end); see MainWindowController.runExtensionAction.
     func runAction(id: String) {
-        app.main.runExtensionAction(id)
+        if let little = app.keyLittleWindow, !little.isPeek { little.runExtensionAction(id) }
+        else { app.main.runExtensionAction(id) }
     }
 
     @objc private func addExtension() { openTab("https://chromewebstore.google.com/category/extensions") }

@@ -4021,11 +4021,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     private func runExtensionCommand(_ event: NSEvent) -> Bool {
         let held = event.modifierFlags.intersection([.command, .option, .control])
-        guard !held.isEmpty, !event.isARepeat, let main, event.window === main.window || event.window?.parent === main.window else { return false }
+        guard !held.isEmpty, !event.isARepeat, let main, let source = event.window else { return false }
+        let little = littleWindows.first { !$0.isPeek && ($0.window === source || $0.window === source.parent) }
+        guard little != nil || source === main.window || source.parent === main.window else { return false }
+        let page = little == nil ? main.currentBrowser : little?.browser
         if extensionCommandPress == event.timestamp { return true }
         // chrome://extensions/shortcuts records a key by its press: Chrome holds its shortcuts back there.
-        if main.selectedTab?.tab?.url.hasPrefix("chrome://extensions") == true { return false }
-        let path = store.profilePath(profile: main.focusedSpace.profileID)
+        if page?.currentURL.hasPrefix("chrome://extensions") == true { return false }
+        let path = page?.profilePath
         guard let json = CraCEFRuntime.preference("extensions.commands", forProfile: path) else { return false }
         let bindings = ExtensionCommands.bindings(prefJSON: json)
         guard !bindings.isEmpty,
@@ -4034,14 +4037,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         extensionCommandPress = event.timestamp
         guard ExtensionCommands.opensPopup(binding.command) else {
             // Its own command: the engine delivers it to the extension with this page as the active tab (engine -19).
-            let page = main.currentBrowser
             let sent = page?.responds(to: #selector(CraBrowser.runExtensionCommand(_:extension:))) == true
                 && page?.runExtensionCommand(binding.command, extension: binding.extensionID) == true
             CraLog.note("extension command \(binding.extensionID.prefix(8)) \(binding.command): \(sent ? "sent" : "not sent")")
             return sent
         }
         CraLog.note("extension command \(binding.extensionID.prefix(8)): opens its popup")
-        main.runExtensionAction(binding.extensionID)
+        if let little { little.runExtensionAction(binding.extensionID) }
+        else { main.runExtensionAction(binding.extensionID) }
         return true
     }
 

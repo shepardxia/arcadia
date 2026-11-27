@@ -102,7 +102,7 @@ final class SuggestionEngine {
         var result = SuggestionResult(query: query)
         barProfile = profile(spaceShown: spaceShown)
         if q.isEmpty {
-            result.items = Array(recentSuggestions(excluding: currentTabID).prefix(Self.maxRows))
+            result.items = recentSuggestions(excluding: currentTabID)
             // Tab on the empty field lists the actions (Arc's typeTravel), with no hint at the end of it.
             result.scope = .actions
             return result
@@ -217,7 +217,7 @@ final class SuggestionEngine {
             TabSearchScope.Candidate(id: tab.id, score: q.isEmpty ? 0 : textScore(q, title: tab.displayTitle, url: tab.tab?.url ?? ""),
                                      lastActive: tab.tab?.timeLastActiveAt)
         }, typed: !q.isEmpty)
-        result.items = ranked.prefix(Self.maxRows).compactMap { byID[$0] }.map { tab in
+        result.items = ranked.prefix(CommandBarRowWindow.maxSuggestions).compactMap { byID[$0] }.map { tab in
             Suggestion(id: "tab:\(tab.id)", kind: .switchToTab(tab.id), title: tab.displayTitle, subtitle: Self.humanURL(tab.tab?.url ?? ""),
                        url: tab.tab?.url, faviconKey: tab.tab?.faviconKey, symbol: nil, trailing: "Switch to Tab", score: 0, spaceID: spaceID)
         }

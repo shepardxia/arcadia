@@ -353,13 +353,13 @@ final class FocusRingView: NSView {
 }
 
 /// Arc's card shadow, fitted to its captures (Arc 1.171, light space, 2x, GitHub #178): a
-/// Gaussian edge of 26 % black, 3.6 pt sigma, 0.8 pt low. Core Graphics' blur came out softer and
-/// lighter than its nominal sigma (fitted on Cra's own capture), hence 31 % and a 6.5 pt blur. Drawn as a
+/// Gaussian edge of 26 % black, 3.6 pt sigma, 0.8 pt low. The Core Graphics opacity and blur below
+/// fit the four straight edges of Arc 1.174's light page card in a 2x window capture. Drawn as a
 /// stretchable image, made once per corner radius and scale, so it costs nothing per frame and
 /// stretches with the card while its frame animates. The card's own area is cut out: a card
 /// whose page has not painted yet shows the window behind it, not the shadow.
 final class CardShadowView: NSView {
-    static let alpha: CGFloat = 0.31, blur: CGFloat = 6.5, drop: CGFloat = 0.8, sigma: CGFloat = 3.6
+    static let alpha: CGFloat = 0.30, blur: CGFloat = 6.8, drop: CGFloat = 0.8, sigma: CGFloat = 3.6
     /// How far the shadow reaches past the card.
     static let pad: CGFloat = ceil(3 * sigma + drop)
     var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { refresh() } } }

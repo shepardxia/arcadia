@@ -1332,9 +1332,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         guard let current = selectedTabID, current != id, store.item(current)?.isEmptyTab == false else { return }
         if store.paneTabIDs(for: current).contains(id) { store.selectTab(id, window: windowID); return }
         guard store.paneTabIDs(for: current).count < store.splitPaneLimit else { showToast("Cannot Add New Pane"); return }
-        let split = store.splitContaining(current).map { sp in store.addToSplit(sp.id, tabID: id, at: nil); return store.item(sp.id) }
-            ?? store.createSplit(with: [current, id], at: current, window: windowID)
-        store.selectTab(split.flatMap { store.paneID(for: id, in: $0) } ?? id, window: windowID)
+        if let pane = store.insertSplitPane(id, beside: current, window: windowID) {
+            store.selectTab(pane, window: windowID)
+        }
     }
 
     /// An open tab picked for Add Split View's empty pane (#645): it takes that pane's place, as a tab
@@ -1344,8 +1344,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             store.selectTab(id, window: windowID)
             return
         }
-        store.addToSplit(split.id, tabID: id, at: index, replacing: empty)
-        guard let joined = store.splitContaining(empty), let pane = store.paneID(for: id, in: joined) else {
+        guard let pane = store.addToSplit(split.id, tabID: id, at: index, replacing: empty) else {
             store.selectTab(id, window: windowID)
             return
         }
@@ -3044,9 +3043,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     func canAddPane(to source: UUID) -> Bool { store.paneTabIDs(for: source).count < store.splitPaneLimit }
 
     func joinSplit(_ tabID: UUID, with source: UUID) {
-        let split = store.splitContaining(source).map { sp in store.addToSplit(sp.id, tabID: tabID, at: nil); return store.item(sp.id) }
-            ?? store.createSplit(with: [source, tabID], at: source, window: windowID)
-        store.selectTab(split.flatMap { store.paneID(for: tabID, in: $0) } ?? tabID, window: windowID)
+        if let pane = store.insertSplitPane(tabID, beside: source, window: windowID) {
+            store.selectTab(pane, window: windowID)
+        }
     }
 
     private var peeks: [LittleWindowController] { app.littleWindows.filter { $0.peekParent === self } }
@@ -5756,7 +5755,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     private func openInSplit(_ s: Suggestion?, typed: String) -> Bool {
         guard let current = selectedTabID, store.item(current)?.isEmptyTab == false else { return false }
         if case .switchToTab(let id)? = s?.kind {
-            guard id != current, store.spaceID(ofItem: id) == store.spaceID(ofItem: current) else { return false }
+            guard id != current, store.spaceID(ofItem: id, window: windowID) == store.spaceID(ofItem: current, window: windowID) else { return false }
             if store.paneTabIDs(for: current).contains(id) {
                 store.selectTab(id, window: windowID)
                 return true
@@ -5768,9 +5767,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         }
         if case .switchToTab(let id)? = s?.kind {
             store.recordQuerySelection(query: commandBar.query, target: s?.url ?? "", profile: store.profileID(space: focusedSpaceID), window: windowID)
-            let split = store.splitContaining(current).map { sp in store.addToSplit(sp.id, tabID: id, at: nil); return store.item(sp.id) }
-                ?? store.createSplit(with: [current, id], at: current, window: windowID)
-            store.selectTab(split.flatMap { store.paneID(for: id, in: $0) } ?? id, window: windowID)
+            if let pane = store.insertSplitPane(id, beside: current, window: windowID) {
+                store.selectTab(pane, window: windowID)
+            }
             return true
         }
         guard let url = pageURL(s, typed: typed) else { return false }

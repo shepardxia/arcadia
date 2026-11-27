@@ -190,15 +190,9 @@ final class FolderPreviewController {
             store.selectTab(id, window: list.ui.windowID)
             return
         }
-        let split: SidebarItem?
-        if let s = store.splitContaining(current) {
-            store.addToSplit(s.id, tabID: id, at: nil)
-            split = store.item(s.id)
-        } else {
-            split = store.createSplit(with: [current, id], at: current, window: list.ui.windowID)
+        if let pane = store.insertSplitPane(id, beside: current, window: list.ui.windowID) {
+            store.selectTab(pane, window: list.ui.windowID)
         }
-        let pane = split.flatMap { store.paneID(for: id, in: $0) } ?? id
-        store.selectTab(pane, window: list.ui.windowID)
     }
 
     func duplicate(_ id: UUID) {

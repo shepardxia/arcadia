@@ -42,12 +42,13 @@ final class SplitDraggerHandleView: NSView {
 
     override func layout() {
         super.layout()
-        let b = bounds
-        if orientation == .horizontal {
-            pill.frame = NSRect(x: (b.width - Style.pillThickness) / 2, y: (b.height - Style.pillLength) / 2, width: Style.pillThickness, height: Style.pillLength)
-        } else {
-            pill.frame = NSRect(x: (b.width - Style.pillLength) / 2, y: (b.height - Style.pillThickness) / 2, width: Style.pillLength, height: Style.pillThickness)
-        }
+        pill.frame = Self.pillFrame(in: bounds, orientation: orientation)
+    }
+
+    static func pillFrame(in gap: CGRect, orientation: SplitOrientation) -> CGRect {
+        let width = orientation == .horizontal ? Style.pillThickness : Style.pillLength
+        let height = orientation == .horizontal ? Style.pillLength : Style.pillThickness
+        return CGRect(x: gap.midX - width / 2, y: gap.midY - height / 2, width: width, height: height)
     }
 
     /// The gap is narrow; accept hits a little outside it.

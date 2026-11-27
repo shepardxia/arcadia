@@ -107,6 +107,7 @@ final class ShellView: NSView {
     private(set) var dropPreview: SplitDropProposal.Insert?
     static let dropRegionID = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
     let dropRegion = SplitDropRegionView()
+    private let dropDividerInk = CAShapeLayer()
     /// The pane a drop would replace: Arc rings it as it rings the focused pane.
     var dropReplaceID: UUID? { didSet { if dropReplaceID != oldValue { updateFocusRings() } } }
     /// Panes without a page (Arc's tinted "Search or Enter URL…" pane).
@@ -701,6 +702,7 @@ final class ShellView: NSView {
         guard preview != dropPreview else { return }
         let opening = dropPreview == nil
         dropPreview = preview
+        if preview == nil { dropDividerInk.removeFromSuperlayer() }
         if preview != nil, dropRegion.superview !== contentContainer {
             dropRegion.isDark = isDarkTheme
             contentContainer.addSubview(dropRegion, positioned: .below, relativeTo: sidePanel)
@@ -746,7 +748,22 @@ final class ShellView: NSView {
     }
 
     private func layoutDropRegion(_ layout: SplitPaneLayout.Result, animated: Bool) {
-        guard !animatingPanes, let f = layout.frames[Self.dropRegionID] else { return }
+        guard !animatingPanes, let preview = dropPreview, let f = layout.frames[Self.dropRegionID] else { return }
+        // Arc shows the divider pill where the empty drop card meets a page. Ordinary
+        // dividers keep their hover behavior, and the preview accepts no mouse events.
+        let path = CGMutablePath()
+        for (index, gap) in layout.gaps.enumerated() where index == preview.index || index + 1 == preview.index {
+            let pill = SplitDraggerHandleView.pillFrame(in: gap, orientation: preview.orientation)
+            path.addRoundedRect(in: pill, cornerWidth: SplitDraggerHandleView.Style.pillThickness / 2,
+                                cornerHeight: SplitDraggerHandleView.Style.pillThickness / 2)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if dropDividerInk.superlayer == nil { contentContainer.layer?.addSublayer(dropDividerInk) }
+        dropDividerInk.frame = contentContainer.bounds
+        dropDividerInk.path = path
+        dropDividerInk.fillColor = SplitDraggerHandleView.Style.pillColor.cgColor
+        CATransaction.commit()
         dropRegion.cornerRadius = paneCornerRadius
         if animated { dropRegion.animator().frame = f } else if dropRegion.frame != f { dropRegion.frame = f }
         dropRegion.alphaValue = 1

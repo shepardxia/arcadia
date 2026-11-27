@@ -3827,10 +3827,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             // phase switch below; a stale .horizontal would eat the page's momentum and
             // scrolling would stop dead the moment the fingers lift.
             if event.phase == .began || event.phase == .mayBegin {
-                // A swipe whose end never came (a view took the gesture's last events) is let go
-                // now, so the sidebar isn't left between two pages.
-                if self.swipeTracking { self.endSpaceSwipe() }
-                if self.creationSwiping { self.endCreationSwipe() }
+                self.cancelSidebarSwipe()
                 self.swipeAxis = .vertical
             }
             // A mouse wheel only ever scrolls.
@@ -3907,7 +3904,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             case .ended, .cancelled:
                 if self.swipeAxis != .vertical { self.showListKnobs(after: ListKnobGate.shownAfterScroll) }
                 guard self.swipeAxis == .horizontal else { return event }
-                if self.creationSwiping { self.endCreationSwipe() } else { self.endSpaceSwipe() }
+                if event.phase == .cancelled {
+                    self.cancelSidebarSwipe()
+                } else {
+                    self.swipeSamples.removeAll { event.timestamp - $0.time > 0.08 }
+                    if self.creationSwiping { self.endCreationSwipe() } else if self.swipeTracking { self.endSpaceSwipe() }
+                }
                 return nil
             default:
                 return event
@@ -4635,6 +4637,27 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         if lift {
             liftNewSpacePull()
             sidebarUI.spaceSwipe = 0
+        }
+    }
+
+    /// The system took the gesture, or a new gesture started before the old one ended.
+    private func cancelSidebarSwipe() {
+        if creationSwiping {
+            creationSwiping = false
+            (shell.sidebarHost as? SidebarView)?.setCreationPull(0, animated: true)
+        }
+        guard swipeTracking else { return }
+        swipeTracking = false
+        newSpaceFullSince = nil
+        sidebarUI.newSpacePull = 0
+        let returnTo = librarySwipeToward ?? (sidebarUI.libraryPage == nil ? 0 : 1)
+        librarySwipeFrom = nil
+        librarySwipeToward = nil
+        swipeSpent = false
+        sidebarUI.spaceSettleVelocity = 0
+        sidebarUI.spaceSwipe = 0
+        if let reveal = liveLibraryReveal {
+            settleLibrary(from: reveal, velocity: 0, to: returnTo)
         }
     }
 

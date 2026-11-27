@@ -411,6 +411,7 @@ final class PagedGradientView: NSView {
     }
 
     private func swipeChanged() {
+        guard window?.isVisible == true else { needsLayout = true; return }
         if ui.spaceSwipe == 0 { pendingVelocity = ui.spaceSettleVelocity }
         // Under the fingers the tint follows at once; a settle waits for the space change.
         if ui.spaceSwipe != 0 { update() } else { needsLayout = true }

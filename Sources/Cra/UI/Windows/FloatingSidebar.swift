@@ -21,6 +21,7 @@ final class FloatingSidebarController {
     /// Out whatever the pointer does, for a scenario on screen (cra://debug?floatingSidebar=hold), where
     /// the real pointer is somewhere else and the poll would send the sidebar away.
     var heldOut = false
+    private let makeBackground: () -> NSView
     var palette: () -> SpacePalette
     /// Whether the browser window is in macOS full screen; the tests stand one in.
     lazy var windowFullScreen: () -> Bool = { [unowned self] in self.window.styleMask.contains(.fullScreen) }
@@ -61,7 +62,7 @@ final class FloatingSidebarController {
     private let slider = NSView()
     private let blur = NSVisualEffectView()
     private let lift = NSView()
-    private var gradientHost: PaletteBackgroundView?
+    private var gradientHost: NSView?
     private var trafficLights: FloatingTrafficLights?
     /// The floating sidebar's right edge drags its width, like the anchored sidebar's handle.
     private let resizeHandle = ResizeHandleView()
@@ -85,7 +86,8 @@ final class FloatingSidebarController {
         static let resizeHandleWidth: CGFloat = 6
     }
 
-    init(shell: ShellView, window: NSWindow, palette: @escaping () -> SpacePalette) {
+    init(shell: ShellView, window: NSWindow, palette: @escaping () -> SpacePalette, makeBackground: @escaping () -> NSView) {
+        self.makeBackground = makeBackground
         self.shell = shell
         self.window = window
         self.palette = palette
@@ -608,7 +610,7 @@ final class FloatingSidebarController {
         lift.wantsLayer = true
         lift.autoresizingMask = [.width, .height]
         slider.addSubview(lift)
-        let g = PaletteBackgroundView(palette: palette())
+        let g = makeBackground()
         g.autoresizingMask = [.width, .height]
         slider.addSubview(g)
         gradientHost = g
@@ -649,9 +651,12 @@ final class FloatingSidebarController {
     func refreshBackdrop() {
         guard panel != nil else { return }
         let pal = palette()
+        // Detached controls no longer inherit the Space appearance from ShellView.
+        let appearance: NSAppearance.Name = pal.isDark ? .darkAqua : .aqua
+        if slider.appearance?.name != appearance { slider.appearance = NSAppearance(named: appearance) }
         let t = CraTuning.shared
-        for v in [blur, lift, gradientHost as NSView?].compactMap({ $0 }) { v.frame = slider.bounds }
-        gradientHost?.palette = pal
+        for v in [blur, lift, gradientHost].compactMap({ $0 }) { v.frame = slider.bounds }
+        gradientHost?.needsLayout = true
         if let material = pal.windowMaterial {
             blur.isHidden = false
             lift.isHidden = true

@@ -3671,7 +3671,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         guard let window, floatingSidebar == nil else { return }
         let f = FloatingSidebarController(shell: shell, window: window, palette: { [weak self] in
             self?.focusedSpace.theme.palette ?? SpaceTheme.presets[0].palette
-        })
+        }, makeBackground: { [store, sidebarUI] in PagedGradientView(store: store, ui: sidebarUI) })
         // Also over a page in full screen, where the sidebar is out of sight (#315).
         f.sidebarHidden = { [weak self] in
             self.map { FloatingSidebarGeometry.mayReveal(sidebarShown: $0.sidebarVisible, pageFullscreen: $0.shell.contentFullscreen) } ?? false

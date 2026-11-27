@@ -15,7 +15,8 @@ enum FloatingSidebarTests {
         window.isReleasedWhenClosed = false
         let shell = ShellView(frame: NSRect(origin: .zero, size: window.frame.size))
         window.contentView = shell
-        let sidebar = FloatingSidebarController(shell: shell, window: window, palette: { SpacePalette() })
+        var palette = SpacePalette()
+        let sidebar = FloatingSidebarController(shell: shell, window: window, palette: { palette }, makeBackground: { NSView() })
         // No mouse button held, whatever the Mac's real mouse is doing: another test's drag made the hide checks fail.
         sidebar.pressedMouseButtons = { 0 }
         sidebar.sidebarHidden = { true }
@@ -33,6 +34,14 @@ enum FloatingSidebarTests {
         expect(sidebar.isShown && shell.sidebarDetached && panel.parent === window && panel.isVisible,
                "an old hide completion must not remove a newly revealed panel")
         expect(shell.sidebarHost.window === panel, "the revealed sidebar retains its native panel owner")
+
+        window.appearance = NSAppearance(named: .aqua)
+        for dark in [true, false] {
+            palette.isDark = dark
+            sidebar.refreshBackdrop()
+            let match = shell.sidebarHost.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
+            expect(match == (dark ? .darkAqua : .aqua), "the detached controls follow the Space when its appearance changes")
+        }
 
         // The floating sidebar's edge drags the width through the shell's handle.
         var saved: CGFloat?

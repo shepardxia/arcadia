@@ -1,4 +1,5 @@
 import AppKit
+import Lottie
 import SwiftUI
 
 /// Arc's Shortcuts tab (Arc 1.172.2, GitHub #372): "Start with the basics" and a button for the Essential Shortcuts,
@@ -11,9 +12,12 @@ struct ShortcutsPane: View {
     @Environment(KeyBindingRegistry.self) private var bindings
     @State private var query = ""
     @State private var selectedID: String?
+    @State private var recordingID: String?
+    @State private var recordingWindow: NSWindow?
+    @State private var keyMonitor: Any?
 
     private static let listWidth: CGFloat = 340
-    private static let rowHeight: CGFloat = 48
+    private static let rowHeight: CGFloat = 47
 
     var body: some View {
         VStack(spacing: 30) {
@@ -29,6 +33,11 @@ struct ShortcutsPane: View {
         .padding(.bottom, SettingsMetrics.paneBottom)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear(perform: openRequested)
+        .onDisappear(perform: stopRecording)
+        .onChange(of: query) { _, _ in stopRecording() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
+            if let window = note.object as? NSWindow, recordingWindow === window { stopRecording() }
+        }
         .onChange(of: nav.shortcut) { _, _ in openRequested() }
     }
 
@@ -36,6 +45,7 @@ struct ShortcutsPane: View {
     private func openRequested() {
         guard let id = nav.shortcut else { return }
         nav.shortcut = nil
+        stopRecording()
         query = ""
         selectedID = id
     }
@@ -60,13 +70,24 @@ struct ShortcutsPane: View {
 
     // MARK: List
 
-    /// Every action but Help's, by name; the ones the user changed first, as Arc's "Customized Shortcuts".
+    private func title(for action: KeyAction) -> String {
+        switch action.id {
+        case "closeTab": return "Archive Tab"
+        case "cast": return "Cast"
+        default: return action.name
+        }
+    }
+
     private var visible: [(title: String, actions: [KeyAction])] {
-        let all = bindings.actions.filter { $0.section != .help && ShortcutSearch.matches(query, name: $0.name, shortcuts: $0.shortcuts) }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let all = bindings.actions.filter { action in
+            action.section != .help && (ShortcutSearch.matches(query, name: title(for: action), shortcuts: action.shortcuts)
+                || (!query.isEmpty && action.name.localizedCaseInsensitiveContains(query)))
+        }.sorted { title(for: $0).localizedCaseInsensitiveCompare(title(for: $1)) == .orderedAscending }
         let customized = all.filter { bindings.isOverridden($0.id) }
         let rest = all.filter { !bindings.isOverridden($0.id) }
-        return [("Customized Shortcuts", customized), ("Default Shortcuts", rest)].filter { !$0.1.isEmpty }
+        let additional: Set<String> = ["favoriteTab", "allowAppleEventsJavaScript", "changeProfile"]
+        return [("Customized Shortcuts", customized), ("Default Shortcuts", rest.filter { !additional.contains($0.id) }),
+                ("Additional Shortcuts", rest.filter { additional.contains($0.id) })].filter { !$0.1.isEmpty }
     }
 
     private func conflicts(of a: KeyAction) -> [KeyAction] {
@@ -84,7 +105,7 @@ struct ShortcutsPane: View {
                     Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 14).frame(height: 46)
+            .padding(.horizontal, 14).frame(height: 40)
             .background(Color.primary.opacity(0.08))
             ScrollView(.vertical) {
                 LazyVStack(spacing: 0, pinnedViews: []) {
@@ -93,7 +114,7 @@ struct ShortcutsPane: View {
                             .padding(.leading, 16).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                         Rectangle().fill(Color.settingsHairline).frame(height: 1)
                         ForEach(Array(group.actions.enumerated()), id: \.element.id) { i, a in
-                            row(a)
+                            row(a).padding(.top, i == 0 ? 10 : 0)
                             if i < group.actions.count - 1 { SettingsCardDivider().padding(.horizontal, 14) }
                         }
                     }
@@ -102,29 +123,75 @@ struct ShortcutsPane: View {
         }
         .frame(width: Self.listWidth)
         .frame(maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: SettingsMetrics.cardCorner, style: .continuous).fill(Color(nsColor: SettingsPalette.card)))
+        .background(RoundedRectangle(cornerRadius: SettingsMetrics.cardCorner, style: .continuous).fill(Color(nsColor: SettingsPalette.window)))
         .clipShape(RoundedRectangle(cornerRadius: SettingsMetrics.cardCorner, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: SettingsMetrics.cardCorner, style: .continuous).strokeBorder(Color.settingsHairline, lineWidth: 1))
     }
 
     private func row(_ a: KeyAction) -> some View {
         let selected = a.id == selectedID
-        return Button { selectedID = a.id } label: {
-            HStack(spacing: 8) {
-                Text(a.name).font(.system(size: 13)).lineLimit(1)
-                Spacer(minLength: 8)
-                Text(a.shortcuts.isEmpty ? "---" : a.shortcuts.map(\.display).joined(separator: " "))
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Color.black.opacity(0.6))
+        return HStack(spacing: 8) {
+            Button {
+                stopRecording()
+                selectedID = a.id
+            } label: {
+                Text(title(for: a)).font(.system(size: 13)).lineLimit(1)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            Button {
+                if recordingID == a.id { stopRecording() } else { record(a) }
+            } label: {
+                Text(recordingID == a.id ? "Press keys…" : a.shortcuts.isEmpty ? "---" : a.shortcuts.map(\.display).joined(separator: " "))
+                    .font(.system(size: recordingID == a.id ? 10 : 12, weight: .medium))
+                    .foregroundStyle(recordingID == a.id ? Color.settingsBlue : Color.black.opacity(0.6))
                     .frame(width: 64, height: 24)
                     .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(Color.white))
             }
-            .padding(.horizontal, 24)
-            .frame(height: Self.rowHeight)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? Color(nsColor: SettingsPalette.selectedRow) : Color.clear)
-                .padding(.horizontal, 8))
-            .contentShape(Rectangle())
+            .accessibilityLabel("Change shortcut for " + title(for: a))
+            .accessibilityValue(a.shortcuts.map(\.display).joined(separator: ", "))
+            .help("Click, then press the new shortcut. Esc cancels, ⌫ removes it.")
         }
+        .padding(.horizontal, 24)
+        .frame(height: Self.rowHeight)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? Color(nsColor: SettingsPalette.selectedRow) : Color.clear)
+            .padding(.horizontal, 8))
         .buttonStyle(.plain)
+        .contextMenu {
+            Button("Reset Shortcut to Default") {
+                stopRecording()
+                bindings.resetShortcuts(for: a.id)
+            }
+            .disabled(!bindings.isOverridden(a.id))
+        }
+    }
+
+    private func record(_ a: KeyAction) {
+        stopRecording()
+        selectedID = a.id
+        guard let window = NSApp.keyWindow else { return }
+        recordingWindow = window
+        recordingID = a.id
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak window] event in
+            guard let window, event.window === window else { return event }
+            switch event.keyCode {
+            case 53: break
+            case 51, 117: bindings.setShortcuts([], for: a.id)
+            default:
+                guard let shortcut = Shortcut.from(event: event) else { return nil }
+                bindings.setShortcuts([shortcut], for: a.id)
+            }
+            stopRecording()
+            return nil
+        }
+    }
+
+    private func stopRecording() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+        recordingWindow = nil
+        recordingID = nil
     }
 
     // MARK: Detail
@@ -140,14 +207,13 @@ struct ShortcutsPane: View {
                     BigKeyCap(glyph: cap, dim: a != nil && caps.isEmpty)
                 }
             }
-            Text(a?.name ?? "Custom Shortcuts").font(.system(size: 14, weight: .semibold))
+            Text(a.map { title(for: $0) } ?? "Custom Shortcuts").font(.system(size: 14, weight: .semibold))
                 .padding(.top, 22)
-            Text(a.map { ShortcutDescriptions.text(for: $0) } ?? "Change shortcuts for your favorite actions, and even choose whether Cra or a website takes priority.")
+            Text(a.map { ShortcutDescriptions.text(for: $0) } ?? "Change shortcuts for your favorite actions, and even choose whether Arc or a website takes priority.")
                 .font(.system(size: 12)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 6)
             if let a {
-                ShortcutRecorder(action: a).padding(.top, 14)
                 let c = conflicts(of: a)
                 if !c.isEmpty {
                     Text((c.count == 1 ? "This shortcut conflicts with another shortcut: " : "This shortcut conflicts with other shortcuts: ")
@@ -191,10 +257,10 @@ struct ShortcutsPane: View {
         return VStack(alignment: .leading, spacing: 0) {
             Rectangle().fill(Color.settingsHairline).frame(height: 1)
                 .padding(.top, 22)
-            Picker("Priority", selection: Binding(get: { p }, set: { bindings.setPriority($0, for: a.id) })) {
+            SettingsChoiceMenu(title: "Priority", displayValue: p.title, width: 143,
+                               selection: Binding(get: { p }, set: { bindings.setPriority($0, for: a.id) })) {
                 ForEach(ShortcutPriority.allCases, id: \.self) { Text($0.title).tag($0) }
             }
-            .labelsHidden().fixedSize()
             .padding(.top, 16)
             Text(p.subtitle)
                 .font(.system(size: 12)).foregroundStyle(.secondary)
@@ -208,6 +274,7 @@ struct ShortcutsPane: View {
 private struct BigKeyCap: View {
     let glyph: String
     var dim = false
+    private static let smile = ShortcutSmile.load()
     private static let rim = Color(.sRGB, red: 0.1, green: 0.38, blue: 0.9)
 
     var body: some View {
@@ -217,8 +284,11 @@ private struct BigKeyCap: View {
                 .fill(LinearGradient(colors: [Color(.sRGB, red: 0.86, green: 0.92, blue: 1), Color(.sRGB, red: 0.7, green: 0.8, blue: 0.97)], startPoint: .top, endPoint: .bottom))
                 .padding(.init(top: 4, leading: 4, bottom: 8, trailing: 4))
             Group {
-                if glyph == "☺" { Image(systemName: "face.smiling").font(.system(size: 26, weight: .semibold)) }
-                else { Text(glyph).font(.system(size: glyph.count > 2 ? 20 : 30, weight: .bold)) }
+                if glyph == "☺", let smile = Self.smile {
+                    ShortcutSmile(layer: smile).frame(width: 48, height: 48)
+                } else if glyph == "☺" {
+                    Image(systemName: "face.smiling").font(.system(size: 26, weight: .semibold))
+                } else { Text(glyph).font(.system(size: glyph.count > 2 ? 20 : 30, weight: .bold)) }
             }
             .foregroundStyle(Self.rim)
             .offset(y: -2)
@@ -229,52 +299,37 @@ private struct BigKeyCap: View {
     }
 }
 
-/// Records a new shortcut: click it, then press the new keys; Esc cancels, ⌫ removes the shortcut.
-struct ShortcutRecorder: View {
-    let action: KeyAction
-    @Environment(KeyBindingRegistry.self) private var bindings
-    @State private var recording = false
-    @State private var monitor: Any?
+/// The face on the unassigned keycap blinks and smiles over a five-second loop.
+private struct ShortcutSmile: View {
+    let layer: LottieAnimationLayer
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var start = Date()
+
+    static func load() -> LottieAnimationLayer? {
+        guard let animation = LottieAnimation.named("smiley", subdirectory: "brand/settings") else { return nil }
+        let layer = LottieAnimationLayer(animation: animation, configuration: .init(renderingEngine: .mainThread))
+        layer.bounds = animation.bounds
+        // A standalone animation layer has no LottieAnimationView to center its content.
+        layer.sublayers?.first?.position = CGPoint(x: animation.bounds.midX, y: animation.bounds.midY)
+        let blue = ColorValueProvider(LottieColor(r: 0, g: 0.48, b: 1, a: 1))
+        layer.setValueProvider(blue, keypath: AnimationKeypath(keypath: "**.Color"))
+        return layer
+    }
 
     var body: some View {
-        Button {
-            recording ? stop() : start()
-        } label: {
-            Text(recording ? "Press keys…" : (action.shortcuts.isEmpty ? "Record Shortcut" : "Change Shortcut"))
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(recording ? Color.settingsBlue : Color.primary)
-                .frame(maxWidth: .infinity)
-                .frame(height: SettingsMetrics.controlHeight)
-                .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(Color.primary.opacity(0.1)))
-                .overlay(RoundedRectangle(cornerRadius: 5.5, style: .continuous).strokeBorder(recording ? Color.settingsBlue : Color.clear))
-                .contentShape(Rectangle())
+        TimelineView(.animation(minimumInterval: 1 / 30.0, paused: reduceMotion)) { tick in
+            Canvas { context, size in
+                guard let animation = layer.animation else { return }
+                let elapsed = max(0, tick.date.timeIntervalSince(start))
+                let progress = reduceMotion ? 0 : elapsed.truncatingRemainder(dividingBy: animation.duration) / animation.duration
+                layer.currentFrame = animation.frameTime(forProgress: progress)
+                layer.forceDisplayUpdate()
+                context.withCGContext { cg in
+                    cg.scaleBy(x: size.width / layer.bounds.width, y: size.height / layer.bounds.height)
+                    layer.render(in: cg)
+                }
+            }
         }
-        .buttonStyle(.plain)
-        .help("Click, then press the new shortcut. Esc cancels, ⌫ removes it.")
-        .onChange(of: action.id) { _, _ in stop() }
-        .onDisappear { stop() }
-    }
-
-    private func start() {
-        recording = true
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
-            handle(e)
-            return nil
-        }
-    }
-
-    private func stop() {
-        recording = false
-        if let m = monitor { NSEvent.removeMonitor(m) }
-        monitor = nil
-    }
-
-    private func handle(_ e: NSEvent) {
-        if e.keyCode == 53 { stop(); return }                               // esc
-        if e.keyCode == 51 || e.keyCode == 117 { bindings.setShortcuts([], for: action.id); stop(); return }  // ⌫ / ⌦
-        guard let s = Shortcut.from(event: e) else { return }
-        bindings.setShortcuts([s], for: action.id)
-        stop()
     }
 }
 
@@ -300,7 +355,7 @@ enum ShortcutDescriptions {
         "newFolder": "Create a folder in the sidebar.",
         "newSpace": "Create a new space.",
         "closeWindow": "Close the current window.",
-        "closeTab": "Close the current tab.",
+        "closeTab": "Closes the tab or window that’s in focus.",
         "capturePage": "Take a screenshot of the page.",
         "print": "Print the page.",
         "copyURL": "Copy the page’s URL.",

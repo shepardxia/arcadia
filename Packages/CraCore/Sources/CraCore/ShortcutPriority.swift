@@ -13,20 +13,20 @@ public enum ShortcutPriority: String, CaseIterable, Codable, Hashable, Sendable 
     case useBoth = "promptAfterConsumedByWebView"
     case preferWebsites = "low"
 
-    /// The pop-up's item: Arc's names, with Cra for Arc.
+    /// The pop-up's item: Arc's names.
     public var title: String {
         switch self {
-        case .preferCra: "Prefer Cra"
+        case .preferCra: "Prefer Arc"
         case .useBoth: "Use Both"
         case .preferWebsites: "Prefer Websites"
         }
     }
 
-    /// The line under the pop-up: Arc's wording, with Cra for Arc.
+    /// The line under the pop-up: Arc's wording.
     public var subtitle: String {
         switch self {
-        case .preferCra: "When shortcuts conflict, Cra wins."
-        case .useBoth: "Press this shortcut once to use the website’s shortcut. Press it twice to use Cra’s shortcut."
+        case .preferCra: "When shortcuts conflict, Arc wins."
+        case .useBoth: "Press this shortcut once to use the website’s shortcut. Press it twice to use Arc’s shortcut."
         case .preferWebsites: "When shortcuts conflict, the website wins."
         }
     }

@@ -78,7 +78,7 @@ final class SettingsWindowController: NSWindowController {
     func showToast(_ text: String, colors: ShinyToast.Colors) {
         guard let window, let content = window.contentView else { return }
         var pane = content.convert(content.bounds, to: nil)
-        pane.size.height -= SettingsMetrics.tabBarTop + SettingsMetrics.tabBarHeight + 1
+        pane.size.height -= SettingsMetrics.tabBarTop + SettingsMetrics.tabBarHeight
         toast.show(text, page: pane, in: window, colors: colors)
     }
 
@@ -169,7 +169,9 @@ struct SettingsRoot: View {
             SettingsTabBar(nav: nav)
                 .padding(.top, SettingsMetrics.tabBarTop)
                 .frame(height: SettingsMetrics.tabBarTop + SettingsMetrics.tabBarHeight, alignment: .top)
-            Rectangle().fill(Color(nsColor: SettingsPalette.tabLine)).frame(height: 1)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(Color(nsColor: SettingsPalette.tabLine)).frame(height: 1)
+                }
             pane
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 // Scroll views can draw into the ignored titlebar safe area. Keep every
@@ -251,6 +253,10 @@ private struct SettingsTabButton: View {
                     case .general, .links:
                         Image(nsImage: tab == .general ? SettingsArtwork.general : SettingsArtwork.links)
                             .renderingMode(.template).resizable().frame(width: 24, height: 24)
+                    case .max where SettingsArtwork.maxIcon != nil, .icon where SettingsArtwork.arcIcon != nil:
+                        if let icon = tab == .max ? SettingsArtwork.maxIcon : SettingsArtwork.arcIcon {
+                            Image(nsImage: icon).renderingMode(.template).resizable().scaledToFit().frame(width: 24, height: 24)
+                        }
                     default:
                         Image(systemName: tab.symbol).font(.system(size: 18, weight: .medium))
                     }

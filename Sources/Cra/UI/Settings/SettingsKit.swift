@@ -36,6 +36,7 @@ enum SettingsPalette {
     static let card = dynamic(dark: p3(34, 33, 56), light: p3(251, 251, 251))
     static let hairline = dynamic(dark: p3(56, 55, 76), light: p3(226, 226, 226))
     static let button = dynamic(dark: p3(45, 44, 66), light: p3(239, 239, 239))
+    static let popup = dynamic(dark: p3(48, 47, 67), light: p3(236, 236, 236))
     static let selectedTab = dynamic(dark: p3(38, 37, 65), light: .white)
     static let selectedTabBorder = dynamic(dark: hairline, light: .white)
     static let selectedRow = dynamic(dark: p3(32, 38, 67), light: p3(237, 244, 255))
@@ -50,6 +51,33 @@ extension Color {
     static let settingsBlue = Color(nsColor: .systemBlue)
     static let settingsWindow = Color(nsColor: SettingsPalette.window)
     static let settingsHairline = Color(nsColor: SettingsPalette.hairline)
+}
+
+struct SettingsChoiceMenu<Value: Hashable, Options: View>: View {
+    let title: String
+    let displayValue: String
+    let width: CGFloat
+    @Binding var selection: Value
+    @ViewBuilder var options: () -> Options
+
+    var body: some View {
+        Menu {
+            Picker(title, selection: $selection) { options() }
+                .pickerStyle(.inline).labelsHidden()
+        } label: {
+            HStack {
+                Text(displayValue)
+                Spacer()
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold))
+            }
+            .font(.system(size: 13)).padding(.horizontal, 12)
+            .frame(width: width, height: SettingsMetrics.controlHeight)
+            .background(Color(nsColor: SettingsPalette.popup), in: RoundedRectangle(cornerRadius: 5.5))
+        }
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(displayValue)
+    }
 }
 
 /// The 24-point rectangular action buttons used inside Arc's Settings panes.
@@ -414,22 +442,19 @@ struct SettingsBlurb: View {
     }
 }
 
-/// The picture bands at the top of Arc's Max and Links panes end in a wavy edge, a scallop every 17 pt.
+/// The lower edge of Arc’s Max banner repeats every 20 pt, with 5 pt between peak and trough.
 struct SettingsScallopedBand: Shape {
-    var wave: CGFloat = 4
-    var period: CGFloat = 17
     func path(in rect: CGRect) -> Path {
         var p = Path()
-        let base = rect.maxY - wave
+        let middle = rect.maxY - 3
         p.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.maxX, y: base))
-        var x = rect.maxX
-        while x > rect.minX {
-            let next = max(x - period, rect.minX)
-            p.addQuadCurve(to: CGPoint(x: next, y: base), control: CGPoint(x: (x + next) / 2, y: base + wave * 2))
-            x = next
+        p.addLine(to: CGPoint(x: rect.minX, y: middle))
+        var x = rect.minX
+        while x < rect.maxX {
+            x = min(x + 0.5, rect.maxX)
+            p.addLine(to: CGPoint(x: x, y: middle - 2.5 * sin((x - rect.minX) * .pi / 10)))
         }
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
         p.closeSubpath()
         return p
     }

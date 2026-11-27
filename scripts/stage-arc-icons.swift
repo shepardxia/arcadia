@@ -45,3 +45,21 @@ for (id, name) in [("original", "Original"), ("candy", "Candy"), ("hologram", "H
     // The preview catalog has separate hand-drawn standard and Retina renditions.
     try preview.write(to: previews.appendingPathComponent(id + ".tiff"))
 }
+
+// These images accompany working controls in the Settings window. Keep all native scales.
+let settings = output.appendingPathComponent("brand/settings", isDirectory: true)
+try files.createDirectory(at: settings, withIntermediateDirectories: true)
+let settingsImages = [
+    ("ARCClients_BaseAssets", ["ArcASettings", "MaxFlower", "MaxFlowerIcon"]),
+    ("ARCUI_ARCUI", ["TidyTabsPreview", "InstantLinksPreview", "HoverCardPreview",
+                     "RenameTabTitlesPreview", "DownloadRenamePreview", "ChatGPTSiteSearchPreview"]),
+    ("ARC_PreferencesFeature", ["grain"]),
+]
+for (bundleName, names) in settingsImages {
+    guard let url = app.url(forResource: bundleName, withExtension: "bundle"),
+          let bundle = Bundle(url: url) else { continue }
+    for name in names {
+        guard let data = bundle.image(forResource: name)?.tiffRepresentation(using: .lzw, factor: 1) else { continue }
+        try data.write(to: settings.appendingPathComponent(name + ".tiff"))
+    }
+}

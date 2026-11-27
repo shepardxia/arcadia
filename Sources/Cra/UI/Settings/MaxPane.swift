@@ -25,23 +25,37 @@ struct MaxPane: View {
                 VStack(alignment: .leading, spacing: 0) {
                     MaxBanner()
                     VStack(alignment: .leading, spacing: 0) {
-                        SettingsBlurb("Let Arc do more for you with Max, so you can do less. Power up your browsing with AI and spend time on the things that matter — on or off screen.")
-                            .padding(.top, 20)
+                        Text("Let Arc do more for you with Max, so you can do less. Power up your browsing with AI and spend time on the things that matter — on or off screen.")
+                            .font(.system(size: 13))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 5)
+                            .padding(.top, 26)
                         SettingsCard {
                             SettingsCardRow {
                                 HStack(spacing: 10) {
-                                    Image(systemName: MaxPane.glyph).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
-                                        .frame(width: 24, height: 24)
-                                        .background(RoundedRectangle(cornerRadius: 5.5).fill(Color.blue))
+                                    Group {
+                                        if let flower = SettingsArtwork.maxFlower {
+                                            Image(nsImage: flower).resizable().frame(width: 16, height: 16)
+                                        } else {
+                                            Image(systemName: MaxPane.glyph).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                                        }
+                                    }
+                                    .frame(width: 24, height: 24)
+                                    .background(RoundedRectangle(cornerRadius: 5.5).fill(MaxBanner.blue))
                                     Text("Enable Max").font(.system(size: 13))
                                 }
                             } trailing: {
-                                Button(MaxMasterSwitch.title(features)) {
+                                Button {
                                     let on = MaxMasterSwitch.pressTurnsOn(features)
                                     Task { await store.setMaxFeatures(on, profile: profile) }
+                                } label: {
+                                    Text(MaxMasterSwitch.title(features)).font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(MaxMasterSwitch.isEmphasised(features) ? Color.white : Color.primary)
+                                        .frame(width: 116, height: 27)
+                                        .background(MaxMasterSwitch.isEmphasised(features) ? MaxBanner.blue : Color(nsColor: SettingsPalette.button),
+                                                    in: RoundedRectangle(cornerRadius: 5.5))
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .tint(MaxMasterSwitch.isEmphasised(features) ? Color.blue : .gray)
+                                .buttonStyle(.plain)
                                 .disabled(!ready)
                             }
                             SettingsCardDivider()
@@ -50,31 +64,31 @@ struct MaxPane: View {
                                     .toggleStyle(.arcSwitch).labelsHidden()
                             }
                         }
-                        .padding(.top, 20)
+                        .padding(.top, 24)
                         SettingsFeatureCard {
                             SettingsSwitchRow("Tidy Tabs",
                                               detail: Text("Press the \(Image(nsImage: BroomGlyph.image).renderingMode(.template)) icon to let your Sidebar organize itself whenever you have six or more Today Tabs."),
-                                              isOn: $store.settings.tidyTabs, enabled: available) { TidyTabsPicture() }
+                                              isOn: $store.settings.tidyTabs, enabled: available) { MaxFeaturePreview.tidyTabs }
                             SettingsCardDivider()
                             SettingsSwitchRow(InstantLinks.settingsTitle, detail: InstantLinks.settingsDetail,
-                                              isOn: $store.settings.instantLinks, enabled: available) { InstantLinksPicture() }
+                                              isOn: $store.settings.instantLinks, enabled: available) { MaxFeaturePreview.instantLinks }
                             SettingsCardDivider()
                             SettingsSwitchRow("5-Second Previews",
                                               detail: "Instant summaries appear when you hover over links on certain websites (Google results, X and Hacker News). Or hold Shift while hovering to preview any link.",
-                                              isOn: $store.settings.fiveSecondPreviews, enabled: available) { FiveSecondPreviewsPicture() }
+                                              isOn: $store.settings.fiveSecondPreviews, enabled: available) { MaxFeaturePreview.fiveSecondPreviews }
                             SettingsCardDivider()
                             SettingsSwitchRow("Tidy Tab Titles",
                                               detail: "Have your tabs automatically renamed with tidier, shorter titles when you Pin them.",
-                                              isOn: $store.settings.tidyTabTitles, enabled: available) { TidyTabTitlesPicture() }
+                                              isOn: $store.settings.tidyTabTitles, enabled: available) { MaxFeaturePreview.tidyTabTitles }
                             SettingsCardDivider()
                             SettingsSwitchRow("Tidy Downloads",
                                               detail: "Keep your many files more organized with smartly renamed downloads — and make them a little easier to find later.",
-                                              isOn: $store.settings.tidyDownloads, enabled: available) { TidyDownloadsPicture() }
+                                              isOn: $store.settings.tidyDownloads, enabled: available) { MaxFeaturePreview.tidyDownloads }
                             SettingsCardDivider()
                             SettingsSwitchRow(ChatGPTCommandSearch.title,
                                               detail: "Add ChatGPT to your Search suggestions, or start typing “ChatGPT”, hit Tab, to ask any question instantly.",
                                               isOn: Binding(get: { enabledChat }, set: { setChat($0, profile: profile) })) {
-                                ChatGPTPreviewPicture()
+                                MaxFeaturePreview.chatGPT
                             } below: {
                                 if !store.profiles.isEmpty {
                                     SettingsInlinePicker(label: "Profile", selection: $nav.maxProfile) {
@@ -87,7 +101,7 @@ struct MaxPane: View {
                             .disabled(!ready)
                             .id("chatgpt")
                         }
-                        .padding(.top, 9)
+                        .padding(.top, 24)
                         MaxFooter(status: service.status, instantLinks: store.settings.instantLinks, chatGPT: enabledChat) { service.openSystemSettings() }
                             .padding(.top, 14)
                     }
@@ -165,6 +179,34 @@ private struct MaxFooter: View {
             }
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+private enum MaxFeaturePreview: String, CaseIterable, View {
+    case tidyTabs = "TidyTabsPreview"
+    case instantLinks = "InstantLinksPreview"
+    case fiveSecondPreviews = "HoverCardPreview"
+    case tidyTabTitles = "RenameTabTitlesPreview"
+    case tidyDownloads = "DownloadRenamePreview"
+    case chatGPT = "ChatGPTSiteSearchPreview"
+
+    private static let images = Dictionary(uniqueKeysWithValues: allCases.compactMap { feature in
+        SettingsArtwork.catalogImage(feature.rawValue).map { (feature, $0) }
+    })
+
+    var body: some View {
+        if let image = Self.images[self] {
+            Image(nsImage: image).resizable().scaledToFill()
+        } else {
+            switch self {
+            case .tidyTabs: TidyTabsPicture()
+            case .instantLinks: InstantLinksPicture()
+            case .fiveSecondPreviews: FiveSecondPreviewsPicture()
+            case .tidyTabTitles: TidyTabTitlesPicture()
+            case .tidyDownloads: TidyDownloadsPicture()
+            case .chatGPT: ChatGPTPreviewPicture()
+            }
+        }
     }
 }
 
@@ -328,21 +370,39 @@ private struct Squiggle: Shape {
 
 /// Arc's Max wordmark on its blue, scalloped banner.
 private struct MaxBanner: View {
-    private static let blue = Color(.sRGB, red: 0.2, green: 0.235, blue: 1)
-    private static let pink = Color(.sRGB, red: 1, green: 0.62, blue: 0.62)
+    static let blue = Color(.displayP3, red: 51.0 / 255, green: 60.0 / 255, blue: 1)
+    private static let flowers: [(x: CGFloat, y: CGFloat, size: CGFloat, degrees: Double)] = [
+        (3, 6, 43, -24), (102, 77, 40, 30), (205, 19, 16, 18),
+        (288, 64, 21, 23), (444, 13, 25, -16), (479, 57, 25, 18), (683, 87, 36, -20),
+    ]
 
     var body: some View {
-        ZStack {
-            Self.blue
-            // Flowers round the edges, some cut by them, clear of the mark and the word.
-            ForEach(Array([(-300, -8, 30.0), (-240, -38, 14.0), (-200, 28, 44.0), (-160, -30, 22.0), (165, 8, 20.0), (210, -30, 30.0), (275, 22, 24.0), (340, -26, 36.0)].enumerated()), id: \.offset) { _, f in
-                Flower().fill(Self.pink).frame(width: f.2, height: f.2).offset(x: CGFloat(f.0), y: CGFloat(f.1))
+        GeometryReader { geometry in
+            ZStack {
+                Self.blue
+                if let grain = SettingsArtwork.grain {
+                    Image(nsImage: grain).resizable(resizingMode: .tile)
+                        .opacity(0.12).blendMode(.softLight)
+                }
+                Image(nsImage: SettingsArtwork.max)
+                    .resizable().scaledToFit().frame(width: 108, height: 48)
+                    .position(x: geometry.size.width / 2, y: 64)
+                ForEach(Self.flowers.indices, id: \.self) { index in
+                    let flower = Self.flowers[index]
+                    Group {
+                        if let image = SettingsArtwork.maxFlower {
+                            Image(nsImage: image).resizable()
+                        } else {
+                            Flower().fill(Color(.sRGB, red: 1, green: 0.6, blue: 0.6))
+                        }
+                    }
+                    .frame(width: flower.size, height: flower.size)
+                    .rotationEffect(.degrees(flower.degrees))
+                    .position(x: geometry.size.width * flower.x / 684, y: flower.y)
+                }
             }
-            Image(nsImage: SettingsArtwork.max)
-                .resizable().scaledToFit().frame(width: 108, height: 48)
-                .offset(y: -3)
         }
-        .frame(height: 125)
+        .frame(height: 126)
         .clipShape(SettingsScallopedBand())
         .accessibilityHidden(true)
     }

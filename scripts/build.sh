@@ -123,6 +123,11 @@ if [ "${CRA_RELEASE:-}" != 1 ] && [ "${CRA_SIGN_IDENTITY:--}" = - ] && [ -d "$AR
   if [ -d "$ARC_TOUR" ]; then
     cp -R "$ARC_TOUR" "$APP/Contents/Resources/"
   fi
+  ARC_SMILE="$ARC_REFERENCE/Contents/Resources/ARC_PreferencesFeature.bundle/Contents/Resources/smiley.json"
+  if [ -f "$ARC_SMILE" ]; then
+    mkdir -p "$APP/Contents/Resources/brand/settings"
+    cp "$ARC_SMILE" "$APP/Contents/Resources/brand/settings/"
+  fi
   swift scripts/stage-arc-icons.swift "$ARC_REFERENCE" "$APP/Contents/Resources" "$STAGE/Arc.iconset"
   iconutil -c icns "$STAGE/Arc.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
   # AppKit can use the 128pt Retina image for the 256pt standard image of an icns.

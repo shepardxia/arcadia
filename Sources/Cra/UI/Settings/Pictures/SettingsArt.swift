@@ -6,6 +6,16 @@ enum SettingsArtwork {
     static let linksHeader = image("LittleArcHeroImage")
     static let max = image("MaxBanner")
 
+    static let maxFlower = catalogImage("MaxFlower")
+    static let maxIcon = catalogImage("MaxFlowerIcon")
+    static let arcIcon = catalogImage("ArcASettings")
+    static let grain = catalogImage("grain")
+
+    static func catalogImage(_ name: String) -> NSImage? {
+        Bundle.main.url(forResource: name, withExtension: "tiff", subdirectory: "brand/settings")
+            .flatMap(NSImage.init(contentsOf:))
+    }
+
     private static func image(_ name: String) -> NSImage {
         guard let url = Bundle.main.url(forResource: name + "@2x", withExtension: "png", subdirectory: "brand/settings"),
               let image = NSImage(contentsOf: url) else { return NSImage() }

@@ -5,6 +5,7 @@ import SwiftUI
 /// Additional fork-specific controls live under Advanced.
 struct LinksPane: View {
     @Environment(SidebarStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
     @State private var showsAirTrafficControl = false
 
     var body: some View {
@@ -12,10 +13,12 @@ struct LinksPane: View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
                 Image(nsImage: SettingsArtwork.linksHeader)
-                    .resizable().frame(height: 135).accessibilityHidden(true)
+                    .resizable().frame(height: 135)
+                    .opacity(scheme == .dark ? 0.85 : 1)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
                     SettingsBlurb("Little Arc is a smaller, simpler Arc window. It’s perfect for quick lookups and reading funny tweets your friends send you.")
-                        .padding(.top, 20)
+                        .padding(.top, 24)
                     SettingsCard {
                         // Arc: "Open Little Arc when I press ⌥⌘N in any app" (#195).
                         SettingsSwitchLine("Open Little Arc when I press \(shortcut) in any app", isOn: $store.settings.littleWindowShortcutEverywhere)
@@ -28,13 +31,14 @@ struct LinksPane: View {
                         SettingsCardDivider()
                         // Arc: "Archive Little Arcs after:" 1 hour, 6 hours (default), 12 hours.
                         SettingsCardRow { Text("Archive Little Arcs after:").font(.system(size: 13)) } trailing: {
-                            Picker("Archive Little Arcs after", selection: $store.settings.littleWindowArchiveAfter) {
+                            SettingsChoiceMenu(title: "Archive Little Arcs after", displayValue: store.settings.littleWindowArchiveAfter.label,
+                                               width: 149, selection: $store.settings.littleWindowArchiveAfter) {
                                 ForEach(LittleWindowArchive.allCases, id: \.self) { Text($0.label).tag($0) }
                             }
-                            .labelsHidden().fixedSize()
+                            .padding(.trailing, 25.5)
                         }
                     }
-                    .padding(.top, 20)
+                    .padding(.top, 24)
 
                     SettingsRule().padding(.top, 24)
 

@@ -3907,6 +3907,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         let shown = liveLibraryReveal
         librarySwipeFrom = nil
         swipeSpent = false
+        if shown == nil, sidebarUI.libraryPage == nil,
+           let offset = (shell.sidebarHost as? SidebarView)?.takeSettlingOffset(), offset != 0 {
+            swipeTravel = -offset * max(1, shell.sidebarWidth)
+            sidebarUI.spaceSwipe = offset
+        }
         if shell.floatingSidebar || hiddenLibrary != nil {
             // Hidden and out over the page: from the first space the Library comes in docked (Arc).
             if hiddenLibrary != nil || LibrarySwipe.startsFromHiddenSidebar(floatingShown: floatingSidebar?.isShown == true,

@@ -92,6 +92,22 @@ final class SpacePagerView: NSView {
         placedSwipe = swipe
     }
 
+    /// Resume a page transition at the last position actually drawn on screen.
+    func takeSettlingOffset() -> CGFloat? {
+        layoutSubtreeIfNeeded()
+        guard spring != nil, placedWidth > 0 else { return nil }
+        let shown = -strip.frame.minX / placedWidth
+        // Outside the end pages, the creation and Library gestures own the resistance curve.
+        guard shown >= 0, shown <= CGFloat(columns.count - 1) else { return nil }
+        let offset = shown - CGFloat(placedIndex)
+        stopSpring()
+        if let generation = ownSettle {
+            ownSettle = nil
+            ui.endSpaceSettle(generation)
+        }
+        return offset
+    }
+
     /// How far left of its page the strip stands now, for a scenario's reading.
     var debugShift: CGFloat { max(0, -(strip.frame.minX + CGFloat(placedIndex) * placedWidth)) }
 

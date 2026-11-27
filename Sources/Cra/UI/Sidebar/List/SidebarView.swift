@@ -47,6 +47,7 @@ final class SidebarView: NSView {
     private let dock: SpaceDockView
     /// Arc's "+" past the last space, over the column (NewSpaceSwipe).
     private let newSpacePlus = NewSpacePlusView()
+    func takeSettlingOffset() -> CGFloat? { pager.takeSettlingOffset() }
     /// How far left of its page the shown space's column stands, for a scenario's reading.
     var debugSpaceColumnShift: CGFloat { pager.debugShift }
     /// The "+" as it rests for what it was last asked to show, for a scenario's reading.

@@ -11,7 +11,7 @@ let package = Package(
         .library(name: "CraCore", targets: ["CraCore"]),
     ],
     targets: [
-        .target(name: "CraCore"),
+        .target(name: "CraCore", resources: [.copy("Resources/SFSymbolEmojiLookupTable.json")]),
         .testTarget(name: "CraCoreTests", dependencies: ["CraCore"], resources: [.copy("Fixtures")]),
     ],
     swiftLanguageVersions: [.v5]

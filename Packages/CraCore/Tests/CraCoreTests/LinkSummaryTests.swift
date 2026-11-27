@@ -341,7 +341,7 @@ struct LinkSummaryTests {
     // MARK: - Share menu
 
     @Test func copyAsTextIsArcsFormat() {
-        // Arc 1.171's Copy as Text for a Google result (10 Nov 2026), with Cra's attribution.
+        // Arc 1.171's Copy as Text for a Google result (10 Nov 2026).
         let r = LinkSummaryResult(url: "https://www.youtube.com/watch?v=0tR7dlqDu3E", title: "T", host: "youtube.com",
                                   quickSummary: "Best paper airplane for distance.", details: [
             .init(label: "Record Holder", icon: "trophy", info: "2026 world record for distance."),
@@ -349,13 +349,13 @@ struct LinkSummaryTests {
             .init(label: "Technique", icon: "pencil", info: "Learn folding techniques for optimal flight."),
             .init(label: "Materials", icon: "paperplane", info: "Use lightweight paper for best results."),
         ])
-        #expect(LinkSummaryShare.text(r, attribution: "AI Summary by Cra") == """
+        #expect(LinkSummaryShare.text(r) == """
             Best paper airplane for distance.
             🏆 Record Holder: 2026 world record for distance.
             📹 Video Link: Watch on YouTube for instructions.
             ✏️ Technique: Learn folding techniques for optimal flight.
             ✈️ Materials: Use lightweight paper for best results.
-            AI Summary by Cra
+            AI Summary by Arc Browser
             https://www.youtube.com/watch?v=0tR7dlqDu3E
             """)
     }
@@ -364,10 +364,12 @@ struct LinkSummaryTests {
         #expect(LinkSummaryShare.emoji(forSymbol: "trophy.fill") == "🏆")
         #expect(LinkSummaryShare.emoji(forSymbol: "video.circle") == "📹")
         #expect(LinkSummaryShare.emoji(forSymbol: "fork.knife") == "🍴")
-        #expect(LinkSummaryShare.emoji(forSymbol: "Fork.Knife.Circle") == "🍴")
+        #expect(LinkSummaryShare.emoji(forSymbol: "Fork.Knife.Circle") == "•")
         #expect(LinkSummaryShare.emoji(forSymbol: "person.2.fill") == "👥")
         #expect(LinkSummaryShare.emoji(forSymbol: "building.2") == "🏢")
         #expect(LinkSummaryShare.emoji(forSymbol: "no.such.symbol") == "•")
+        #expect(LinkSummaryShare.emoji(forSymbol: "figure.hockey") == "🏒")
+        #expect(LinkSummaryShare.emoji(forSymbol: "trophy.missing") == "•")
         #expect(LinkSummaryShare.emoji(forSymbol: "") == "•")
     }
 

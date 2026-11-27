@@ -79,58 +79,48 @@ public enum LinkSummaryCardLayout {
 
 /// The share button's menu (Arc: Copy as Text, Copy as Image, Share).
 public enum LinkSummaryShare {
-    /// Copy as Text, line for line as Arc copies it: the quick summary, a line per detail led by
-    /// its symbol's emoji, the attribution, the link.
-    public static func text(_ r: LinkSummaryResult, attribution: String) -> String {
-        var lines: [String] = []
-        if let q = r.quickSummary { lines.append(q) }
-        for d in r.details {
-            let lead = emoji(forSymbol: d.icon)
-            lines.append(d.label.isEmpty ? "\(lead) \(d.info)" : "\(lead) \(d.label): \(d.info)")
+    public static let brand = "Arc Browser"
+
+    /// Construct each labeled run where it occurs. The same label can also appear in the
+    /// quick summary, the body of another detail, or a later row.
+    public static func formattedText(_ result: LinkSummaryResult,
+                                     body: [NSAttributedString.Key: Any] = [:],
+                                     label: [NSAttributedString.Key: Any] = [:],
+                                     heading: [NSAttributedString.Key: Any] = [:],
+                                     credit: [NSAttributedString.Key: Any] = [:],
+                                     attribution: String = "AI Summary by Arc Browser") -> NSAttributedString {
+        let copy = NSMutableAttributedString()
+        func append(_ value: String, attributes: [NSAttributedString.Key: Any]) {
+            copy.append(NSAttributedString(string: value, attributes: attributes))
         }
-        lines.append(attribution)
-        lines.append(r.url)
-        return lines.joined(separator: "\n")
+        append(result.quickSummary ?? result.url, attributes: heading)
+        append("\n", attributes: body)
+        for detail in result.details {
+            append(emoji(forSymbol: detail.icon) + " ", attributes: body)
+            if !detail.label.isEmpty { append(detail.label + ": ", attributes: label) }
+            append(detail.info + "\n", attributes: body)
+        }
+        append(attribution, attributes: credit)
+        return copy
     }
 
-    /// The emoji for an SF Symbol name. Arc's table isn't readable; this one gives the four Arc
-    /// produced (trophy 🏆, video 📹, pencil ✏️, paperplane ✈️) and the common symbols the model
-    /// picks, by the name's first part. Unknown names get a bullet.
+    public static func text(_ result: LinkSummaryResult, attribution: String = "AI Summary by Arc Browser") -> String {
+        formattedText(result, attribution: attribution).string + "\n" + result.url
+    }
+
+    /// Arc looks up the complete, case-sensitive SF Symbol name.
     public static func emoji(forSymbol name: String) -> String {
-        let parts = name.lowercased().split(separator: ".").map(String.init)
-        for k in stride(from: parts.count, through: 1, by: -1) {
-            let key = parts.prefix(k).joined(separator: ".")
-            if let e = wholeNames[key] ?? stems[key] { return e }
-        }
-        return "•"
+        symbols[name] ?? "•"
     }
 
-    static let wholeNames: [String: String] = [
-        "fork.knife": "🍴", "cup.and.saucer": "☕️", "birthday.cake": "🎂", "flag.checkered": "🏁",
-        "hand.thumbsup": "👍", "hand.thumbsdown": "👎", "chart.line.uptrend.xyaxis": "📈", "chart.line.downtrend.xyaxis": "📉",
-        "exclamationmark.triangle": "⚠️", "person.2": "👥", "person.3": "👥", "globe.americas": "🌎", "globe.europe.africa": "🌍",
-        "globe.asia.australia": "🌏", "music.note": "🎵", "play.rectangle": "▶️", "dollarsign.circle": "💲",
-    ]
-
-    static let stems: [String: String] = [
-        "trophy": "🏆", "video": "📹", "pencil": "✏️", "paperplane": "✈️", "airplane": "✈️", "star": "⭐️", "heart": "❤️",
-        "cart": "🛒", "bag": "🛍️", "dollarsign": "💲", "banknote": "💵", "creditcard": "💳", "tag": "🏷️", "calendar": "📅",
-        "clock": "🕒", "alarm": "⏰", "timer": "⏱️", "hourglass": "⌛️", "book": "📖", "books": "📚", "doc": "📄",
-        "newspaper": "📰", "globe": "🌐", "map": "🗺️", "mappin": "📍", "location": "📍", "person": "👤", "figure": "🏃",
-        "house": "🏠", "building": "🏢", "building.2": "🏢", "car": "🚗", "bus": "🚌", "tram": "🚋", "bicycle": "🚲",
-        "ferry": "⛴️", "truck": "🚚", "shippingbox": "📦", "lightbulb": "💡", "chart": "📊", "gear": "⚙️",
-        "gearshape": "⚙️", "wrench": "🔧", "hammer": "🔨", "lock": "🔒", "key": "🔑", "checkmark": "✅", "xmark": "❌",
-        "info": "ℹ️", "questionmark": "❓", "exclamationmark": "❗️", "flag": "🚩", "bolt": "⚡️", "leaf": "🍃",
-        "flame": "🔥", "sun": "☀️", "moon": "🌙", "cloud": "☁️", "snowflake": "❄️", "drop": "💧", "umbrella": "☂️",
-        "thermometer": "🌡️", "wind": "💨", "music": "🎵", "photo": "🖼️", "camera": "📷", "iphone": "📱", "phone": "📞",
-        "envelope": "✉️", "bubble": "💬", "link": "🔗", "gift": "🎁", "graduationcap": "🎓", "briefcase": "💼",
-        "laptopcomputer": "💻", "desktopcomputer": "🖥️", "cpu": "💻", "gamecontroller": "🎮", "sportscourt": "🏟️",
-        "pills": "💊", "cross": "➕", "stethoscope": "🩺", "ticket": "🎟️", "film": "🎬", "tv": "📺", "mic": "🎤",
-        "speaker": "🔊", "battery": "🔋", "shield": "🛡️", "magnifyingglass": "🔍", "sparkles": "✨", "sparkle": "✨",
-        "list": "📝", "text": "📝", "megaphone": "📣", "crown": "👑", "medal": "🏅", "rosette": "🏵️", "eye": "👁️",
-        "brain": "🧠", "puzzlepiece": "🧩", "paintbrush": "🖌️", "paintpalette": "🎨", "scissors": "✂️", "ruler": "📏",
-        "folder": "📁", "tray": "📥", "archivebox": "🗃️", "bookmark": "🔖", "paperclip": "📎", "pin": "📌",
-        "pawprint": "🐾", "tortoise": "🐢", "hare": "🐇", "fish": "🐟", "bird": "🐦", "ant": "🐜", "ladybug": "🐞",
-        "carrot": "🥕", "wineglass": "🍷", "fuelpump": "⛽️", "arrow": "➡️", "play": "▶️", "hand": "✋", "hands": "🙌",
-    ]
+    private static let symbols: [String: String] = {
+        let resource = "SFSymbolEmojiLookupTable"
+        var url = Bundle.main.url(forResource: resource, withExtension: "json")
+        #if SWIFT_PACKAGE
+        if url == nil { url = Bundle.module.url(forResource: resource, withExtension: "json") }
+        #endif
+        guard let url, let data = try? Data(contentsOf: url),
+              let table = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return table
+    }()
 }

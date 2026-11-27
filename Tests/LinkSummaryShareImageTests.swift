@@ -31,6 +31,27 @@ enum LinkSummaryShareImageTests {
             .init(label: "Technique", icon: "pencil", info: "Learn folding techniques for optimal flight."),
             .init(label: "Materials", icon: "paperplane", info: "Use lightweight paper for best results."),
         ])
+        let label = NSAttributedString.Key("testLabel")
+        let repeated = LinkSummaryResult(url: result.url, title: "T", host: result.host,
+            quickSummary: "Équipe: first", details: [
+                .init(label: "Équipe", icon: "figure.hockey", info: "Équipe: second"),
+                .init(label: "Équipe", icon: "no.such.symbol", info: "third"),
+            ])
+        let rich = LinkSummaryShare.formattedText(repeated, label: [label: true])
+        expect(rich.string == "Équipe: first\n🏒 Équipe: Équipe: second\n• Équipe: third\nAI Summary by Arc Browser",
+               "the exact emoji, bullet fallback and attribution appear in both pasteboard formats")
+        var labels: [NSRange] = []
+        rich.enumerateAttribute(label, in: NSRange(location: 0, length: rich.length)) { value, range, _ in
+            if value != nil { labels.append(range) }
+        }
+        expect(labels == [NSRange(location: 17, length: 8), NSRange(location: 42, length: 8)],
+               "only the two row labels get the label font (got \(labels))")
+
+        var noSummary = repeated
+        noSummary.quickSummary = nil
+        expect(LinkSummaryShare.formattedText(noSummary).string.hasPrefix(result.url + "\n"), "an absent summary uses the destination as the heading")
+        expect(LinkSummaryShare.text(repeated) == rich.string + "\n" + repeated.url, "plain text includes the destination after the credit")
+
         // A 1200 × 630 share picture in one colour, as og:images usually are sized.
         let banner = NSImage(size: NSSize(width: 1200, height: 630), flipped: false) { r in
             NSColor(srgbRed: 0.1, green: 0.2, blue: 0.6, alpha: 1).setFill(); r.fill(); return true

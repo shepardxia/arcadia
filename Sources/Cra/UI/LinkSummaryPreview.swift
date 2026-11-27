@@ -620,16 +620,16 @@ final class LinkSummaryCardView: NSView {
     /// Plain text and rich text (bold labels), as Arc puts both on the pasteboard.
     @objc private func copyAsText() {
         guard let r = shown?.result else { return }
-        let text = LinkSummaryShare.text(r, attribution: "AI Summary by \(LinkSummaryShareImage.brand)")
-        let rich = NSMutableAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 13)])
-        for d in r.details where !d.label.isEmpty {
-            let range = (text as NSString).range(of: d.label + ":")
-            if range.location != NSNotFound { rich.addAttribute(.font, value: NSFont.systemFont(ofSize: 13, weight: .bold), range: range) }
-        }
+        let font = NSFont.systemFont(ofSize: 13)
+        let bold = NSFont.boldSystemFont(ofSize: 13)
+        var heading: [NSAttributedString.Key: Any] = [.font: bold]
+        if let url = URL(string: r.url) { heading[.link] = url }
+        let rich = LinkSummaryShare.formattedText(r, body: [.font: font], label: [.font: bold],
+                                                  heading: heading, credit: [.font: NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)])
         let pb = NSPasteboard.general
         pb.clearContents()
         if let rtfd = rich.rtfd(from: NSRange(location: 0, length: rich.length)) { pb.setData(rtfd, forType: .rtfd) }
-        pb.setString(text, forType: .string)
+        pb.setString(rich.string + "\n" + r.url, forType: .string)
     }
 
     @objc private func copyAsImage() {

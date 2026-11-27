@@ -9,7 +9,6 @@ enum LinkSummaryShareImage {
     private typealias L = LinkSummaryCardLayout
     static let width: CGFloat = 304
     static let footerHeight: CGFloat = 50
-    static let brand = "Cra"
 
     private static func color(_ hex: UInt32) -> NSColor {
         NSColor(srgbRed: CGFloat(hex >> 16 & 0xff) / 255, green: CGFloat(hex >> 8 & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: 1)
@@ -108,7 +107,7 @@ enum LinkSummaryShareImage {
                       respectFlipped: true, hints: nil)
         let host = NSAttributedString(string: r.host, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: muted])
         host.draw(at: NSPoint(x: L.rowIndent + 2, y: mid - host.size().height / 2))
-        let name = NSAttributedString(string: brand, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .bold), .foregroundColor: muted])
+        let name = NSAttributedString(string: LinkSummaryShare.brand, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .bold), .foregroundColor: muted])
         name.draw(at: NSPoint(x: width - 18 - name.size().width, y: mid - name.size().height / 2))
         NSGraphicsContext.restoreGraphicsState()
         let out = NSImage(size: size)

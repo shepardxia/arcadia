@@ -4532,9 +4532,8 @@ HoverCardWindow, HoverCardViewModel), pref `hoverCardsEnabled` (1 in Victor's Ar
   LinkSummaryPreview, LinkSummaryShareImage): all of the above, on the Mac's Apple Intelligence model with Arc's
   prompt and schema (streamed). The page script checks Arc's selectors on the hovered link. Chromium fetches the page in
   the tab's profile only once a card opens, never for hosts on the Mac or the local network, upgraded to https with
-  Always use secure connections, never in incognito spaces. Differences that stay: "Cra" in place of Arc's name in
-  the copies; the emoji table is Cra's (Arc's isn't readable; it matches the four Arc produced); the model writes
-  its own answers. Settings ▸ Max ▸ 5-Second Previews, off by default like Arc Max.
+  Always use secure connections, never in incognito spaces. Both exports use Arc’s attribution. Copy as Text looks up the full symbol name in the
+  4,491-entry SFSymbolEmojiLookupTable from Arc 1.174 and uses a bullet for unknown names. The model writes its own answers. Settings ▸ Max ▸ 5-Second Previews, off by default like Arc Max.
 
 ## Ask on Page (Arc 1.173.1, 12 Nov 2026, GitHub #393, static only: strings, Swift field metadata, disassembly; Arc not launched)
 

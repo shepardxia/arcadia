@@ -3315,6 +3315,10 @@ final class SidebarStore {
     func deleteSpace(_ id: UUID) {
         guard spaceOrder.count > 1, spaceOrder.contains(id), let space = spaces[id] else { return }
         invalidateTidySpace(id)
+        // Keep the last visible name for older archive records and Spaces renamed since closure.
+        for i in archive.indices where archive[i].sourceSpaceID == id && archive[i].sourceSpaceTitle != space.title {
+            archive[i].sourceSpaceTitle = space.title
+        }
         // A profile's favorites stay with the profile (Arc).
         let shared = isProfileList(space.favoritesContainerID)
         let favorites = shared ? [] : [space.favoritesContainerID]

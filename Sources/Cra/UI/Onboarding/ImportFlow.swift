@@ -83,6 +83,7 @@ final class ImportFlowModel {
     private(set) var importedExtensionCount = 0
     private var importedSpaceID: UUID?
     /// The Cra profiles the import put the source's profiles on (Arc, GitHub #131).
+    private var retryingCredentials = false
     private var importedProfiles = ImportProfileMap()
 
     var setAsDefault = true
@@ -94,7 +95,8 @@ final class ImportFlowModel {
     // Unlock step (Dia's ImportProfilePickerView): profiles whose passwords and cookies come over.
     private(set) var credentialProfiles: [ChromiumProfile] = []
     var selectedProfiles: Set<String> = []
-    private(set) var unlocking = false
+    private var unlockID: UUID?
+    var unlocking: Bool { unlockID != nil }
     /// Read and decrypted, staged for the next launch once the import runs.
     private(set) var credentials = ImportedCredentials()
     private(set) var credentialError: String?
@@ -106,7 +108,8 @@ final class ImportFlowModel {
     // Safari export / Firefox passwords file.
     private(set) var exportFileName: String?
     private(set) var exportError: String?
-    private(set) var readingExport = false
+    private var exportReadID: UUID?
+    var readingExport: Bool { exportReadID != nil }
     private var exportTopSites: [TopSite] = []
 
     // Pinned tabs step.
@@ -160,6 +163,10 @@ final class ImportFlowModel {
     }
 
     func go(_ s: ImportStep) {
+        if s != step {
+            unlockID = nil
+            exportReadID = nil
+        }
         forward = s > step
         withAnimation(.easeInOut(duration: 0.28)) { step = s }
     }
@@ -231,9 +238,9 @@ final class ImportFlowModel {
 
     func startSetupImport(from choice: ImportSource?) {
         guard let choice else {
+            clearExport()
             source = nil
             plan = nil
-            exportTopSites = []
             loadError = nil
             needsFullDiskAccess = false
             skipImport()
@@ -265,16 +272,14 @@ final class ImportFlowModel {
     func openFullDiskAccessSettings() { NSWorkspace.shared.open(Self.fullDiskAccessSettings) }
 
     private func load(_ s: ImportSource) {
+        retryingCredentials = false
+        unlockID = nil
+        clearExport()
         source = s
         loadError = nil
         needsFullDiskAccess = s.needsFullDiskAccess
-        credentials = ImportedCredentials()
         credentialError = nil
         unlockError = nil
-        credentialsAttempted = false
-        exportFileName = nil
-        exportError = nil
-        exportTopSites = []
         if s.needsExportedFile || needsFullDiskAccess {
             plan = nil
         } else {
@@ -313,6 +318,27 @@ final class ImportFlowModel {
 
     /// The space picker, or straight on when the browser had nothing for the sidebar.
     func goToSpaces() {
+        if retryingCredentials {
+            retryingCredentials = false
+            guard credentialsAttempted else { afterImport(); return }
+            let creds = credentials, profiles = importedProfiles
+            categories.removeAll { $0.id != "passwords" && $0.id != "cookies" }
+            for i in categories.indices { categories[i].state = .working }
+            finished = false
+            go(.progress)
+            Task { @MainActor in
+                if credentialError == nil {
+                    credentialsStaged = await Task.detached(priority: .userInitiated) {
+                        CredentialImport.stage(creds, profiles: profiles)
+                    }.value
+                    if !credentialsStaged { credentialError = "Cra could not save the imported passwords and cookies." }
+                }
+                for i in categories.indices { categories[i].state = credentialsSucceeded ? .done : .failed }
+                finished = true
+                go(.credentialsResult)
+            }
+            return
+        }
         if plan?.isEmpty ?? true { continueFromSpaces() } else { go(.spaces) }
     }
 
@@ -363,7 +389,8 @@ final class ImportFlowModel {
         guard let source, let service = source.keychainService, let account = source.keychainAccount, !unlocking else { return }
         let readsSidebar = unlockReadsSidebar
         guard !profiles.isEmpty || readsSidebar else { goToSpaces(); return }
-        unlocking = true
+        let attempt = UUID()
+        unlockID = attempt
         credentialError = nil
         unlockError = nil
         Task { @MainActor in
@@ -379,7 +406,8 @@ final class ImportFlowModel {
                 }
                 return (credentials, readsSidebar ? Result { try DiaImporter.plan(secret: secret) } : nil)
             }.value
-            unlocking = false
+            guard unlockID == attempt else { return }
+            unlockID = nil
             switch sidebar {
             case .success(let plan)?: setPlan(plan)
             case .failure(let error)?:
@@ -410,8 +438,9 @@ final class ImportFlowModel {
     /// Firefox's (or Zen's) exported passwords CSV.
     func readExport(_ url: URL) {
         guard let source, !readingExport else { return }
-        readingExport = true
-        exportError = nil
+        clearExport()
+        let readID = UUID()
+        exportReadID = readID
         let kind = source.kind
         Task { @MainActor in
             let result = await Task.detached(priority: .userInitiated) { () -> Result<SafariExport, Error> in
@@ -425,7 +454,8 @@ final class ImportFlowModel {
                     return SafariExport(plan: ImportPlan(source: source.name), logins: logins, topSites: [])
                 }
             }.value
-            readingExport = false
+            guard exportReadID == readID else { return }
+            exportReadID = nil
             switch result {
             case .success(let export):
                 exportFileName = url.lastPathComponent
@@ -441,6 +471,8 @@ final class ImportFlowModel {
     }
 
     func clearExport() {
+        exportReadID = nil
+        exportTopSites = []
         exportFileName = nil
         exportError = nil
         credentials = ImportedCredentials()
@@ -459,6 +491,8 @@ final class ImportFlowModel {
     func retryCredentials() {
         guard let source else { return }
         credentialsStaged = false
+        credentialError = nil
+        retryingCredentials = true
         switch source.kind {
         case .safari: go(.safariExport)
         case .firefox, .zen: go(.passwordsFile)

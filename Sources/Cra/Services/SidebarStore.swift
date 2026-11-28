@@ -1518,6 +1518,7 @@ final class SidebarStore {
         items[parentID] = p
         var paneIDs: [UUID] = []
         var anchorPane: UUID?
+        let pinnedDestination = isPinned(parentID)
         for t in tabs {
             let paneID: UUID
             if isPinned(t.id), !inPlace, let data = t.tab {
@@ -1527,10 +1528,15 @@ final class SidebarStore {
                 items[copy.id] = copy
                 paneID = copy.id
             } else {
+                let enteringPinned = pinnedDestination && !isPinned(t.id)
                 detach(t.id)
                 if let previous = t.parentID { collapseSplitIfNeeded(previous) }
                 var moved = items[t.id]!
                 moved.parentID = split.id
+                if enteringPinned, var page = moved.tab {
+                    page.makeCurrentPageHome()
+                    moved.data = .tab(page)
+                }
                 items[t.id] = moved
                 paneID = t.id
             }
@@ -1650,7 +1656,11 @@ final class SidebarStore {
         var paneID = tabID
         if isPinned(tabID), let data = tab.tab {
             var copy = SidebarItem.tab(data.url, title: data.savedTitle, parent: splitID)
-            copy.data = .tab({ var c = TabData(url: data.url, title: data.savedTitle); c.faviconKey = data.faviconKey; c.activeTabBeforeCreationID = tabID; return c }())
+            var page = TabData(url: data.url, title: data.savedTitle)
+            page.faviconKey = data.faviconKey
+            page.activeTabBeforeCreationID = tabID
+            if isPinned(splitID) { page.makeCurrentPageHome() }
+            copy.data = .tab(page)
             items[copy.id] = copy
             paneID = copy.id
         } else {

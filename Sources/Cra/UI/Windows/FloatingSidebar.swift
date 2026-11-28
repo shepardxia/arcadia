@@ -894,13 +894,13 @@ final class FloatingSidebarController {
     }
 
     func reposition() {
-        guard isShown, let p = panel else { return }
+        guard isShown || staged, let p = panel else { return }
         p.setFrame(panelFrame, display: true)
         shadowPanel?.setFrame(shadowPanelFrame, display: true)
         clipToWindow()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        slider.frame = slideFrame(shown: true)
+        slider.frame = slideFrame(shown: isShown)
         CATransaction.commit()
         placeShadow()
     }

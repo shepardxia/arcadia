@@ -3297,6 +3297,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
               let space = store.spaceID(ofItem: id, window: windowID) else { return }
         let profile = store.profileID(space: space)
         let fromPeek = peek != nil
+        let selectionAtClick = selectedTabID
         let navigation = b.navigationStarts
         b.sendDevToolsMethod("Page.getNavigationHistory", params: "{}") { [weak self, weak b] result, _ in
             MainActor.assumeIsolated {
@@ -3305,7 +3306,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                       self.store.isInSpace(id, space),
                       self.store.profileID(space: space) == profile, let result, let page = BackForwardMenu.newTabPage(history: result, direction: direction) else { return }
                 self.store.createTab(url: page.url, title: page.title, in: space,
-                                     select: self.focusedSpaceID == space && (fromPeek || self.selectedTabID == id),
+                                     select: self.focusedSpaceID == space && self.selectedTabID == selectionAtClick &&
+                                         (fromPeek || self.browsers.visibleTabIDs.contains(id)),
                                      window: self.windowID, referrer: id)
                 CraLog.note("history new tab: \(direction == .back ? "back" : "forward") \(page.url)")
             }

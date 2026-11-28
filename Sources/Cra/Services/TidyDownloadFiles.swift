@@ -61,8 +61,9 @@ actor TidyDownloadFiles {
         guard !Task.isCancelled else { return nil }
         // Eligibility hops to MainActor and permits actor reentry. A reservation revokes this
         // transient admission even when an undo is not cancelled and the writer keeps its inode.
+        guard let original = identity ?? Self.fileIdentity(at: source) else { return nil }
         let ticket = UUID()
-        pendingMoves[ticket] = (source, identity ?? Self.fileIdentity(at: source))
+        pendingMoves[ticket] = (source, original)
         defer { pendingMoves[ticket] = nil }
         guard await eligible(), pendingMoves[ticket] != nil, !Task.isCancelled else { return nil }
         let fm = FileManager.default
@@ -70,7 +71,7 @@ actor TidyDownloadFiles {
         let free: String? = TidyDownloads.unique(name, existing: {
             fm.fileExists(atPath: (folder as NSString).appendingPathComponent($0))
         })
-        guard fm.fileExists(atPath: source), identity == nil || Self.fileIdentity(at: source) == identity,
+        guard Self.fileIdentity(at: source) == original,
               let free else { return nil }
         let destination = (folder as NSString).appendingPathComponent(free)
         // Replacement invalidates before joining this actor. Its writer cannot begin until our

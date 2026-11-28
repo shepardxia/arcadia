@@ -3064,6 +3064,18 @@ enum StoreTests {
         store.selectTab(music)
         store.focusSpace(work)
         store.selectTab(music)
+        let otherWindow = store.addWindow(spaceID: home, frame: nil)
+        store.selectTab(music, window: otherWindow.id)
+        store.moveTab(music, toSpace: other)
+        expect(store.isInSpace(music, other) && store.selectedTabID(in: work) != music
+               && store.selectedTabID(in: third) != music && store.selectedTabID(in: home, window: otherWindow.id) != music,
+               "moving a Favorite to another profile clears every old Space selection in both windows")
+        store.removeWindow(otherWindow.id)
+        store.moveTab(music, toSpace: work)
+        store.focusSpace(third)
+        store.selectTab(music)
+        store.focusSpace(work)
+        store.selectTab(music)
         store.archiveTab(music, reason: .manual)
         expect(store.selectedTabID(in: work) != music && store.selectedTabID(in: third) != music,
                "closing a shared favorite closes it in every space that had it open")

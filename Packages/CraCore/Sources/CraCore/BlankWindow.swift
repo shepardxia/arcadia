@@ -51,9 +51,9 @@ public enum BlankWindow {
     /// space the order missed. A Blank Window's space is never listed.
     public static func spaceOrder(saved: [UUID], spaces: [Space]) -> [UUID] {
         let listed = spaces.filter { $0.standaloneWindowID == nil }
-        let known = Set(listed.map(\.id))
-        var order = saved.filter { known.contains($0) }
-        for s in listed where !order.contains(s.id) { order.append(s.id) }
+        var remaining = Set(listed.map(\.id))
+        var order = saved.filter { remaining.remove($0) != nil }
+        for space in listed where remaining.remove(space.id) != nil { order.append(space.id) }
         return order
     }
 

@@ -41,7 +41,7 @@ struct BlankWindowTests {
         // Saved with the blank space in the order (an older Cra appended it): it comes out again.
         #expect(BlankWindow.spaceOrder(saved: [c.id, a.id, b.id], spaces: [a, b, c]) == [c.id, b.id])
         // A space the order missed is appended; one the order names that is gone is dropped.
-        #expect(BlankWindow.spaceOrder(saved: [b.id, UUID()], spaces: [a, b, c]) == [b.id, c.id])
+        #expect(BlankWindow.spaceOrder(saved: [b.id, UUID(), b.id], spaces: [a, b, c]) == [b.id, c.id])
     }
 
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/220"))

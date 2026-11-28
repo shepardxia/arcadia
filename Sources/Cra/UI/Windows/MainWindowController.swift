@@ -6522,15 +6522,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     // The sidebar header's toggle moves into the traffic lights' place while they are gone (Arc).
     private var changingFullScreen = false
 
+    private func setFullScreenSidebar(_ fullScreen: Bool) {
+        sidebarUI.windowFullscreen = fullScreen
+        shell.windowFullscreen = fullScreen
+        floatingSidebar?.setFullScreen(fullScreen)
+    }
+
     func windowWillEnterFullScreen(_ notification: Notification) {
         changingFullScreen = true
-        sidebarUI.windowFullscreen = true; shell.windowFullscreen = true
+        setFullScreenSidebar(true)
         (window as? CraWindow)?.fullScreenChanged()
     }
     func windowWillExitFullScreen(_ notification: Notification) {
         changingFullScreen = true
-        sidebarUI.windowFullscreen = false
-        shell.windowFullscreen = false
+        setFullScreenSidebar(false)
     }
     func windowDidEnterFullScreen(_ notification: Notification) {
         changingFullScreen = false
@@ -6568,9 +6573,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
     private func restoreFullScreenChrome(_ window: NSWindow) {
         changingFullScreen = false
-        let fullScreen = window.styleMask.contains(.fullScreen)
-        sidebarUI.windowFullscreen = fullScreen
-        shell.windowFullscreen = fullScreen
+        setFullScreenSidebar(window.styleMask.contains(.fullScreen))
         (window as? CraWindow)?.fullScreenChanged()
         shell.needsLayout = true
     }

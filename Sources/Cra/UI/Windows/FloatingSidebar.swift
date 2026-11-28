@@ -883,6 +883,10 @@ final class FloatingSidebarController {
     }
 
     /// Window moved or resized while floating.
+    func setFullScreen(_ fullScreen: Bool) {
+        trafficLights?.isHidden = fullScreen
+    }
+
     func reposition() {
         guard isShown, let p = panel else { return }
         p.setFrame(panelFrame, display: true)

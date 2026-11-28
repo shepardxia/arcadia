@@ -129,6 +129,9 @@ public enum EaselShareLink {
                 let url = webURL(c.url)
                 if let m = add(c.image, icon: false) {
                     (w.k, w.m, w.u, w.ti) = ("capture", m, url, c.title.flatMap { clip($0) })
+                    w.viewport = c.viewport
+                    w.area = c.area
+                    w.scroll = c.scroll
                 } else if let url {
                     // Without its picture a capture is still the page it came from.
                     (w.k, w.u, w.ti) = ("link", url, c.title.flatMap { clip($0) })
@@ -207,10 +210,17 @@ public enum EaselShareLink {
                                         image: file(w.m), icon: file(w.ic)))
             case "capture":
                 guard let name = file(w.m) else { return nil }
-                // The page it came from stays (its address and title); it can't go live without
-                // knowing where on the page it was, which the link doesn't carry.
                 if let url = w.u.flatMap(webURL) {
-                    kind = .capture(Easel.Capture(url: url, title: w.ti.flatMap { clip($0) }, image: name))
+                    var capture = Easel.Capture(url: url, title: w.ti.flatMap { clip($0) }, image: name)
+                    if let viewport = w.viewport, let area = w.area,
+                       (1...16384).contains(viewport.width), (1...16384).contains(viewport.height),
+                       area.x >= 0, area.y >= 0, area.width >= 1, area.height >= 1,
+                       area.x + area.width <= viewport.width, area.y + area.height <= viewport.height {
+                        capture.viewport = viewport
+                        capture.area = area
+                        if let scroll = w.scroll, isCoordinate(scroll.x), isCoordinate(scroll.y) { capture.scroll = scroll }
+                    }
+                    kind = .capture(capture)
                 } else {
                     kind = .image(file: name)
                 }
@@ -271,6 +281,9 @@ public enum EaselShareLink {
         /// A picture, by its place in `m`.
         var m: Int?
         var ic: Int?
+        var viewport: Easel.Size?
+        var area: Easel.Rect?
+        var scroll: Easel.Point?
         var u: String?
         var ti: String?
         var su: String?

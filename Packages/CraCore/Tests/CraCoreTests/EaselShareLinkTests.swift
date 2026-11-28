@@ -75,10 +75,11 @@ struct EaselShareLinkTests {
         #expect(back.pictures[try #require(l.icon)] == png())
         #expect(l.icon?.hasSuffix(".png") == true)
 
-        // A capture keeps its picture and its page; where on the page it was doesn't travel.
+        // A shared capture opens as a picture and can switch back to its original live region.
         guard case .capture(let c) = e.items[7].kind else { Issue.record("not a capture"); return }
         #expect(c.url == "https://map.example/" && c.title == "Map")
-        #expect(c.viewport == nil && c.area == nil && c.live == nil)
+        #expect(c.viewport == .init(1280, 800) && c.scroll == .init(0, 300))
+        #expect(c.area == .init(x: 0, y: 0, width: 400, height: 300) && c.live != true)
         #expect(back.pictures[c.image] == jpeg(128, fill: 7))
         #expect(back.pictures.count == 4)
     }

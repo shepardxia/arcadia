@@ -102,10 +102,6 @@ final class SpacePagerView: NSView {
         guard shown >= 0, shown <= CGFloat(columns.count - 1) else { return nil }
         let offset = shown - CGFloat(placedIndex)
         stopSpring()
-        if let generation = ownSettle {
-            ownSettle = nil
-            ui.endSpaceSettle(generation)
-        }
         return offset
     }
 
@@ -230,12 +226,8 @@ final class SpacePagerView: NSView {
 
     private func finishSpring() {
         let index = spring?.index ?? placedIndex
-        stopSpring()
         place(index: index, offset: 0)
-        if let generation = ownSettle {
-            ownSettle = nil
-            ui.endSpaceSettle(generation)
-        }
+        stopSpring()
         SpaceListView.refreshHover(for: ui)
     }
 
@@ -243,6 +235,10 @@ final class SpacePagerView: NSView {
         spring = nil
         link?.invalidate()
         link = nil
+        if let generation = ownSettle {
+            ownSettle = nil
+            ui.endSpaceSettle(generation)
+        }
     }
 
     override func viewDidMoveToWindow() {

@@ -1583,13 +1583,17 @@ final class ResizeHandleView: NSView {
                 return nil
             }
             fallthrough
-        case .changed:
+        case .changed, .ended:
             guard dragging else { return }
-            if let onResize { onResize(translation, side.place(dx: pan.velocity(in: reference).x)) }
-            else { onDrag?(translation - lastTranslation) }
-            lastTranslation = translation
-            NSCursor.resizeLeftRight.set()
-        case .ended: finish(translation: translation)
+            let released = pan.state == .ended
+            // AppKit can deliver the final movement with mouse-up. Apply it before saving the width.
+            if !released || translation != lastTranslation {
+                if let onResize { onResize(translation, side.place(dx: pan.velocity(in: reference).x)) }
+                else { onDrag?(translation - lastTranslation) }
+                lastTranslation = translation
+            }
+            if released { finish(translation: translation) }
+            else { NSCursor.resizeLeftRight.set() }
         case .cancelled, .failed: finish(translation: nil)
         default: break
         }

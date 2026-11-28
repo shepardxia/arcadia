@@ -540,7 +540,7 @@ final class ImportFlowModel {
         }
         let result = store.apply(selection, includeArchive: includeArchive, includeSettings: includeSettings,
                                  replacing: replacing)
-        importedSpaceID = result.spaceIDs.first
+        importedSpaceID = result.preferredSpaceID ?? result.spaceIDs.first
         importedProfiles = result.profiles
         favicons.reset()
         let creds = credentials, profiles = result.profiles

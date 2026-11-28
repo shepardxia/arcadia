@@ -124,6 +124,8 @@ struct ImportedSettings {
 
 struct ImportPlan {
     var source: String
+    var lastFocusedSpaceID: String?
+    var collapsedPinnedSpaces: Set<String> = []
     var spaces: [ImportedSpace] = []
     /// Favorites that belong to no imported space; they go to the focused space.
     var favorites: [ImportedItem] = []
@@ -419,9 +421,15 @@ enum ArcImporter {
 
         // Settings
         if let wdata = try? Data(contentsOf: supportDir.appendingPathComponent("StorableWindows.json")),
-           let wroot = try? JSONSerialization.jsonObject(with: wdata) as? [String: Any],
-           let prefs = wroot["sidebarViewPreferences"] as? [String: Any], let w = prefs["sidebarWidth"] as? Double {
-            plan.settings.sidebarWidth = w
+           let wroot = try? JSONSerialization.jsonObject(with: wdata) as? [String: Any] {
+            let prefs = wroot["sidebarViewPreferences"] as? [String: Any]
+            plan.settings.sidebarWidth = prefs?["sidebarWidth"] as? Double
+            let windows = wroot["windows"] as? [[String: Any]] ?? []
+            plan.lastFocusedSpaceID = wroot["lastFocusedSpaceID"] as? String ?? windows.first?["focusedSpaceID"] as? String
+            if let focused = plan.lastFocusedSpaceID,
+               let window = windows.first(where: { $0["focusedSpaceID"] as? String == focused }) {
+                plan.collapsedPinnedSpaces = Set(window["spacesWithCollapsedPinnedSections"] as? [String] ?? [])
+            }
         }
         if let threshold = preference("autoArchiveTimeThreshold") as? String {
             plan.settings.autoArchive = AutoArchiveThreshold(rawValue: threshold)
@@ -653,6 +661,7 @@ enum DiaImporter {
 extension SidebarStore {
     struct ImportResult {
         var spaces = 0; var tabs = 0; var folders = 0; var archived = 0; var spaceIDs: [UUID] = []
+        var preferredSpaceID: UUID?
         /// The Cra profile each source profile of an imported space landed in.
         var profiles = ImportProfileMap()
         /// How much of the plan is in Cra, and what was left out, a tile each.
@@ -857,6 +866,16 @@ extension SidebarStore {
             tab.referrerID = resolve(relation.referrer)
             tab.activeTabBeforeCreationID = resolve(relation.previous)
             items[relation.id]?.data = .tab(tab)
+        }
+        let newSpaces = Set(result.spaceIDs)
+        if let source = plan.lastFocusedSpaceID, let id = importedIDs[source], newSpaces.contains(id) {
+            result.preferredSpaceID = id
+        }
+        let collapsed = Set(plan.collapsedPinnedSpaces.compactMap { importedIDs[$0] }).intersection(newSpaces)
+        if !collapsed.isEmpty {
+            updateWindow(lastNormalWindowID) { window in
+                window.collapsedPinnedSpaces = (window.collapsedPinnedSpaces ?? []).union(collapsed)
+            }
         }
         for id in replacing { deleteSpace(id) }
 

@@ -3602,14 +3602,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
     /// The capture menu's choice, once the overlay is down.
     func captureFinished(_ action: CaptureOverlay.Action?, _ png: Data?, in little: LittleWindowController? = nil,
-                         from: (browser: CraBrowser, rect: CGRect, page: CGSize)? = nil) {
+                         from: (browser: CraBrowser, rect: CGRect, page: CGSize)? = nil, fallback: Easel.Capture? = nil) {
         if action?.goesToAnEasel == true, let from, let png {
             captureSource(from.browser, rect: from.rect, page: from.page) { [weak self] source in
                 self?.captureFinished(action, png, in: little, source: source)
             }
             return
         }
-        captureFinished(action, png, in: little, source: nil)
+        captureFinished(action, png, in: little, source: fallback)
     }
 
     private func captureFinished(_ action: CaptureOverlay.Action?, _ png: Data?, in little: LittleWindowController?, source: Easel.Capture?) {

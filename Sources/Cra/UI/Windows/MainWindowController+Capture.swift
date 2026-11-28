@@ -149,11 +149,19 @@ extension MainWindowController {
                     return
                 }
                 let overlay = CaptureOverlay(over: source.window, pageRect: source.rect, shot: image, browser: b)
+                let capturedURL = b.currentURL
+                let original = Easel.webAddress(capturedURL).map { _ in
+                    Easel.Capture(url: capturedURL, title: b.currentTitle.isEmpty ? nil : b.currentTitle, image: "", captured: Date())
+                }
                 overlay.staysWithoutKeys = staysWithoutKeys
                 overlay.onFinish = { [weak self, weak overlay, weak b, weak session] action, png in
                     session?.overlay = nil
-                    let from = b.flatMap { b in overlay?.takenRect.map { (browser: b, rect: $0, page: overlay?.pageSize ?? .zero) } }
-                    self?.captureFinished(action, png, in: little, from: from)
+                    let from = b.flatMap { browser in
+                        guard browser.navigationStarts == navigation, browser.currentURL == capturedURL,
+                              let overlay, let rect = overlay.takenRect else { return nil as (browser: CraBrowser, rect: CGRect, page: CGSize)? }
+                        return (browser: browser, rect: rect, page: overlay.pageSize)
+                    }
+                    self?.captureFinished(action, png, in: little, from: from, fallback: original)
                 }
                 session.overlay = overlay
                 if let lift { overlay.lift(lift) }

@@ -155,11 +155,18 @@ final class CommandTextField {
             suppressChange = false
         }
 
+        private func hasSelectedCompletion(_ editor: NSTextView) -> Bool {
+            guard pendingCompletion != nil else { return false }
+            let prefixLength = (lastTyped as NSString).length
+            let suffixLength = (editor.string as NSString).length - prefixLength
+            return suffixLength > 0 && editor.selectedRange == NSRange(location: prefixLength, length: suffixLength)
+        }
+
         /// Return uses the row that supplied the displayed suffix, including its action
         /// (switch to a tab, restore an archived tab, or visit a history entry). Rebuilding
         /// the list from the completed host can replace that row with a new navigation.
         private func acceptSelectedCompletion(_ textView: NSTextView) {
-            guard controller.selectedIndex == 0, let pendingCompletion, textView.selectedRange.length > 0 else { return }
+            guard controller.selectedIndex == 0, let pendingCompletion, hasSelectedCompletion(textView) else { return }
             if controller.result.inlineCompletion == pendingCompletion { return }
             lastTyped = textView.string
             controller.update(query: textView.string, allowCompletion: false)
@@ -208,7 +215,7 @@ final class CommandTextField {
             case #selector(NSResponder.insertTab(_:)) where controller.enterScope():
                 return true
             case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.moveRight(_:)), #selector(NSResponder.moveToEndOfLine(_:)):
-                if pendingCompletion != nil, textView.selectedRange.length > 0 {
+                if hasSelectedCompletion(textView) {
                     let text = textView.string
                     textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
                     lastTyped = text
@@ -222,7 +229,7 @@ final class CommandTextField {
                     controller.leaveScope()
                     return true
                 }
-                if pendingCompletion != nil, textView.selectedRange.length > 0 {
+                if hasSelectedCompletion(textView) {
                     // Remove the suggestion, keep what was typed.
                     let typed = lastTyped
                     pendingCompletion = nil

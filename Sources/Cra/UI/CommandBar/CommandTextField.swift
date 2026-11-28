@@ -155,16 +155,12 @@ final class CommandTextField {
             suppressChange = false
         }
 
-        /// If a completion suffix is selected, Enter means "go there". A completion an open tab
-        /// supplies leads the list as its "Switch to Tab" row, and Enter switches to that tab, as
-        /// in Arc 1.171 ("youtube" → youtube.com with a pinned YouTube). Asking again for the
-        /// completed address put the typed row first and opened the site in a new tab instead
-        /// (reported on X, 1 Nov 2026).
+        /// Return uses the row that supplied the displayed suffix, including its action
+        /// (switch to a tab, restore an archived tab, or visit a history entry). Rebuilding
+        /// the list from the completed host can replace that row with a new navigation.
         private func acceptSelectedCompletion(_ textView: NSTextView) {
-            // Hovering another row leaves the inline suffix selected in the field.
-            // Resolving that suffix would rebuild the list and discard the row Return should open.
-            guard controller.selectedIndex == 0, pendingCompletion != nil, textView.selectedRange.length > 0 else { return }
-            if controller.result.inlineCompletion == pendingCompletion, controller.result.items.first?.tabID != nil { return }
+            guard controller.selectedIndex == 0, let pendingCompletion, textView.selectedRange.length > 0 else { return }
+            if controller.result.inlineCompletion == pendingCompletion { return }
             lastTyped = textView.string
             controller.update(query: textView.string, allowCompletion: false)
         }

@@ -412,6 +412,23 @@ final class SidebarStore {
         return w
     }
 
+    func sidebarWidth(in windowID: UUID) -> Double {
+        window(windowID).sidebarWidth ?? prefs.sidebarWidth
+    }
+
+    func setSidebarWidth(_ width: Double, in windowID: UUID, newWindowDefault: Double) {
+        let previous = prefs.sidebarWidth
+        let next = SidebarWidth.clamped(newWindowDefault)
+        // Older sessions and newly opened windows inherit the default until it changes.
+        var windows = prefs.windows
+        for i in windows.indices {
+            if windows[i].id == windowID { windows[i].sidebarWidth = SidebarWidth.clamped(width) }
+            else if next != previous && windows[i].sidebarWidth == nil { windows[i].sidebarWidth = previous }
+        }
+        if windows != prefs.windows { prefs.windows = windows }
+        if next != previous { prefs.sidebarWidth = next }
+    }
+
     /// The sidebar hidden or shown by choice (⌘S, a drag of its edge): the window's, and what a new window
     /// opens with from now on, as in Arc (#644). The Library bringing a hidden sidebar out is no choice.
     func chooseSidebar(visible: Bool, window id: UUID) {

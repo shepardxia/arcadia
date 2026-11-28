@@ -115,6 +115,7 @@ struct ImportedSettings {
     var stayOnTop: Bool?
     var sidebarVisibleInNewWindows: Bool?
     var sidebarVisible: Bool?
+    var newWindowSidebarWidth: Double?
     var sidebarWidth: Double?
     var showToolbar: Bool?
     var toolbarShowsFullURL: Bool?
@@ -469,7 +470,8 @@ enum ArcImporter {
             plan.lastFocusedSpaceID = wroot["lastFocusedSpaceID"] as? String ?? windows.first?["focusedSpaceID"] as? String
             let focusedWindow = plan.lastFocusedSpaceID.flatMap { id in windows.first { $0["focusedSpaceID"] as? String == id } }
             plan.settings.stayOnTop = focusedWindow?["stayOnTop"] as? Bool
-            plan.settings.sidebarWidth = focusedWindow?["sidebarWidth"] as? Double ?? prefs?["sidebarWidth"] as? Double
+            plan.settings.newWindowSidebarWidth = prefs?["sidebarWidth"] as? Double
+            plan.settings.sidebarWidth = focusedWindow?["sidebarWidth"] as? Double ?? plan.settings.newWindowSidebarWidth
             func sidebarVisible(in record: [String: Any]?) -> Bool? {
                 switch record?["sidebarMode"] as? String {
                 case "anchored": return true
@@ -1074,7 +1076,9 @@ extension SidebarStore {
             if let visible = plan.settings.sidebarVisible {
                 updateWindow(lastNormalWindowID) { $0.sidebarVisible = visible }
             }
-            if let w = plan.settings.sidebarWidth { prefs.sidebarWidth = SidebarWidth.clamped(w) }
+            if let width = plan.settings.sidebarWidth {
+                setSidebarWidth(width, in: lastNormalWindowID, newWindowDefault: plan.settings.newWindowSidebarWidth ?? prefs.sidebarWidth)
+            }
             if let t = plan.settings.showToolbar { settings.showToolbar = t }
             if let f = plan.settings.toolbarShowsFullURL { settings.toolbarShowsFullURL = f }
             if let enabled = plan.settings.sharedQuotesEnabled { settings.sharedQuotesEnabled = enabled }

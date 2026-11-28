@@ -212,7 +212,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             guard let self else { return false }
             return !self.isIncognito && self.app.store.settings.peekOnShiftClick
         }
-        shell.sidebarWidth = CGFloat(store.prefs.sidebarWidth)
+        shell.sidebarWidth = CGFloat(store.sidebarWidth(in: windowID))
         shell.sidebarVisible = sidebarVisible
         shell.showToolbar = store.settings.showsBar(above: selectedTabID.flatMap { store.item($0)?.tab?.url })
         shell.autoHideToolbar = store.settings.hidesToolbar(above: selectedTabID.flatMap { store.item($0)?.tab?.url })
@@ -222,7 +222,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         shell.sidebarSide = store.settings.sidebarSide
         lastSidebarVisible = sidebarVisible
         window.trafficLightsHidden = !sidebarVisible
-        lastSidebarWidth = CGFloat(store.prefs.sidebarWidth)
+        lastSidebarWidth = CGFloat(store.sidebarWidth(in: windowID))
         window.contentView = shell
         // Tab (with Full Keyboard Access) goes through the views there are now: toolbars come and go with
         // the cards, and their buttons with the page (ToolbarKeyboard).
@@ -361,7 +361,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             } else {
                 if resize.startedDocked { shell.sidebarVisible = true }
                 else { floatingSidebar?.setCollapsedDuringResize(false) }
-                store.prefs.sidebarWidth = Double(shell.sidebarWidth)
+                store.setSidebarWidth(Double(shell.sidebarWidth), in: windowID, newWindowDefault: Double(shell.sidebarWidth))
                 lastSidebarWidth = shell.sidebarWidth
             }
             shell.layoutSubtreeIfNeeded()
@@ -372,7 +372,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             let width = CGFloat(SidebarResize.doubleClickWidth)
             shell.sidebarWidth = width
             shell.layoutSubtreeIfNeeded()
-            store.prefs.sidebarWidth = Double(width)
+            store.setSidebarWidth(Double(width), in: windowID, newWindowDefault: Double(width))
             lastSidebarWidth = width
             CraLog.note("sidebar edge double click: \(Int(width)) pt")
         }
@@ -399,7 +399,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         // Only an embedded page is cut off by the window; one in its own window would show past it.
         shell.pageBesideLibrary = { [weak self] in
             guard let self, EmbeddedPages.isEnabled, sidebarUI.libraryPage != nil || sidebarUI.libraryReveal != nil else { return nil }
-            return .init(tabSidebar: libraryShowedSidebar ? nil : CGFloat(store.prefs.sidebarWidth))
+            return .init(tabSidebar: libraryShowedSidebar ? nil : CGFloat(store.sidebarWidth(in: windowID)))
         }
         shell.onAnimatePaneFrames = { [weak self] frames, d, timing in self?.animatePageWindows(to: frames, duration: d, timing: timing) }
         // A Peek keeps to the page area while the sidebar slides in or out under it (#402).
@@ -913,8 +913,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             floatingSidebar?.sidebarVisibilityChanged()
         }
         holdSidebarOpenIfEmpty()
-        if CGFloat(store.prefs.sidebarWidth) != lastSidebarWidth {
-            lastSidebarWidth = CGFloat(store.prefs.sidebarWidth)
+        if CGFloat(store.sidebarWidth(in: windowID)) != lastSidebarWidth {
+            lastSidebarWidth = CGFloat(store.sidebarWidth(in: windowID))
             shell.sidebarWidth = sidebarUI.libraryPage.map { libraryWidth($0) } ?? lastSidebarWidth
         } else if sidebarUI.libraryPage == .spaces, sidebarUI.libraryReveal == nil {
             // Adding or deleting a Space changes the card strip even at a fixed window size.
@@ -977,7 +977,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1) else { continue }
             if type == .leftMouseDown { handle.mouseDown(with: e) } else { handle.mouseUp(with: e) }
         }
-        CraLog.note("sidebar edge after: \(Int(shell.sidebarWidth)) pt, saved \(Int(store.prefs.sidebarWidth)) pt")
+        CraLog.note("sidebar edge after: \(Int(shell.sidebarWidth)) pt, saved \(Int(store.sidebarWidth(in: windowID))) pt")
     }
 
     /// `cra://debug?edgeDrag`: the focused space's list held at the sidebar's edge for `hold`
@@ -3776,7 +3776,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         commandBar.close()
         shell.sidebarResizable = false
         let width = libraryWidth(page)
-        CraLog.note("library opens \(Int(width)) pt wide beside a \(Int(store.prefs.sidebarWidth)) pt tab sidebar")
+        CraLog.note("library opens \(Int(width)) pt wide beside a \(Int(store.sidebarWidth(in: windowID))) pt tab sidebar")
         if sidebarVisible {
             shell.sidebarWidth = width
             shell.animateSidebar(visible: true, floating: false, fullscreen: shell.contentFullscreen, width: width)
@@ -3803,7 +3803,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         guard sidebarUI.libraryPage != nil else { return }
         withAnimation(.easeOut(duration: 0.1)) { sidebarUI.libraryPage = nil }
         shell.sidebarResizable = true
-        let width = CGFloat(store.prefs.sidebarWidth)
+        let width = CGFloat(store.sidebarWidth(in: windowID))
         shell.sidebarWidth = width
         if libraryShowedSidebar {
             libraryShowedSidebar = false
@@ -4130,7 +4130,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         sidebarUI.libraryRevealPage = page
         sidebarUI.libraryRevealWidth = libraryWidth(page)
         // A Library that brought out a hidden sidebar has no tab list beside it to slide back to.
-        sidebarUI.libraryRevealBase = libraryShowedSidebar ? 0 : CGFloat(store.prefs.sidebarWidth)
+        sidebarUI.libraryRevealBase = libraryShowedSidebar ? 0 : CGFloat(store.sidebarWidth(in: windowID))
     }
 
     // MARK: Into the Library from a hidden sidebar (LibrarySwipe, "From a hidden sidebar")
@@ -4383,7 +4383,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                 shell.sidebarResizable = true
                 currentBrowser?.setFocused(true)
             }
-            width = CGFloat(store.prefs.sidebarWidth)
+            width = CGFloat(store.sidebarWidth(in: windowID))
         }
         sidebarUI.libraryReveal = nil
         shell.sidebarWidth = width

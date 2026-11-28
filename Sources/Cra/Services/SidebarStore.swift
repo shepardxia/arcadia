@@ -2758,10 +2758,16 @@ final class SidebarStore {
         return CloseSuccessor.afterPinned(closing: id, isSplit: splitContaining(id) != nil, previous: back, hasPage: hasPage)
     }
 
+    private func archivedSourceSpace(for entry: ArchivedItem) -> Space? {
+        guard let id = entry.sourceSpaceID, let space = spaces[id],
+              entry.sourceProfileKey == nil || entry.sourceProfileKey == CommandBarProfileScope.key(space.profileID) else { return nil }
+        return space
+    }
+
     /// A Blank Window owns its Space. Ordinary Spaces and Little Arc entries use a normal window.
     func archiveRestoreWindow(for entry: ArchivedItem, from windowID: UUID?) -> UUID? {
-        if let sid = entry.sourceSpaceID, let owner = spaces[sid]?.standaloneWindowID,
-           prefs.windows.contains(where: { $0.id == owner && $0.focusedSpaceID == sid }) {
+        if let source = archivedSourceSpace(for: entry), let owner = source.standaloneWindowID,
+           prefs.windows.contains(where: { $0.id == owner && $0.focusedSpaceID == source.id }) {
             return owner
         }
         let current = window(windowID).id
@@ -2778,9 +2784,8 @@ final class SidebarStore {
         var it = entry.item
         let current = focusedSpaceID(window: targetWindow)
         let sid: UUID
-        if let source = entry.sourceSpaceID, let space = spaces[source], source == current || !isStandalone(space: source),
-           entry.sourceProfileKey == nil || entry.sourceProfileKey == CommandBarProfileScope.key(space.profileID) {
-            sid = source
+        if let source = archivedSourceSpace(for: entry), source.id == current || !isStandalone(space: source.id) {
+            sid = source.id
         } else if let profileKey = entry.sourceProfileKey, profileKey != CommandBarProfileScope.key(profileID(space: current)),
                   let matching = orderedSpaces.first(where: { CommandBarProfileScope.key(profileID(space: $0.id)) == profileKey }) {
             sid = matching.id

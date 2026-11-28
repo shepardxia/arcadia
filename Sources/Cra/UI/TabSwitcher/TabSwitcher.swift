@@ -56,10 +56,16 @@ final class TabSwitcher {
     @ObservationIgnored private var showWork: DispatchWorkItem?
     @ObservationIgnored private var pointerAtShow: NSPoint?
 
+    @ObservationIgnored private var deactivationObserver: NSObjectProtocol?
+
     init() {
-        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.cancel() }
+        deactivationObserver = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.cancel() }
         }
+    }
+
+    deinit {
+        if let deactivationObserver { NotificationCenter.default.removeObserver(deactivationObserver) }
     }
 
     /// The switcher's shortcut (⌃Tab forward, ⌃⇧Tab back). The first press opens it on the

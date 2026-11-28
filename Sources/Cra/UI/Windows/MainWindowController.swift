@@ -6401,6 +6401,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         DispatchQueue.main.async { [weak self] in self?.refresh() }
     }
 
+    func windowDidResignMain(_ notification: Notification) {
+        if (notification.object as? NSWindow) === window { tabSwitcher.cancel() }
+    }
+
     func windowDidResignKey(_ notification: Notification) {
         if (notification.object as? NSWindow) === window {
             if let host = browsers.visibleRuntime?.hostWindow { ChromiumPageFocus.blur(host) }

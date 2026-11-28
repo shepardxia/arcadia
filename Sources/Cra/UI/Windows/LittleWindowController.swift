@@ -1346,10 +1346,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         let tab = store.createTab(url: b.currentURL, title: b.currentTitle, in: sid, select: false, window: parent.windowID)
         preserveFavicon(of: b, for: tab.id)
         promoted = true
-        endDevTools(of: b)
-        browser = nil
-        parent.browsers.adopt(b, for: tab.id)
-        transferPermissions(for: b, to: parent.browsers)
+        movePage(b, to: tab.id, in: parent)
         window?.close()
         parent.joinSplit(tab.id, with: partner)
     }
@@ -1784,20 +1781,24 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         preserveFavicon(of: b, for: tab.id)
         promoted = true
         movedToTab = true
-        endDevTools(of: b)
-        if !b.isIncognito && b.profilePath == store.profilePath(item: tab.id) {
-            browser = nil
-            target.browsers.adopt(b, for: tab.id)
-            transferPermissions(for: b, to: target.browsers)
-        } else {
-            // A different profile opens the URL with its own cookies and permission state.
-            prepareForClose(archiveReason: .manual)
-            target.browsers.ensureRuntime(for: tab.id)
-        }
+        movePage(b, to: tab.id, in: target)
         window?.close()
         target.showWindow(nil)
         target.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func movePage(_ b: CraBrowser, to tabID: UUID, in target: MainWindowController) {
+        endDevTools(of: b)
+        if !target.isIncognito && !b.isIncognito && b.profilePath == store.profilePath(item: tabID) {
+            browser = nil
+            target.browsers.adopt(b, for: tabID)
+            transferPermissions(for: b, to: target.browsers)
+        } else {
+            // A different profile opens the URL with its own cookies and permission state.
+            prepareForClose(archiveReason: .manual)
+            target.browsers.ensureRuntime(for: tabID)
+        }
     }
 
     // MARK: Profile

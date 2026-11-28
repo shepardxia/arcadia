@@ -298,6 +298,15 @@ final class CommandBarView: NSView {
             keycap.layer?.backgroundColor = inks.accessoryBackground.cgColor
         }
 
+        // Search results are indexed when the bar opens. A visible tab can change
+        // its artwork while the same results are still on screen.
+        func iconKey(for suggestion: Suggestion) -> String? {
+            if let id = suggestion.tabID, let tab = c.store.item(id)?.tab {
+                return tab.iconKey
+            }
+            return suggestion.faviconKey
+        }
+
         // Follows the row the arrows moved to; otherwise the top one.
         let previewing = c.previewText != nil && items.indices.contains(c.selectedIndex)
         let row = previewing ? items[c.selectedIndex] : items.first
@@ -306,7 +315,7 @@ final class CommandBarView: NSView {
             editingURL: c.mode == .editURL && scope == nil, untouched: !previewing && (typed.isEmpty || typed == c.openedPrefill),
             // Actions run the row, not a search: Arc shows the row's glyph once something is typed.
             scoped: scope != nil && scope != .actions, pageFaviconKey: c.openedPrefill.flatMap(FaviconKey.key(for:)),
-            row: row.map { ($0.faviconKey, $0.symbol) }, hasFavicon: { [favicons] in favicons.image(forKey: $0) != nil })
+            row: row.map { (iconKey(for: $0), $0.symbol) }, hasFavicon: { [favicons] in favicons.image(forKey: $0) != nil })
         if let developer {
             // The developer bar's own glyph, where the bar draws it: the address is edited in place (#663 follow-up).
             leadingIcon.imageScaling = .scaleNone
@@ -377,10 +386,11 @@ final class CommandBarView: NSView {
             guard i < items.count, (firstRow..<firstRow + shownRows).contains(i) || sliding else { r.isHidden = true; continue }
             r.isHidden = false
             let s = items[i]
-            let icon = s.faviconKey.flatMap { favicons.image(forKey: $0) }
+            let key = iconKey(for: s)
+            let icon = favicons.image(forKey: key)
             if icon == nil, s.kind != .askChatGPT, let url = s.url {
                 let incognito = c.engine.incognito || s.tabID.map(c.store.isIncognito(item:)) == true
-                SiteIconLoader.shared.want(.init(url: url, iconKey: s.faviconKey, preset: s.isPresetSite, incognito: incognito), into: favicons)
+                SiteIconLoader.shared.want(.init(url: url, iconKey: key, preset: s.isPresetSite, incognito: incognito), into: favicons)
             }
             r.show(s, icon: icon, selected: i == c.selectedIndex, hovered: i == c.hoveredIndex, highlight: highlight,
                    otherSpace: s.spaceID.flatMap { $0 != c.focusedSpaceID && s.tabID != nil ? c.spaceName($0) : nil },

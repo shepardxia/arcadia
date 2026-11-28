@@ -179,9 +179,8 @@ enum EaselFiles {
     /// Every easel on disk, newest edit first, for Library ▸ Easels.
     static func all() -> [(id: UUID, title: String, edited: Date)] {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        let decoder = JSONDecoder()
         var listed = files.filter { $0.pathExtension == "json" }.compactMap { url -> (id: UUID, title: String, edited: Date)? in
-            guard let data = try? Data(contentsOf: url), let e = try? decoder.decode(Easel.self, from: data) else { return nil }
+            guard let data = try? Data(contentsOf: url), let e = try? Easel.decodeDocument(data) else { return nil }
             let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             // An easel open in a tab has the name on its canvas; its file gets it a moment later.
             let live = canvas(for: e.id)

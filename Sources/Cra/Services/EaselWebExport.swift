@@ -34,7 +34,7 @@ enum EaselWebExport {
                 do {
                     let values = try file.resourceValues(forKeys: keys)
                     guard values.isRegularFile == true, values.isSymbolicLink != true else { throw CocoaError(.fileReadInvalidFileName) }
-                    let doc = try pending.removeValue(forKey: id) ?? JSONDecoder().decode(Easel.self, from: Data(contentsOf: file))
+                    let doc = try pending.removeValue(forKey: id) ?? Easel.decodeDocument(Data(contentsOf: file))
                     guard doc.id == id else { throw CocoaError(.fileReadCorruptFile) }
                     append(doc, created: values.creationDate ?? Date(), edited: values.contentModificationDate ?? Date())
                 } catch {

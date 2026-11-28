@@ -31,6 +31,24 @@ public struct Easel: Codable, Equatable, Sendable {
         }
     }
 
+    /// Browser documents use ISO 8601. Earlier files and standalone exports can
+    /// carry Foundation's numeric date representation.
+    public static func decodeDocument(_ data: Data) throws -> Easel {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let value = try decoder.singleValueContainer()
+            if let seconds = try? value.decode(Double.self) {
+                return Date(timeIntervalSinceReferenceDate: seconds)
+            }
+            let string = try value.decode(String.self)
+            guard let date = ISO8601DateFormatter().date(from: string) else {
+                throw DecodingError.dataCorruptedError(in: value, debugDescription: "Invalid capture date")
+            }
+            return date
+        }
+        return try decoder.decode(Self.self, from: data)
+    }
+
     public init(id: UUID = UUID(), title: String = "Untitled Easel", items: [Item] = []) {
         (self.id, self.title, self.items) = (id, title, items)
     }

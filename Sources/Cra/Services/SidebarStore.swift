@@ -1777,8 +1777,8 @@ final class SidebarStore {
         // Arc's Remove Favorite (1.171, shared favorites): the favorite is gone, not pinned or archived.
         if profileList(ofItem: id) != nil {
             let tabs = items[id]?.isSplit == true ? children(of: id).filter(\.isTab).map(\.id) : [id]
-            archiveTabs(tabs, reason: .manual)
-            archive.removeAll { tabs.contains($0.id) }
+            for tab in tabs { _ = archiveOne(tab, reason: nil, window: nil) }
+            touch()
             return
         }
         guard let space = spaceID(ofItem: id).flatMap({ spaces[$0] }) else { return }
@@ -2657,7 +2657,7 @@ final class SidebarStore {
     }
 
     /// One tab out to the archive, without the touch() that saves: archiveTabs does that once.
-    private func archiveOne(_ id: UUID, reason: ArchiveReason, window: UUID?) -> Bool {
+    private func archiveOne(_ id: UUID, reason: ArchiveReason?, window: UUID?) -> Bool {
         guard let it = items[id], it.isTab else { return false }
         // ⌘Z now brings this tab back, not the tidy before it (Arc's undo stack).
         lastTidy = nil
@@ -2686,7 +2686,7 @@ final class SidebarStore {
         items[id] = nil
         forgetClosedPinnedTab(id)
         // Empty panes never had a page and incognito pages leave no trace: nothing for the Library.
-        if !it.isEmptyTab, !isIncognito(space: sid) {
+        if let reason, !it.isEmptyTab, !isIncognito(space: sid) {
             var entry = ArchivedItem(archivedAt: clock.now, reason: reason, sourceSpaceID: sid, wasPinned: pinned, item: it,
                                      sourceFolderID: folder, sourceIndex: index)
             entry.sourceSpaceTitle = sid.flatMap { spaces[$0]?.title }

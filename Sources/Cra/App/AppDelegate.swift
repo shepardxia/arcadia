@@ -703,8 +703,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         case .confirmQuit: quits = confirmQuit()
         case .none: quits = true
         }
-        quitRequests.answered(quit: quits)
-        guard quits else { return .terminateCancel }
+        guard quits else {
+            quitRequests.answered(quit: false)
+            return .terminateCancel
+        }
         // A Web Store install the quit cuts short isn't the store's answer (#491).
         ExtensionStore.shared.isQuitting = true
         // Little Windows are not in the sidebar; keep their pages in the Library.
@@ -722,11 +724,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let reply = {
             guard !replied else { return }
             replied = true
-            NSApp.reply(toApplicationShouldTerminate: true)
+            self.quitRequests.answered(quit: true)
+            sender.terminate(nil)
         }
         group.notify(queue: .main, execute: reply)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: reply)
-        return .terminateLater
+        // The shipped Chromium bridge only honors terminateCancel. Reissue the quit
+        // after history is ready, when quitRequests allows shutdown to proceed.
+        return .terminateCancel
     }
 
     /// What quitting from `source` asks first. The `downloadGuards` readout asks it too, so a download

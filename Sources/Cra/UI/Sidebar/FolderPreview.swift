@@ -111,7 +111,8 @@ final class FolderPreviewController {
         }
         if !wasOpenHere {
             let key = NSApp.keyWindow
-            returnKeyWindow = key === host || key?.parent === host ? key : host
+            let owner = host.parent ?? host
+            returnKeyWindow = key === owner || key?.parent === owner ? key : owner
         }
         panel.present()
         // The field takes the keys at once, as in Arc (its caret blinks as the preview opens).

@@ -1477,7 +1477,7 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
                         self.bounce()
                         list.actions.closeTab(id)
                     } else {
-                        list.store.archiveTab(id, reason: .manual)
+                        list.store.archiveTab(id, reason: .manual, window: list.ui.windowID)
                     }
                     list.ui.multiSelection.remove(id)
                 }
@@ -2063,7 +2063,7 @@ final class SplitRowView: SidebarRowView, NSTextFieldDelegate, ArcTooltipTarget 
                     self.bounce()
                     if let first = panes.first { list.actions.closeTab(first) }
                 } else {
-                    for p in panes { list.store.archiveTab(p, reason: .manual) }
+                    list.store.archiveTabs(panes, reason: .manual, window: list.ui.windowID)
                 }
             }
             closeButton.isHidden = false

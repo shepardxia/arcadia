@@ -249,7 +249,7 @@ final class FolderPreviewController {
 
     func archive(_ id: UUID) {
         guard let list = listContainingTab(id) else { return }
-        list.store.archiveTab(id, reason: .manual)
+        list.store.archiveTab(id, reason: .manual, window: list.ui.windowID)
     }
 }
 

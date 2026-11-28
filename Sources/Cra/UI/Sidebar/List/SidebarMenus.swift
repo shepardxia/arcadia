@@ -116,7 +116,7 @@ enum SidebarMenus {
         // Arc: "Add Split View" on the open tab, "Open in Split View" on any other.
         if open {
             add(menu, action: "addSplitView", "Add Split View") { actions.performAction("addSplitView") }
-        } else if store.selectedTabID(window: ui.windowID) != nil, store.spaceID(ofItem: id) == store.focusedSpaceID(window: ui.windowID) {
+        } else if store.selectedTabID(window: ui.windowID) != nil, store.isInSpace(id, store.focusedSpaceID(window: ui.windowID)) {
             add(menu, "Open in Split View") { actions.performAction("openInSplit:\(id.uuidString)") }
         }
         add(menu, action: "duplicateTab", "Duplicate") { store.duplicateTab(id, window: ui.windowID) }
@@ -124,7 +124,7 @@ enum SidebarMenus {
         menu.addItem(.separator())
         if m.pinned {
             // Arc's Remove Pin archives the tab (StorableArchiveItems, reason manual).
-            add(menu, "Remove Pin") { store.archiveTab(id, reason: .manual) }
+            add(menu, "Remove Pin") { store.archiveTab(id, reason: .manual, window: ui.windowID) }
         } else {
             let archive = add(menu, action: "closeTab", "Archive Tab") { actions.closeTab(id) }
             alternate(add(menu, "Archive Other Tabs", enabled: store.hasTodayTabs(above: id) || store.hasTodayTabs(below: id)) {
@@ -241,7 +241,7 @@ enum SidebarMenus {
                     add(menu, title) {
                         let open = store.selectedTabID(window: ui.windowID)
                         for id in ids.filter({ $0 != open }) + ids.filter({ $0 == open }) {
-                            if store.isPinned(id) { store.archiveTab(id, reason: .manual) } else { actions.closeTab(id) }
+                            if store.isPinned(id) { store.archiveTab(id, reason: .manual, window: ui.windowID) } else { actions.closeTab(id) }
                         }
                         ui.clearPicks()
                     }
@@ -582,7 +582,7 @@ enum SidebarMenus {
         spaces.addItem(.separator())
         add(spaces, "New Space…") { actions.newSpaceWith([id]) }
         menu.addItem(.separator())
-        let archive = add(menu, "Archive Item") { for c in children { store.archiveTab(c, reason: .manual) } }
+        let archive = add(menu, "Archive Item") { store.archiveTabs(children, reason: .manual, window: ui.windowID) }
         if store.isPinned(id) {
             if open, let pane = children.first { add(menu, "Close") { actions.closeTab(pane) } }
         } else if let pane = children.first {
@@ -612,7 +612,7 @@ enum SidebarMenus {
         add(menu, "Copy Link") { copy(tab.url) }
         add(menu, "Copy link as Markdown") { copy("[\(store.item(id)?.displayTitle ?? tab.savedTitle)](\(tab.url))") }
         menu.addItem(.separator())
-        add(menu, "Archive Item") { store.archiveTab(id, reason: .manual) }
+        add(menu, "Archive Item") { store.archiveTab(id, reason: .manual, window: ui.windowID) }
     }
 
     // MARK: The list

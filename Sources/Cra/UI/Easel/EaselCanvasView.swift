@@ -262,7 +262,11 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         videoPlayer = nil
     }
 
-    private func playVideo(_ url: URL, in card: NSRect) {
+    private func openLink(_ address: String, in card: NSRect) {
+        guard let url = Easel.videoPlayerURL(address) else {
+            openURL(address)
+            return
+        }
         stopVideo()
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
@@ -675,9 +679,9 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
                 dragStart = nil
                 dragLast = nil
                 if let field = texts[hit.id] { field.selectText(nil) }
-                // A double click opens a link or a capture's page in a tab.
+                // Video links play on the card. The arrow always opens the source page.
                 switch hit.kind {
-                case .link(let l): openURL(l.url)
+                case .link(let l): openLink(l.url, in: rect(hit.frame))
                 case .capture(let c): openURL(c.url)
                 default: break
                 }
@@ -770,8 +774,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
                 let card = rect(hit.frame)
                 let play = EaselCards.playButtonRect(in: card)
                 if play.contains(NSPoint(x: start.x, y: start.y)), play.contains(NSPoint(x: p.x, y: p.y)) {
-                    if let url = Easel.videoPlayerURL(link.url) { playVideo(url, in: card) }
-                    else { openURL(link.url) }
+                    openLink(link.url, in: card)
                 }
             }
             if let id = liveClickOnUp, id == selected, let hit = document.item(at: p), hit.id == id,

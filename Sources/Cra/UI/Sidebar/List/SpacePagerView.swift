@@ -62,9 +62,9 @@ final class SpacePagerView: NSView {
 
     override var isFlipped: Bool { true }
 
-    // The strip takes no clicks or hovers under the fingers, nor while the Library covers it.
+    // Only a stationary, uncovered page accepts pointer input.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        ui.spaceSwipe != 0 || ui.libraryPage != nil ? nil : super.hitTest(point)
+        ui.spaceSwipe != 0 || ui.spaceSettling || ui.libraryPage != nil ? nil : super.hitTest(point)
     }
 
     private func observeSpaces() {

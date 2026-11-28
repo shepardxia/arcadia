@@ -495,10 +495,11 @@ final class SidebarStore {
     /// was open there (Arc showed a dropped tab in the window it was dropped on) or `open` says
     /// so. Windows on the same space keep it open (#4).
     func tookTab(_ id: UUID, into window: UUID, open: Bool = false) {
-        guard let sid = spaceID(ofItem: id), sid == focusedSpaceID(window: window) else { return }
+        let sid = focusedSpaceID(window: window)
+        guard isInSpace(id, sid) else { return }
         var wasOpen = open
         for w in prefs.windows where w.id != window {
-            for (s, tab) in w.selectedTabPerSpace where tab == id && s != sid {
+            for (s, tab) in w.selectedTabPerSpace where tab == id && s != sid && !isInSpace(id, s) {
                 wasOpen = wasOpen || w.focusedSpaceID == s
                 updateWindow(w.id) { $0.selectedTabPerSpace[s] = nil }
             }

@@ -1396,7 +1396,6 @@ final class SpaceListView: NSView, SidebarDragSource {
             store.selectTab(id, window: ui.windowID)
             return true
         }
-        applyDrop(drop)
         // From another window's space (a Blank Window's, or across windows and spaces): the tab
         // leaves the window that showed it and opens here; this window comes forward, so its page
         // moves in at once.
@@ -1410,9 +1409,13 @@ final class SpaceListView: NSView, SidebarDragSource {
         default:
             moved = ui.group(for: id, in: store)
         }
-        for tab in moved where store.item(tab)?.isTab == true {
+        applyDrop(drop)
+        // Another picked tab may be open in a third window. Transfer the grabbed tab last
+        // so it remains selected when both pages arrive.
+        for tab in moved where tab != id && store.item(tab)?.isTab == true {
             store.tookTab(tab, into: ui.windowID)
         }
+        if store.item(id)?.isTab == true { store.tookTab(id, into: ui.windowID) }
         if store.selectedTabID(window: ui.windowID) != before { window?.makeKeyAndOrderFront(nil) }
         // Dia: Tabs ▸ "Haptic feedback when reordering tabs".
         if store.settings.hapticFeedbackOnReorder {

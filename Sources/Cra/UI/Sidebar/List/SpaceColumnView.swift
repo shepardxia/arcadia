@@ -581,7 +581,10 @@ enum SpaceMenu {
         case .manageSpaces:
             MenuItems.add(m, action: "manageSpaces") { actions.manageSpaces() }
         case .hideSpaceHeader:
-            MenuItems.add(m, "Hide Space Header") { store.settings.showSpaceHeaderOnSingleSpace = false }
+            let hidden = store.hidesSpaceHeader(id)
+            MenuItems.add(m, hidden ? "Show Space Header" : "Hide Space Header") {
+                store.settings.showSpaceHeaderOnSingleSpace = hidden
+            }
         case .delete:
             MenuItems.add(m, action: "deleteSpace", title: "Delete Space") { actions.deleteSpace(space) }
         }

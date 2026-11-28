@@ -106,7 +106,13 @@ final class FolderGlyphView: NSView {
         needsLayout = true
         guard expanded != self.expanded else { return }
         self.expanded = expanded
-        apply(animated: animated)
+        apply(animated: animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+
+    /// A reused row must not display the preceding folder's unfinished turn.
+    func finishTurn() {
+        for panel in [back, front, frontHole] as [CALayer] { panel.removeAnimation(forKey: "transform") }
+        for shade in [backShade, frontShade] { shade.removeAnimation(forKey: "opacity") }
     }
 
     /// Arc's per-state transforms: perspective m34 −0.00291, 3 pt to the right, 32° about the

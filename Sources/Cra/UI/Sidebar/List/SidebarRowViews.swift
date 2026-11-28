@@ -1724,6 +1724,7 @@ final class FolderRowView: SidebarRowView, NSTextFieldDelegate {
     func apply(_ m: FolderRowModel) {
         guard m != model else { return }
         // The same folder opening or closing turns its glyph; a row taking another folder doesn't.
+        if let model, model.id != m.id { glyph.finishTurn() }
         let toggled = model.map { $0.id == m.id && $0.expanded != m.expanded } ?? false
         model = m
         if m.focusRing && focusRing == nil {

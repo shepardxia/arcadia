@@ -174,6 +174,16 @@ final class SidebarStore {
         }
         // Lists as the setting has them, also in a file an older Cra or a hand edit wrote.
         settings.sharedFavorites ? shareFavorites() : unshareFavorites()
+        for session in prefs.windows {
+            let valid = session.selectedTabPerSpace.filter { space, tab in
+                guard spaces[space] != nil, items[tab]?.isTab == true else { return false }
+                // A shared Favorite can stay open after the Space switches profiles.
+                return isInSpace(tab, space) || profileList(ofItem: tab) != nil
+            }
+            if valid.count != session.selectedTabPerSpace.count {
+                updateWindow(session.id) { $0.selectedTabPerSpace = valid }
+            }
+        }
     }
 
     private func migrateWindowSidebarPreferences() {

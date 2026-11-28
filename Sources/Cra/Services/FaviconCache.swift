@@ -9,6 +9,14 @@ import Observation
 @Observable
 final class FaviconCache {
     private static let starterArtwork = Bundle.main.url(forResource: "ARC_StorableSidebar", withExtension: "bundle").flatMap(Bundle.init(url:))
+    /// The cyclone in Arc Basics sits low and slightly right in its 16 pt favicon tile.
+    private static let socialIcon: NSImage = {
+        let cyclone = NSImage(emoji: "🌀", pointSize: 16)
+        return NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in
+            cyclone.draw(in: NSRect(x: 2, y: 0.25, width: 13.5, height: 13.5))
+            return true
+        }
+    }()
     private static let persistenceQueue = DispatchQueue(label: "dk.kildahl.cra.favicons", qos: .utility)
     private(set) var images: [String: NSImage] = [:]
     private var attemptedDiskLoad: Set<String> = []
@@ -28,7 +36,7 @@ final class FaviconCache {
             }
         }
         if let page = ArcBasicsPage.pagesByIconKey[key] {
-            let image = page == .social ? NSImage(emoji: "🌀", pointSize: 16)
+            let image = page == .social ? Self.socialIcon
                 : page.artwork.flatMap { Self.starterArtwork?.image(forResource: $0) }
             if let image {
                 images[key] = image

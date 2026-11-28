@@ -128,6 +128,7 @@ final class SpaceListView: NSView, NSDraggingSource {
     private var lastActive: RowKey?
     let autoscroller = DragAutoscroller()
     let edgePager = SidebarEdgePager()
+    private var canTearOffDraggedRow = false
     private static let all = NSHashTable<SpaceListView>.weakObjects()
 
     /// A swipe slides the lists under a resting pointer: their hover ends until it settles.
@@ -1205,6 +1206,7 @@ final class SpaceListView: NSView, NSDraggingSource {
     func beginDrag(_ id: UUID, from row: SidebarRowView, event: NSEvent) {
         hoverAt(nil)
         ui.draggingID = id
+        canTearOffDraggedRow = store.item(id)?.isTab == true && !store.isIncognito(item: id)
         if store.item(id)?.isTab == true, store.selectedTabID(window: ui.windowID) != id {
             store.selectTab(id, window: ui.windowID)
         }
@@ -1258,7 +1260,7 @@ final class SpaceListView: NSView, NSDraggingSource {
 
     /// Outside every Cra window a tab doesn't slide back to its row: let go, it opens there (#219).
     func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
-        let back = Self.isOverAppWindow(screenPoint)
+        let back = !canTearOffDraggedRow || Self.isOverAppWindow(screenPoint)
         if session.animatesToStartingPositionsOnCancelOrFail != back { session.animatesToStartingPositionsOnCancelOrFail = back }
     }
 
@@ -1364,8 +1366,14 @@ final class SpaceListView: NSView, NSDraggingSource {
             rows.first(where: { $0.itemID == id })?.frame.contains(point) == true
     }
 
-    func dragExited() {
+    func dragExited(_ info: NSDraggingInfo?) {
         autoscroller.stop()
+        // The source window clears its own drag state. A window the pointer only passed
+        // through also needs to dismiss its drop affordances.
+        if let info, let source = info.draggingSource as? NSView, source.window !== window,
+           info.draggingPasteboard.availableType(from: [.craSidebarItem]) != nil {
+            ui.draggingID = nil
+        }
         if ui.listDrop != nil { ui.listDrop = nil }
     }
 
@@ -1698,9 +1706,9 @@ final class SpaceListDocument: NSView {
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { list?.dragUpdated(sender, entered: true) ?? [] }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { list?.dragUpdated(sender, entered: false) ?? [] }
-    override func draggingExited(_ sender: NSDraggingInfo?) { list?.dragExited() }
+    override func draggingExited(_ sender: NSDraggingInfo?) { list?.dragExited(sender) }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { list?.performDrop(sender) ?? false }
-    override func draggingEnded(_ sender: NSDraggingInfo) { list?.dragExited() }
+    override func draggingEnded(_ sender: NSDraggingInfo) { list?.dragExited(sender) }
 }
 
 extension SidebarStore {

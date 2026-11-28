@@ -300,7 +300,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
     /// Live captures: their pages, and the latest picture of each.
     private var liveCaptures: [(id: UUID, frame: NSRect, capture: Easel.Capture)] = []
-    private var lives: [UUID: EaselLive] = [:]
+    private var lives: [UUID: (capture: Easel.Capture, page: EaselLive)] = [:]
     private(set) var liveImages: [UUID: NSImage] = [:]
     private(set) var liveFrameCount = 0
     /// The profile the easel's tab is in, for live pages.
@@ -775,10 +775,10 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
                 }
             }
             if let id = liveClickOnUp, id == selected, let hit = document.item(at: p), hit.id == id,
-               let live = lives[id], let image = liveImages[id], case .capture(let capture) = hit.kind, let area = capture.area,
+               let live = lives[id]?.page, let image = liveImages[id], case .capture(let capture) = hit.kind, let area = capture.area,
                let local = EaselCards.pointInCapture(p, area: area, imageSize: image.size, card: rect(hit.frame)) {
                 live.click(at: local) { [weak self, weak live] url in
-                    guard let self, let live, self.lives[id] === live else { return }
+                    guard let self, let live, self.lives[id]?.page === live else { return }
                     self.openURL(url)
                 }
             }
@@ -1082,8 +1082,8 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             Dictionary(uniqueKeysWithValues: liveCaptures.compactMap { item in
                 viewport.intersects(item.frame) ? (item.id, item.capture) : nil
             })
-        for (id, live) in lives where wanted[id] == nil {
-            live.close()
+        for (id, live) in lives where wanted[id] != live.capture {
+            live.page.close()
             lives[id] = nil
             liveImages[id] = nil
             needsDisplay = true
@@ -1091,18 +1091,18 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         for (id, capture) in wanted where lives[id] == nil {
             guard let live = EaselHooks.live?(capture, profilePath) else { continue }
             live.onFrame = { [weak self, weak live] image in
-                guard let self, let live, self.lives[id] === live else { return }
+                guard let self, let live, self.lives[id]?.page === live else { return }
                 self.liveImages[id] = image
                 self.liveFrameCount += 1
                 if let item = self.item(id) { self.setNeedsDisplay(self.rect(item.frame).insetBy(dx: -2, dy: -2)) }
             }
             live.onFail = { [weak self, weak live] in
-                guard let self, let live, self.lives[id] === live else { return }
+                guard let self, let live, self.lives[id]?.page === live else { return }
                 self.lives[id] = nil
                 self.liveImages[id] = nil
                 self.needsDisplay = true
             }
-            lives[id] = live
+            lives[id] = (capture, live)
         }
     }
 
@@ -1132,7 +1132,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
 
     func closeLives() {
         stopVideo()
-        for live in lives.values { live.close() }
+        for live in lives.values { live.page.close() }
         lives = [:]
         liveImages = [:]
     }

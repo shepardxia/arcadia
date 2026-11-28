@@ -1410,8 +1410,9 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             let traits = (attrs[.font] as? NSFont)?.fontDescriptor.symbolicTraits
             let bold = traits?.contains(.bold) == true, italic = traits?.contains(.italic) == true
             let underline = ((attrs[.underlineStyle] as? NSNumber)?.intValue ?? 0) != 0
-            if bold || italic || underline {
-                runs.append(.init(start: range.location, length: range.length, bold: bold, italic: italic, underline: underline))
+            let strike = ((attrs[.strikethroughStyle] as? NSNumber)?.intValue ?? 0) != 0
+            if bold || italic || underline || strike {
+                runs.append(.init(start: range.location, length: range.length, bold: bold, italic: italic, underline: underline, strikethrough: strike))
             }
         }
         return runs.isEmpty ? nil : runs
@@ -1426,6 +1427,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             if run.bold { traits.insert(.boldFontMask) }
             if run.italic { traits.insert(.italicFontMask) }
             if !traits.isEmpty { text.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: traits), range: range) }
+            if run.strikethrough == true { text.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range) }
             if run.underline { text.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range) }
         }
         return text

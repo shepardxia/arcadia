@@ -153,11 +153,13 @@ public struct Easel: Codable, Equatable, Sendable {
             public var bold: Bool
             public var italic: Bool
             public var underline: Bool
-            public init(start: Int, length: Int, bold: Bool, italic: Bool, underline: Bool) {
+            public var strikethrough: Bool?
+            public init(start: Int, length: Int, bold: Bool, italic: Bool, underline: Bool, strikethrough: Bool = false) {
                 self.start = start
                 self.length = length
                 self.bold = bold
                 self.italic = italic
+                self.strikethrough = strikethrough ? true : nil
                 self.underline = underline
             }
         }

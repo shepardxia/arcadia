@@ -163,6 +163,9 @@
 
   function renderRichText(content) {
     const container = element("div", "richtext");
+    if (Number.isFinite(content.pointSize) && content.pointSize > 0) container.style.fontSize = `${content.pointSize}rem`;
+    if (content.fontFamily && TEXT_PARAMS[content.fontFamily]) container.style.fontFamily = TEXT_PARAMS[content.fontFamily].family;
+    if (content.hexColor || content.color) container.style.color = content.hexColor || `var(--easel-${content.color})`;
     const paragraphs = splitParagraphs(content.text).map((paragraph) => ({
       ...paragraph,
       block: content.formats.find((format) => BLOCK_FORMATS.has(format.type) && overlaps(format, paragraph)),

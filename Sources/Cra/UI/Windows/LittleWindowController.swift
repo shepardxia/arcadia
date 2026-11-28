@@ -1785,9 +1785,15 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         promoted = true
         movedToTab = true
         endDevTools(of: b)
-        browser = nil
-        target.browsers.adopt(b, for: tab.id)
-        transferPermissions(for: b, to: target.browsers)
+        if !b.isIncognito && b.profilePath == store.profilePath(item: tab.id) {
+            browser = nil
+            target.browsers.adopt(b, for: tab.id)
+            transferPermissions(for: b, to: target.browsers)
+        } else {
+            // A different profile opens the URL with its own cookies and permission state.
+            prepareForClose(archiveReason: .manual)
+            target.browsers.ensureRuntime(for: tab.id)
+        }
         window?.close()
         target.showWindow(nil)
         target.window?.makeKeyAndOrderFront(nil)

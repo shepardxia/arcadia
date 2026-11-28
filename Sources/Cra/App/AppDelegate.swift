@@ -1072,17 +1072,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                        opener: CraBrowser? = nil) -> MainWindowController {
         let source = sourceSpace.flatMap(store.space)
         let lastSpace = store.focusedSpaceID(window: store.lastNormalWindowID)
-        let destination = source.flatMap { space in
+        var destination = source.flatMap { space in
             if !store.isStandalone(space: space.id) { return space.id }
             if store.profileID(space: lastSpace) == space.profileID { return lastSpace }
             return store.orderedSpaces.first(where: { $0.profileID == space.profileID })?.id
         } ?? lastSpace
-        if !incognito, !blank, let hidden = mainWindows.first(where: { !$0.isStandalone }),
+        var needsProfileWindow = false
+        let openerProfile = store.profileID(path: opener?.profilePath)
+        if let opener, !opener.isIncognito, !incognito, !blank, store.profileID(space: destination) != openerProfile {
+            if store.profileID(space: lastSpace) == openerProfile {
+                destination = lastSpace
+            } else if let matching = store.orderedSpaces.first(where: { $0.profileID == openerProfile }) {
+                destination = matching.id
+            } else {
+                needsProfileWindow = true
+            }
+        }
+        if !incognito, !blank, !needsProfileWindow, let hidden = mainWindows.first(where: { !$0.isStandalone }),
            !mainWindows.contains(where: { $0.window?.isVisible == true || $0.window?.isMiniaturized == true }) {
             hidden.showWindow(nil)
             if !HitchMonitor.background { NSApp.activate(ignoringOtherApps: true) }
             if let url {
-                if source != nil { store.focusSpace(destination, window: hidden.windowID) }
+                if source != nil || opener != nil { store.focusSpace(destination, window: hidden.windowID) }
                 store.createTab(url: url, select: true, window: hidden.windowID)
             }
             return hidden
@@ -1106,8 +1117,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 profileID = store.profileID(space: fromSpace)
             }
             session = store.addIncognitoWindow(frame: frame, profileID: profileID)
+        } else if blank || needsProfileWindow {
+            session = store.addBlankWindow(frame: frame)
+            if needsProfileWindow, let space = session.focusedSpaceID { store.setProfile(openerProfile, forSpace: space) }
         } else {
-            session = blank ? store.addBlankWindow(frame: frame) : store.addWindow(spaceID: destination, frame: frame)
+            session = store.addWindow(spaceID: destination, frame: frame)
         }
         if placement.opensFullScreen { store.updateWindow(session.id) { $0.fullScreen = true } }
         let c = showNewWindow(session)
@@ -1190,7 +1204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         switch kind {
         case .little where opener?.isIncognito != true: openLittleWindow(url: url, opener: opener, space: space)
         case .incognito: openNewWindow(incognito: true, url: url, from: space, opener: opener)
-        default: openNewWindow(incognito: opener?.isIncognito == true, url: url, from: space)
+        default: openNewWindow(incognito: opener?.isIncognito == true, url: url, from: space, opener: opener)
         }
     }
 

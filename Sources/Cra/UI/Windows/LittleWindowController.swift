@@ -637,6 +637,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     private func enterCard() {
         guard let window else { return }
         isCard = true
+        hidePermissionCard()
         shell.isCard = true
         shell.hidesBar = true
         for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(type)?.isHidden = true }
@@ -668,6 +669,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         // A bar still open (the page navigated on its own) goes back to the browser window's look.
         if commandBar.isOpen { commandBar.close() }
         syncFloatingBar()
+        showNextPermission()
     }
 
     /// Esc, the ✕, focus elsewhere, or a row that opens no page (a tab in the browser window, a
@@ -1098,6 +1100,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             window.alphaValue = 1
             for w in self.pageWindows { w.contentView?.isHidden = false }
             self.controls?.alphaValue = 1
+            self.showNextPermission()
             // The real card is on screen a frame later; the picture goes after it.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 guard self.transition === t else { return }
@@ -1113,6 +1116,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     func parkPeek() {
         guard isPeek, !isParked, !closingPeek, let window, let parent = peekParent else { return }
         isParked = true
+        hidePermissionCard()
         pageCapture.cancel()
         openingPeek = false
         transition?.remove()
@@ -1169,6 +1173,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         if hasPage || isPopupHost { focusPage() }
         parent.showPeekVeil(for: peekID, animated: false)
         parent.syncPeekAddress()
+        showNextPermission()
     }
 
     /// The tab the Peek waits on is gone (#242): the Peek goes with it, unseen and not offered
@@ -2221,8 +2226,9 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        guard (notification.object as? NSWindow) === window, let host = browser?.hostWindow else { return }
-        ChromiumPageFocus.focus(host)
+        guard (notification.object as? NSWindow) === window else { return }
+        if let host = browser?.hostWindow { ChromiumPageFocus.focus(host) }
+        showNextPermission()
     }
 
     /// Cra came forward: on a desktop the window stops being a non-activating panel (LittleWindowActivation, #581).
@@ -2745,7 +2751,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
 
     private func showNextPermission() {
-        guard permissionCard == nil, window != nil, let request = permissionRequests.first else { return }
+        guard permissionCard == nil, !isParked, !isCard, !openingPeek, !closingPeek,
+              window?.isVisible == true, let request = permissionRequests.first else { return }
         let card = PermissionPopover(title: PermissionPrompt.message(origin: request.origin, kinds: request.kinds),
                                      actions: [DialogAction("Allow"), DialogAction("Not Now", role: .cancel)])
         permissionCard = card
@@ -2766,6 +2773,10 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
 
     private func clearPermissionRequests() {
         permissionRequests.removeAll()
+        hidePermissionCard()
+    }
+
+    private func hidePermissionCard() {
         let card = permissionCard
         permissionCard = nil
         card?.close()

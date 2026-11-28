@@ -1707,24 +1707,20 @@ final class SidebarStore {
         }
     }
 
-    func pinTab(_ id: UUID) {
-        guard let sid = spaceID(ofItem: id), let space = spaces[sid] else { return }
-        if isFavorite(id) {
-            moveItem(id, to: space.pinnedContainerID, index: nil)
-        } else {
-            moveItem(id, to: space.pinnedContainerID, index: nil)
-        }
+    func pinTab(_ id: UUID, window: UUID? = nil) {
+        guard let sid = spaceID(ofItem: id, window: window), let space = spaces[sid] else { return }
+        moveItem(id, to: space.pinnedContainerID, index: nil)
     }
 
-    func unpinTab(_ id: UUID) {
-        guard let sid = spaceID(ofItem: id), let space = spaces[sid] else { return }
+    func unpinTab(_ id: UUID, window: UUID? = nil) {
+        guard let sid = spaceID(ofItem: id, window: window), let space = spaces[sid] else { return }
         moveItem(id, to: space.todayContainerID, index: 0)
     }
 
     /// A pane pins and unpins its whole split.
-    func togglePinned(_ id: UUID) {
+    func togglePinned(_ id: UUID, window: UUID? = nil) {
         let id = splitContaining(id)?.id ?? id
-        if isPinned(id) { unpinTab(id) } else { pinTab(id) }
+        if isPinned(id) { unpinTab(id, window: window) } else { pinTab(id, window: window) }
     }
 
     /// A pane brings its whole split. The preview and the drop must agree on the actual tile.

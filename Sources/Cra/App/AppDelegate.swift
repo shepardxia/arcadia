@@ -4542,7 +4542,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         case "viewBoosts": main.showLibrary(.boosts)
         case "goBack": main.goBack()
         case "goForward": main.currentBrowser?.goForward()
-        case "pinTab": if let c = current, !main.isBlank { store.togglePinned(c) }
+        case "pinTab": if let c = current, !main.isBlank { store.togglePinned(c, window: main.windowID) }
         case "favoriteTab":
             if let c = current, !main.isBlank {
                 if store.isFavorite(c) { store.removeFromFavorites(c) } else { store.addToFavorites(c) }

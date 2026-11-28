@@ -5897,7 +5897,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             return
         }
         switch s.kind {
-        case .switchToTab(let id):
+        case .switchToTab(let id),
+             .archived(let id) where store.item(id)?.isTab == true && !store.archive.contains(where: { $0.id == id }):
             guard store.item(id)?.isTab == true else {
                 // Another window may have archived this exact tab since the results appeared.
                 app.restoreArchivedTab(id, from: windowID)

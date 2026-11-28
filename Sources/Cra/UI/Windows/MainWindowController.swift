@@ -6071,15 +6071,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             return true
         }
         if case .switchToTab(let id)? = s?.kind {
-            store.recordQuerySelection(query: commandBar.query, target: s?.url ?? "", profile: store.profileID(space: focusedSpaceID), window: windowID)
             if let pane = store.insertSplitPane(id, beside: current, window: windowID) {
                 store.selectTab(pane, window: windowID)
+                if let url = store.item(pane)?.tab?.url {
+                    store.recordQuerySelection(query: commandBar.query, target: url, profile: store.profileID(space: focusedSpaceID), window: windowID)
+                }
             }
             return true
         }
         guard let url = pageURL(s, typed: typed) else { return false }
-        store.recordQuerySelection(query: commandBar.query, target: url, profile: store.profileID(space: focusedSpaceID), window: windowID)
         guard store.addEmptyPane(nextTo: current, url: url, window: windowID) != nil else { return false }
+        store.recordQuerySelection(query: commandBar.query, target: url, profile: store.profileID(space: focusedSpaceID), window: windowID)
         refresh()
         return true
     }
@@ -6094,7 +6096,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             url = TypedURL.navigation(typed: typed, rowURL: s?.url, rowIsForTyped: typed == commandBar.query) ?? commandBar.engine.searchURL(typed)
         case .search?, .askChatGPT?:
             url = s?.url ?? commandBar.engine.searchURL(typed)
-        case .switchToTab?, .archived?, .history?, .topDomain?:
+        case .switchToTab(let id)?:
+            url = store.item(id)?.tab?.url ?? s?.url
+        case .archived?, .history?, .topDomain?:
             url = s?.url
         default:
             url = nil

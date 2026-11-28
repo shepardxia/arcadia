@@ -31,7 +31,7 @@ private final class MediaPreviewOverlay: NSWindow {
     private weak var hostWindow: NSWindow?
     private var files: [MediaLibrary.File]
     private var index: Int
-    private let thumbnail: NSRect?
+    private var thumbnail: NSRect?
     private let openedAt: Int
     private let onClose: () -> Void
     private let root = OverlayRoot()
@@ -44,7 +44,7 @@ private final class MediaPreviewOverlay: NSWindow {
         hostWindow = parent
         self.files = files
         self.index = index
-        self.thumbnail = thumbnail
+        self.thumbnail = thumbnail.map { parent.convertFromScreen($0) }
         openedAt = index
         self.onClose = onClose
         super.init(contentRect: parent.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -78,10 +78,15 @@ private final class MediaPreviewOverlay: NSWindow {
 
     func open() {
         guard let parent = hostWindow else { return }
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(hostResized), name: NSWindow.didResizeNotification, object: parent)
+        center.addObserver(self, selector: #selector(hostWillClose), name: NSWindow.willCloseNotification, object: parent)
         parent.addChildWindow(self, ordered: .above)
         makeKeyAndOrderFront(nil)
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-            guard let self, !self.closing, e.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return e }
+            guard let self, !self.closing, let target = e.window,
+                  target === self || target === self.hostWindow,
+                  e.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return e }
             return self.handle(e) ? nil : e
         }
         let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -112,10 +117,20 @@ private final class MediaPreviewOverlay: NSWindow {
         layer.add(group, forKey: "open")
     }
 
+    @objc private func hostResized() {
+        guard let hostWindow else { return }
+        thumbnail = nil
+        setFrame(hostWindow.frame, display: false)
+        layoutPanel()
+    }
+
+    @objc private func hostWillClose() {
+        close(animated: false, restoreHostFocus: false)
+    }
+
     /// The panel scaled and moved so its picture lies on the picked thumbnail (Arc grows it from there).
     private func startTransform() -> CATransform3D? {
-        guard let thumb = thumbnail, index == openedAt, let layer = panel.layer else { return nil }
-        let local = NSRect(origin: NSPoint(x: thumb.minX - frame.minX, y: thumb.minY - frame.minY), size: thumb.size)
+        guard let local = thumbnail, index == openedAt, let layer = panel.layer else { return nil }
         let media = panel.mediaFrameInRoot()
         guard media.width > 0, local.width > 0 else { return nil }
         let s = local.width / media.width
@@ -130,15 +145,17 @@ private final class MediaPreviewOverlay: NSWindow {
         return t
     }
 
-    func close(animated: Bool) {
+    func close(animated: Bool, restoreHostFocus: Bool = true) {
         guard !closing else { return }
         closing = true
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResizeNotification, object: hostWindow)
+        NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: hostWindow)
         if let keys { NSEvent.removeMonitor(keys) }
         keys = nil
         onClose()
         let finish = { [weak self] in
             guard let self else { return }
-            let restoreFocus = self.isKeyWindow && NSApp.isActive
+            let restoreFocus = restoreHostFocus && self.hostWindow?.isVisible == true && self.isKeyWindow && NSApp.isActive
             self.hostWindow?.removeChildWindow(self)
             self.orderOut(nil)
             self.panel.stop()
@@ -188,6 +205,7 @@ private final class MediaPreviewOverlay: NSWindow {
         let m = MediaMenu.make(for: files[index], store: store) { [weak self] action in
             guard let self, action == .hide else { return }
             // Hidden: the next one shows, or the preview closes with nothing left.
+            self.thumbnail = nil
             self.files.remove(at: self.index)
             if self.files.isEmpty { self.close(animated: true); return }
             self.index = min(self.index, self.files.count - 1)
@@ -305,15 +323,20 @@ private final class MediaPreviewPanel: NSView {
             player = v
             picture.isHidden = true
             mediaSize = NSSize(width: 16, height: 9)
-            Task { @MainActor [weak self] in
+            setBackdrop(nil)
+            Task { @MainActor [weak self, weak v] in
                 guard let track = try? await asset.loadTracks(withMediaType: .video).first,
                       let size = try? await track.load(.naturalSize), let t = try? await track.load(.preferredTransform) else { return }
                 let r = CGRect(origin: .zero, size: size).applying(t)
-                self?.mediaSize = NSSize(width: abs(r.width), height: abs(r.height))
-                self?.needsLayout = true
+                guard let self, let v, self.player === v else { return }
+                self.mediaSize = NSSize(width: abs(r.width), height: abs(r.height))
+                self.needsLayout = true
             }
             v.player?.play()
-            MediaScanner.shared.thumbnail(file, size: 400) { [weak self] img in self?.setBackdrop(img) }.map(setBackdrop)
+            MediaScanner.shared.thumbnail(file, size: 400) { [weak self, weak v] image in
+                guard let self, let v, self.player === v else { return }
+                self.setBackdrop(image)
+            }.map(setBackdrop)
         } else {
             picture.isHidden = false
             let image = NSImage(contentsOf: url)

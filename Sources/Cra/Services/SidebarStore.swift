@@ -1904,7 +1904,7 @@ final class SidebarStore {
     func moveTabs(_ ids: [UUID], toSpace sid: UUID, following: UUID? = nil) {
         let ids = ids.filter { items[$0] != nil }
         guard let space = spaces[sid], let first = ids.first else { return }
-        let from = spaceID(ofItem: first)
+        let from = spaceID(ofItem: first, window: following)
         let moved = Set(ids + ids.flatMap { tabs(under: $0).map(\.id) })
         var todayByWindow: [UUID: [UUID]] = [:]
         if let from, let source = spaces[from] {
@@ -1922,9 +1922,9 @@ final class SidebarStore {
         moveItems(ids.filter { !isFavorite($0) && !pinned.contains($0) }, to: space.todayContainerID, index: 0)
         // The window that goes along leaves nothing selected in the old space (Arc 1.171, Move to
         // Today in <space>); another window that had it open there picks the next tab, as on close.
-        guard let from, from != sid, spaceID(ofItem: first) == sid else { return }
+        guard let from, from != sid else { return }
         for w in prefs.windows {
-            guard let sel = w.selectedTabPerSpace[from], moved.contains(sel) else { continue }
+            guard let sel = w.selectedTabPerSpace[from], moved.contains(sel), !isInSpace(sel, from), isInSpace(sel, sid) else { continue }
             let today = todayByWindow[w.id] ?? []
             let list = today.contains(sel) ? today.filter { $0 == sel || !moved.contains($0) } : []
             let next = w.id == following ? nil : closeSuccessor(of: sel, in: from, window: w.id, list: list)
@@ -1938,9 +1938,10 @@ final class SidebarStore {
     @discardableResult
     func moveTabAndFollow(_ id: UUID, toSpace sid: UUID, window: UUID? = nil) -> Bool {
         let moving = splitContaining(id)?.id ?? id
-        guard items[id]?.isTab == true, spaces[sid] != nil, spaceID(ofItem: moving) != sid else { return false }
+        guard items[id]?.isTab == true, spaces[sid] != nil, spaceID(ofItem: moving, window: window) != sid else { return false }
         moveTab(moving, toSpace: sid, following: self.window(window).id)
-        guard spaceID(ofItem: moving) == sid else { return false }
+        guard isInSpace(moving, sid) else { return false }
+        focusSpace(sid, window: window)
         selectTab(id, window: window)
         return true
     }

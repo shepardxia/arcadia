@@ -3044,6 +3044,14 @@ enum StoreTests {
                "the window that had the dropped copy open shows the kept one, in the space it was in")
         expect(store.spaceID(ofItem: mail) == work && store.isInSpace(mail, home) && store.isInSpace(mail, work) && !store.isInSpace(mail, other),
                "a shared favorite is in the window's space, and in every space of its profile")
+        let second = store.addWindow(spaceID: work, frame: nil)
+        store.selectTab(mail, window: second.id)
+        expect(store.moveTabAndFollow(mail, toSpace: home, window: second.id) &&
+               store.focusedSpaceID(window: second.id) == home && store.selectedTabID(window: second.id) == mail,
+               "moving a shared favorite follows it into the destination Space")
+        expect(store.focusedSpaceID == work && store.selectedTabID == mail && favorites(home) == before + [mail, music],
+               "the original window and shared favorite list stay intact")
+        store.removeWindow(second.id)
         expect(store.integrityProblems().isEmpty, "sharing leaves the sidebar sound")
 
         let third = store.createSpace(title: "Shared Third", emoji: "3️⃣", focus: false).id

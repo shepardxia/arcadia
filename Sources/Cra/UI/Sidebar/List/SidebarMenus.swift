@@ -128,10 +128,10 @@ enum SidebarMenus {
         } else {
             let archive = add(menu, action: "closeTab", "Archive Tab") { actions.closeTab(id) }
             alternate(add(menu, "Archive Other Tabs", enabled: store.hasTodayTabs(above: id) || store.hasTodayTabs(below: id)) {
-                store.archiveOtherTabs(id)
+                store.archiveOtherTabs(id, window: ui.windowID)
             }, of: archive)
-            let below = add(menu, "Archive Tabs Below", enabled: store.hasTodayTabs(below: id)) { store.archiveTabsBelow(id) }
-            alternate(add(menu, "Archive Tabs Above", enabled: store.hasTodayTabs(above: id)) { store.archiveTabsAbove(id) }, of: below)
+            let below = add(menu, "Archive Tabs Below", enabled: store.hasTodayTabs(below: id)) { store.archiveTabsBelow(id, window: ui.windowID) }
+            alternate(add(menu, "Archive Tabs Above", enabled: store.hasTodayTabs(above: id)) { store.archiveTabsAbove(id, window: ui.windowID) }, of: below)
         }
         return menu
     }
@@ -587,10 +587,10 @@ enum SidebarMenus {
             if open, let pane = children.first { add(menu, "Close") { actions.closeTab(pane) } }
         } else if let pane = children.first {
             alternate(add(menu, "Archive Other Tabs", enabled: store.hasTodayTabs(above: pane) || store.hasTodayTabs(below: pane)) {
-                store.archiveOtherTabs(pane)
+                store.archiveOtherTabs(pane, window: ui.windowID)
             }, of: archive)
-            let below = add(menu, "Archive Tabs Below", enabled: store.hasTodayTabs(below: pane)) { store.archiveTabsBelow(pane) }
-            alternate(add(menu, "Archive Tabs Above", enabled: store.hasTodayTabs(above: pane)) { store.archiveTabsAbove(pane) }, of: below)
+            let below = add(menu, "Archive Tabs Below", enabled: store.hasTodayTabs(below: pane)) { store.archiveTabsBelow(pane, window: ui.windowID) }
+            alternate(add(menu, "Archive Tabs Above", enabled: store.hasTodayTabs(above: pane)) { store.archiveTabsAbove(pane, window: ui.windowID) }, of: below)
         }
         return menu
     }

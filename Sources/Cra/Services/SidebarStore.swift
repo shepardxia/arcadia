@@ -3221,26 +3221,21 @@ final class SidebarStore {
 
     /// Arc's Today tab menu "Archive Tabs Below": every Today row under this one (splits and
     /// groups with all their tabs). Pinned and favorite tabs don't offer it.
-    func archiveTabsBelow(_ id: UUID) {
-        guard let item = items[id], let parent = item.parentID, let sid = spaceID(ofItem: id),
-              spaces[sid]?.todayContainerID == parent,
-              let rows = items[parent]?.children, let i = rows.firstIndex(of: id) else { return }
-        archiveTabs(rows[(i + 1)...].flatMap { row -> [UUID] in
-            guard let r = items[row] else { return [] }
-            return (r.isTab ? [r] : tabs(under: row)).map(\.id)
-        }, reason: .manual)
+    func archiveTabsBelow(_ id: UUID, window: UUID? = nil) {
+        guard let (rows, i) = todayRows(around: id) else { return }
+        archiveRows(rows[(i + 1)...], window: window)
     }
 
     /// Arc 1.173.1's ⌥ row under Archive Tabs Below: every Today row over this one (#600).
-    func archiveTabsAbove(_ id: UUID) {
+    func archiveTabsAbove(_ id: UUID, window: UUID? = nil) {
         guard let (rows, i) = todayRows(around: id) else { return }
-        archiveRows(rows[..<i])
+        archiveRows(rows[..<i], window: window)
     }
 
     /// Arc 1.173.1's ⌥ row under Archive Tab: every Today row but this one (#600).
-    func archiveOtherTabs(_ id: UUID) {
+    func archiveOtherTabs(_ id: UUID, window: UUID? = nil) {
         guard let (rows, i) = todayRows(around: id) else { return }
-        archiveRows(rows[..<i] + rows[(i + 1)...])
+        archiveRows(rows[..<i] + rows[(i + 1)...], window: window)
     }
 
     /// Whether Archive Tabs Above / Below have rows to archive (Arc dims the row otherwise).
@@ -3255,11 +3250,11 @@ final class SidebarStore {
         return (rows, i)
     }
 
-    private func archiveRows<C: Collection>(_ rows: C) where C.Element == UUID {
+    private func archiveRows<C: Collection>(_ rows: C, window: UUID?) where C.Element == UUID {
         archiveTabs(Array(rows).flatMap { row -> [UUID] in
             guard let r = items[row] else { return [] }
             return (r.isTab ? [r] : tabs(under: row)).map(\.id)
-        }, reason: .manual)
+        }, reason: .manual, window: window)
     }
 
     /// Arc's Clear on Today (`TodayClear`): the tab each window has on screen in this space and

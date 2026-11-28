@@ -1503,12 +1503,11 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         switch s.kind {
         case .switchToTab(let id),
              .archived(let id) where store.item(id)?.isTab == true && !store.archive.contains(where: { $0.id == id }):
-            guard store.item(id)?.isTab == true else {
+            guard let liveTab = store.item(id)?.tab else {
                 // Another window may have archived this exact tab since the results appeared.
                 app.restoreArchivedTab(id, from: peekParent?.windowID, bringForward: true)
                 return
             }
-            store.recordQuerySelection(query: query, target: s.url ?? "", profile: state.profileID, window: historyWindow)
             let space = store.isInSpace(id, state.targetSpaceID) ? state.targetSpaceID : store.spaceID(ofItem: id)
             guard let space else { return }
             let destination: MainWindowController
@@ -1518,6 +1517,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
                 guard !store.isStandalone(space: space) else { return }
                 destination = app.useNormalWindow(forSpace: space)
             }
+            store.recordQuerySelection(query: query, target: liveTab.url, profile: state.profileID, window: historyWindow)
             store.selectTab(id, window: destination.windowID)
             destination.showWindow(nil)
         case .archived(let id):

@@ -14,7 +14,7 @@ final class SearchSuggestions {
     private var cache: [String: [Item]] = [:]
     /// The newest answer, kept on screen while the query's own answer loads (Chrome's omnibox
     /// does the same), so rows don't empty and refill on every keystroke.
-    private var last: (query: String, items: [Item])?
+    private var last: (endpoint: String, items: [Item])?
     /// The query whose answer is loading.
     private var pending: String?
     private var task: Task<Void, Never>?
@@ -22,6 +22,8 @@ final class SearchSuggestions {
     /// No cookies: the request says nothing about who is typing beyond the text itself.
     private let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
+        c.httpShouldSetCookies = false
+        c.httpCookieStorage = nil
         c.timeoutIntervalForRequest = 3
         c.httpAdditionalHeaders = ["Accept-Language": SearchSuggestions.acceptLanguage]
         return URLSession(configuration: c)
@@ -35,7 +37,7 @@ final class SearchSuggestions {
     func items(for query: String, engine: ChromiumSearchEngine) -> [Item] {
         let q = query.lowercased()
         if let hit = cache["\(engine.suggestURL)|\(q)"] { return hit }
-        guard let last, pending == q else { return [] }
+        guard let last, last.endpoint == engine.suggestURL, pending == q else { return [] }
         // What still starts the typed text first; the rest only holds the bar's height, since
         // the engine often corrects the spelling ("ramayyana mov" → "ramayana movie").
         let rest = last.items.filter { $0.text.lowercased() != q }
@@ -48,7 +50,11 @@ final class SearchSuggestions {
         pending = nil
         let q = query.lowercased()
         let key = "\(engine.suggestURL)|\(q)"
-        guard cache[key] == nil, let url = engine.suggestURL(query) else { return }
+        if let items = cache[key] {
+            last = (engine.suggestURL, items)
+            return
+        }
+        guard let url = engine.suggestURL(query) else { return }
         pending = q
         task = Task { [session, weak self] in
             let answer = try? await session.data(from: url)
@@ -61,7 +67,7 @@ final class SearchSuggestions {
             }
             let items = Self.parse(data)
             self.cache[key] = items
-            self.last = (q, items)
+            self.last = (engine.suggestURL, items)
             done()
         }
     }

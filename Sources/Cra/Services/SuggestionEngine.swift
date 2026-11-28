@@ -259,6 +259,7 @@ final class SuggestionEngine {
     typealias Searchable = CommandBarScore.Key
 
     private struct SearchIndex {
+        let storeRevision: Int
         var tabs: [(SidebarItem, Searchable)] = []
         var archive: [(ArchivedItem, Searchable)] = []
         var history: [(HistoryEntry, Searchable)] = []
@@ -320,6 +321,7 @@ final class SuggestionEngine {
 
     /// What the index is made of, read on the main thread: the rows and the text their keys come from.
     private struct IndexRows {
+        let storeRevision: Int
         let tabs: [SidebarItem], archive: [ArchivedItem], history: [HistoryEntry]
         let profile: UUID?
         let text: [(title: String, url: String)]
@@ -331,7 +333,7 @@ final class SuggestionEngine {
         let tabs = commandBarTabs().filter { $0.tab != nil }
         let archive = incognito ? [] : Array(store.archive.filter { $0.item.tab != nil && suggests($0, on: profile) })
         let history = incognito ? [] : store.history.values.compactMap { $0.scoped(to: profile) }
-        return IndexRows(tabs: tabs, archive: archive, history: history, profile: profile,
+        return IndexRows(storeRevision: store.revision, tabs: tabs, archive: archive, history: history, profile: profile,
                          text: tabs.map { ($0.displayTitle, $0.tab!.url) } + archive.map { ($0.item.displayTitle, $0.item.tab!.url) }
                                + history.map { ($0.title, $0.url) },
                          rowIDs: tabs.map { ("tab:\($0.id)", $0.tab!.url, $0.displayTitle) }
@@ -350,7 +352,7 @@ final class SuggestionEngine {
     }
 
     private static func index(_ rows: IndexRows, keys: (keys: [Searchable], dedupe: [String: [String]])) -> SearchIndex {
-        var i = SearchIndex()
+        var i = SearchIndex(storeRevision: rows.storeRevision)
         i.dedupeKeys = keys.dedupe
         let keys = keys.keys
         let ids = rows.rowIDs.map(\.id), nt = rows.tabs.count, na = rows.archive.count
@@ -396,7 +398,7 @@ final class SuggestionEngine {
 
     /// Built when the bar opens (prepareIndex) or on its first keystroke, kept until it closes.
     private var searchIndex: SearchIndex {
-        if let index, index.profile == barProfile { return index }
+        if let index, index.profile == barProfile, index.storeRevision == store.revision { return index }
         let rows = indexRows(profile: barProfile)
         // The keys (lowercasing, words, bytes, the host) are built on every core at once (#617).
         let i = Self.index(rows, keys: Self.rowKeys((text: rows.text, ids: rows.rowIDs)))

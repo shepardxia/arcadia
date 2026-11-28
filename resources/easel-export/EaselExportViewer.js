@@ -116,13 +116,12 @@
     for (const run of content.emphasis || []) {
       if (!Number.isSafeInteger(run.start) || !Number.isSafeInteger(run.length) || run.start < offset ||
           run.length <= 0 || run.start + run.length > content.string.length) continue;
-      text.append(content.string.slice(offset, run.start));
+      if (offset < run.start) text.append(content.string.slice(offset, run.start));
       const formats = [];
       for (const type of ["bold", "italic", "underline", "strikethrough"]) {
         if (run[type]) formats.push({ type });
       }
-      if (run.link) formats.push({ type: "link", url: run.link });
-      text.append(renderRun(content.string.slice(run.start, run.start + run.length), formats));
+      appendRun(text, content.string.slice(run.start, run.start + run.length), formats, run.link);
       offset = run.start + run.length;
     }
     text.append(content.string.slice(offset));
@@ -230,7 +229,10 @@
     for (let i = 1; i < offsets.length; i++) {
       const start = offsets[i - 1];
       const active = inlineFormats.filter((format) => covers(format, paragraph.location + start));
-      block.appendChild(renderRun(paragraph.text.slice(start, offsets[i]), active));
+      const link = active.find((format) => format.type === "link");
+      const linkStart = link ? link.location - paragraph.location : 0;
+      const url = link && (link.url || ensureScheme(paragraph.text.slice(Math.max(0, linkStart), linkStart + link.length).trim()));
+      appendRun(block, paragraph.text.slice(start, offsets[i]), active, url);
     }
     return block;
   }
@@ -239,17 +241,21 @@
     return position >= range.location && position < range.location + range.length;
   }
 
-  function renderRun(text, formats) {
-    const link = formats.find((format) => format.type === "link");
-    let run = document.createTextNode(text);
-    if (link) {
-      const anchor = element("a");
-      anchor.href = safeURL(link.url || ensureScheme(text.trim()));
-      anchor.target = "_blank";
-      anchor.rel = "noopener";
-      anchor.appendChild(run);
-      run = anchor;
+  function appendRun(block, text, formats, url) {
+    let parent = block;
+    const href = url && safeURL(url);
+    if (href) {
+      let anchor = block.lastChild;
+      if (anchor?.tagName !== "A" || anchor.href !== href) {
+        anchor = element("a");
+        anchor.href = href;
+        anchor.target = "_blank";
+        anchor.rel = "noopener";
+        block.appendChild(anchor);
+      }
+      parent = anchor;
     }
+    let run = document.createTextNode(text);
     for (const format of formats) {
       switch (format.type) {
         case "bold":
@@ -264,7 +270,7 @@
           break;
       }
     }
-    return run;
+    parent.appendChild(run);
   }
 
   function ensureScheme(url) {

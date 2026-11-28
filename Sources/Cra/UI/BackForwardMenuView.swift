@@ -60,18 +60,18 @@ final class BackForwardMenuView: NSView, ArcMenuContent {
                     let t = image.copy() as! NSImage
                     t.isTemplate = true
                     icon.image = t
-                    icon.contentTintColor = NSColor.white.withAlphaComponent(0.92)
+                    icon.contentTintColor = colors.ink.withAlphaComponent(0.92)
                 } else {
                     icon.image = image
                 }
                 icon.layer?.cornerRadius = L.faviconSize * 0.22
                 icon.layer?.masksToBounds = true
             } else {
-                // Arc's stand-in for a page with no favicon: a 14 pt rounded square, white at 35 %.
+                // Arc's stand-in for a page with no favicon: a 14 pt rounded square, menu ink at 35 %.
                 let inset = (L.faviconSize - L.placeholderSize) / 2
                 let square = NSView(frame: NSRect(x: inset, y: inset, width: L.placeholderSize, height: L.placeholderSize))
                 square.wantsLayer = true
-                square.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.35).cgColor
+                square.layer?.backgroundColor = colors.ink.withAlphaComponent(0.35).cgColor
                 square.layer?.cornerRadius = 3
                 square.layer?.cornerCurve = .continuous
                 icon.addSubview(square)
@@ -105,7 +105,7 @@ final class BackForwardMenuView: NSView, ArcMenuContent {
             colors.hover.setFill()
             NSBezierPath(roundedRect: L.rowRect(selected), xRadius: L.rowCornerRadius, yRadius: L.rowCornerRadius).fill()
         }
-        let attributes: [NSAttributedString.Key: Any] = [.font: Self.titleFont, .foregroundColor: NSColor.white]
+        let attributes: [NSAttributedString.Key: Any] = [.font: Self.titleFont, .foregroundColor: colors.ink]
         for (index, item) in items.enumerated() {
             let rect = L.rowRect(index)
             let text = Self.fitted(item.title) as NSString

@@ -3355,10 +3355,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                     let key = FaviconKey.key(for: row.url)
                     return BackForwardMenuItem(title: row.title, icon: favicons.image(forKey: key), flip: favicons.glyphIsDark(forKey: key) == true)
                 }
-                let tones = ArcMenuTones(theme: self.store.focusedSpace(window: self.windowID).theme.shown)
-                func ink(_ c: RGB) -> NSColor { NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1) }
-                let colors = SidebarCreationMenuColors(fill: ink(tones.fill), hover: ink(tones.hover), separator: ink(tones.separator),
-                                                       shortcut: ink(tones.shortcut), disabled: ink(tones.disabled))
+                let colors = SidebarCreationMenuColors.forSpace(self.store.focusedSpace(window: self.windowID).theme)
                 let menu = BackForwardMenuView(items: items, colors: colors) { [weak self] index in
                     guard let self else { return }
                     self.backForwardMenu.close()

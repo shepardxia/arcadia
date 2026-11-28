@@ -1476,10 +1476,7 @@ final class SpaceDockView: NSView {
     /// The + menu's colours: Arc's menu takes the space's palette for the Mac's appearance, dark in Dark mode and light
     /// in Light (#822).
     private func creationMenuColors() -> SidebarCreationMenuColors {
-        let tones = ArcMenuTones(theme: store.focusedSpace(window: ui.windowID).theme.shown, dark: SystemAppearance.shared.isDark)
-        func ink(_ c: RGB) -> NSColor { NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1) }
-        return SidebarCreationMenuColors(fill: ink(tones.fill), hover: ink(tones.hover), separator: ink(tones.separator),
-                                         shortcut: ink(tones.shortcut), disabled: ink(tones.disabled), ink: ink(tones.ink))
+        .forSpace(store.focusedSpace(window: ui.windowID).theme)
     }
 
     /// For scenarios (#822): the colours the + menu opens with, as sRGB hex.

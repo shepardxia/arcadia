@@ -5319,14 +5319,15 @@ enum StoreTests {
         let c = store.createTab(url: "https://c.example/", in: sid, select: false, parent: space.todayContainerID, index: 2)
         _ = store.createSplit(with: [a.id, b.id])
         expect(store.children(of: space.favoritesContainerID).map(\.id) == [x.id, favSplit.id, yt.id], "set up: X, a split favorite, YouTube")
-        expect(store.numberedTabs(in: sid) == [x.id, fb.id, yt.id, a.id, c.id], "a split takes one number, opening its first pane")
+        expect((1...8).compactMap { store.numberedTab($0, in: sid) } == [x.id, fb.id, yt.id, a.id, c.id], "a split takes one number, opening its first pane")
         store.selectTab(tg.id)
-        expect(store.numberedTabs(in: sid) == [x.id, tg.id, yt.id, a.id, c.id], "and then the pane focused last")
+        expect((1...8).compactMap { store.numberedTab($0, in: sid) } == [x.id, tg.id, yt.id, a.id, c.id], "and then the pane focused last")
+        expect(store.numberedTab(9, in: sid) == c.id, "⌘9 opens the last sidebar item")
         let original = store.activeWindowID
         let other = store.addWindow(spaceID: sid, frame: nil)
         store.selectTab(fb.id, window: other.id)
-        expect(store.numberedTabs(in: sid, window: original)[1] == tg.id &&
-               store.numberedTabs(in: sid, window: other.id)[1] == fb.id, "each window keeps its own pane for the same shortcut")
+        expect(store.numberedTab(2, in: sid, window: original) == tg.id &&
+               store.numberedTab(2, in: sid, window: other.id) == fb.id, "each window keeps its own pane for the same shortcut")
     }
 
     /// Arc's Today tab menu: "Archive Tabs Below" archives every Today row under the one clicked.

@@ -4609,10 +4609,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             normal.showWindow(nil)
         default:
             if id.hasPrefix("item"), let n = Int(id.dropFirst(4)) {
-                let tabs = store.numberedTabs(in: main.focusedSpaceID, window: main.windowID)
-                // ⌘9 is the last one (Arc's "Go to last Sidebar Item").
-                if n == 9, let last = tabs.last { store.selectTab(last, window: main.windowID) }
-                else if (1...8).contains(n), n <= tabs.count { store.selectTab(tabs[n - 1], window: main.windowID) }
+                if let tab = store.numberedTab(n, in: main.focusedSpaceID, window: main.windowID) {
+                    store.selectTab(tab, window: main.windowID)
+                }
             } else if id.hasPrefix("splitPane"), let n = Int(id.dropFirst(9)) {
                 main.selectSplitPane(n)
             } else if id.hasPrefix("space"), let n = Int(id.dropFirst(5)) {

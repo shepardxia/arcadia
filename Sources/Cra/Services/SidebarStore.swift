@@ -728,17 +728,28 @@ final class SidebarStore {
     /// What ⌘1…⌘9 go to, one entry per sidebar item (Arc: "Go to Sidebar Item N"): a split is
     /// one item, opened on the pane focused last as a click on its row does, so a split favorite
     /// takes one number. Folders open or closed list their tabs, as before.
-    func numberedTabs(in spaceID: UUID, window: UUID? = nil) -> [UUID] {
-        guard let space = spaces[spaceID] else { return [] }
+    func numberedTab(_ number: Int, in spaceID: UUID, window: UUID? = nil) -> UUID? {
+        guard (1...9).contains(number), let space = spaces[spaceID] else { return nil }
         let selected = selectedTabID(in: spaceID, window: window)
-        func walk(_ id: UUID) -> [UUID] {
-            children(of: id).flatMap { c -> [UUID] in
-                if c.isTab { return [c.id] }
-                if c.isSplit { return [focusedPane(of: c, selected: selected)].compactMap { $0 } }
-                return c.isFolder ? walk(c.id) : []
+        let fromEnd = number == 9
+        var remaining = fromEnd ? 1 : number
+
+        func find(in ids: [UUID]) -> UUID? {
+            for offset in ids.indices {
+                let id = ids[fromEnd ? ids.count - 1 - offset : offset]
+                guard let item = items[id] else { continue }
+                if item.isFolder || item.container != nil {
+                    if let match = find(in: item.children) { return match }
+                    continue
+                }
+                let tab = item.isSplit ? focusedPane(of: item, selected: selected) : (item.isTab ? id : nil)
+                guard let tab else { continue }
+                remaining -= 1
+                if remaining == 0 { return tab }
             }
+            return nil
         }
-        return [space.favoritesContainerID, space.pinnedContainerID, space.todayContainerID].flatMap(walk)
+        return find(in: [space.favoritesContainerID, space.pinnedContainerID, space.todayContainerID])
     }
 
     /// The pane a split opens on: the one focused last, else its first.

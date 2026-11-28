@@ -2755,7 +2755,7 @@ final class SidebarStore {
         let sid = entry.sourceSpaceID.flatMap { spaces[$0] != nil && (!isStandalone(space: $0) || $0 == current) ? $0 : nil } ?? current
         let space = spaces[sid]!
         // Back into the folder it was closed from, if that's still in the space.
-        let folder = entry.sourceFolderID.flatMap { items[$0]?.isFolder == true && spaceID(ofItem: $0) == sid ? $0 : nil }
+        let folder = entry.sourceFolderID.flatMap { items[$0]?.isFolder == true && isInSpace($0, sid) ? $0 : nil }
         let parent = folder ?? (entry.wasPinned ? space.pinnedContainerID : space.todayContainerID)
         if let folder, let url = it.tab?.liveItemURL, items[folder]?.isLiveFolder == true {
             updateLiveFolder(folder) { $0.hiddenItems.removeAll { $0 == url } }

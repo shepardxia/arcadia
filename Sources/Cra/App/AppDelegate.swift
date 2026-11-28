@@ -999,10 +999,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     @discardableResult
-    func restoreArchivedTab(_ id: UUID, from window: UUID?) -> Bool {
+    func restoreArchivedTab(_ id: UUID, from window: UUID?, bringForward: Bool = false) -> Bool {
         guard let entry = store.archive.first(where: { $0.id == id }) else { return false }
+        let preferred: UUID?
+        if window == nil, let space = entry.sourceSpaceID, store.space(space) != nil, !store.isStandalone(space: space) {
+            preferred = useNormalWindow(forSpace: space).windowID
+        } else {
+            preferred = window
+        }
         let destination: UUID
-        if let existing = store.archiveRestoreWindow(for: entry, from: window) {
+        if let existing = store.archiveRestoreWindow(for: entry, from: preferred) {
             destination = existing
         } else {
             let normal = openNewWindow()
@@ -1010,7 +1016,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             destination = normal.windowID
         }
         guard store.restoreArchived(id, window: destination) != nil else { return false }
-        if destination != window {
+        if bringForward || destination != window {
             store.activeWindowID = destination
             mainWindows.first { $0.windowID == destination }?.showWindow(nil)
         }

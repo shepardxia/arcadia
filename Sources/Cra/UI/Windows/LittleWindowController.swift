@@ -1515,7 +1515,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             store.selectTab(id, window: destination.windowID)
             destination.showWindow(nil)
         case .archived(let id):
-            app.restoreArchivedTab(id, from: nil)
+            app.restoreArchivedTab(id, from: peekParent?.windowID, bringForward: true)
         case .navigate:
             let address = TypedURL.navigation(typed: typed, rowURL: s.url, rowIsForTyped: typed == query)
             open(address ?? commandBar.engine.searchURL(typed), address: address != nil)

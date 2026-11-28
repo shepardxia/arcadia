@@ -8,10 +8,12 @@ struct FolderEmblem: Equatable {
     var coloring: Coloring = .original
     var relativeSize: CGFloat? = nil
 
-    fileprivate func sourceImage() -> CGImage? {
+    fileprivate func sourceImage(scale: CGFloat) -> CGImage? {
         guard image.size.width > 0, image.size.height > 0 else { return nil }
         var proposedRect = CGRect(origin: .zero, size: image.size)
-        return image.cgImage(forProposedRect: &proposedRect, context: nil, hints: nil)
+        let transform = NSAffineTransform()
+        transform.scale(by: scale)
+        return image.cgImage(forProposedRect: &proposedRect, context: nil, hints: [.ctm: transform])
     }
 }
 
@@ -42,6 +44,7 @@ final class FolderGlyphView: NSView {
     private var emblem: FolderEmblem?
     private var emblemTint = NSColor.labelColor
     private var renderedImage: NSImage?
+    private var renderedScale: CGFloat = 0
     private var emblemContents: CGImage?
     /// Arc's peeked folder (FolderPeek): three 2 pt dots on a 4 pt pitch in the closed body.
     private let dots = CAShapeLayer()
@@ -219,8 +222,9 @@ final class FolderGlyphView: NSView {
         mark.bounds = CGRect(x: 0, y: 0, width: side, height: side)
         mark.position = CGPoint(x: front.bounds.midX, y: front.bounds.midY)
         markMask.frame = mark.bounds
-        if emblem.image != renderedImage {
-            emblemContents = emblem.sourceImage()
+        if emblem.image != renderedImage || renderedScale != mark.contentsScale {
+            renderedScale = mark.contentsScale
+            emblemContents = emblem.sourceImage(scale: renderedScale)
             renderedImage = emblem.image
         }
         switch emblem.coloring {

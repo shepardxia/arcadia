@@ -611,7 +611,10 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     private func scheduleSnapshot(_ id: UUID, after delay: TimeInterval = 1) {
         guard let rt = runtimes[id] else { return }
         rt.snapshotWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.captureSnapshot(id) }
+        let work = DispatchWorkItem { [weak self, weak rt] in
+            rt?.snapshotWork = nil
+            self?.captureSnapshot(id)
+        }
         rt.snapshotWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
@@ -633,6 +636,9 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// already on screen, and the crop and downscale happen here instead.
     func captureSnapshot(_ id: UUID, completion: (() -> Void)? = nil) {
         guard let rt = runtimes[id], visibleTabIDs.contains(id) else { completion?(); return }
+        // An immediate switcher capture also satisfies a pending refresh for this tab.
+        rt.snapshotWork?.cancel()
+        rt.snapshotWork = nil
         let thumb = TabSwitcherMetrics.thumbnail
         let aspect = snapshotAspect(id) ?? thumb.width / thumb.height
         let display = rt.pageWindow?.screen?.colorSpace?.cgColorSpace

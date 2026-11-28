@@ -561,6 +561,17 @@ final class SidebarStore {
         return source == destination || (!isIncognito(space: source) && !isIncognito(space: destination))
     }
 
+    func allowsSidebarCommand(_ command: String, window: UUID) -> Bool {
+        switch command {
+        case "editSpace", "deleteSpace", "nextSpace", "previousSpace", "manageSpaces", "changeProfile":
+            return !isStandalone(window: window)
+        case "favoriteTab", "newFolder", "resetTab":
+            return !isBlank(space: focusedSpaceID(window: window))
+        default:
+            return true
+        }
+    }
+
     /// The spaces a window pages between: an incognito or Blank Window has only its own.
     func pagedSpaces(window id: UUID?) -> [Space] {
         let w = window(id)

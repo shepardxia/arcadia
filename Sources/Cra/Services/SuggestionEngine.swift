@@ -646,6 +646,7 @@ final class SuggestionEngine {
             return 0
         }
         for a in bindings.actions where a.inCommandBar {
+            if let ownerWindowID, !store.allowsSidebarCommand(a.id, window: ownerWindowID) { continue }
             let s = nameScore(a.name, triggers: a.triggers)
             guard s > 0 else { continue }
             out.append((Suggestion(id: "cmd:\(a.id)", kind: .command(a.id), title: a.name, subtitle: "Command",

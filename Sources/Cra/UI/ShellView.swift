@@ -1370,7 +1370,7 @@ final class ShellView: NSView {
 
     /// `alongside` runs on every frame of the slide with its progress, and `completion` once at its end: a
     /// floating sidebar docking in place rides on this slide, so both move on one clock.
-    func animateSidebar(visible: Bool, floating: Bool, fullscreen: Bool, width: CGFloat, duration: TimeInterval = SidebarMotion.duration,
+    func animateSidebar(visible: Bool, floating: Bool, fullscreen: Bool, width: CGFloat, duration requestedDuration: TimeInterval = SidebarMotion.duration,
                         alongside: ((Double) -> Void)? = nil, completion: (() -> Void)? = nil) {
         // A slide still running is replaced: what rode along with it finishes now, once, after its readout, so a
         // dock that ends this way still says how far the page moved (on a slow machine the next slide came first,
@@ -1382,7 +1382,8 @@ final class ShellView: NSView {
         let target = frames(sidebarVisible: visible, floating: floating, fullscreen: fullscreen, width: width)
         // Frozen (#317): size the pages for their destination once, up front; the cards then just slide over them.
         // Live (Arc's, #613): no freezing, so each frame's layout sizes the pages to their cards as the edge moves.
-        let freeze = FeatureFlags.current.sidebarSlide.freezesPages
+        let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : requestedDuration
+        let freeze = duration > 0 && FeatureFlags.current.sidebarSlide.freezesPages
         let targetLayout = paneLayout(in: NSRect(origin: .zero, size: target.content.size))
         var webTargets: [UUID: NSRect] = [:]
         for c in paneCards where freeze && c.tabID != ShellView.noTabID {

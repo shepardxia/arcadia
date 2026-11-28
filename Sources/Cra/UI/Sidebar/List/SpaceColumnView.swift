@@ -993,8 +993,9 @@ final class FavoritesGridView: NSView {
             }
         }
         for (id, t) in tiles {
-            let dragged = drop?.ids.contains(id) == true
-            if dragged, let open { t.frame = grid.frame(at: open).offsetBy(dx: 0, dy: top) }
+            let offset = drop?.ids.firstIndex(of: id)
+            let dragged = offset != nil
+            if let offset, let open { t.frame = grid.frame(at: open + offset).offsetBy(dx: 0, dy: top) }
             t.alphaValue = dragged ? 0 : 1
             notes[id]?.isHidden = dragged
         }
@@ -1032,10 +1033,12 @@ final class FavoritesGridView: NSView {
         let group = source?.itemsBeingDragged(item.id) ?? [item.id]
         var seen = Set<UUID>()
         let ids = group.compactMap { store.favoriteItem($0, for: spaceID) }.filter { seen.insert($0).inserted }
-        guard seen.contains(id) else { return nil }
+        guard let grabbedOffset = ids.firstIndex(of: id) else { return nil }
         let remaining = order.filter { !seen.contains($0) }.count
         let grid = FavoritesLayout(count: remaining + ids.count, width: w)
-        return Drop(ids: ids, grabbed: id, slot: min(remaining, grid.slot(at: CGPoint(x: p.x, y: p.y - top))))
+        let hoveredSlot = grid.slot(at: CGPoint(x: p.x, y: p.y - top))
+        let firstSlot = min(remaining, max(0, hoveredSlot - grabbedOffset))
+        return Drop(ids: ids, grabbed: id, slot: firstSlot)
     }
 
     private func dragOperation(_ info: NSDraggingInfo) -> NSDragOperation {

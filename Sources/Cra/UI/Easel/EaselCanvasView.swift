@@ -770,7 +770,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
                 let card = rect(hit.frame)
                 let play = EaselCards.playButtonRect(in: card)
                 if play.contains(NSPoint(x: start.x, y: start.y)), play.contains(NSPoint(x: p.x, y: p.y)) {
-                    if let url = Easel.youtubePlayerURL(link.url) { playVideo(url, in: card) }
+                    if let url = Easel.videoPlayerURL(link.url) { playVideo(url, in: card) }
                     else { openURL(link.url) }
                 }
             }

@@ -477,19 +477,24 @@
     } catch (error) {
       return null;
     }
+    if (!["https:", "http:"].includes(url.protocol)) return null;
     const host = url.hostname.replace(/^www\./, "");
 
     if (host === "youtube.com" || host === "m.youtube.com" || host === "youtu.be") {
-      const [route, video] = url.pathname.split("/").filter(Boolean);
+      const parts = url.pathname.split("/").filter(Boolean);
+      const [route, video] = parts;
       let id;
       if (host === "youtu.be") id = route;
       else if (route === "watch") id = url.searchParams.get("v");
-      else if (["embed", "shorts", "live", "v"].includes(route)) id = video;
-      return id ? `https://www.youtube.com/embed/${encodeURIComponent(id)}` : null;
+      else if (parts.length === 2 && ["embed", "shorts", "live", "v"].includes(route)) id = video;
+      return id && /^[A-Za-z0-9_-]+$/.test(id) ? `https://www.youtube.com/embed/${id}` : null;
     }
     if (host === "vimeo.com" || host === "player.vimeo.com") {
       const id = url.pathname.split("/").filter(Boolean).pop();
-      return id ? `https://player.vimeo.com/video/${encodeURIComponent(id)}` : null;
+      if (!id || !/^\d+$/.test(id)) return null;
+      const player = new URL(`https://player.vimeo.com/video/${id}`);
+      if (url.searchParams.has("h")) player.searchParams.set("h", url.searchParams.get("h"));
+      return player.href;
     }
     if (host === "twitch.tv" || host === "player.twitch.tv") {
       // Twitch requires the embedding hostname, which doesn't exist when the export is opened from disk.

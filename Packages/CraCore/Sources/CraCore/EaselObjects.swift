@@ -155,16 +155,24 @@ extension Easel {
     public static func isVideo(_ url: String) -> Bool {
         guard let host = URL(string: url)?.host?.lowercased() else { return false }
         let h = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-        return ["youtube.com", "youtu.be", "m.youtube.com", "vimeo.com", "player.vimeo.com", "twitch.tv", "dailymotion.com"].contains(h)
+        return ["twitch.tv", "dailymotion.com"].contains(h) || videoPlayerURL(url) != nil
     }
 
-    public static func youtubePlayerURL(_ address: String) -> URL? {
+    public static func videoPlayerURL(_ address: String) -> URL? {
         guard let components = URLComponents(string: address),
               let host = components.host?.lowercased(),
               ["http", "https"].contains(components.scheme?.lowercased() ?? "") else { return nil }
         let parts = components.path.split(separator: "/").map(String.init)
         let id: String?
         switch host {
+        case "vimeo.com", "www.vimeo.com", "player.vimeo.com":
+            guard let number = parts.last, number.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+            var player = URLComponents()
+            player.scheme = "https"
+            player.host = "player.vimeo.com"
+            player.path = "/video/" + number
+            player.queryItems = (components.queryItems ?? []).filter { $0.name == "h" } + [URLQueryItem(name: "autoplay", value: "1")]
+            return player.url
         case "youtu.be", "www.youtu.be": id = parts.first
         case "youtube.com", "www.youtube.com", "m.youtube.com":
             if parts.first == "watch" {

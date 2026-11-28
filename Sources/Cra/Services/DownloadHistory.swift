@@ -25,7 +25,7 @@ final class DownloadHistory {
     /// Quick Look thumbnails by path, made on demand.
     private(set) var thumbnails: [String: NSImage] = [:]
     @ObservationIgnored private let file = JSONStore<[Entry]>("downloads.json")
-    @ObservationIgnored private var loading: Set<String> = []
+    @ObservationIgnored private var loading: [String: (id: UUID, request: QLThumbnailGenerator.Request)] = [:]
 
     private init() {
         entries = file.load(or: { [] })
@@ -175,6 +175,7 @@ final class DownloadHistory {
     @discardableResult
     func add(path: String, profile: String? = nil, sourceHost: String? = nil) -> Entry {
         let entry = Entry(id: UUID(), path: path, date: Date(), profile: profile, sourceHost: sourceHost)
+        discardThumbnail(for: path)
         entries.append(entry)
         if entries.count > 200 { entries.removeFirst(entries.count - 200) }
         file.save(entries)
@@ -184,8 +185,10 @@ final class DownloadHistory {
     /// A renamed (or reverted) file keeps its place in the list.
     func move(from old: String, to new: String, id: UUID? = nil) {
         guard let i = entries.lastIndex(where: { $0.path == old && (id == nil || $0.id == id) }) else { return }
+        guard old != new else { return }
+        discardThumbnail(for: old)
+        discardThumbnail(for: new)
         entries[i].path = new
-        thumbnails[new] = thumbnails.removeValue(forKey: old)
         file.save(entries)
     }
 
@@ -195,16 +198,22 @@ final class DownloadHistory {
         return nil
     }
 
+    private func discardThumbnail(for path: String) {
+        if let pending = loading.removeValue(forKey: path) { QLThumbnailGenerator.shared.cancel(pending.request) }
+        thumbnails.removeValue(forKey: path)
+    }
+
     private func loadThumbnail(_ path: String) {
-        guard !loading.contains(path) else { return }
-        loading.insert(path)
+        guard loading[path] == nil else { return }
         let request = QLThumbnailGenerator.Request(fileAt: URL(fileURLWithPath: path), size: CGSize(width: 40, height: 40),
                                                    scale: NSScreen.main?.backingScaleFactor ?? 2, representationTypes: .thumbnail)
+        let id = UUID()
+        loading[path] = (id, request)
         QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { [weak self] thumbnail, _ in
             let image = thumbnail?.nsImage
             DispatchQueue.main.async {
-                guard let self else { return }
-                self.loading.remove(path)
+                guard let self, self.loading[path]?.id == id else { return }
+                self.loading.removeValue(forKey: path)
                 self.thumbnails[path] = image ?? NSWorkspace.shared.icon(forFile: path)
             }
         }

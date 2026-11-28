@@ -3644,7 +3644,12 @@ final class SidebarStore {
     func focusSpace(_ id: UUID, window: UUID? = nil) {
         let w = self.window(window).id
         guard spaces[id] != nil, id != focusedSpaceID(window: w), !isStandalone(window: w), !isStandalone(space: id) else { return }
+        let previous = selectedTabID(window: w)
         updateWindow(w) { $0.focusedSpaceID = id }
+        if let shown = selectedTabID(window: w), shown != previous {
+            noteShown(shown, window: w)
+            sidebarFile.save(document, delay: 2)
+        }
         revision &+= 1
     }
 

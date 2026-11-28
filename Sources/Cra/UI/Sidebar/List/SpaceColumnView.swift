@@ -1792,6 +1792,8 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
     /// A mail, event or new draft from the card: the favorite opens on it.
     private func openInFavorite(_ url: String) {
         guard let grid else { return }
+        grid.ui.clearPicks(anchor: itemID)
+        grid.ui.keyboardFocusID = nil
         grid.store.selectTab(itemID, window: grid.ui.windowID)
         (window?.windowController as? MainWindowController)?.loadInSelectedTab(url)
     }
@@ -1839,9 +1841,9 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
         // separates its page into a new Today tab and keeps the favorite open (#801, Arc 1.174.2). In a
         // split, both act on the pressed pane.
         let away = grid.store.item(id)?.tab.map { $0.url != $0.savedURL } ?? false
+        grid.ui.clearPicks(anchor: id)
         switch FavoriteClick.action(clickCount: event.clickCount, navigatedAway: away, modifiers: event.modifierFlags.rawValue) {
         case .separateFromFavorite:
-            grid.ui.clearPicks(anchor: id)
             grid.actions.separateFavorite(id)
         case .select:
             grid.store.selectTab(id, window: grid.ui.windowID)

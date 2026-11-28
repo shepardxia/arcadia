@@ -17,7 +17,7 @@ struct SidebarColors: Equatable {
     var hoverFill = NSColor.clear
     var selectedFill = NSColor.clear
     var separator = NSColor.separatorColor
-    var splitSeparator: NSColor { isDark ? separator : .black.withAlphaComponent(0.18) }
+    var splitSeparator: NSColor { isDark ? separator : .black.withAlphaComponent(0.165) }
     var pageIconInk = NSColor.clear
     var pillFill = NSColor.clear
     var pillHoverFill = NSColor.clear

@@ -889,11 +889,11 @@ private final class DevMenuChevron: NSView {
 
     override func accessibilityPerformPress() -> Bool {
         showMenu()
-        return true
     }
 
-    private func showMenu() {
-        guard let perform = actions.sidebarReloadMenuAction() else { return }
+    @discardableResult
+    private func showMenu() -> Bool {
+        guard let perform = actions.sidebarReloadMenuAction() else { return false }
         let menu = NSMenu()
         menu.autoenablesItems = false
         MenuItems.add(menu, action: "reload", title: "Reload", on: true) { perform("reload") }
@@ -901,6 +901,7 @@ private final class DevMenuChevron: NSView {
         menu.addItem(.separator())
         MenuItems.add(menu, action: "clearCookies", title: "Clear Cookies and Refresh") { perform("clearCookies") }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: self)
+        return true
     }
 }
 

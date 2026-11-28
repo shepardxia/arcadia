@@ -107,11 +107,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         NotificationCenter.default.addObserver(forName: .craKeyBindingsChanged, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.buildMenus() }
         }
+        // Arc's "When opening Arc, restore windows from previous session", off: one window comes back.
+        if !store.settings.restoreWindows { store.keepOnlyActiveWindow() }
         // Saved page histories of tabs that are gone, other than the latest closed (PageHistory, #273).
         PageHistoryStore.shared.prune(keeping: PageHistory.kept(
             sidebarTabs: Set(store.allTabs().map(\.id)), archive: store.archive.map(\.id)))
-        // Arc's "When opening Arc, restore windows from previous session", off: one window comes back.
-        if !store.settings.restoreWindows { store.keepOnlyActiveWindow() }
         // Settings ▸ Advanced "When opening Cra, start on a new tab": the window in front opens on
         // no tab, before any window is made, so the last page isn't loaded only to be hidden.
         // A link that starts Cra arrives before this (application(_:open:)), into pendingURLs.

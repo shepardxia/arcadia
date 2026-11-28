@@ -47,7 +47,7 @@ final class TabSwitcher {
 
     @ObservationIgnored var onShow: () -> Void = {}
     @ObservationIgnored var onHide: () -> Void = {}
-    @ObservationIgnored var onCommit: (UUID) -> Void = { _ in }
+    @ObservationIgnored var onCommit: (Item) -> Void = { _ in }
     /// The direction a key press cycles in when it is one of the switcher's own shortcuts.
     @ObservationIgnored var direction: (NSEvent) -> Int? = { _ in nil }
 
@@ -142,9 +142,9 @@ final class TabSwitcher {
 
     func commit() {
         guard isOpen else { return }
-        let id = items.indices.contains(selectedIndex) ? items[selectedIndex].id : nil
+        let item = items.indices.contains(selectedIndex) ? items[selectedIndex] : nil
         close()
-        if let id { onCommit(id) }
+        if let item { onCommit(item) }
     }
 
     func cancel() {
@@ -160,6 +160,7 @@ final class TabSwitcher {
         monitor = nil
         pointerAtShow = nil
         onHide()
+        items.removeAll()
     }
 
     /// Every key goes to the switcher while it is open; releasing the held modifier switches.

@@ -273,8 +273,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         tabSwitcherPanel.contentView = TabSwitcherView(switcher: tabSwitcher, favicons: app.favicons)
         tabSwitcher.onShow = { [weak self] in self?.showTabSwitcherPanel() }
         tabSwitcher.onHide = { [weak self] in self?.hideTabSwitcherPanel() }
-        tabSwitcher.onCommit = { [weak self] id in
-            guard let self, id != self.selectedTabID else { return }
+        tabSwitcher.onCommit = { [weak self] card in
+            guard let self else { return }
+            // Another window can close a tab while the switcher is up.
+            let id = self.store.item(card.id)?.isTab == true ? card.id
+                : card.panes.first(where: { self.store.item($0.id)?.isTab == true })?.id
+            guard let id, id != self.selectedTabID else { return }
             let space = self.focusedSpaceID
             self.store.selectTab(id, window: self.windowID)
             // Arc rings a tab chosen from the keyboard only when it had to change space to show
@@ -5498,13 +5502,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// ⌃Tab / ⌃⇧Tab: Arc's switcher over the space's recent tabs. ⌃⌥Tab (`allSpaces`, #467, not
     /// in Arc): the same cards over every space's, each naming its space.
     func cycleRecentTabs(_ delta: Int, event: NSEvent?, allSpaces: Bool = false) {
+        if tabSwitcher.isOpen {
+            tabSwitcher.move(delta)
+            return
+        }
         let theme = focusedSpace.theme
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        if !tabSwitcher.isOpen {
-            tabSwitcher.isDark = dark
-            tabSwitcher.highlight = theme.switcherHighlight(dark: dark)
-            tabSwitcher.palette = theme.palette
-        }
+        tabSwitcher.isDark = dark
+        tabSwitcher.highlight = theme.switcherHighlight(dark: dark)
+        tabSwitcher.palette = theme.palette
         tabSwitcher.cycle(delta, event: event) { tabSwitcherItems(allSpaces: allSpaces) }
         // The pages on screen are the freshest thumbnails there are: retake them for their card
         // (every pane of a split on screen).

@@ -278,8 +278,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         if let id = outcome.focusSpaceID { store.focusSpace(id) }
         if firstRun {
-            GettingStartedBrowser.open(in: store, space: outcome.focusSpaceID ?? main.focusedSpaceID,
-                                       window: main.windowID, firstRun: true)
+            let space = outcome.focusSpaceID ?? main.focusedSpaceID
+            let restored = outcome.focusSpaceID != nil && store.selectedTabID(in: space, window: main.windowID) != nil
+            GettingStartedBrowser.open(in: store, space: space, window: main.windowID, firstRun: true, selectGuide: !restored)
         }
         // Chromium reads --load-extension only at start-up, and imported passwords
         // and cookies go into its databases before it starts (CredentialImport).

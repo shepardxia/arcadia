@@ -26,7 +26,7 @@ final class GettingStartedBrowser: NativeBrowser {
 
     override var currentTitle: String { Self.title }
 
-    @MainActor static func open(in store: SidebarStore, space: UUID, window: UUID, firstRun: Bool = false) {
+    @MainActor static func open(in store: SidebarStore, space: UUID, window: UUID, firstRun: Bool = false, selectGuide: Bool = true) {
         let existing = store.allTabs().first { $0.tab.map { recognizes($0.url) } == true && store.isInSpace($0.id, space) }
         guard firstRun, let destination = store.space(space) else {
             if let existing { store.selectTab(existing.id, window: window) }
@@ -36,7 +36,7 @@ final class GettingStartedBrowser: NativeBrowser {
         let parent = destination.pinnedContainerID
         let priorFolder = store.children(of: parent).first { $0.isFolder && $0.displayTitle == "Arc Basics" }
         if let existing, existing.parentID != priorFolder?.id {
-            store.selectTab(existing.id, window: window)
+            if selectGuide { store.selectTab(existing.id, window: window) }
             return
         }
         let folder = priorFolder ?? store.createFolder(named: "Arc Basics", in: parent, index: 0, window: window)
@@ -58,7 +58,7 @@ final class GettingStartedBrowser: NativeBrowser {
             store.createSplit(with: [newsletter.id, social.id], inPlace: true, window: window)
         }
         store.setExpanded(folder.id, true, window: window)
-        store.selectTab(guide.id, window: window)
+        if selectGuide { store.selectTab(guide.id, window: window) }
     }
 }
 

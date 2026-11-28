@@ -1583,6 +1583,10 @@ final class SidebarStore {
         split = items[splitID]!
         let at = min(max(0, index ?? split.children.count), split.children.count)
         split.children.insert(paneID, at: at)
+        if let replacing, var layout = split.split, let share = layout.widthFactors[replacing] {
+            layout.widthFactors[paneID] = share
+            split.data = .split(layout)
+        }
         items[splitID] = split
         if paneID == tabID, let from, from != splitID { collapseSplitIfNeeded(from) }
         touch()

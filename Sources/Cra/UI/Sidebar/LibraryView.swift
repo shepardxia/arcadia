@@ -1033,7 +1033,8 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
                 // Arc previews the pick over the dimmed window; the Library and the space stay as they were.
                 guard let self, let window = v?.window else { return }
                 let files = self.rows.flatMap { row -> [MediaLibrary.File] in if case .media(let f) = row { return f } else { return [] } }
-                MediaPreviewController.shared.show(files, at: files.firstIndex(of: file) ?? 0, from: thumbnail, over: window)
+                guard let index = files.firstIndex(where: { $0.path == file.path }) else { return }
+                MediaPreviewController.shared.show(files, at: index, from: thumbnail, over: window)
             }
             v.fileMenu = { [store] file in MediaMenu.make(for: file, store: store) }
             v.show(files, ink: colors.isDark ? .white : .black)
@@ -1183,6 +1184,9 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
     private let moreGlyph = NSImageView()
     private var listed: DownloadHistory.Listed?
     private var downAt: NSPoint?
+    private var rowID: String? {
+        didSet { if rowID != oldValue { downAt = nil } }
+    }
     private var hovering = false { didSet { if hovering != oldValue { refreshHover(); needsLayout = true } } }
 
     private static let age: RelativeDateTimeFormatter = {
@@ -1256,6 +1260,7 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
     override var isFlipped: Bool { true }
 
     func showArchived(_ e: ArchivedItem, icon image: NSImage?, colors: SidebarColors, restore: @escaping () -> Void, remove: @escaping () -> Void) {
+        rowID = "archive:" + e.id.uuidString
         self.colors = colors
         download = nil
         listed = nil
@@ -1288,6 +1293,7 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
     /// A download on Library ▸ Downloads: a finished file (thumbnail, name, age) or one still
     /// running, failed or cancelled (its type's icon, name, progress or what went wrong; #245).
     func showDownload(_ listed: DownloadHistory.Listed, colors: SidebarColors) {
+        rowID = listed.id
         self.colors = colors
         isDownloadRow = true
         self.listed = listed
@@ -1413,7 +1419,7 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
 
     override func mouseUp(with event: NSEvent) {
         defer { downAt = nil }
-        guard downAt != nil, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        guard downAt != nil, visibleRect.contains(convert(event.locationInWindow, from: nil)) else { return }
         let p = card.convert(event.locationInWindow, from: nil)
         if !binButton.isHidden, binButton.frame.insetBy(dx: -4, dy: -4).contains(p) { remove?(); return }
         // The ••• opens the row's menu where the click is, as Arc's does (#649).

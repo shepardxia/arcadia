@@ -1747,9 +1747,10 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
 
     func browser(_ browser: CraBrowser, didFinishLoadingURL url: String, title: String, statusCode: Int) {
         // CEF ends the load of the page a discard just closed: nothing loaded, and nothing was visited (#214).
-        guard let id = tabID(of: browser), runtimes[id]?.discarded != true else { return }
+        guard let id = tabID(of: browser), let runtime = runtimes[id], !runtime.discarded,
+              store.item(id)?.isTab == true, inRightProfile(runtime) else { return }
         log(id, "loaded \(site(url, id, browser)) (HTTP \(statusCode))")
-        if statusCode != 0 { runtimes[id]?.extensionPageRetries = 0 }
+        if statusCode != 0 { runtime.extensionPageRetries = 0 }
         watchProtectedVideo(id, browser)
         watchWidevineFailure(id, browser)
         guard !browser.isIncognito else { return }

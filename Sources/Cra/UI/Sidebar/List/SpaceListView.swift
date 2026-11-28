@@ -62,7 +62,6 @@ final class SpaceListView: NSView, SidebarDragSource {
         /// A folder: open, shows a peeked tab, and its tab count when closed.
         var expanded = false
         var folderPeeks = false
-        var folderTabCount = 0
 
         init(key: RowKey, content: Content? = nil, kind: Kind? = nil, decor: DropDecor = DropDecor(), itemID: UUID? = nil,
              parent: UUID? = nil, index: Int = 0, depth: Int = 0) {
@@ -395,7 +394,6 @@ final class SpaceListView: NSView, SidebarDragSource {
                 row.kind = .folder
                 row.expanded = expanded
                 row.folderPeeks = !peeked.isEmpty
-                row.folderTabCount = expanded ? 0 : store.tabs(under: item.id).count
                 out.append(row)
                 guard expanded else {
                     // Arc keeps the open tab of a closed folder in sight, one level in (FolderPeek).
@@ -455,7 +453,6 @@ final class SpaceListView: NSView, SidebarDragSource {
                     id: item.id, depth: row.depth, title: item.title ?? "Folder", renameText: item.title ?? "",
                     editing: renaming == item.id, expanded: row.expanded, peeked: row.folderPeeks, live: item.isLiveFolder,
                     tint: NSColor(glyph.tint), fill: NSColor(glyph.fill), back: NSColor(glyph.back),
-                    tabCount: row.folderTabCount,
                     liveBusy: refreshing.contains(item.id), liveWarning: item.liveFolder.flatMap(LiveFolderText.warning),
                     liveHelp: LiveFolderText.refreshHelp(item.liveFolder), liveIcon: item.liveFolder.flatMap { LiveFolderPluginStore.shared.entry(for: $0)?.icon },
                     symbol: item.folderSymbol, focusRing: focusID == item.id))

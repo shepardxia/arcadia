@@ -34,7 +34,7 @@ final class FolderPreviewController {
     /// The list's hovered row changed (nil: the pointer left the rows).
     func hover(_ row: SidebarRowView?, in list: SpaceListView) {
         let folder = (row as? FolderRowView).flatMap { r -> (FolderRowView, UUID)? in
-            guard let m = r.model, !m.expanded, !m.editing, m.tabCount > 0 else { return nil }
+            guard let m = r.model, !m.expanded, !m.editing else { return nil }
             return (r, m.id)
         }
         showWork?.cancel()
@@ -49,7 +49,8 @@ final class FolderPreviewController {
               NSEvent.pressedMouseButtons == 0 else { return }
         let work = DispatchWorkItem { [weak self, weak row, weak list] in
             MainActor.assumeIsolated {
-                guard let self, let row, let list, row.isHovered, row.model?.id == id else { return }
+                guard let self, let row, let list, row.isHovered, let model = row.model,
+                      model.id == id, !model.expanded, !model.editing else { return }
                 self.open(id, row: row, list: list)
             }
         }

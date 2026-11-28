@@ -691,6 +691,10 @@ final class SidebarStore {
         return out
     }
 
+    func tabCount(under id: UUID) -> Int {
+        lazyTabs(under: id).reduce(0) { count, _ in count + 1 }
+    }
+
     func allTabs() -> [SidebarItem] { items.values.filter { $0.isTab } }
 
     /// Both MCP discovery and direct ID access use the same private-tab boundary.

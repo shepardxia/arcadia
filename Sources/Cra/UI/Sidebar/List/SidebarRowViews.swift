@@ -1692,7 +1692,6 @@ struct FolderRowModel: Equatable {
     var tint: NSColor
     var fill: NSColor
     var back: NSColor
-    var tabCount: Int
     var liveBusy: Bool
     /// The warning button after a failed refresh or while single sign-on hides some of the folder.
     var liveWarning: LiveFolderWarning?
@@ -1800,14 +1799,33 @@ final class FolderRowView: SidebarRowView, NSTextFieldDelegate {
             }
         } else if hover && !m.expanded {
             let l = NSTextField.sidebarLabel(size: 11, weight: .medium)
-            l.stringValue = "\(m.tabCount)"
             l.textColor = colors.textTertiary
-            l.sizeToFit()
             accessory = l
+            updateCount(l, folder: id, store: list.store)
         }
-        _ = list
         if let a = accessory { addSubview(a) }
         needsLayout = true
+    }
+
+    private var observingCount = false
+
+    private func updateCount(_ label: NSTextField, folder: UUID, store: SidebarStore) {
+        label.stringValue = String(store.tabCount(under: folder))
+        label.sizeToFit()
+        needsLayout = true
+        guard !observingCount else { return }
+        observingCount = true
+        withObservationTracking {
+            _ = store.revision
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.observingCount = false
+                if let label = self.accessory as? NSTextField, let model = self.model, let list = self.list {
+                    self.updateCount(label, folder: model.id, store: list.store)
+                }
+            }
+        }
     }
 
     override func layout() {

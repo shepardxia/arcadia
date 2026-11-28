@@ -117,7 +117,11 @@ final class SpaceListView: NSView, SidebarDragSource {
     private let dropLine = CAShapeLayer()
     private let jumpPill = SidebarJumpPill()
     private var syncQueued = false
-    private var folderToReveal: UUID?
+    enum RevealTarget {
+        case folder(UUID)
+        case tab(UUID)
+    }
+    private var pendingReveal: RevealTarget?
     private var synced = false
     private var laidOutWidth: CGFloat = -1
     private weak var hovered: SidebarRowView?
@@ -264,10 +268,15 @@ final class SpaceListView: NSView, SidebarDragSource {
         }
         let t1 = DispatchTime.now().uptimeNanoseconds
         if let built { apply(built) }
-        if let id = folderToReveal {
-            folderToReveal = nil
-            if ui.keyboardFocusID == id, let row = rows.first(where: { $0.key == .item(id) }) {
-                scrollTo(row)
+        if let target = pendingReveal {
+            pendingReveal = nil
+            switch target {
+            case .folder(let id):
+                if ui.keyboardFocusID == id, let row = rows.first(where: { $0.key == .item(id) }) {
+                    scrollTo(row)
+                }
+            case .tab(let id):
+                if store.selectedTabID(window: ui.windowID) == id { scrollToSelected() }
             }
         }
         let t2 = DispatchTime.now().uptimeNanoseconds
@@ -915,9 +924,9 @@ final class SpaceListView: NSView, SidebarDragSource {
         if jumpPill.frame != frame { jumpPill.frame = frame }
     }
 
-    static func jumpToFolder(_ id: UUID, for ui: SidebarUIState, space: UUID) {
+    static func reveal(_ target: RevealTarget, for ui: SidebarUIState, space: UUID) {
         for list in all.allObjects where list.ui === ui && list.spaceID == space {
-            list.folderToReveal = id
+            list.pendingReveal = target
             list.scheduleSync()
         }
     }

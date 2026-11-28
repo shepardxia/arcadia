@@ -5522,7 +5522,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         if sidebarUI.libraryPage != nil { closeLibrary() }
         if !sidebarVisible { toggleSidebar() }
         let ui = sidebarUI, space = focusedSpaceID
-        DispatchQueue.main.async { SpaceListView.jumpToSelected(for: ui, space: space) }
+        DispatchQueue.main.async { SpaceListView.reveal(.tab(id), for: ui, space: space) }
     }
 
     /// Arc's Switch to Split View 1–4 (⌃⇧1…4): the n-th pane of the open split.
@@ -5935,7 +5935,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             if !sidebarVisible { toggleSidebar() }
             sidebarUI.keyboardFocusID = id
             let ui = sidebarUI, space = focusedSpaceID
-            DispatchQueue.main.async { SpaceListView.jumpToFolder(id, for: ui, space: space) }
+            DispatchQueue.main.async { SpaceListView.reveal(.folder(id), for: ui, space: space) }
         case .moveToFolder(let id):
             if let t = selectedTabID { store.moveItem(t, to: id, index: nil) }
         }

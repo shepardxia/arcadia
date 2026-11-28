@@ -1470,7 +1470,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     func closeSplitPane(_ id: UUID) {
         guard store.splitContaining(id) != nil else { closeTab(id); return }
         if store.item(id)?.isEmptyTab == true || store.isPinned(id) {
-            store.archiveTab(id, reason: .manual)
+            store.archiveTab(id, reason: .manual, window: windowID)
         } else {
             closeTab(id)
         }
@@ -3253,7 +3253,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                 closeTab(id)
             } else {
                 // A pinned split goes as one, as it closes as one.
-                for p in store.paneTabIDs(for: id) { store.archiveTab(p, reason: .manual) }
+                for p in store.paneTabIDs(for: id) { store.archiveTab(p, reason: .manual, window: windowID) }
             }
         }
     }
@@ -3440,7 +3440,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             // don't count.
             if wasSelected { store.selectTab(store.closeSuccessor(ofPinned: id, window: windowID), window: windowID) }
         } else {
-            store.archiveTab(id, reason: .manual)
+            store.archiveTab(id, reason: .manual, window: windowID)
         }
     }
 
@@ -3899,7 +3899,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         let group = sidebarUI.group(for: id, in: store)
         withAnimation(.snappy(duration: 0.22, extraBounce: 0)) {
             if group.count == 1, store.isPinned(id), selectedTabID != id {
-                store.archiveTab(id, reason: .manual)
+                store.archiveTab(id, reason: .manual, window: windowID)
             } else {
                 let open = selectedTabID
                 for t in group.filter({ $0 != open }) + group.filter({ $0 == open }) { closeTab(t) }
@@ -5795,7 +5795,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                 if self.selectedTabID == pending.empty, split.children.contains(pending.anchor) {
                     self.store.selectTab(pending.anchor, window: self.windowID)
                 }
-                self.store.archiveTab(pending.empty, reason: .manual)
+                self.store.archiveTab(pending.empty, reason: .manual, window: self.windowID)
             }
         }
         sidebarUI.newTabPlaceholderActive = false

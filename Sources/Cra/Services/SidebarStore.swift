@@ -2648,24 +2648,24 @@ final class SidebarStore {
 
     // MARK: Archive
 
-    func archiveTab(_ id: UUID, reason: ArchiveReason) { archiveTabs([id], reason: reason) }
+    func archiveTab(_ id: UUID, reason: ArchiveReason, window: UUID? = nil) { archiveTabs([id], reason: reason, window: window) }
 
     /// Archives `ids` in order, as archiveTab one by one would, with one save and one change for the
     /// lot. Clear Today, auto-archive, deleting a space and Archive Tabs Above/Below archive thousands
     /// at 5,000 tabs; a full touch() per tab (the document copied, empty groups pruned, a save) made
     /// them quadratic (#614).
-    func archiveTabs<S: Sequence>(_ ids: S, reason: ArchiveReason) where S.Element == UUID {
+    func archiveTabs<S: Sequence>(_ ids: S, reason: ArchiveReason, window: UUID? = nil) where S.Element == UUID {
         var archived = false
-        for id in ids { archived = archiveOne(id, reason: reason) || archived }
+        for id in ids { archived = archiveOne(id, reason: reason, window: window) || archived }
         if archived { touch() }
     }
 
     /// One tab out to the archive, without the touch() that saves: archiveTabs does that once.
-    private func archiveOne(_ id: UUID, reason: ArchiveReason) -> Bool {
+    private func archiveOne(_ id: UUID, reason: ArchiveReason, window: UUID?) -> Bool {
         guard let it = items[id], it.isTab else { return false }
         // ⌘Z now brings this tab back, not the tidy before it (Arc's undo stack).
         lastTidy = nil
-        let sid = spaceID(ofItem: id)
+        let sid = spaceID(ofItem: id, window: window)
         // Each window and space that has it open, every space sharing it for a favorite.
         let shownIn = spaceIDs(ofItem: id)
         let selectedIn = prefs.windows.flatMap { w in shownIn.filter { w.selectedTabPerSpace[$0] == id }.map { (w.id, $0) } }

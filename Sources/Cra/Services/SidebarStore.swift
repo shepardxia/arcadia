@@ -2861,8 +2861,11 @@ final class SidebarStore {
         }
         let pinned = isPinned(id)
         let split = splitContaining(id)
-        let folder = it.parentID.flatMap { items[$0]?.isFolder == true ? $0 : nil }
-        let index = folder.flatMap { items[$0]?.children.firstIndex(of: id) }
+        // A pane is archived as a tab. Remember the folder containing its split so
+        // reopening it puts it beside the surviving split or the pane that replaces it.
+        let row = split ?? it
+        let folder = row.parentID.flatMap { items[$0]?.isFolder == true ? $0 : nil }
+        let index = folder.flatMap { items[$0]?.children.firstIndex(of: row.id) }.map { split == nil ? $0 : $0 + 1 }
         // The Today list a close successor is picked from: walked only for a tab some window has selected (#614).
         var listed: [UUID: [UUID]] = [:]
         if !pinned {

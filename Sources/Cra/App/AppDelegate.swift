@@ -4302,7 +4302,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         guard !redo, !textFieldHasKey(event), !easelHasKey(event) else { return false }
         // The last thing to undo may be a tidy (Arc's "Undo Tidy Tabs"); a tab closed since comes first.
-        if store.undoTidy() || undoRemoveFavorite() { return true }
+        if keyLittleWindow == nil, store.undoTidy(in: main.focusedSpaceID) { return true }
+        if undoRemoveFavorite() { return true }
         perform("reopenClosedTab")
         return true
     }

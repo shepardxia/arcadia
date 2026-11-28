@@ -3095,16 +3095,18 @@ final class SidebarStore {
     }
 
     /// ⌘Z after a tidy: the tabs it moved go back where they were, its new groups go with them.
-    func undoTidy() -> Bool {
-        guard let u = lastTidy, let space = spaces[u.spaceID] else { return false }
+    func undoTidy(in spaceID: UUID? = nil) -> Bool {
+        guard let u = lastTidy, spaceID == nil || spaceID == u.spaceID,
+              let space = spaces[u.spaceID] else { return false }
         lastTidy = nil
         let today = space.todayContainerID
         for id in u.moved where items[id] != nil && items[id]?.parentID != today {
             moveItem(id, to: today, index: nil)
         }
         if var t = items[today] {
-            let old = u.todayBefore.filter(t.children.contains)
-            t.children = t.children.filter { !old.contains($0) } + old
+            let remaining = Set(t.children)
+            let original = Set(u.todayBefore)
+            t.children = t.children.filter { !original.contains($0) } + u.todayBefore.filter(remaining.contains)
             items[today] = t
         }
         tidiedTabs[u.spaceID] = nil

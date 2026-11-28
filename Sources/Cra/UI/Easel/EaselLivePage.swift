@@ -14,6 +14,7 @@ final class EaselLivePage {
     private var timer: Timer?
     private var lastFrameTime = ProcessInfo.processInfo.systemUptime
     private var prepared = false
+    private var restoredScroll = Easel.Point(0, 0)
     private var inFlight = false
     /// Each new picture of the captured area.
     var onFrame: (NSImage) -> Void = { _ in }
@@ -67,11 +68,16 @@ final class EaselLivePage {
         window.scrollTo({left: \(s.x), top: \(s.y), behavior: "instant"});
         addEventListener('wheel', e => e.preventDefault(), {passive: false, capture: true});
         addEventListener('keydown', e => { if ([32, 33, 34, 35, 36, 37, 38, 39, 40].includes(e.keyCode)) e.preventDefault(); }, true);
+        [window.scrollX, window.scrollY]
         """
-        b.sendDevToolsMethod("Runtime.evaluate", params: Self.json(["expression": script])) { [weak self] result, _ in
+        b.sendDevToolsMethod("Runtime.evaluate", params: Self.json(["expression": script, "returnByValue": true])) { [weak self] result, _ in
             guard let self, self.browser != nil else { return }
             guard let result, let payload = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any],
-                  payload["exceptionDetails"] == nil else { self.fail(); return }
+                  let value = payload["result"] as? [String: Any], let offsets = value["value"] as? [Double],
+                  offsets.count == 2 else { self.fail(); return }
+            // The live document may be shorter than it was when captured. Its screenshot
+            // and the viewport coordinates used for clicks must describe the same area.
+            self.restoredScroll = Easel.Point(offsets[0], offsets[1])
             self.prepared = true
             self.inFlight = false
             self.timer?.invalidate()
@@ -86,7 +92,7 @@ final class EaselLivePage {
 
     private func shoot(_ b: CraBrowser) {
         guard let area = capture.area else { return }
-        let s = capture.scroll ?? Easel.Point(0, 0)
+        let s = restoredScroll
         let clip: [String: Any] = ["x": s.x + area.x, "y": s.y + area.y, "width": area.width, "height": area.height, "scale": 1]
         let previous = last
         b.sendDevToolsMethod("Page.captureScreenshot", params: Self.json(["format": "png", "optimizeForSpeed": true, "clip": clip])) { [weak self] result, _ in

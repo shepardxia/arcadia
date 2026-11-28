@@ -44,7 +44,10 @@ struct LinkPreviewTests {
     func theHintFollowsWhatCraDoesWithTheClick() {
         // ⌘⌥ is Chromium's split view click and ⌘⇧ a front tab (LinkSplitClick, Chromium's dispositions).
         #expect(LinkPreview.click(Self.link, modifiers: Self.command | Self.option, peekOnShiftClick: true) == .splitView)
-        #expect(LinkPreview.click(Self.link, modifiers: Self.command | Self.shift, peekOnShiftClick: true) == .newTab)
+        #expect(LinkPreview.click(Self.link, modifiers: Self.command | Self.shift, peekOnShiftClick: true) == .focusedTab)
+        #expect(LinkPreview.text(Self.link, modifiers: Self.command | Self.shift, peekOnShiftClick: true).trail == " in a new tab and focus it")
+        #expect(LinkPreview.text(Self.link, modifiers: Self.command | Self.option, peekOnShiftClick: true,
+                                 littleWindowOnOptionCommandClick: true).trail == " in Little Arc")
         // ⌥⇧ is a Shift-click to Chromium.
         #expect(LinkPreview.click(Self.link, modifiers: Self.option | Self.shift, peekOnShiftClick: true) == .peek)
         // With Settings ▸ Links' Shift-click Peek off (or in incognito), Shift isn't a Peek: no hint.

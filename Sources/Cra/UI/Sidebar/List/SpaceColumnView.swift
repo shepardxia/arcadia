@@ -1297,7 +1297,7 @@ final class FavoritesEmptyCardClose: NSView {
 
     override func layout() {
         super.layout()
-        glyph.frame = bounds.offsetBy(dx: 0.25, dy: -0.25)
+        glyph.frame = bounds.offsetBy(dx: 0.5, dy: 0)
     }
 
     override var mouseDownCanMoveWindow: Bool { false }

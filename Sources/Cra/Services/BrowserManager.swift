@@ -577,10 +577,11 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
             completion?()
             return
         }
+        let revision = rt.navigationRevision
         rt.browser.sendDevToolsMethod("Cra.getHistory", params: "{}") { [weak self, weak rt] result, _ in
             MainActor.assumeIsolated {
                 defer { completion?() }
-                guard let self, let rt, self.currentPageRuntime(rt.browser) === rt, let result,
+                guard let self, let rt, self.currentPageRuntime(rt.browser) === rt, rt.navigationRevision == revision, let result,
                       let reply = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any],
                       let encoded = reply["history"] as? String, let state = Data(base64Encoded: encoded), !state.isEmpty,
                       let url = reply["url"] as? String else { return }
@@ -1660,7 +1661,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
             Perf.end(.tabWake, id.uuidString)
         }
         if !loading { runtimes[id]?.progress = 0 }
-        if !loading { scheduleHistorySave(id) }
+        if !loading { saveHistory(id) }
         // Two seconds on, the page (a video player especially) has settled before it is captured.
         if !loading { scheduleSnapshot(id, after: 2) }
         if let rt = runtimes[id] { rt.toolbarSamplePending = !loading }

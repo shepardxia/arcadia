@@ -1347,6 +1347,15 @@ final class SidebarStore {
     /// Detach an item from its parent without deleting it.
     private func detach(_ id: UUID) {
         guard let it = items[id], let p = it.parentID, var parent = items[p] else { return }
+        if var split = parent.split, !split.widthFactors.isEmpty, parent.children.contains(id) {
+            // Resolve implicit widths before removing a pane. Its old share must not
+            // be assigned entirely to whichever remaining pane has no saved width.
+            var shares = SplitPaneLayout.normalizedFactors(ids: parent.children, stored: split.widthFactors)
+            shares.removeValue(forKey: id)
+            let total = shares.values.reduce(0, +)
+            split.widthFactors = total > 0 ? shares.mapValues { Double($0 / total) } : [:]
+            parent.data = .split(split)
+        }
         parent.children.removeAll { $0 == id }
         items[p] = parent
     }

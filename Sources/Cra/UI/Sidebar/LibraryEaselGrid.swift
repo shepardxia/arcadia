@@ -199,10 +199,10 @@ enum EaselThumbnail {
 
     static func image(for id: UUID, edited: Date) -> NSImage? {
         if let (d, img) = cache[id], d == edited { return img }
-        let easel = EaselFiles.load(id)
+        let easel = EaselFiles.current(id)
         // A picture set as the easel's thumbnail stands for it on its own.
         let items = easel.thumbnailItem.map { [$0] } ?? easel.items
-        guard !items.isEmpty else { cache[id] = (edited, NSImage()); return nil }
+        guard !items.isEmpty else { cache[id] = nil; return nil }
         let minX = items.map(\.frame.x).min()!, minY = items.map(\.frame.y).min()!
         let maxX = items.map { $0.frame.x + $0.frame.width }.max()!, maxY = items.map { $0.frame.y + $0.frame.height }.max()!
         let box = NSRect(x: minX, y: minY, width: max(1, maxX - minX), height: max(1, maxY - minY))

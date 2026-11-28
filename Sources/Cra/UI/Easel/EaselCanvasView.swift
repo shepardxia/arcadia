@@ -52,6 +52,7 @@ struct EaselClip: Codable {
 @MainActor
 final class EaselCanvasView: NSView {
     private(set) var document: Easel
+    private(set) var editedAt: Date?
     var onTitle: (String) -> Void = { _ in }
     let store: JSONStore<Easel>
     private let scroll = NSScrollView()
@@ -61,6 +62,7 @@ final class EaselCanvasView: NSView {
 
     init(document: Easel) {
         self.document = document
+        editedAt = EaselFiles.canvas(for: document.id)?.editedAt
         store = EaselFiles.canvas(for: document.id)?.store ?? EaselFiles.store(document.id)
         // A new easel is on disk from the start, so Library ▸ Easels lists it.
         let isNew = !FileManager.default.fileExists(atPath: store.url.path)
@@ -122,15 +124,15 @@ final class EaselCanvasView: NSView {
         document = doc
         fitPage()
         guard !EaselFiles.deleted.contains(doc.id) else { return }
+        editedAt = Date()
         EaselFiles.propagate(doc, from: self)
         store.save(doc)
-        if renamed {
-            onTitle(doc.title)
-            EaselFiles.listChanged()
-        }
+        if renamed { onTitle(doc.title) }
+        EaselFiles.listChanged()
     }
 
-    func receive(_ doc: Easel) {
+    func receive(_ doc: Easel, editedAt: Date?) {
+        self.editedAt = editedAt
         let renamed = document.title != doc.title
         document = doc
         sheet.receive(doc)

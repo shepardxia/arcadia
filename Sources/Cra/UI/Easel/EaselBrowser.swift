@@ -107,7 +107,7 @@ enum EaselFiles {
 
     static func propagate(_ document: Easel, from sender: EaselCanvasView) {
         for canvas in open[document.id]?.allObjects ?? [] where canvas !== sender {
-            canvas.receive(document)
+            canvas.receive(document, editedAt: sender.editedAt)
         }
     }
 
@@ -177,7 +177,8 @@ enum EaselFiles {
             guard let data = try? Data(contentsOf: url), let e = try? decoder.decode(Easel.self, from: data) else { return nil }
             let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             // An easel open in a tab has the name on its canvas; its file gets it a moment later.
-            return (e.id, canvas(for: e.id)?.document.title ?? e.title, date)
+            let live = canvas(for: e.id)
+            return (e.id, live?.document.title ?? e.title, max(date, live?.editedAt ?? .distantPast))
         }
         for (id, entry) in open where !deleted.contains(id) && !listed.contains(where: { $0.id == id }) {
             if let canvas = entry.anyObject { listed.append((id, canvas.document.title, Date())) }

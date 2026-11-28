@@ -219,7 +219,7 @@ final class SuggestionEngine {
         }, typed: !q.isEmpty)
         result.items = ranked.prefix(CommandBarRowWindow.maxSuggestions).compactMap { byID[$0] }.map { tab in
             Suggestion(id: "tab:\(tab.id)", kind: .switchToTab(tab.id), title: tab.displayTitle, subtitle: Self.humanURL(tab.tab?.url ?? ""),
-                       url: tab.tab?.url, faviconKey: tab.tab?.faviconKey, symbol: nil, trailing: "Switch to Tab", score: 0, spaceID: spaceID)
+                       url: tab.tab?.url, faviconKey: tab.tab?.iconKey, symbol: nil, trailing: "Switch to Tab", score: 0, spaceID: spaceID)
         }
         return result
     }
@@ -551,7 +551,7 @@ final class SuggestionEngine {
             score += Double(CommandBarRanking.recentSwitches(switches[tab.id], now: now)) * 3
             // Its space, pin and subtitle come in `finished`, for the rows shown (#617).
             out.append(Suggestion(id: index.tabIDs[n], kind: .switchToTab(tab.id), title: tab.displayTitle, subtitle: "",
-                                  url: t.url, faviconKey: t.faviconKey, symbol: nil, trailing: "Switch to Tab", score: score, loose: loose))
+                                  url: t.url, faviconKey: t.iconKey, symbol: nil, trailing: "Switch to Tab", score: score, loose: loose))
         }
         return out
     }
@@ -569,7 +569,7 @@ final class SuggestionEngine {
             if score < 30 { continue }
             score += recencyBoost(entry.archivedAt) * 0.5
             out.append(Suggestion(id: index.archiveIDs[n], kind: .archived(entry.id), title: entry.item.displayTitle, subtitle: "",
-                                  url: t.url, faviconKey: t.faviconKey, symbol: nil, trailing: "Restore", score: score,
+                                  url: t.url, faviconKey: t.iconKey, symbol: nil, trailing: "Restore", score: score,
                                   loose: text < Self.looseBelow))
         }
         return out
@@ -710,12 +710,12 @@ final class SuggestionEngine {
             let sid = displayedSpace(of: tab.id)
             return Suggestion(id: "tab:\(tab.id)", kind: .switchToTab(tab.id), title: tab.displayTitle,
                               subtitle: [sid.flatMap { store.space($0)?.title } ?? "", Self.humanURL(tab.tab?.url ?? "")].filter { !$0.isEmpty }.joined(separator: " · "),
-                              url: tab.tab?.url, faviconKey: tab.tab?.faviconKey, symbol: nil, trailing: "Switch to Tab", score: 0, spaceID: sid)
+                              url: tab.tab?.url, faviconKey: tab.tab?.iconKey, symbol: nil, trailing: "Switch to Tab", score: 0, spaceID: sid)
         }
         for entry in store.archive.lazy.filter({ self.suggests($0, on: self.barProfile) }).prefix(incognito ? 0 : 2) {
             guard let t = entry.item.tab else { continue }
             out.append(Suggestion(id: "arch:\(entry.id)", kind: .archived(entry.id), title: entry.item.displayTitle,
-                                  subtitle: "Archived \(Self.relative(entry.archivedAt))", url: t.url, faviconKey: t.faviconKey,
+                                  subtitle: "Archived \(Self.relative(entry.archivedAt))", url: t.url, faviconKey: t.iconKey,
                                   symbol: nil, trailing: "Restore", score: 0))
         }
         return out

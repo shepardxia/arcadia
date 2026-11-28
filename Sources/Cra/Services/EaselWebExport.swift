@@ -199,7 +199,9 @@ enum EaselWebExport {
             let weight = switch style { case .mono: 700; case .wide: 800; case .serif: 400; default: title ? 700 : 500 }
             let paragraph = size >= 70 ? "ultra" : size >= 52 ? "h0" : size >= 34 ? "h1" : size >= 22 || title ? "h2" : "body"
             return ["type": "text", "string": string, "paragraphStyle": paragraph, "fontFamily": family,
-                    "pointSize": size * Easel.pageWidth / width, "fontWeight": weight, "alignment": title ? "center" : "left"]
+                    "pointSize": size * Easel.pageWidth / width, "fontWeight": weight,
+                    "horizontalInset": Easel.textPadding / 2 * Easel.pageWidth / width,
+                    "alignment": title ? "center" : "left"]
         }
         func object(_ id: UUID, _ frame: Easel.Rect, _ z: Int, _ content: JSON) -> JSON {
             ["id": id.uuidString, "zIndex": z, "content": content,

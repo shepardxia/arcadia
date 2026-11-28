@@ -102,6 +102,7 @@
     const text = element("div", "text");
     text.style.fontFamily = params.family;
     text.style.fontWeight = content.fontWeight ?? weight;
+    if (Number.isFinite(content.horizontalInset)) text.style.paddingInline = `${content.horizontalInset}rem`;
     text.style.lineHeight = params.lineHeight;
     text.style.textAlign = content.alignment || (content.paragraphStyle === "body" ? "left" : "center");
     if (content.hexColor || content.color) text.style.color = content.hexColor || `var(--easel-${content.color})`;

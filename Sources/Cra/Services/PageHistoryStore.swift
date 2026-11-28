@@ -24,9 +24,11 @@ final class PageHistoryStore {
 
     func load(_ id: UUID) -> PageHistory? {
         if let h = latest[id] { return h }
-        guard FileManager.default.fileExists(atPath: file(id).url.path) else { return nil }
-        let h = file(id).load { PageHistory(engine: .chromium, url: "", state: Data(), savedAt: .distantPast) }
-        return h.state.isEmpty ? nil : h
+        let historyFile = file(id)
+        let history = historyFile.load { PageHistory(engine: .chromium, url: "", state: Data(), savedAt: .distantPast) }
+        if !history.state.isEmpty { return history }
+        guard let backup = historyFile.loadBackup(), !backup.state.isEmpty else { return nil }
+        return backup
     }
 
     func save(_ history: PageHistory, for id: UUID, now: Bool = false) {

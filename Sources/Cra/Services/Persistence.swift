@@ -81,6 +81,11 @@ final class JSONStore<T: Codable> {
         }
     }
 
+    func loadBackup() -> T? {
+        guard let data = try? Data(contentsOf: url.appendingPathExtension("bak")) else { return nil }
+        return try? decoder.decode(T.self, from: data)
+    }
+
     func save(_ value: T, delay: TimeInterval = 0.4) {
         pending?.cancel()
         let item = DispatchWorkItem { [weak self] in self?.write(value) }

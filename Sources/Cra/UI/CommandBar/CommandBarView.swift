@@ -464,29 +464,31 @@ final class CommandBarView: NSView {
             info.frame = NSRect(x: end - 21 - 24, y: mid - 12, width: 24, height: 24)
             right = info.frame.minX - 14
         }
+        var x: CGFloat = developer?.textX ?? (10 + 10 + 24 + 8)
         if !keycap.isHidden {
             // Key cap 23 tall, 4 pt around "Tab", 10 pt after the hint.
             let kw = ceil(keycapLabel.attributedStringValue.size().width), kh = keycapLabel.intrinsicContentSize.height
             keycap.frame = NSRect(x: right - kw - 8, y: (fh - 23) / 2, width: kw + 8, height: 23)
             keycapLabel.frame = NSRect(x: 4 - SidebarText.inset, y: (23 - kh) / 2, width: kw + 2 * SidebarText.inset, height: kh)
             right = keycap.frame.minX - 10
-            let hw = ceil(hint.attributedStringValue.size().width), hh = hint.intrinsicContentSize.height
+            let hw = min(ceil(hint.attributedStringValue.size().width), max(0, (right - x) / 2))
+            let hh = hint.intrinsicContentSize.height
             hint.frame = NSRect(x: right - hw - SidebarText.inset, y: (fh - hh) / 2, width: hw + 2 * SidebarText.inset, height: hh)
             right -= hw + 14
         }
-        var x: CGFloat = 10 + 10 + 24 + 8
         if !pill.isHidden {
             // 23 tall, fully round, 10.5 pt around the name; the field starts 11 pt after it.
-            let lw = ceil(pillLabel.attributedStringValue.size().width), lh = pillLabel.intrinsicContentSize.height
+            let lw = min(ceil(pillLabel.attributedStringValue.size().width), max(0, (right - x) / 2 - 21))
+            let lh = pillLabel.intrinsicContentSize.height
             pill.frame = NSRect(x: x, y: (fh - 23) / 2, width: lw + 21, height: 23)
             pill.layer?.cornerRadius = 11.5
             pillLabel.frame = NSRect(x: 10.5 - SidebarText.inset, y: (23 - lh) / 2, width: lw + 2 * SidebarText.inset, height: lh)
             x = pill.frame.maxX + 11
         }
-        if let developer {
-            // The bar's address, where the bar draws it.
+        if developer != nil {
+            // Align with the toolbar address, or start after the active search scope.
             let th = ceil(text.field.intrinsicContentSize.height)
-            text.field.frame = NSRect(x: developer.textX - 2, y: mid - th / 2, width: max(0, right - developer.textX), height: th)
+            text.field.frame = NSRect(x: x - 2, y: mid - th / 2, width: max(0, right - x), height: th)
         } else if compact {
             let th = ceil(text.field.intrinsicContentSize.height)
             text.field.frame = NSRect(x: x - 1.5, y: mid - th / 2, width: max(0, right - x), height: th)

@@ -809,6 +809,9 @@ final class FloatingSidebarController {
         // before a traffic-light action). Repeated animated exits do not restart it.
         guard isShown || (!animated && shell.sidebarDetached), panel != nil else { return }
         if isShown { CraLog.note("floating sidebar in\(animated ? "" : " at once")") }
+        // The panel keeps its full window frame while the sidebar slides away.
+        // Let clicks reach the page exposed underneath it during dismissal.
+        panel?.ignoresMouseEvents = true
         revealRoom = 0
         isShown = false
         staged = false

@@ -390,6 +390,8 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         rt.probeWork = nil
         rt.historyWork?.cancel()
         rt.historyWork = nil
+        rt.extensionPageRetry?.cancel()
+        rt.extensionPageRetry = nil
         rt.playerCardRemoval?.cancel()
         rt.playerCardRemoval = nil
         // The frontend belongs to this window. Its pending panel command and reopen
@@ -1756,7 +1758,11 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         guard let runtime = currentPageRuntime(browser), !runtime.discarded else { return }
         let id = runtime.tabID
         log(id, "loaded \(site(url, id, browser)) (HTTP \(statusCode))")
-        if statusCode != 0 { runtime.extensionPageRetries = 0 }
+        if statusCode != 0 {
+            runtime.extensionPageRetry?.cancel()
+            runtime.extensionPageRetry = nil
+            runtime.extensionPageRetries = 0
+        }
         watchProtectedVideo(id, browser)
         watchWidevineFailure(id, browser)
         guard !browser.isIncognito else { return }
@@ -1771,7 +1777,8 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// A restored tab's extension page, asked for before --load-extension loaded the extension,
     /// loads again once it is up (ExtensionPageRetry).
     func browser(_ browser: CraBrowser, didFailLoadingURL url: String, errorCode: Int) {
-        guard let id = tabID(of: browser), let rt = runtimes[id] else { return }
+        guard let rt = currentPageRuntime(browser), !rt.discarded else { return }
+        let id = rt.tabID
         let profile = store.profileDirectoryName(item: id)
         // Which extension the request went through, if any: a slow or failed first page is then a
         // network wait or a proxy that is down, told apart from a render (#136).
@@ -1780,11 +1787,12 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         guard let wait = ExtensionPageRetry.delay(url: url, errorCode: errorCode, attempt: rt.extensionPageRetries, isOn: { ext in
             ExtensionStore.shared.entries(inProfile: profile).contains { $0.extensionID == ext }
         }) else { return }
+        rt.extensionPageRetry?.cancel()
         rt.extensionPageRetries += 1
         log(id, "loads \(site(url, id, browser)) again in \(wait) s: the extension wasn't loaded yet")
         rt.extensionPageRetry = clock.after(wait) { [weak self, weak browser] in
             // Still this tab's page, and nobody has gone elsewhere meanwhile.
-            guard let self, let browser, self.runtimes[id]?.browser === browser, browser.currentURL == url else { return }
+            guard let self, let browser, let current = self.currentPageRuntime(browser), !current.discarded, browser.currentURL == url else { return }
             browser.loadURL(url)
         }
     }

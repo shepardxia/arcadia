@@ -1326,14 +1326,15 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// Add To Split: the peeked page becomes a tab and joins the tab under the Peek as a split
     /// pane, live as it is (Arc's openInSplit).
     func promoteToSplit() {
-        guard !closingPeek, let b = browser, hasPage, let parent = peekParent, let source = parent.selectedTabID else { return }
+        guard !closingPeek, let b = browser, hasPage, let parent = peekParent,
+              let source = peekSourceTab ?? parent.selectedTabID,
+              let sid = store.spaceID(ofItem: source, window: parent.windowID) else { return }
         guard parent.canAddPane(to: source) else {
             parent.showToast("Cannot Add New Pane")
             return
         }
         closePopup()
         commandBar.close()
-        let sid = store.spaceID(ofItem: source) ?? parent.focusedSpaceID
         // Arc leaves a pinned tab where it is: the split is a new one at the top of Today, a copy
         // of the pinned tab's page beside the peeked one.
         var partner = source

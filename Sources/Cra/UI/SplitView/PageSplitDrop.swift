@@ -15,6 +15,7 @@ final class PageSplitDrop: PageDropTarget {
     }
 
     private var previewPanes: [UUID] = []
+    private var previewOrientation: SplitOrientation?
     private var current: SplitDropProposal.Target?
     /// The dragged tab the press switched to, while the window shows the tab from before the
     /// press in its place (Arc does: the split is made with the page you were on).
@@ -69,8 +70,9 @@ final class PageSplitDrop: PageDropTarget {
         }
         let point = Self.location(of: info, in: shell.contentContainer)
         func proposal() -> SplitDropProposal.Target? {
-            return SplitDropProposal.propose(at: point, ids: layout.ids, frames: shell.dropBaseFrames, orientation: layout.orientation,
-                                             area: layout.area, region: layout.frames[ShellView.dropRegionID], current: current,
+            let sameLayout = layout.ids == previewPanes && shell.splitOrientation == previewOrientation
+            return SplitDropProposal.propose(at: point, ids: layout.ids, frames: shell.dropBaseFrames, orientation: shell.splitOrientation,
+                                             area: layout.area, region: layout.frames[ShellView.dropRegionID], current: sameLayout ? current : nil,
                                              sidebarSide: owner.sidebarDocked, sidebarOn: shell.sidebarSide, link: payload.isLink,
                                              paneLimit: store.splitPaneLimit)
         }
@@ -124,7 +126,8 @@ final class PageSplitDrop: PageDropTarget {
             return false
         }
         let layout = owner.shell.dropLayout
-        guard layout.ids == previewPanes else {
+        guard layout.ids == previewPanes, owner.shell.splitOrientation == previewOrientation,
+              layout.ids == owner.store.visiblePaneTabIDs(in: owner.focusedSpaceID, window: owner.windowID) else {
             _ = clear(info)
             return false
         }
@@ -149,7 +152,8 @@ final class PageSplitDrop: PageDropTarget {
     @discardableResult
     static func drop(_ payload: Payload, at target: SplitDropProposal.Target, panes: [UUID], splitOrientation: SplitOrientation,
                      store: SidebarStore, window: UUID?) -> UUID? {
-        guard let anchor = panes.first else { return nil }
+        guard let anchor = panes.first, store.item(anchor)?.isTab == true, store.paneTabIDs(for: anchor) == panes else { return nil }
+        if let split = store.splitContaining(anchor)?.split, split.orientation != splitOrientation { return nil }
         let insert: SplitDropProposal.Insert
         var replaced: UUID?
         switch target {
@@ -193,7 +197,9 @@ final class PageSplitDrop: PageDropTarget {
 
     /// The region for a new pane, or the ring on the pane a drop would replace.
     private func show(_ target: SplitDropProposal.Target, panes: [UUID]) {
-        guard target != current || panes != previewPanes, let shell = owner?.shell else { return }
+        guard let shell = owner?.shell,
+              target != current || panes != previewPanes || shell.splitOrientation != previewOrientation else { return }
+        previewOrientation = shell.splitOrientation
         previewPanes = panes
         current = target
         shell.setDropPreview(target.insert)

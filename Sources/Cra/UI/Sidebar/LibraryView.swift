@@ -1031,7 +1031,13 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
                 // Arc opens an easel picked here in Peek (its ⤢ makes it a tab); the Library stays.
                 guard let self, let main = self.sidebarBrowserWindow?.windowController as? MainWindowController,
                       let app = NSApp.delegate as? AppDelegate else { return }
-                app.openPeek(url: Easel(id: e.id).url, over: main)
+                let url = Easel(id: e.id).url
+                if main.isIncognito {
+                    _ = self.store.createTab(url: url, select: true, window: main.windowID)
+                    self.actions.closeLibrary()
+                    return
+                }
+                app.openPeek(url: url, over: main)
                 CraLog.note("easel opens in Peek")
             }
             v.share = { [weak self, actions] e in EaselShare.share(e.id, over: self?.sidebarBrowserWindow, toast: actions.showToast) }

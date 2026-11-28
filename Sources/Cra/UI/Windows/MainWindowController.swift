@@ -5569,13 +5569,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// Centred on the whole window, like Arc (sidebar included).
     private func showTabSwitcherPanel() {
         guard let window else { return }
+        if tabSwitcherPanel.parent !== window { window.addChildWindow(tabSwitcherPanel, ordered: .above) }
+        positionTabSwitcherPanel(in: window)
+        tabSwitcherPanel.orderFront(nil)
+    }
+
+    private func positionTabSwitcherPanel(in window: NSWindow) {
         let size = TabSwitcherMetrics.panelSize(count: tabSwitcher.items.count)
         let wf = window.frame
         tabSwitcherPanel.setFrame(NSRect(x: (wf.midX - size.width / 2).rounded(.down), y: (wf.midY - size.height / 2).rounded(.down),
                                          width: size.width, height: size.height), display: true)
-        if tabSwitcherPanel.parent !== window { window.addChildWindow(tabSwitcherPanel, ordered: .above) }
         switcherShadow.place(under: tabSwitcherPanel, inside: window)
-        tabSwitcherPanel.orderFront(nil)
     }
 
     private func hideTabSwitcherPanel() {
@@ -6342,6 +6346,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         shell.needsLayout = true
         browsers.layoutVisible()
         if commandBar.isOpen { positionCommandPanel() }
+        if tabSwitcher.isOpen, let window, tabSwitcherPanel.parent === window {
+            positionTabSwitcherPanel(in: window)
+        }
         floatingSidebar?.reposition()
         for p in peeks { p.repositionPeek() }
         // A toast that stays (the protected media one) follows the page's corner, once laid out.

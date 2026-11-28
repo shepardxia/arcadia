@@ -95,7 +95,7 @@
 
   // MARK: - Text
 
-  function renderText(content) {
+  function textBox(content) {
     const params = TEXT_PARAMS[content.fontFamily] || TEXT_PARAMS.clean;
     const [presetSize, weight] = params.styles[content.paragraphStyle] || params.styles.body;
     const pointSize = Number.isFinite(content.pointSize) && content.pointSize > 0 ? content.pointSize : presetSize;
@@ -107,6 +107,11 @@
     if (content.hexColor || content.color) text.style.color = content.hexColor || `var(--easel-${content.color})`;
     text.style.fontSize = `${pointSize}rem`;
     text.dataset.maxPointSize = pointSize;
+    return text;
+  }
+
+  function renderText(content) {
+    const text = textBox(content);
     let offset = 0;
     for (const run of content.emphasis || []) {
       if (!Number.isSafeInteger(run.start) || !Number.isSafeInteger(run.length) || run.start < offset ||
@@ -162,6 +167,12 @@
   const BLOCK_FORMATS = new Set(["h1", "h2", "h3", "unorderedList", "orderedList"]);
 
   function renderRichText(content) {
+    // Inline marks on a canvas text box keep its original insets, font metrics and fitting.
+    if (Number.isFinite(content.pointSize) && content.pointSize > 0 &&
+        !content.formats.some((format) => BLOCK_FORMATS.has(format.type))) {
+      const paragraph = { text: content.text, location: 0, length: content.text.length };
+      return renderInlineRuns(textBox(content), paragraph, content.formats);
+    }
     const container = element("div", "richtext");
     if (Number.isFinite(content.pointSize) && content.pointSize > 0) container.style.fontSize = `${content.pointSize}rem`;
     if (content.fontFamily && TEXT_PARAMS[content.fontFamily]) container.style.fontFamily = TEXT_PARAMS[content.fontFamily].family;

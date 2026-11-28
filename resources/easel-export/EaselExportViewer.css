@@ -125,9 +125,9 @@ body {
 .richtext h3 { font-size: 1.15em; font-weight: 600; line-height: 1.35; margin-top: 0.3em; }
 .richtext ul,
 .richtext ol { margin: 0; padding-left: 1.6em; }
-.richtext a { color: var(--easel-darkBlue, #3139fb); }
-.richtext .strikethrough { text-decoration: line-through; }
-.richtext .underline { text-decoration: underline; }
+:is(.text, .richtext) a { color: var(--easel-darkBlue, #3139fb); }
+:is(.text, .richtext) .strikethrough { text-decoration: line-through; }
+:is(.text, .richtext) .underline { text-decoration: underline; }
 .richtext .underline.strikethrough { text-decoration: underline line-through; }
 
 /* Shapes */

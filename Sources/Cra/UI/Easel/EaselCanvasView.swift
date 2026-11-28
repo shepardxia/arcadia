@@ -314,7 +314,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             }
         }
         for item in document.items { if case .text = item.kind { addTextField(for: item) } }
-        registerForDraggedTypes([.fileURL, .png, .tiff, .URL, .string, .rtf, .easelSidebarRow])
+        registerForDraggedTypes([.fileURL, .png, .tiff, .URL, .string, .rtf, .rtfd, .easelSidebarRow])
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -878,7 +878,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     var canPaste: Bool {
         let pb = NSPasteboard.general
         return pb.availableType(from: [.craEaselItems]) != nil || NSImage.canInit(with: pb)
-            || pb.availableType(from: [.string, .rtf]) != nil || pb.string(forType: .URL).flatMap(Easel.webAddress) != nil
+            || pb.availableType(from: [.string, .rtf, .rtfd]) != nil || pb.string(forType: .URL).flatMap(Easel.webAddress) != nil
     }
 
     func canvasMenu(at p: NSPoint) -> NSMenu {
@@ -1119,6 +1119,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
 
     private func insertText(from pb: NSPasteboard, centeredAt point: NSPoint) -> Bool {
         let rich = pb.data(forType: .rtf).flatMap { NSAttributedString(rtf: $0, documentAttributes: nil) }
+            ?? pb.data(forType: .rtfd).flatMap { NSAttributedString(rtfd: $0, documentAttributes: nil) }
         guard let string = rich?.string ?? pb.string(forType: .string), !string.isEmpty else { return false }
         var item = Easel.Item(kind: .text(string, size: 18), frame: .init(x: 0, y: 0, width: 240, height: 26))
         item.emphasis = rich.flatMap(Self.emphasis)
@@ -1465,6 +1466,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard !textView.hasMarkedText() else { return false }
         var key = EaselTextKey(command: NSStringFromSelector(commandSelector))
         // The title is one line: Return ends it.
         if control === title, key == .newline { key = .finish }

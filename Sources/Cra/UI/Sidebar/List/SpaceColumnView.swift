@@ -1796,7 +1796,7 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
         guard hypot(event.locationInWindow.x - p.locationInWindow.x, event.locationInWindow.y - p.locationInWindow.y) > 3 else { return }
         press = nil
         push(in: false)
-        grid.ui.draggingID = itemID
+        grid.ui.beginSidebarDrag(itemID, in: grid.store)
         let pb = NSPasteboardItem()
         if let data = try? JSONEncoder().encode(SidebarDragItem(id: itemID)) { pb.setData(data, forType: .craSidebarItem) }
         let item = NSDraggingItem(pasteboardWriter: pb)

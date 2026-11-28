@@ -26,7 +26,15 @@ final class SidebarUIState {
     /// The ⌘T bar is open for a new tab: the focused space's New Tab row is the active row,
     /// filled like the selected tab, which loses its fill (Arc: isCommandBarNewTabPlaceholderActive).
     var newTabPlaceholderActive = false
-    var draggingID: UUID?
+    var draggingID: UUID? {
+        didSet { if draggingID != oldValue { draggedGroup = nil } }
+    }
+    @ObservationIgnored private var draggedGroup: [UUID]?
+
+    func beginSidebarDrag(_ id: UUID, in store: SidebarStore) {
+        draggingID = id
+        draggedGroup = group(for: id, in: store)
+    }
     /// The tab that was open before the press that switched to the row being dragged: Arc shows it
     /// again while the drag over the page offers a split, and splits the dragged tab with it.
     var tabBeforePress: UUID?
@@ -189,6 +197,7 @@ final class SidebarUIState {
     /// order, when the row is one of several picks; otherwise just the row.
     /// The row's own space, since a drag can switch spaces on the way to its drop.
     func group(for id: UUID, in store: SidebarStore) -> [UUID] {
+        if draggingID == id, let draggedGroup { return draggedGroup }
         guard multiSelection.count > 1, multiSelection.contains(id) else { return [id] }
         let space = store.spaceID(ofItem: id, window: windowID) ?? store.focusedSpaceID(window: windowID)
         return store.listedTabIDs(in: space, window: windowID).filter { multiSelection.contains($0) }

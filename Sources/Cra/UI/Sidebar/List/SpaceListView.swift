@@ -1205,7 +1205,7 @@ final class SpaceListView: NSView, NSDraggingSource {
 
     func beginDrag(_ id: UUID, from row: SidebarRowView, event: NSEvent) {
         hoverAt(nil)
-        ui.draggingID = id
+        ui.beginSidebarDrag(id, in: store)
         canTearOffDraggedRow = store.item(id)?.isTab == true && !store.isIncognito(item: id)
         if store.item(id)?.isTab == true, store.selectedTabID(window: ui.windowID) != id {
             store.selectTab(id, window: ui.windowID)

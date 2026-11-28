@@ -2310,8 +2310,14 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     }
 
     func browser(_ browser: CraBrowser, opensPeekForURL url: String, shiftClick: Bool, newTab: Bool) -> Bool {
-        guard let id = tabID(of: browser), !browser.isIncognito else { return false }
-        return delegate?.browserManagerOpensPeek(url: url, fromTab: id, pageURL: browser.currentURL, shiftClick: shiftClick, newTab: newTab) ?? false
+        guard let id = tabID(of: browser), let delegate else { return false }
+        if !browser.isIncognito, delegate.browserManagerOpensPeek(url: url, fromTab: id, pageURL: browser.currentURL, shiftClick: shiftClick, newTab: newTab) {
+            return true
+        }
+        guard shiftClick, let scheme = URL(string: url)?.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else { return false }
+        delegate.browserManagerOpenLink(url, in: .new, space: store.spaceID(ofItem: id, window: windowID), opener: browser)
+        return true
     }
 
     /// Arc's ⌥⌘-click (Settings ▸ Links, #373): a link clicked with ⌥⌘ opens in a Little Window when the switch is

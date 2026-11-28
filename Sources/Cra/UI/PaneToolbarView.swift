@@ -454,8 +454,8 @@ final class PaneToolbarView: NSView {
                                  width: 28, iconSize: 18, tint: m.fgDim, hover: m.hover)
                 button.action = { [weak self, weak button] in
                     guard let self, let button else { return }
-                    if let id = paneTabID { actions.focusPane(id) }
-                    actions.capturePortrait(button, NSEvent.modifierFlags.contains(.option))
+                    guard let id = model.tabID else { return }
+                    actions.capturePortrait(id, button, NSEvent.modifierFlags.contains(.option))
                 }
                 return button
             case .capture:

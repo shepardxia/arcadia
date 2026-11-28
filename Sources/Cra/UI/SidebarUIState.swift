@@ -283,7 +283,7 @@ final class SidebarActions {
     var openURL: (String) -> Void = { _ in }
     /// Cra's one toast (ShinyToast) in this window.
     var showToast: (String) -> Void = { _ in }
-    var capturePortrait: (NSView, Bool) -> Void = { _, _ in }
+    var capturePortrait: (UUID, NSView, Bool) -> Void = { _, _, _ in }
     var performAction: (String) -> Void = { _ in }
     /// Double-click on an empty part of the header strip (sidebar title row or toolbar).
     var titleBarDoubleClick: () -> Void = {}

@@ -680,7 +680,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                                         profile: self.store.profileID(space: self.focusedSpaceID), window: self.windowID)
             if fullPage { self.captureFullPage() } else { self.capturePage() }
         }
-        sidebarActions.capturePortrait = { [weak self] button, quick in self?.capturePortrait(anchor: button, quick: quick) }
+        sidebarActions.capturePortrait = { [weak self] id, button, quick in
+            guard let self, self.store.visiblePaneTabIDs(in: self.focusedSpaceID, window: self.windowID).contains(id) else { return }
+            self.focusPaneNow(id)
+            guard self.browsers.visibleTabID == id else { return }
+            self.capturePortrait(anchor: button, quick: quick)
+        }
         sidebarActions.performAction = { [weak self] id in
             if id.hasPrefix("openInSplit:"), let uuid = UUID(uuidString: String(id.dropFirst(12))) {
                 self?.openTabInSplit(uuid)

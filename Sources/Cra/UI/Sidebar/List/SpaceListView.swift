@@ -1342,7 +1342,8 @@ final class SpaceListView: NSView, NSDraggingSource {
         }
         autoscroller.update()
         guard let id = ui.draggingID, store.item(id) != nil else { return [] }
-        let drop = resolve(dragged: id, at: document.convert(info.draggingLocation, from: nil))
+        let point = document.convert(info.draggingLocation, from: nil)
+        let drop = resolve(dragged: id, at: point)
         if drop != ui.listDrop {
             ui.listDrop = drop
             // A tick when a row starts offering to combine, so the change of meaning is felt as well as seen.
@@ -1354,7 +1355,13 @@ final class SpaceListView: NSView, NSDraggingSource {
             // A closed folder stays closed under a drag: Arc 1.172 only highlights its row, however
             // long the tab hovers (2.5 s, offline copy, 9 Nov 2026, #266).
         }
+        guard drop.target != nil || isDropOnOwnTab(id, at: point) else { return [] }
         return info.draggingSourceOperationMask.contains(.move) ? .move : .copy
+    }
+
+    private func isDropOnOwnTab(_ id: UUID, at point: CGPoint) -> Bool {
+        store.item(id)?.isTab == true && ui.multiSelection.count <= 1 &&
+            rows.first(where: { $0.itemID == id })?.frame.contains(point) == true
     }
 
     func dragExited() {
@@ -1370,27 +1377,38 @@ final class SpaceListView: NSView, NSDraggingSource {
         }
         guard let id = ui.draggingID, store.item(id) != nil else { return false }
         let point = document.convert(info.draggingLocation, from: nil)
-        let drop = ui.listDrop ?? resolve(dragged: id, at: point)
+        let drop = resolve(dragged: id, at: point)
         ui.listDrop = nil
+        defer { ui.draggingID = nil }
+        guard drop.target != nil else {
+            // Releasing over the tab that started a short drag still acts as a click (#7).
+            guard isDropOnOwnTab(id, at: point) else { return false }
+            ui.clearPicks(anchor: id)
+            store.selectTab(id, window: ui.windowID)
+            return true
+        }
         applyDrop(drop)
         // From another window's space (a Blank Window's, or across windows and spaces): the tab
         // leaves the window that showed it and opens here; this window comes forward, so its page
         // moves in at once.
         let before = store.selectedTabID(window: ui.windowID)
-        for t in ui.group(for: id, in: store) where store.item(t)?.isTab == true { store.tookTab(t, into: ui.windowID) }
-        if store.selectedTabID(window: ui.windowID) != before { window?.makeKeyAndOrderFront(nil) }
-        // A click whose pointer slipped 3 pt became a drag; let go on its own row it is still a
-        // click, so the tab opens (GitHub #7: "a single click on a tab sometimes did nothing").
-        if drop.target == nil, store.item(id)?.isTab == true, ui.multiSelection.count <= 1,
-           rows.first(where: { $0.itemID == id })?.frame.contains(point) == true {
-            ui.clearPicks(anchor: id)
-            store.selectTab(id, window: ui.windowID)
+        let moved: [UUID]
+        switch drop.target {
+        case .split?:
+            moved = [id]
+        case .into(let target)? where store.item(target)?.isSplit == true:
+            moved = [id]
+        default:
+            moved = ui.group(for: id, in: store)
         }
+        for tab in moved where store.item(tab)?.isTab == true {
+            store.tookTab(tab, into: ui.windowID)
+        }
+        if store.selectedTabID(window: ui.windowID) != before { window?.makeKeyAndOrderFront(nil) }
         // Dia: Tabs ▸ "Haptic feedback when reordering tabs".
-        if drop.target != nil, store.settings.hapticFeedbackOnReorder {
+        if store.settings.hapticFeedbackOnReorder {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .drawCompleted)
         }
-        ui.draggingID = nil
         return true
     }
 
@@ -1449,10 +1467,10 @@ final class SpaceListView: NSView, NSDraggingSource {
             } else if middle && isTab && item.isTab {
                 // Arc combines two tabs into a split wherever the target sits (#191), in the
                 // target's place: on a pinned tab it is a pinned split (#180).
-                target = .split(with: rid, leading: p.x < r.frame.midX)
+                target = store.canShareSplit(id, with: rid) ? .split(with: rid, leading: p.x < r.frame.midX) : nil
             } else if middle && isTab && item.isSplit {
                 // A full split takes no more (#498): Arc's four, or eight with more panes on.
-                target = item.children.count < store.splitPaneLimit ? .into(rid) : nil
+                target = item.children.count < store.splitPaneLimit && store.canShareSplit(id, with: rid) ? .into(rid) : nil
             } else if middle && !combines {
                 // Arc 1.173.1 takes nothing on a tab's middle (measured: no line, no tab, the tab kept its page).
                 target = nil

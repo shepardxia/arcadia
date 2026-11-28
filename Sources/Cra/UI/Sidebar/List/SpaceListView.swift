@@ -464,7 +464,7 @@ final class SpaceListView: NSView, SidebarDragSource {
                 let selected = row.selected, pinned = row.pinned
                 let navigatedAway = pinned && tab.url != tab.savedURL && !tab.savedURL.isEmpty
                 let (img, flip) = pageIcon(tab)
-                let (homeImg, homeFlip) = navigatedAway ? icon(tab.customIconKey ?? FaviconKey.key(for: tab.savedURL)) : (img, flip)
+                let (homeImg, homeFlip) = navigatedAway ? icon(tab.customIconKey ?? FaviconKey.pinnedHome(tab.savedURL, tabID: item.id)) : (img, flip)
                 let developerMode = store.settings.isDeveloperMode(url: tab.url)
                 // Tidy Tab Titles' rename: "Double-click to rename" under the new name for a few seconds.
                 let tidyRename = tidyEffects[item.id]

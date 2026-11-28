@@ -1690,6 +1690,10 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         if url.hasPrefix("data:text/html;base64,") { return }
         // A restored page has no address yet when it is shown.
         if id == visibleTabID { Perf.visibleSite(browser.isIncognito ? nil : SiteNames.siteHost(of: url)) }
+        if let tab = store.item(id)?.tab, tab.url != url, tab.url == tab.savedURL, store.isPinned(id),
+           let home = FaviconKey.pinnedHome(tab.url, tabID: id), let image = favicons.image(forKey: tab.faviconKey) {
+            favicons.store(image, forKey: home, persist: !browser.isIncognito)
+        }
         store.updateTab(id, url: url)
         // A page's own address change (pushState) adds an entry without a load.
         scheduleHistorySave(id)

@@ -15,6 +15,10 @@ public enum FaviconKey {
         site + "#tab-" + tabID.uuidString.lowercased()
     }
 
+    public static func pinnedHome(_ url: String, tabID: UUID) -> String? {
+        key(for: url).map { key(site: key(site: $0, tabID: tabID), iconURL: url) }
+    }
+
     /// The key of the icon at `iconURL` on the page at `pageURL`: "<host>#<hash of the icon URL>".
     /// AWS consoles and localhost apps have one host and many icons.
     public static func key(for pageURL: String, iconURL: String) -> String? {

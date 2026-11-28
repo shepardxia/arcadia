@@ -32,7 +32,7 @@ typealias PermissionPopover = AppDialog
 
 // Unrelated shell services required to typecheck the complete production manager.
 // The tab store deliberately remains observable so stale callbacks can be asserted.
-struct TestTab { var url: String; var savedTitle = ""; var muted = false; var faviconKey: String?; var themeColor: String?; var activeTabBeforeCreationID: UUID? }
+struct TestTab { var url: String; var savedURL = ""; var savedTitle = ""; var muted = false; var faviconKey: String?; var themeColor: String?; var activeTabBeforeCreationID: UUID? }
 struct TestItem {
     let id: UUID
     var tab: TestTab?
@@ -79,6 +79,8 @@ enum TestRoot { case today }
     func item(_ id: UUID) -> TestItem? { items[id] }
     private let focusedAskSpace = UUID()
     func focusedSpaceID(window: UUID?) -> UUID { focusedAskSpace }
+    var pinnedItems: Set<UUID> = []
+    func isPinned(_ id: UUID) -> Bool { pinnedItems.contains(id) }
     var incognitoItems: Set<UUID> = []
     func isIncognito(item: UUID) -> Bool { incognitoItems.contains(item) }
     var profilePaths: [UUID: String] = [:]

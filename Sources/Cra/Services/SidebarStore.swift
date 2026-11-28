@@ -1010,6 +1010,9 @@ final class SidebarStore {
     /// Pinned tabs have a home URL. Reset returns there (Arc: resetTab).
     func resetPinnedTab(_ id: UUID, window: UUID? = nil) -> String? {
         guard var it = items[id], var t = it.tab, isPinned(id) else { return nil }
+        if t.url != t.savedURL, let key = FaviconKey.pinnedHome(t.savedURL, tabID: id) {
+            t.faviconKey = key
+        }
         t.returnHome()
         it.data = .tab(t)
         items[id] = it

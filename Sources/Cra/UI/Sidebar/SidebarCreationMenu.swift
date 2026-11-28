@@ -49,12 +49,6 @@ struct SidebarCreationMenuColors {
     /// Titles and enabled glyphs: white in Dark mode, black in Light (ArcMenuTones.ink, #822).
     var ink = NSColor.white
 
-    @MainActor static func forSpace(_ theme: SpaceTheme) -> Self {
-        let tones = ArcMenuTones(theme: theme.shown, dark: SystemAppearance.shared.isDark)
-        func ink(_ c: RGB) -> NSColor { NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1) }
-        return Self(fill: ink(tones.fill), hover: ink(tones.hover), separator: ink(tones.separator),
-                    shortcut: ink(tones.shortcut), disabled: ink(tones.disabled), ink: ink(tones.ink))
-    }
 }
 
 struct SidebarCreationMenuItem {

@@ -1097,6 +1097,7 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
     /// which show with no extension installed too (#226).
     private func refreshAccessories(animated: Bool) {
         guard revealsAccessories, search.isHidden, field == nil, let m = model, let actions else {
+            guard !accessories.isEmpty else { return }
             let removed = accessories
             accessories = []
             shownItems = []
@@ -1185,7 +1186,8 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
     /// The accessories' hover fill is the sidebar's, not the toolbar's.
     override func layout() {
         super.layout()
-        if let m = model, revealsAccessories, PinnedExtensionGrid.fitsInURLField(count: m.pinned.count, fieldWidth: bounds.width) != pinsInField {
+        if let m = model, revealsAccessories, search.isHidden, field == nil, actions != nil,
+           PinnedExtensionGrid.fitsInURLField(count: m.pinned.count, fieldWidth: bounds.width) != pinsInField {
             refreshAccessories(animated: false)
         }
         let h = bounds.height

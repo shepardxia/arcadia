@@ -274,10 +274,11 @@ final class SuggestionEngine {
         var typedEntries: [String: HistoryEntry] = [:]
     }
 
-    private var folderRows: (space: UUID, rows: [SidebarItem])?
+    private var folderRows: (space: UUID, itemChanges: Int, rows: [SidebarItem])?
 
     private func folders(in space: Space) -> [SidebarItem] {
-        if let folderRows, folderRows.space == space.id { return folderRows.rows }
+        let itemChanges = store.items.changeCount
+        if let folderRows, folderRows.space == space.id, folderRows.itemChanges == itemChanges { return folderRows.rows }
         var rows: [SidebarItem] = []
         func collect(in parent: UUID) {
             for folder in store.children(of: parent) where folder.isFolder && !folder.isTabGroup {
@@ -287,7 +288,7 @@ final class SuggestionEngine {
         }
         collect(in: space.pinnedContainerID)
         collect(in: space.todayContainerID)
-        folderRows = (space.id, rows)
+        folderRows = (space.id, itemChanges, rows)
         return rows
     }
 

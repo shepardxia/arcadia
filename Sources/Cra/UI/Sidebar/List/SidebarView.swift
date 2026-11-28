@@ -1279,7 +1279,10 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
         f.frame = label.frame
         addSubview(f)
         window.makeKey()
-        window.makeFirstResponder(f)
+        guard window.makeFirstResponder(f), f.currentEditor() != nil else {
+            endEditing(commit: false)
+            return
+        }
         if let editor = f.currentEditor() as? NSTextView {
             editor.selectedTextAttributes = [.backgroundColor: colors.textPrimary.withAlphaComponent(0.2), .foregroundColor: colors.textPrimary]
             editor.insertionPointColor = colors.textPrimary

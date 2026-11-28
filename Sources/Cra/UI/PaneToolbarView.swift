@@ -1212,7 +1212,10 @@ final class ToolbarURLButton: NSView, NSTextFieldDelegate {
         label.isHidden = true
         tip.isHidden = true
         window.makeKey()
-        window.makeFirstResponder(f)
+        guard window.makeFirstResponder(f), f.currentEditor() != nil else {
+            endEditing(commit: false)
+            return
+        }
         if let editor = f.currentEditor() as? NSTextView {
             editor.selectedTextAttributes = [.backgroundColor: selection, .foregroundColor: ink]
             editor.insertionPointColor = ink

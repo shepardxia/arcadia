@@ -20,6 +20,8 @@ public struct PageHistory: Codable, Equatable, Sendable {
     /// How far down the page was scrolled, in points, when this was saved. nil in a file from
     /// before the scroll was kept.
     public var scrollY: Double?
+    /// Chromium profile directory name, including Default. Older snapshots omit it.
+    public var profileDirectory: String?
     public var savedAt: Date
 
     /// A saved scroll shallower than this opens at the top: a small nudge is not worth putting

@@ -275,7 +275,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         // Chromium, or WebKit for a DRM service (ProtectedMediaSites), with the back and forward
         // list the tab had (PageHistory, #273): after a relaunch or a close, Back goes where it went.
         let incognito = store.isIncognito(item: tabID)
-        let history = incognito ? nil : PageHistoryStore.shared.load(tabID)
+        let history = incognito ? nil : PageHistoryStore.shared.load(tabID, profileDirectory: store.profileDirectoryName(item: tabID))
         let profilePath = store.profilePath(item: tabID)
         // The profile's spare page if there is one (SparePages): made ahead, so this click doesn't
         // wait for CEF to make the page's window.
@@ -612,7 +612,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         rt.historyWork = nil
         if let page = rt.browser as? WebKitBrowser {
             if let state = page.savedInteractionState {
-                PageHistoryStore.shared.save(PageHistory(engine: .webKit, url: page.currentURL, state: state, savedAt: clock.now), for: id, now: now)
+                PageHistoryStore.shared.save(PageHistory(engine: .webKit, url: page.currentURL, state: state, savedAt: clock.now), for: id, profileDirectory: store.profileDirectoryName(item: id), now: now)
             }
             completion?()
             return
@@ -626,7 +626,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
                       let encoded = reply["history"] as? String, let state = Data(base64Encoded: encoded), !state.isEmpty,
                       let url = reply["url"] as? String else { return }
                 PageHistoryStore.shared.save(PageHistory(engine: .chromium, url: url, state: state, index: reply["index"] as? Int ?? 0,
-                                                         savedAt: self.clock.now), for: id, now: now)
+                                                         savedAt: self.clock.now), for: id, profileDirectory: self.store.profileDirectoryName(item: id), now: now)
             }
         }
     }

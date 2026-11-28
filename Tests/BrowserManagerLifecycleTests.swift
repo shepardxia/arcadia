@@ -2876,8 +2876,9 @@ enum BrowserManagerLifecycleTests {
         let writer = PageHistoryStore()
         let saved = PageHistory(engine: .chromium, url: "https://example.test/recovered",
                                 state: Data([9, 8, 7]), index: 1, savedAt: Date())
-        writer.save(saved, for: recovered.id, now: true)
-        writer.save(saved, for: recovered.id, now: true)
+        writer.save(saved, for: recovered.id, profileDirectory: "Default", now: true)
+        writer.save(saved, for: recovered.id, profileDirectory: "Default", now: true)
+        expect(writer.load(recovered.id, profileDirectory: "Profile B") == nil, "another profile cannot restore the saved page state")
         let primary = AppPaths.file(PageHistoryStore.folder).appendingPathComponent(recovered.id.uuidString + ".json")
         try! Data("broken".utf8).write(to: primary)
         manager.show(recovered.id, focus: false)

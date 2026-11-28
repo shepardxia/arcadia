@@ -809,7 +809,7 @@ extension SidebarStore {
             }
             insertItem(tab, into: parent, at: nil)
             if let history = it.currentPage?.history ?? it.sessionHistory {
-                PageHistoryStore.shared.save(history, for: tab.id)
+                PageHistoryStore.shared.save(history, for: tab.id, profileDirectory: profileDirectoryName(item: tab.id))
             }
             if let source = it.arcItemID { importedTabs[source, default: []].append(tab.id) }
             if it.referrerID != nil || it.activeBeforeCreationID != nil {

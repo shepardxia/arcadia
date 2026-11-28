@@ -31,7 +31,14 @@ final class PageHistoryStore {
         return backup
     }
 
-    func save(_ history: PageHistory, for id: UUID, now: Bool = false) {
+    func load(_ id: UUID, profileDirectory: String) -> PageHistory? {
+        guard let history = load(id), history.profileDirectory == nil || history.profileDirectory == profileDirectory else { return nil }
+        return history
+    }
+
+    func save(_ snapshot: PageHistory, for id: UUID, profileDirectory: String, now: Bool = false) {
+        var history = snapshot
+        history.profileDirectory = profileDirectory
         latest[id] = history
         if now { file(id).saveNow(history) } else { file(id).save(history) }
     }

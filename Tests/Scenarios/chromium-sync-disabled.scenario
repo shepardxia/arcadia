@@ -1,0 +1,5 @@
+# Check the framework actually shipped in the app, including prebuilt releases.
+cra://open?url=chrome://version
+wait 3
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'browser sync flag '+(document.querySelector('#command_line')?.textContent.split(/\\s+/).includes('--disable-sync') ? 'present' : 'missing')"}
+expect-log Cra cdp Runtime.evaluate .*browser sync flag present

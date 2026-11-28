@@ -165,6 +165,9 @@ public struct SplitPaneLayout {
         var d = delta
         if lengths[index] + d < minimum { d = minimum - lengths[index] }
         if lengths[index + 1] - d < minimum { d = lengths[index + 1] - minimum }
+        // A divider pinned against its limit did not move. Keep the saved proportions
+        // so widening the window restores the split the user set.
+        guard abs(d) > 1e-9 else { return (Dictionary(uniqueKeysWithValues: panes.map { ($0.id, $0.factor) }), false) }
         lengths[index] += d
         lengths[index + 1] -= d
         var snapped = false

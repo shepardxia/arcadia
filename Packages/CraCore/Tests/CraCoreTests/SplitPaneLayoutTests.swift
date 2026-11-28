@@ -92,6 +92,9 @@ struct SplitPaneLayoutTests {
         // Four panes in 700 pt: each gets 167.5 pt, below Arc's 220 minimum.
         let ids = [a, b, c, UUID()]
         let f = SplitPaneLayout.expanding(a, in: ids)
+        let narrow = SplitPaneLayout(panes: ids.map { .init(id: $0, factor: f[$0]!) }, orientation: .horizontal,
+                                     containerSize: CGSize(width: 700, height: 600))
+        #expect(narrow.dragging(dividerAfter: 1, by: 40).factors == f)
         #expect(lengths(ids, factors: f, width: 700).allSatisfy { abs($0 - 167.5) <= 0.5 })
     }
 }

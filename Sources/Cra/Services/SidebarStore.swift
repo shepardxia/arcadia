@@ -505,9 +505,10 @@ final class SidebarStore {
         guard isBlank(space: own), let blank = spaces[own], let target = spaces[sid], !isStandalone(space: sid) else { return nil }
         let open = selectedTabID(in: own, window: window)
         moveItems(children(of: blank.todayContainerID).map(\.id), to: target.todayContainerID, index: 0)
-        updateWindow(window) { $0.selectedTabPerSpace[own] = nil }
+        let movedSelection = open.flatMap { isInSpace($0, sid) ? $0 : nil }
+        if movedSelection != nil { updateWindow(window) { $0.selectedTabPerSpace[own] = nil } }
         touch()
-        return open
+        return movedSelection
     }
 
     func isBlank(space id: UUID?) -> Bool { id.map(blankSpaceIDs.contains) ?? false }

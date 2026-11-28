@@ -1090,15 +1090,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// it had open opens in the main window with its page as it was, and the Blank Window closes.
     func moveBlankWindow(_ c: MainWindowController, toSpace sid: UUID) {
         guard c.isBlank, store.space(sid) != nil, !store.isStandalone(space: sid) else { return }
+        let sourceID = store.focusedSpaceID(window: c.windowID)
+        guard let blank = store.space(sourceID) else { return }
+        let tabs = store.tabs(under: blank.todayContainerID).map(\.id)
+        let loaded = tabs.filter { c.browsers.runtime(for: $0) != nil }
         let open = store.moveBlankWindowTabs(c.windowID, toSpace: sid)
+        let emptied = store.children(of: blank.todayContainerID).isEmpty
+        guard emptied || tabs.contains(where: { store.isInSpace($0, sid) }) else { return }
         let target = useNormalWindow(forSpace: sid)
         if let open {
             store.selectTab(open, window: target.windowID)
-            if let rt = c.browsers.release(open) { target.takePage(rt) }
         } else {
             store.focusSpace(sid, window: target.windowID)
         }
-        c.window?.close()
+        if store.profileDirectoryName(space: sourceID) == store.profileDirectoryName(space: sid) {
+            for id in loaded where store.isInSpace(id, sid) {
+                target.browsers.ensureRuntime(for: id)
+            }
+            target.refresh()
+        }
+        if emptied { c.window?.close() }
         target.showWindow(nil)
     }
 

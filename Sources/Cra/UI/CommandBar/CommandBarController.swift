@@ -13,6 +13,7 @@ final class CommandBarController {
     var result = SuggestionResult()
     var selectedIndex = 0
     private var selectedByUser = false
+    private var requestedSuggestionsForQuery = false
     /// Text pushed into the field from outside (prefill); bump version to apply.
     var fieldText = ""
     var fieldTextVersion = 0
@@ -103,6 +104,7 @@ final class CommandBarController {
         engine.prepareIndex()
         self.mode = mode
         scope = nil
+        requestedSuggestionsForQuery = false
         openedPrefill = prefill
         query = prefill ?? ""
         fieldText = query
@@ -131,7 +133,15 @@ final class CommandBarController {
             observeSearchProfile()
             if changedProfile, case .site = scope { cancelScope(); return }
         }
-        if scope != nil { update(query: query, allowCompletion: allowCompletion) } else { relist() }
+        if scope != nil {
+            if previewText != nil { previewVersion += 1 }
+            update(query: query, allowCompletion: allowCompletion)
+        } else {
+            // A different profile has its own history, and even two Spaces in one
+            // profile can use different search engines. Keep an untouched URL prefill local.
+            if requestedSuggestionsForQuery { fetchSuggestions(for: query) }
+            relist()
+        }
     }
 
     private func observeSearchProfile() {
@@ -163,6 +173,7 @@ final class CommandBarController {
         query = newQuery
         selectedByUser = false
         self.allowCompletion = allowCompletion
+        requestedSuggestionsForQuery = scope == nil && !newQuery.isEmpty
         if let scope {
             switch scope {
             case .site(let site):
@@ -176,8 +187,15 @@ final class CommandBarController {
             previewText = nil
             return
         }
+        fetchSuggestions(for: newQuery)
+        result = unscopedRows()
+        if !allowCompletion { result.inlineCompletion = nil }
+        selectedIndex = 0
+        previewText = nil
+    }
+
+    private func fetchSuggestions(for typed: String) {
         // Asked first: while the answer loads, the previous one keeps its rows.
-        let typed = newQuery
         engine.fetchSearchSuggestions(for: typed) { [weak self] in
             guard let self, self.isOpen, self.query == typed else { return }
             self.relist()
@@ -186,10 +204,6 @@ final class CommandBarController {
             guard let self, self.isOpen, self.query == typed else { return }
             self.relist()
         }
-        result = unscopedRows()
-        if !allowCompletion { result.inlineCompletion = nil }
-        selectedIndex = 0
-        previewText = nil
     }
 
     /// Search suggestions or engines changed: list again, keeping the selected row where it still is.

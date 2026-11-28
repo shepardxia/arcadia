@@ -75,6 +75,7 @@ final class CommandTextField {
             coord.undo?.reset(text: controller.fieldText)
             coord.suppressChange = true
             field.stringValue = controller.fieldText
+            coord.pendingCompletion = nil
             coord.lastTyped = controller.fieldText
             coord.suppressChange = false
             let selected = controller.fieldTextSelected
@@ -97,8 +98,8 @@ final class CommandTextField {
             // Arrowed onto a row; the field shows that row, not a completion.
         } else if let c = controller.result.inlineCompletion, controller.allowCompletion, coord.pendingCompletion != c {
             coord.applyCompletion(c)
-        } else if controller.result.inlineCompletion == nil {
-            coord.pendingCompletion = nil
+        } else if controller.result.inlineCompletion == nil, coord.pendingCompletion != nil {
+            coord.showPreview(nil)
         }
     }
 

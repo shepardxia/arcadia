@@ -1066,7 +1066,10 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             case .link(let l): other[.string] = Data(l.url.utf8); other[.URL] = Data(l.url.utf8)
             case .capture(let c): other[.png] = pictures[c.image]
             case .image(let f): other[.png] = pictures[f]
-            case .text(let s, _): other[.string] = Data(s.utf8)
+            case .text(let string, let size):
+                other[.string] = Data(string.utf8)
+                let text = formattedText(item, string: string, size: size)
+                other[.rtf] = text.rtf(from: NSRange(location: 0, length: text.length), documentAttributes: [:])
             default: break
             }
         }

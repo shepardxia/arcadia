@@ -611,9 +611,8 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         reload()
     }
 
-    private var needle: String { query.lowercased().trimmingCharacters(in: .whitespaces) }
-
     private func reload() {
+        let needle = query.lowercased().trimmingCharacters(in: .whitespaces)
         var out: [Row] = []
         mediaCard?.isHidden = true
         switch page {
@@ -639,8 +638,9 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         case .downloads:
             // Running, failed and cancelled downloads too, as in the tray (#245).
             let all = DownloadHistory.shared.library(query: "")
-            let shown = (needle.isEmpty ? all : DownloadHistory.shared.library(query: query)).filter {
-                downloadFilter.shows(profile: $0.profile ?? "Default")
+            let shown = all.filter {
+                downloadFilter.shows(profile: $0.profile ?? "Default") &&
+                    (needle.isEmpty || $0.name.lowercased().contains(needle))
             }
             for (label, entries) in Self.grouped(shown, date: \.date) {
                 out.append(.header(label))

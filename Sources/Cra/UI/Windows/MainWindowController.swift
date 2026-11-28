@@ -3318,6 +3318,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                                      select: self.focusedSpaceID == space && self.selectedTabID == selectionAtClick &&
                                          (fromPeek || self.browsers.visibleTabIDs.contains(id)),
                                      window: self.windowID, referrer: id)
+                guard !b.isIncognito else { return }
                 CraLog.note("history new tab: \(direction == .back ? "back" : "forward") \(page.url)")
             }
         }

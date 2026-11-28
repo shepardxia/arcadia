@@ -981,9 +981,16 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
         let items = list.backList + [current] + list.forwardList
         var live: [ObjectIdentifier: Int] = [:]
         var byID: [Int: WKBackForwardListItem] = [:]
+        var nextID = (historyIDs.values.max() ?? 0) + 1
         let entries: [[String: Any]] = items.map { item in
             let key = ObjectIdentifier(item)
-            let id = historyIDs[key] ?? ((historyIDs.values.max() ?? 0) + live.count + 1)
+            let id: Int
+            if let existing = historyIDs[key] {
+                id = existing
+            } else {
+                id = nextID
+                nextID += 1
+            }
             live[key] = id
             byID[id] = item
             return ["id": id, "url": item.url.absoluteString, "title": item.title ?? ""]

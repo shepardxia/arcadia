@@ -33,7 +33,13 @@ final class PageHistoryStore {
 
     func save(_ history: PageHistory, for id: UUID, now: Bool = false) {
         latest[id] = history
-        now ? file(id).saveNow(history) : file(id).save(history)
+        if now { file(id).saveNow(history) } else { file(id).save(history) }
+    }
+
+    func move(from source: UUID, to destination: UUID) {
+        guard let history = load(source) else { return }
+        latest[destination] = history
+        if file(destination).saveNow(history) { remove(source) }
     }
 
     func remove(_ id: UUID) {

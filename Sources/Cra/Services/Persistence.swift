@@ -94,10 +94,11 @@ final class JSONStore<T: Codable> {
     }
 
     /// Writes before returning (quit, launch-time bookkeeping), after any write in flight.
-    func saveNow(_ value: T) {
+    @discardableResult
+    func saveNow(_ value: T) -> Bool {
         pending?.cancel()
         pending = nil
-        persistenceQueue.sync { write(value) }
+        return persistenceQueue.sync { write(value) }
     }
 
     func remove() {
@@ -109,13 +110,14 @@ final class JSONStore<T: Codable> {
         }
     }
 
-    private func write(_ value: T) {
+    @discardableResult
+    private func write(_ value: T) -> Bool {
         let started = Perf.now()
         defer { Perf.time(.jsonSave, ms: Perf.ms(since: started)) }
         let data: Data
         do { data = try encoder.encode(value) } catch {
             CraLog.fault("\(url.lastPathComponent) not saved, encoding failed: \(error)")
-            return
+            return false
         }
         let fm = FileManager.default
         let bak = url.appendingPathExtension("bak")
@@ -126,8 +128,10 @@ final class JSONStore<T: Codable> {
         do {
             try data.write(to: url, options: .atomic)
             Perf.count(.fileSaved, url.lastPathComponent)
+            return true
         } catch {
             CraLog.fault("\(url.lastPathComponent) not saved: \(error.localizedDescription)")
+            return false
         }
     }
 }

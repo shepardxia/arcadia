@@ -341,9 +341,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         // The document's history belongs to Today. At the same URL the Favorite would
         // otherwise restore the moved document's saved navigation stack on its next load.
         if !page.browser.isIncognito {
-            let histories = PageHistoryStore.shared
-            if let history = histories.load(id) { histories.save(history, for: destination, now: true) }
-            histories.remove(id)
+            PageHistoryStore.shared.move(from: id, to: destination)
         }
         let moved = adopt(page.browser, for: destination, from: "the pinned tab's")
         // The live page may never report its favicon again. The pinned tab will

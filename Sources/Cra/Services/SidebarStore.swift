@@ -915,11 +915,12 @@ final class SidebarStore {
     /// What Back does on tab `id`, whose page `canGoBack` or not: a tab a link opened, with no
     /// page behind, closes to the tab it came from while that one is still in the sidebar (#273).
     /// `swipe`: a two-finger swipe back over the page asks (#370).
-    func backStep(_ id: UUID, canGoBack: Bool, swipe: Bool = false) -> BackToReferrer.Step {
+    func backStep(_ id: UUID, canGoBack: Bool, swipe: Bool = false, window: UUID? = nil) -> BackToReferrer.Step {
         // Toolbar refreshes ask for every visible pane. Page history needs no sidebar lookup.
         if canGoBack { return .history }
         guard let referrer = items[id]?.tab?.referrerID, items[referrer]?.isTab == true else { return .none }
-        let source = spaceID(ofItem: referrer), destination = spaceID(ofItem: id)
+        guard let source = spaceID(ofItem: referrer, window: window),
+              let destination = spaceID(ofItem: id, window: window) else { return .none }
         // Back closes this tab only if its window can actually select the opener.
         if source != destination && (isStandalone(space: source) || isStandalone(space: destination)) { return .none }
         let inSplit = splitContaining(id) != nil, pinned = isPinned(id)

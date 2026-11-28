@@ -87,7 +87,7 @@ enum TestRoot { case today }
     func profilePath(item: UUID) -> String? { profilePaths[item] }
     func profileDirectoryName(item: UUID) -> String { "Default" }
     func profileID(item: UUID) -> UUID? { nil }
-    func spaceID(ofItem: UUID) -> UUID? { nil }
+    func spaceID(ofItem: UUID, window: UUID? = nil) -> UUID? { nil }
     func splitContaining(_ id: UUID) -> TestItem? {
         guard let p = items[id]?.parentID, let parent = items[p], parent.isSplit else { return nil }
         return parent
@@ -107,9 +107,9 @@ enum TestRoot { case today }
         return createTab(url: url)
     }
     func rootContainer(of: UUID) -> TestRoot? { nil }
-    /// The slot below a link's source tab (#532); CraCore's LinkTabPlacementTests pin where it is.
-    struct LinkSlot { let parent: UUID; let index: Int }
-    func linkTabSlot(below source: UUID, afterEarlierLinks: Bool) -> LinkSlot? { nil }
+    func createLinkTab(_ url: String, from source: UUID?, background: Bool, window: UUID?) -> TestItem {
+        createTab(url: url, select: !background, window: window, referrer: source)
+    }
     func updateTab(_ id: UUID, url: String? = nil, title: String? = nil) {
         if let url { items[id]?.tab?.url = url }
         if let title { items[id]?.tab?.savedTitle = title }

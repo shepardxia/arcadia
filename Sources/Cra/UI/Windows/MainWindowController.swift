@@ -3279,7 +3279,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// Arc's navigateBackToReferrer (GitHub #273).
     func goBack(_ id: UUID? = nil) {
         guard let id = id ?? browsers.visibleTabID, let b = browsers.runtime(for: id)?.browser else { return }
-        switch store.backStep(id, canGoBack: b.canGoBack) {
+        switch store.backStep(id, canGoBack: b.canGoBack, window: windowID) {
         case .history:
             b.goBack()
         case .close(let referrer):
@@ -3406,10 +3406,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// closing to the tab it came from. nil when the swipe shouldn't start.
     func swipeBackClose(_ id: UUID) -> (() -> Void)? {
         guard let browser = browsers.runtime(for: id)?.browser,
-              case .close(let referrer) = store.backStep(id, canGoBack: browser.canGoBack, swipe: true) else { return nil }
+              case .close(let referrer) = store.backStep(id, canGoBack: browser.canGoBack, swipe: true, window: windowID) else { return nil }
         return { [weak self, weak browser] in
             guard let self, let browser, selectedTabID == id, browsers.runtime(for: id)?.browser === browser,
-                  store.backStep(id, canGoBack: browser.canGoBack, swipe: true) == .close(returnTo: referrer) else { return }
+                  store.backStep(id, canGoBack: browser.canGoBack, swipe: true, window: windowID) == .close(returnTo: referrer) else { return }
             store.closeToReferrer(id, referrer: referrer, window: windowID)
         }
     }
@@ -3417,7 +3417,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// Whether Back does anything on tab `id` showing `browser` (Arc: canNavigateBack).
     private func canNavigateBack(_ id: UUID?, _ browser: CraBrowser?) -> Bool {
         guard let id, let browser else { return false }
-        return store.backStep(id, canGoBack: browser.canGoBack) != .none
+        return store.backStep(id, canGoBack: browser.canGoBack, window: windowID) != .none
     }
 
     /// Today tabs are archived. Pinned tabs and favorites stay; they unload

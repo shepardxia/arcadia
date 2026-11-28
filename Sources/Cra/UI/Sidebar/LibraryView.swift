@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-private extension NSView {
-    var libraryBrowserWindow: NSWindow? {
+extension NSView {
+    var sidebarBrowserWindow: NSWindow? {
         var host = window
         while let current = host {
             if current.windowController is MainWindowController { return current }
@@ -110,9 +110,9 @@ final class LibraryView: NSView {
         super.init(frame: .zero)
         rail.onPick = { actions.showLibrary($0) }
         rail.onBack = { actions.closeLibrary() }
-        rail.pageMenu = { [store, weak self] p in LibraryListView.pageMenu(p, store: store, profile: (self?.libraryBrowserWindow?.windowController as? MainWindowController)?.profileDirectoryName) }
+        rail.pageMenu = { [store, weak self] p in LibraryListView.pageMenu(p, store: store, profile: (self?.sidebarBrowserWindow?.windowController as? MainWindowController)?.profileDirectoryName) }
         list.exportEasels = { [weak self] id in
-            guard let self, let window = libraryBrowserWindow else { return }
+            guard let self, let window = sidebarBrowserWindow else { return }
             EaselExportPanel.show(over: window, document: id, theme: store.focusedSpace(window: ui.windowID).theme)
         }
         addSubview(rail)
@@ -1029,12 +1029,12 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             v.identifier = .init("easels")
             v.open = { [weak self] e in
                 // Arc opens an easel picked here in Peek (its ⤢ makes it a tab); the Library stays.
-                guard let self, let main = self.libraryBrowserWindow?.windowController as? MainWindowController,
+                guard let self, let main = self.sidebarBrowserWindow?.windowController as? MainWindowController,
                       let app = NSApp.delegate as? AppDelegate else { return }
                 app.openPeek(url: Easel(id: e.id).url, over: main)
                 CraLog.note("easel opens in Peek")
             }
-            v.share = { [weak self, actions] e in EaselShare.share(e.id, over: self?.libraryBrowserWindow, toast: actions.showToast) }
+            v.share = { [weak self, actions] e in EaselShare.share(e.id, over: self?.sidebarBrowserWindow, toast: actions.showToast) }
             v.delete = { [weak self] e in self?.deleteEasel(e) }
             v.show(entries, ink: colors.isDark ? .white : .black)
             return v
@@ -1043,7 +1043,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             v.identifier = .init("media")
             v.open = { [weak self, weak v] file, thumbnail in
                 // Arc previews the pick over the dimmed window; the Library and the space stay as they were.
-                guard let self, let window = v?.libraryBrowserWindow else { return }
+                guard let self, let window = v?.sidebarBrowserWindow else { return }
                 let files = self.rows.flatMap { row -> [MediaLibrary.File] in if case .media(let f) = row { return f } else { return [] } }
                 guard let index = files.firstIndex(where: { $0.path == file.path }) else { return }
                 MediaPreviewController.shared.show(files, at: index, from: thumbnail, over: window)
@@ -1071,7 +1071,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
 
     /// Library ▸ Easels ▸ Delete: asked first (its drawing and pictures go), its tabs close.
     private func deleteEasel(_ e: EaselEntry) {
-        guard let window = libraryBrowserWindow else { return }
+        guard let window = sidebarBrowserWindow else { return }
         let dialog = AppDialog.easelDeletion()
         dialog.present(over: window) { [weak self] response in
             guard response == .alertFirstButtonReturn, let self else { return }

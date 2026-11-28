@@ -568,7 +568,7 @@ enum SpaceMenu {
                 ui.renamingID = store.createFolder(named: "New Folder", in: space.pinnedContainerID, index: 0, window: ui.windowID).id
             }
         case .liveFolders:
-            SidebarMenus.addLiveFolderPlugins(to: MenuItems.submenu(m, "Live Folders"), space: id, store: store, window: anchor.window)
+            SidebarMenus.addLiveFolderPlugins(to: MenuItems.submenu(m, "Live Folders"), space: id, store: store, window: anchor.sidebarBrowserWindow ?? anchor.window)
         case .export:
             let title = SpaceMenuTitle.named(space.title, prefix: "Export “", suffix: "” into Folder")
             let export = MenuItems.submenu(m, title)

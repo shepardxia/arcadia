@@ -633,7 +633,7 @@ enum SidebarMenus {
         add(menu, action: "newTab", "New Tab") { actions.openCommandBar(.newTab) }
         add(menu, action: "newFolder") { actions.performAction("newFolder") }
         let liveFolders = submenu(menu, "Live Folders")
-        addLiveFolderPlugins(to: liveFolders, space: space, store: store, window: list.window)
+        addLiveFolderPlugins(to: liveFolders, space: space, store: store, window: list.sidebarBrowserWindow ?? list.window)
         menu.addItem(.separator())
         if let s = store.space(space), !store.children(of: s.todayContainerID).isEmpty {
             add(menu, action: "clearToday") { store.clearToday(space, playing: list.ui.audibleTabIDs) }

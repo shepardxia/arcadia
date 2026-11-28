@@ -1991,11 +1991,19 @@ final class SidebarStore {
             }
         }
         // Favorites the space already shows (#154) stay where they are.
-        let favorites = ids.filter { isFavorite($0) && !isInSpace($0, sid) }
-        let pinned = ids.filter { !isFavorite($0) && isPinned($0) }
+        var favorites: [UUID] = [], pinned: [UUID] = [], today: [UUID] = []
+        for id in ids {
+            if isFavorite(id) {
+                if !isInSpace(id, sid) { favorites.append(id) }
+            } else if isPinned(id) {
+                pinned.append(id)
+            } else {
+                today.append(id)
+            }
+        }
         moveItems(favorites, to: space.favoritesContainerID, index: nil)
         moveItems(pinned, to: space.pinnedContainerID, index: nil)
-        moveItems(ids.filter { !isFavorite($0) && !pinned.contains($0) }, to: space.todayContainerID, index: 0)
+        moveItems(today, to: space.todayContainerID, index: 0)
         // The window that goes along leaves nothing selected in the old space (Arc 1.171, Move to
         // Today in <space>); another window that had it open there picks the next tab, as on close.
         for (window, from, tab, today) in selections {

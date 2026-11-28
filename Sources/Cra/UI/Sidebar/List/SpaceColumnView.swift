@@ -1283,7 +1283,7 @@ final class FavoritesEmptyCardClose: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        glyph.image = SidebarSymbols.image("xmark", size: 10, weight: .semibold)
+        glyph.image = SidebarSymbols.image("xmark", size: 9, weight: .semibold)
         glyph.imageScaling = .scaleNone
         glyph.autoresizingMask = [.width, .height]
         addSubview(glyph)
@@ -1297,7 +1297,7 @@ final class FavoritesEmptyCardClose: NSView {
 
     override func layout() {
         super.layout()
-        glyph.frame = bounds
+        glyph.frame = bounds.offsetBy(dx: 0.25, dy: -0.25)
     }
 
     override var mouseDownCanMoveWindow: Bool { false }

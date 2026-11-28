@@ -1543,10 +1543,20 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
+    override func accessibilityPerformPress() -> Bool {
+        guard let grid, let model, let id = model.openCell ?? model.cells.first?.id,
+              grid.store.item(id)?.isTab == true else { return false }
+        grid.ui.clearPicks(anchor: id)
+        grid.ui.keyboardFocusID = nil
+        grid.store.selectTab(id, window: grid.ui.windowID)
+        return grid.store.selectedTabID(window: grid.ui.windowID) == id
+    }
+
     func show(_ m: FavoriteTileModel, palette: SpacePalette) {
         model = m
         self.palette = palette
         setAccessibilityLabel(m.title)
+        setAccessibilitySelected(m.selected)
         while favicons.count < m.cells.count {
             let f = SidebarFaviconView(size: FavoriteTileMetrics.favicon)
             favicons.append(f)

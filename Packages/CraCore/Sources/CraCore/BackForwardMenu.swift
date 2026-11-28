@@ -28,27 +28,43 @@ public enum BackForwardMenu {
     /// The rows for `direction` from a `Page.getNavigationHistory` reply
     /// (`{"currentIndex": n, "entries": [{"id", "url", "title"}, …]}`); none for anything else.
     public static func rows(history json: String, direction: Direction) -> [Row] {
+        pages(history: json, direction: direction, limit: maxRows).map(menuRow)
+    }
+
+    private static func pages(history json: String, direction: Direction, limit: Int) -> [Row] {
         guard let data = json.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let current = object["currentIndex"] as? Int,
               let entries = object["entries"] as? [[String: Any]] else { return [] }
-        let list = entries.map { e in
-            Row(entryID: e["id"] as? Int ?? -1, title: e["title"] as? String ?? "", url: e["url"] as? String ?? "")
+        return pages(count: entries.count, current: current, direction: direction, limit: limit) { index in
+            let entry = entries[index]
+            return Row(entryID: entry["id"] as? Int ?? -1, title: entry["title"] as? String ?? "", url: entry["url"] as? String ?? "")
         }
-        return rows(entries: list, currentIndex: current, direction: direction)
     }
 
-    /// The entries behind (`.back`) or ahead of (`.forward`) `currentIndex`, nearest first, at most
-    /// `maxRows`. A page without a title shows its address, as Chromium's menu does.
-    public static func rows(entries: [Row], currentIndex: Int, direction: Direction) -> [Row] {
-        guard entries.indices.contains(currentIndex) else { return [] }
-        let side = direction == .back ? Array(entries[..<currentIndex].reversed()) : Array(entries[(currentIndex + 1)...])
-        return side.filter { $0.entryID >= 0 && !$0.url.isEmpty }.prefix(maxRows).map { entry in
-            var row = entry
-            let title = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            row.title = title.isEmpty ? displayURL(entry.url) : title
-            return row
+    private static func pages(count: Int, current: Int, direction: Direction, limit: Int, entry: (Int) -> Row) -> [Row] {
+        guard (0..<count).contains(current) else { return [] }
+        let step = direction == .back ? -1 : 1
+        var result: [Row] = []
+        for index in stride(from: current + step, to: direction == .back ? -1 : count, by: step) {
+            let row = entry(index)
+            guard row.entryID >= 0, !row.url.isEmpty else { continue }
+            result.append(row)
+            if result.count == limit { break }
         }
+        return result
+    }
+
+    private static func menuRow(_ entry: Row) -> Row {
+        var row = entry
+        let title = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        row.title = title.isEmpty ? displayURL(entry.url) : title
+        return row
+    }
+
+    /// Nearest valid entries first, using the address when a page has no title.
+    public static func rows(entries: [Row], currentIndex: Int, direction: Direction) -> [Row] {
+        pages(count: entries.count, current: currentIndex, direction: direction, limit: maxRows) { entries[$0] }.map(menuRow)
     }
 
     /// ⌘-click on Back or Forward (GitHub #797): Arc opens the nearest page that way in a new tab that
@@ -60,16 +76,7 @@ public enum BackForwardMenu {
     /// The page that new tab opens, from a `Page.getNavigationHistory` reply: the nearest one that way,
     /// with its own title (empty when it had none); nil at the end of the history.
     public static func newTabPage(history json: String, direction: Direction) -> Row? {
-        guard let data = json.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let current = object["currentIndex"] as? Int,
-              let entries = object["entries"] as? [[String: Any]] else { return nil }
-        let list = entries.map { e in
-            Row(entryID: e["id"] as? Int ?? -1, title: e["title"] as? String ?? "", url: e["url"] as? String ?? "")
-        }
-        guard let nearest = rows(entries: list, currentIndex: current, direction: direction).first,
-              let own = list.first(where: { $0.entryID == nearest.entryID }) else { return nil }
-        return own
+        pages(history: json, direction: direction, limit: 1).first
     }
 
     /// An address as a row shows it: no scheme, no trailing slash.

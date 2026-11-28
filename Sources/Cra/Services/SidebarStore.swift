@@ -1653,7 +1653,16 @@ final class SidebarStore {
 
     /// Zero or one pane left: the split goes away and the pane takes its slot.
     private func collapseSplitIfNeeded(_ splitID: UUID) {
-        guard let split = items[splitID], split.isSplit, split.children.count <= 1 else { return }
+        guard var split = items[splitID], var data = split.split else { return }
+        if split.children.count > 1 {
+            data.widthFactors = data.widthFactors.filter { split.children.contains($0.key) }
+            if let focused = data.focusTabID, !split.children.contains(focused) { data.focusTabID = split.children.first }
+            if data != split.split {
+                split.data = .split(data)
+                items[splitID] = split
+            }
+            return
+        }
         let sid = spaceID(ofItem: splitID)
         if let gp = split.parentID, var grand = items[gp] {
             let at = grand.children.firstIndex(of: splitID) ?? grand.children.count
@@ -2672,8 +2681,12 @@ final class SidebarStore {
                 // Closing a pane keeps the split on screen: focus a neighbour pane. The split
                 // still goes back to the tab shown before it (Arc).
                 let kept = previousTab[w]
-                let next = split.flatMap { s in items[s.id]?.children.first { items[$0]?.isTab == true } }
-                    ?? closeSuccessor(of: id, in: sid, window: w, list: listed[w] ?? [])
+                let neighbour = split.flatMap { split -> UUID? in
+                    guard let index = split.children.firstIndex(of: id), let remaining = items[split.id]?.children,
+                          !remaining.isEmpty else { return nil }
+                    return remaining[min(index, remaining.count - 1)]
+                }
+                let next = neighbour ?? closeSuccessor(of: id, in: sid, window: w, list: listed[w] ?? [])
                 updateWindow(w) { $0.selectedTabPerSpace[sid] = next }
                 guard focusedSpaceID(window: w) == sid else { continue }
                 if split != nil { previousTab[w] = kept }

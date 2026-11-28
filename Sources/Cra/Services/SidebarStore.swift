@@ -1295,6 +1295,7 @@ final class SidebarStore {
             return
         }
         let fromParent = it.parentID
+        let newlyPinned = !isPinned(id) && isPinned(newParent)
         let movingLiveFolders = liveFolderRoots(under: id)
         let movingIDs = Set(movingLiveFolders.map(\.id))
         let destinationSpaces = Set(spaceIDs(ofItem: newParent))
@@ -1348,20 +1349,15 @@ final class SidebarStore {
         parent.children.insert(id, at: at)
         items[newParent] = parent
         it.parentID = newParent
-        if var t = it.tab {
-            // Moving into a pinned section makes the current page the home.
-            let kind = rootContainerKind(newParent)
-            switch kind {
-            case .pinned, .favorites: t.makeCurrentPageHome()
-            default: break
-            }
+        if newlyPinned, var t = it.tab {
+            t.makeCurrentPageHome()
             it.data = .tab(t)
         }
         items[id] = it
         for (folder, profile) in previousProfiles where profileDirectoryName(item: folder) != profile {
             invalidateLiveFolder(folder)
         }
-        if it.isSplit, isPinned(newParent) {
+        if newlyPinned, it.isSplit {
             // A pinned split keeps each pane's page as that pane's home.
             for c in it.children {
                 guard var pane = items[c], var t = pane.tab else { continue }

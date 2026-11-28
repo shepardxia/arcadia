@@ -1078,7 +1078,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     private func syncVisibleLives() {
         guard !liveCaptures.isEmpty || !lives.isEmpty else { return }
         let viewport = visibleRect
-        let wanted: [UUID: Easel.Capture] = window == nil || isHiddenOrHasHiddenAncestor ? [:] :
+        let wanted: [UUID: Easel.Capture] = window?.isMiniaturized != false || isHiddenOrHasHiddenAncestor ? [:] :
             Dictionary(uniqueKeysWithValues: liveCaptures.compactMap { item in
                 viewport.intersects(item.frame) ? (item.id, item.capture) : nil
             })
@@ -1103,6 +1103,15 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
                 self.needsDisplay = true
             }
             lives[id] = live
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        let center = NotificationCenter.default
+        for name in [NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
+            if let window { center.removeObserver(self, name: name, object: window) }
+            if let newWindow { center.addObserver(self, selector: #selector(viewportChanged(_:)), name: name, object: newWindow) }
         }
     }
 

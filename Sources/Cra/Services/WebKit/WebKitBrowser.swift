@@ -910,9 +910,9 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
                 captureScreenshot(web, params: Self.object(params), completion: completion)
             case "Page.getLayoutMetrics":
                 let js = """
-                (() => { const e = document.documentElement, v = window.visualViewport;
+                (() => { const e = document.scrollingElement ?? document.documentElement, v = window.visualViewport;
                   return JSON.stringify({ cssContentSize: { x: 0, y: 0, width: e.scrollWidth, height: e.scrollHeight },
-                    cssVisualViewport: { pageX: scrollX, pageY: scrollY, clientWidth: v ? v.width : innerWidth,
+                    cssVisualViewport: { pageX: v?.pageLeft ?? scrollX, pageY: v?.pageTop ?? scrollY, clientWidth: v ? v.width : innerWidth,
                       clientHeight: v ? v.height : innerHeight, scale: v ? v.scale : 1 } }); })()
                 """
                 web.evaluateJavaScript(js, in: nil, in: Self.world) { [weak self] r in

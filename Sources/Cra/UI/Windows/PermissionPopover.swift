@@ -159,6 +159,7 @@ final class PermissionCardView: NSView {
     private let question = NSTextField(wrappingLabelWithString: "")
     private let hint = NSTextField(labelWithString: "")
     private(set) var buttons: [PermissionCardButton] = []
+    private weak var cancelButton: PermissionCardButton?
 
     init(title: String, actions: [DialogAction], press: @escaping (Int) -> Void) {
         super.init(frame: .zero)
@@ -207,6 +208,7 @@ final class PermissionCardView: NSView {
         buttons = order.map { i in
             let b = PermissionCardButton(title: actions[i].title, prominent: actions[i].role != .cancel)
             b.action = { press(i) }
+            if actions[i].role == .cancel { cancelButton = b }
             return b
         }
         for v in [badge, question, hint] + buttons as [NSView] { addSubview(v) }
@@ -249,6 +251,10 @@ final class PermissionCardView: NSView {
         for (i, b) in buttons.enumerated() {
             b.frame = NSRect(x: 16 + CGFloat(i) * (w + 8), y: m.buttonsTop, width: w, height: 33)
         }
+    }
+
+    override func accessibilityPerformCancel() -> Bool {
+        cancelButton?.accessibilityPerformPress() ?? false
     }
 
     /// The card takes clicks without making Cra's window lose key, as Arc's does.
@@ -312,6 +318,10 @@ final class PermissionCardButton: NSView {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+
     override func accessibilityPerformPress() -> Bool { action(); return true }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -322,6 +332,7 @@ final class PermissionCardButton: NSView {
     override func mouseExited(with event: NSEvent) { hovering = false }
     override func mouseDown(with event: NSEvent) { pressed = true }
     override func mouseUp(with event: NSEvent) {
+        guard pressed else { return }
         pressed = false
         if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
     }

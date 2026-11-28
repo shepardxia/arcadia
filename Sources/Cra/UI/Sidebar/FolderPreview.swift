@@ -213,15 +213,23 @@ final class FolderPreviewController {
 
     // MARK: Actions
 
+    private func listContainingTab(_ id: UUID) -> SpaceListView? {
+        guard isOpen, let list, let folderID,
+              list.store.focusedSpaceID(window: list.ui.windowID) == list.spaceID,
+              list.store.isInSpace(folderID, list.spaceID),
+              list.store.isDescendant(id, of: folderID) else { return nil }
+        return list
+    }
+
     func pick(_ id: UUID) {
-        guard let list else { return }
+        guard let list = listContainingTab(id) else { return }
         close()
         list.ui.keyboardFocusID = nil
         list.store.selectTab(id, window: list.ui.windowID)
     }
 
     func openInSplitView(_ id: UUID) {
-        guard let list else { return }
+        guard let list = listContainingTab(id) else { return }
         let store = list.store
         close()
         guard let current = store.selectedTabID(window: list.ui.windowID), current != id else {
@@ -234,15 +242,14 @@ final class FolderPreviewController {
     }
 
     func duplicate(_ id: UUID) {
-        guard let list else { return }
+        guard let list = listContainingTab(id) else { return }
         close()
-        if let copy = list.store.duplicateTab(id) { list.store.selectTab(copy.id, window: list.ui.windowID) }
+        _ = list.store.duplicateTab(id, window: list.ui.windowID, select: true)
     }
 
     func archive(_ id: UUID) {
-        guard let list else { return }
+        guard let list = listContainingTab(id) else { return }
         list.store.archiveTab(id, reason: .manual)
-
     }
 }
 
@@ -650,6 +657,7 @@ final class FolderPreviewRowView: NSView {
     private let title = NSTextField.sidebarLabel(size: 13)
     private let age = NSTextField.sidebarLabel(size: 11)
     private let badge = CALayer()
+    private var pressedID: UUID?
     private var itemID: UUID?
     var isSelected = false { didSet { if isSelected != oldValue { refresh() } } }
     var isHovered = false { didSet { if isHovered != oldValue { refresh() } } }
@@ -711,11 +719,12 @@ final class FolderPreviewRowView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard let id = itemID, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        defer { pressedID = nil }
+        guard let id = pressedID, id == itemID, visibleRect.contains(convert(event.locationInWindow, from: nil)) else { return }
         FolderPreviewController.shared.pick(id)
     }
 
-    override func mouseDown(with event: NSEvent) {}
+    override func mouseDown(with event: NSEvent) { pressedID = itemID }
 
     override func menu(for event: NSEvent) -> NSMenu? { preview?.menu(for: self) }
 }

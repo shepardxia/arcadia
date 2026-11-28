@@ -1256,7 +1256,7 @@ final class SidebarStore {
         items[p] = parent
     }
 
-    private func isDescendant(_ candidate: UUID, of ancestor: UUID) -> Bool {
+    func isDescendant(_ candidate: UUID, of ancestor: UUID) -> Bool {
         var cur = items[candidate]?.parentID
         var hops = 0
         while let c = cur, hops < 64 {

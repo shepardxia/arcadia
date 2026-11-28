@@ -262,7 +262,10 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
 
     @discardableResult
     func ensureRuntime(for tabID: UUID) -> TabRuntime? {
-        if let r = runtimes[tabID] { return r }
+        if let existing = runtimes[tabID] {
+            if inRightProfile(existing) { return existing }
+            release(tabID)?.browser.close()
+        }
         // An empty split pane has no page yet (Arc shows the tinted card and the command bar).
         guard let item = store.item(tabID), let tab = item.tab, !item.isEmptyTab else { return nil }
         // The page moves between windows with its history and state, never loads twice.
@@ -1052,7 +1055,8 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     }
 
     private func inRightProfile(_ rt: TabRuntime) -> Bool {
-        rt.browser.isIncognito || rt.browser.profilePath == store.profilePath(item: rt.tabID)
+        let incognito = store.isIncognito(item: rt.tabID)
+        return rt.browser.isIncognito == incognito && (incognito || rt.browser.profilePath == store.profilePath(item: rt.tabID))
     }
 
     func closeAll() { for id in Array(runtimes.keys) { unload(id) } }

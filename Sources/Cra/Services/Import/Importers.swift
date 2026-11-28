@@ -107,6 +107,7 @@ struct ImportedSiteProfile: Equatable {
 
 struct ImportedSettings {
     var autoArchive: AutoArchiveThreshold?
+    var sidebarVisible: Bool?
     var sidebarWidth: Double?
     var showToolbar: Bool?
     var toolbarShowsFullURL: Bool?
@@ -117,7 +118,7 @@ struct ImportedSettings {
     var siteProfiles: [ImportedSiteProfile] = []
 
     var isEmpty: Bool {
-        autoArchive == nil && sidebarWidth == nil && showToolbar == nil && toolbarShowsFullURL == nil && sharedQuotesEnabled == nil && linkRoutes == nil && defaultLinkDestination == nil
+        autoArchive == nil && sidebarVisible == nil && sidebarWidth == nil && showToolbar == nil && toolbarShowsFullURL == nil && sharedQuotesEnabled == nil && linkRoutes == nil && defaultLinkDestination == nil
             && siteProfiles.isEmpty
     }
 }
@@ -427,6 +428,11 @@ enum ArcImporter {
            let wroot = try? JSONSerialization.jsonObject(with: wdata) as? [String: Any] {
             let prefs = wroot["sidebarViewPreferences"] as? [String: Any]
             plan.settings.sidebarWidth = prefs?["sidebarWidth"] as? Double
+            switch prefs?["sidebarMode"] as? String {
+            case "anchored": plan.settings.sidebarVisible = true
+            case "noChrome": plan.settings.sidebarVisible = false
+            default: break
+            }
             let windows = wroot["windows"] as? [[String: Any]] ?? []
             plan.lastFocusedSpaceID = wroot["lastFocusedSpaceID"] as? String ?? windows.first?["focusedSpaceID"] as? String
             for window in windows {
@@ -989,6 +995,9 @@ extension SidebarStore {
 
         if includeSettings {
             if let a = plan.settings.autoArchive { settings.autoArchive = a }
+            if let visible = plan.settings.sidebarVisible {
+                updateWindow(lastNormalWindowID) { $0.sidebarVisible = visible }
+            }
             if let w = plan.settings.sidebarWidth { prefs.sidebarWidth = SidebarWidth.clamped(w) }
             if let t = plan.settings.showToolbar { settings.showToolbar = t }
             if let f = plan.settings.toolbarShowsFullURL { settings.toolbarShowsFullURL = f }

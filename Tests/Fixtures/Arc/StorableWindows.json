@@ -27,6 +27,7 @@
   }
  ],
  "sidebarViewPreferences": {
+  "sidebarMode": "noChrome",
   "sidebarWidth": 280.0
  }
 }

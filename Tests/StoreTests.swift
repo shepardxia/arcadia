@@ -178,6 +178,7 @@ enum StoreTests {
         let composition = AppComposition(clock: ManualScheduler())
         let result = composition.store.apply(plan, includeArchive: true, includeSettings: true)
         expect(result.spaces == 2 && result.archived == 2, "applying the plan adds both spaces and the archive")
+        expect(!composition.store.window().sidebarVisible, "Arc’s noChrome sidebar starts hidden after importing settings")
         let titles = composition.store.orderedSpaces.map(\.title)
         expect(titles.contains("Home") && titles.contains("Work"), "the imported spaces are in the sidebar")
         expect(composition.store.integrityProblems().isEmpty, "the imported sidebar is sound")

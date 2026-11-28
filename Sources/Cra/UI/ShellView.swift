@@ -1146,6 +1146,13 @@ final class ShellView: NSView {
     /// pages are clipped to it rather than only at the window's corners.
     var roundsFilledCards: Bool { fillsWindow && paneCornerRadius > 0 }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        // Pane edges are snapped in backing pixels. Moving displays can change
+        // the scale without changing the window's size in points.
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         vibrancy.frame = bounds

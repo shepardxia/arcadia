@@ -30,6 +30,8 @@ struct ImportedItem {
     var unread = false
     var muted = false
     var folderSymbol: FolderSymbol?
+    var sessionTabID: Int32?
+    var currentPage: (url: String, title: String)?
 }
 
 struct ImportedSplit {
@@ -265,6 +267,34 @@ enum ArcImporter {
         return plan
     }
 
+    private static func sessionPages() -> [String: (url: String, title: String)] {
+        let file = supportDir.appendingPathComponent("StorableSessionRestorationData.json")
+        guard let data = try? Data(contentsOf: file),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let mapping = root["mapping"] as? [String: Any], let entries = mapping["keysToValues"] as? [Any] else { return [:] }
+        var profiles: [String: [Int32: ImportedItem]] = [:]
+        var pages: [String: (url: String, title: String)] = [:]
+        var ambiguous = Set<String>()
+        for index in stride(from: 0, to: entries.count - 1, by: 2) {
+            guard let key = entries[index] as? [String: Any], let item = key["itemId"] as? String,
+                  let number = entries[index + 1] as? Int32, let browser = key["browser"] as? [String: Any],
+                  let context = browser["contextID"] as? [String: Any],
+                  let kind = context["contextType"] as? [String: Any], kind["normal"] != nil,
+                  let profile = context["profile"] as? [String: Any] else { continue }
+            let folder = profile["default"] != nil ? "Default" : ImportProfileMap.arcProfileFolder(profile)
+            guard let folder, folder != ".", folder != "..", !folder.contains("/") else { continue }
+            if profiles[folder] == nil {
+                let rows = ChromiumImporter.openTabs(profile: userData.appendingPathComponent(folder))
+                profiles[folder] = Dictionary(uniqueKeysWithValues: rows.compactMap { row in row.sessionTabID.map { ($0, row) } })
+            }
+            guard let row = profiles[folder]?[number], let url = row.url else { continue }
+            if let existing = pages[item], existing.url != url { ambiguous.insert(item) }
+            pages[item] = (url, row.pageTitle)
+        }
+        for id in ambiguous { pages[id] = nil }
+        return pages
+    }
+
     /// The plan from a StorableSidebar.json's contents and a StorableArchiveItems.json's (favicons
     /// and profiles still come from `supportDir`).
     static func plan(sidebar data: Data,
@@ -279,6 +309,7 @@ enum ArcImporter {
             .max(by: { pairs($0["items"]).count < pairs($1["items"]).count }) else { return plan }
         // A damaged file can list an id twice: the later entry wins, as when Arc decodes it.
         let items = Dictionary(pairs(main["items"]), uniquingKeysWith: { _, later in later })
+        let currentPages = sessionPages()
         var spaceTitleByID: [String: String] = [:]
         // What `convert` leaves out, taken by the list being converted.
         var refused: [ImportSkip] = []
@@ -305,7 +336,7 @@ enum ArcImporter {
                                     faviconPath: faviconFile(forItemID: id), liveItemURL: tagged(tab["liveItemID"], "url"),
                                     arcItemID: id, referrerID: tab["referrerID"] as? String,
                                     activeBeforeCreationID: tab["activeTabBeforeCreationID"] as? String, unread: it["isUnread"] as? Bool ?? false,
-                                    muted: tab["savedMuteStatus"] as? String == "mute")
+                                    muted: tab["savedMuteStatus"] as? String == "mute", currentPage: currentPages[id])
             }
             if let list = dataDict["list"] as? [String: Any] {
                 let symbol = icon(list).symbol.flatMap { name in FolderSymbol.allCases.first { $0.spaceSymbol == name } }
@@ -756,6 +787,11 @@ extension SidebarStore {
             if var t = tab.tab {
                 t.muted = it.muted
                 if pinned { t.makeCurrentPageHome() }
+                if let page = it.currentPage {
+                    t.url = page.url
+                    if !pinned { t.savedURL = page.url }
+                    if !page.title.isEmpty { t.noteTitle(page.title, pinned: pinned) }
+                }
                 t.timeLastActiveAt = pinned ? it.createdAt : clock.now
                 if self.items[parent]?.isLiveFolder == true { t.liveItemURL = it.liveItemURL }
                 if let key = ownIconKey(it.faviconPath, url: it.url, tabID: tab.id) { t.faviconKey = key }

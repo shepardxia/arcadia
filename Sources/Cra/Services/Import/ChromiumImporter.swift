@@ -168,10 +168,10 @@ enum ChromiumImporter {
         }
         return tabs.filter { !closedTabs.contains($0.key) && !closedWindows.contains($0.value.window) }
             .sorted { ($0.value.window, $0.value.index) < ($1.value.window, $1.value.index) }
-            .compactMap { _, t -> ImportedItem? in
+            .compactMap { id, t -> ImportedItem? in
                 let nav = t.navs[t.selected] ?? t.navs.max(by: { $0.key < $1.key })?.value
                 guard let nav, ImportedAddress.keeps(nav.0) else { ImportSkip.leftOut(nav?.0, title: nav?.1 ?? "").map(skip); return nil }
-                return ImportedItem(pageTitle: nav.1, url: nav.0)
+                return ImportedItem(pageTitle: nav.1, url: nav.0, sessionTabID: id)
             }
     }
 

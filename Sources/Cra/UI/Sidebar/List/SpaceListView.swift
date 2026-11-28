@@ -1444,7 +1444,10 @@ final class SpaceListView: NSView, NSDraggingSource {
     /// combines with nothing: a tab's or split's middle takes nothing, a folder's middle takes it in
     /// at the top (Arc 1.173.1, measured on a closed folder).
     func resolve(dragged id: UUID, at p: CGPoint) -> SidebarListDrop {
-        guard let space = store.space(spaceID) else { return SidebarListDrop(draggedID: id) }
+        guard let space = store.space(spaceID),
+              id == SidebarListDrop.link || store.canMoveItem(id, toSpace: spaceID) else {
+            return SidebarListDrop(draggedID: id)
+        }
         let items = rows.filter { $0.itemID != nil }
         let group = ui.group(for: id, in: store)
         let isTab = store.item(id)?.isTab == true

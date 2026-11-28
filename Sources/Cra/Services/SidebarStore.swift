@@ -542,6 +542,12 @@ final class SidebarStore {
     func isIncognito(space id: UUID?) -> Bool { id.map(incognitoSpaceIDs.contains) ?? false }
     func isIncognito(item id: UUID) -> Bool { isIncognito(space: spaceID(ofItem: id)) }
 
+    /// A private window owns its Space. Regular Spaces and Blank Windows can exchange tabs.
+    func canMoveItem(_ id: UUID, toSpace destination: UUID) -> Bool {
+        guard let source = spaceID(ofItem: id) else { return false }
+        return source == destination || (!isIncognito(space: source) && !isIncognito(space: destination))
+    }
+
     /// The spaces a window pages between: an incognito or Blank Window has only its own.
     func pagedSpaces(window id: UUID?) -> [Space] {
         let w = window(id)
@@ -1266,7 +1272,7 @@ final class SidebarStore {
     func moveItem(_ id: UUID, to newParent: UUID, index: Int?) {
         guard var it = items[id], items[newParent] != nil, id != newParent, !isDescendant(newParent, of: id) else { return }
         // A page can't change profile: nothing moves into or out of an incognito window.
-        guard isIncognito(item: id) == isIncognito(item: newParent) else { return }
+        guard let destination = spaceID(ofItem: newParent), canMoveItem(id, toSpace: destination) else { return }
         // A Blank Window holds tabs only: nothing goes into its (hidden) favorites or pinned section.
         if isBlank(space: spaceID(ofItem: newParent)) {
             guard case .today? = rootContainerKind(newParent) else { return }
@@ -1724,7 +1730,7 @@ final class SidebarStore {
     func favoriteItem(_ id: UUID, for spaceID: UUID) -> UUID? {
         guard let item = splitContaining(id) ?? items[id], item.isTab || item.isSplit,
               spaces[spaceID] != nil, !isBlank(space: spaceID),
-              isIncognito(item: item.id) == isIncognito(space: spaceID) else { return nil }
+              canMoveItem(item.id, toSpace: spaceID) else { return nil }
         return item.id
     }
 
@@ -1925,7 +1931,7 @@ final class SidebarStore {
     /// favorites and pinned tabs join the end of their section, Today tabs lead the new Today,
     /// each keeping its order.
     func moveTabs(_ ids: [UUID], toSpace sid: UUID, following: UUID? = nil) {
-        let ids = ids.filter { items[$0] != nil }
+        let ids = ids.filter { canMoveItem($0, toSpace: sid) }
         guard let space = spaces[sid], let first = ids.first else { return }
         let from = spaceID(ofItem: first, window: following)
         let moved = Set(ids + ids.flatMap { tabs(under: $0).map(\.id) })

@@ -25,6 +25,8 @@ final class FolderPreviewController {
     var extended = false
 
     var isOpen: Bool { panel?.isVisible == true && folderID != nil }
+    func isOpen(in windowID: UUID) -> Bool { isOpen && list?.ui.windowID == windowID }
+
     /// Scenarios: the open preview's content.
     var preview: FolderPreviewView? { isOpen ? panel?.preview : nil }
 
@@ -36,7 +38,7 @@ final class FolderPreviewController {
         }
         showWork?.cancel()
         showWork = nil
-        if let (row, id) = folder, id == folderID, isOpen {
+        if let (row, id) = folder, id == folderID, self.list === list, isOpen {
             anchor = row
             closeWork?.cancel()
             return
@@ -84,7 +86,7 @@ final class FolderPreviewController {
         guard let host = row.window, let folder = list.store.item(id) else { return }
         let items = Self.items(in: id, store: list.store, favicons: list.favicons)
         guard !items.isEmpty else { return }
-        let wasOpen = isOpen
+        let wasOpenHere = isOpen(in: list.ui.windowID)
         closeWork?.cancel()
         self.list = list
         anchor = row
@@ -107,7 +109,10 @@ final class FolderPreviewController {
             panel.parent?.removeChildWindow(panel)
             host.addChildWindow(panel, ordered: .above)
         }
-        if !wasOpen { returnKeyWindow = NSApp.keyWindow === panel ? returnKeyWindow : NSApp.keyWindow }
+        if !wasOpenHere {
+            let key = NSApp.keyWindow
+            returnKeyWindow = key === host || key?.parent === host ? key : host
+        }
         panel.present()
         // The field takes the keys at once, as in Arc (its caret blinks as the preview opens).
         panel.makeKey()

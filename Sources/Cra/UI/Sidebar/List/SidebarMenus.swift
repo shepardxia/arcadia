@@ -159,7 +159,7 @@ enum SidebarMenus {
         for s in store.orderedSpaces {
             add(sub, SpaceMenuTitle.plain(s.labeled), on: s.id == own) {
                 guard s.id != own else { return }
-                for id in ids { store.moveTab(id, toSpace: s.id, window: ui.windowID) }
+                store.movePickedTabs(ids, toSpace: s.id, window: ui.windowID)
             }
         }
         sub.addItem(.separator())
@@ -222,7 +222,7 @@ enum SidebarMenus {
                     for s in store.orderedSpaces {
                         add(sub, SpaceMenuTitle.plain(s.labeled), on: s.id == own) {
                             guard s.id != own else { return }
-                            for id in ids { store.moveTab(id, toSpace: s.id, window: ui.windowID) }
+                            store.movePickedTabs(ids, toSpace: s.id, window: ui.windowID)
                             ui.clearPicks()
                         }
                     }

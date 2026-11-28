@@ -2030,6 +2030,26 @@ final class SidebarStore {
         }
     }
 
+    /// A menu selection moves in sidebar order, following the open tab just once.
+    func movePickedTabs(_ ids: [UUID], toSpace sid: UUID, window: UUID) {
+        guard let open = selectedTabID(window: window) else {
+            moveTabs(ids, toSpace: sid)
+            return
+        }
+        let row = splitContaining(open)?.id ?? open
+        guard ids.contains(open) || ids.contains(row) else {
+            moveTabs(ids, toSpace: sid)
+            return
+        }
+        var seen = Set<UUID>()
+        let rows = ids.map { splitContaining($0)?.id == row ? row : $0 }.filter { seen.insert($0).inserted }
+        moveTabs(rows, toSpace: sid, following: window)
+        if isInSpace(open, sid) {
+            focusSpace(sid, window: window)
+            selectTab(open, window: window)
+        }
+    }
+
     // MARK: Folders
 
     @discardableResult

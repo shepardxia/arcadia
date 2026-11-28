@@ -2840,8 +2840,8 @@ final class SidebarStore {
         var container: UUID
         var index: Int
         var removedAt: Date
-        /// Window → the favorite's tab it had selected.
-        var selected: [UUID: UUID]
+        /// Remember the selected pane separately for each window and Space.
+        var selected: [UUID: [UUID: UUID]]
     }
 
     @ObservationIgnored private var lastRemovedFavorite: RemovedFavorite?
@@ -2860,9 +2860,11 @@ final class SidebarStore {
         }
         walk(id)
         let tabs = subtree.filter(\.isTab).map(\.id)
-        var selected: [UUID: UUID] = [:]
+        let removedTabs = Set(tabs)
+        var selected: [UUID: [UUID: UUID]] = [:]
         for w in prefs.windows {
-            if let t = w.selectedTabPerSpace.values.first(where: tabs.contains) { selected[w.id] = t }
+            let selections = w.selectedTabPerSpace.filter { removedTabs.contains($0.value) }
+            if !selections.isEmpty { selected[w.id] = selections }
         }
         if profileList(ofItem: id) != nil { removeFromFavorites(id) } else { archiveTabs(tabs, reason: .manual) }
         lastRemovedFavorite = RemovedFavorite(id: id, items: subtree, container: container, index: index,
@@ -2906,7 +2908,7 @@ final class SidebarStore {
             c.children.insert(r.id, at: min(r.index, c.children.count))
             items[r.container] = c
         }
-        if let t = r.selected[w] { selectTab(t, window: w) } else { touch() }
+        if let t = r.selected[w]?[here] { selectTab(t, window: w) } else { touch() }
         return true
     }
 

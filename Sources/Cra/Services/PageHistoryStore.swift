@@ -36,6 +36,12 @@ final class PageHistoryStore {
         now ? file(id).saveNow(history) : file(id).save(history)
     }
 
+    func remove(_ id: UUID) {
+        file(id).remove()
+        files[id] = nil
+        latest[id] = nil
+    }
+
     /// Drops every file but `kept`'s (PageHistory.kept), with its .bak.
     func prune(keeping kept: Set<UUID>) {
         let dir = AppPaths.file(Self.folder)
@@ -49,9 +55,7 @@ final class PageHistoryStore {
             candidates.insert(id)
         }
         for id in candidates.subtracting(kept) {
-            file(id).remove()
-            files[id] = nil
-            latest[id] = nil
+            remove(id)
         }
     }
 }

@@ -3483,15 +3483,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
     /// Arc's ⌘-click on a Favorite (#801, Arc 1.174.2 measured 25 Nov 2026): its page moves to a new Today
     /// tab at the top, in the background and saved read, never visited; the Favorite stays open, back on its
-    /// pinned page if it was away, on it or not. The new tab takes over the live page when away, and a
-    /// Favorite at home keeps its own.
+    /// pinned page. Even at home, the existing document moves and the Favorite opens a fresh page.
     func separateFavorite(_ id: UUID) {
         guard let t = store.item(id)?.tab, store.isFavorite(id) else { return }
         let page = store.createTab(url: t.url, title: t.savedTitle, in: store.spaceID(ofItem: id, window: windowID), select: false, index: 0, window: windowID)
         store.markDuplicateRead(page.id)
-        if t.url != t.savedURL {
-            moveSeparatedPage(id, to: page.id)
-        }
+        moveSeparatedPage(id, to: page.id)
         store.selectTab(id, window: windowID)
         CraLog.note("favorite separated: page to a new Today tab at the top, favorite \(t.url != t.savedURL ? "back on its pinned page" : "kept")")
     }

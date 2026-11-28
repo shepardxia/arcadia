@@ -878,7 +878,7 @@ final class SidebarStore {
             var t = TabData(url: url, title: title)
             if !title.isEmpty, isPinned(parentID) { t.makeCurrentPageHome() }
             t.activeTabBeforeCreationID = selectedTabID(in: sid, window: window)
-            t.referrerID = referrer
+            t.referrerID = leavesIncognito ? nil : referrer
             // A background tab joins ⌃Tab's recent tabs when opened, as in Arc.
             if !select { t.timeLastActiveAt = clock.now }
             return t
@@ -906,7 +906,13 @@ final class SidebarStore {
     /// page behind, closes to the tab it came from while that one is still in the sidebar (#273).
     /// `swipe`: a two-finger swipe back over the page asks (#370).
     func backStep(_ id: UUID, canGoBack: Bool, swipe: Bool = false) -> BackToReferrer.Step {
-        let referrer = items[id]?.tab?.referrerID.flatMap { items[$0]?.isTab == true ? $0 : nil }
+        let referrer = items[id]?.tab?.referrerID.flatMap { opener -> UUID? in
+            guard items[opener]?.isTab == true else { return nil }
+            let source = spaceID(ofItem: opener), destination = spaceID(ofItem: id)
+            // Back closes this tab only if its window can actually select the opener.
+            if source != destination && (isStandalone(space: source) || isStandalone(space: destination)) { return nil }
+            return opener
+        }
         let inSplit = splitContaining(id) != nil, pinned = isPinned(id)
         return swipe
             ? BackToReferrer.swipeBack(pageCanGoBack: canGoBack, tab: id, referrer: referrer, inSplit: inSplit, pinned: pinned)

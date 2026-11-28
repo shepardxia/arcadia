@@ -522,6 +522,7 @@ final class CommandBarPanel: NSPanel {
     /// command (⌘⌫ and ⌥⌫ are its own), so the panel takes it as it arrives; on any other row it does nothing.
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, SuggestionDeletion.isShortcut(keyCode: event.keyCode, modifiers: event.modifierFlags.rawValue),
+           (firstResponder as? NSTextView)?.hasMarkedText() != true,
            let bar = contentView as? CommandBarView {
             bar.deleteSelectedSuggestion()
             return

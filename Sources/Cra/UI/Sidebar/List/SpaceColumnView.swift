@@ -1544,8 +1544,10 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func accessibilityPerformPress() -> Bool {
-        guard let grid, let model, let id = model.openCell ?? model.cells.first?.id,
-              grid.store.item(id)?.isTab == true else { return false }
+        guard let grid, let item = grid.store.item(itemID) else { return false }
+        let store = grid.store
+        let target = item.isSplit ? store.focusedPane(of: item, selected: store.selectedTabID(window: grid.ui.windowID)) : item.id
+        guard let id = target, store.item(id)?.isTab == true else { return false }
         grid.ui.clearPicks(anchor: id)
         grid.ui.keyboardFocusID = nil
         grid.store.selectTab(id, window: grid.ui.windowID)

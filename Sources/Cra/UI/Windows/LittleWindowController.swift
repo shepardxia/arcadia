@@ -582,8 +582,9 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
 
     /// Shows the window without making it key (a link opened in the background).
-    func orderFrontInBackground() {
-        window?.orderFront(nil)
+    func orderFrontInBackground(behind opener: NSWindow? = nil) {
+        if let opener, opener.isVisible { window?.order(.below, relativeTo: opener.windowNumber) }
+        else { window?.orderFront(nil) }
         rejoinPage()
     }
 
@@ -2504,8 +2505,11 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         // cra:// is Cra's scripting scheme; a page must not drive it.
         if url.lowercased().hasPrefix("cra:") { return }
         if isPeek { openTabFromPeek(url, inBackground: background); return }
-        app.openLittleWindow(url: url, activate: !background, opener: browser)
-        if background { window?.makeKeyAndOrderFront(nil) }
+        if background {
+            app.makeLittleWindow(url: url, opener: browser).orderFrontInBackground(behind: window)
+        } else {
+            app.openLittleWindow(url: url, opener: browser)
+        }
     }
 
     func browser(_ browser: CraBrowser, requestsWindowWithURL url: String, kind: CraLinkWindow) {
@@ -2531,8 +2535,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         }
         let w = app.makeLittleWindow(url: nil, opener: browser)
         w.state.url = url
-        w.show()
-        if background { window?.makeKeyAndOrderFront(nil) }
+        if background { w.orderFrontInBackground(behind: window) }
+        else { w.show() }
         return w.browser
     }
 

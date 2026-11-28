@@ -2885,8 +2885,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// Arc's ⌥⌘-click (LittleWindowTrigger, decided by BrowserManager): the link opens in a Little Window and the
     /// tab stays put. After Chromium's call returns, as a split pane opens: the window makes a page of its own.
     func browserManagerOpensLittleWindow(url: String, fromTab tabID: UUID) -> Bool {
-        guard !isIncognito else { return false }
-        let space = focusedSpaceID
+        guard !isIncognito, let space = store.spaceID(ofItem: tabID, window: windowID) else { return false }
         DispatchQueue.main.async { [weak self] in _ = self?.app.openLittleWindow(url: url, space: space) }
         return true
     }

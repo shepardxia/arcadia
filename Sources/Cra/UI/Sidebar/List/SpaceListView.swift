@@ -1127,7 +1127,7 @@ final class SpaceListView: NSView, SidebarDragSource {
         var local = NSPoint.zero
         // A swipe slides the strip under the pointer: no hover until it settles. Nor under a list hung over the
         // tabs (Library's downloads): its rows, not the tabs under them, are what the pointer is on (#770).
-        if let wp = windowPoint, ui.spaceSwipe == 0, ui.libraryPage == nil,
+        if let wp = windowPoint, ui.spaceSwipe == 0, !ui.spaceSettling, ui.libraryPage == nil,
            let window, isUncovered(atScreenPoint: window.convertPoint(toScreen: wp)) {
             let p = document.convert(wp, from: nil)
             if document.shownRect.contains(p), let v = row(at: p) {

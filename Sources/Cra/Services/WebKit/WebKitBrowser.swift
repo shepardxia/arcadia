@@ -382,7 +382,7 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
             return decisionHandler(.cancel, preferences)
         }
         if mods.contains(.shift) {
-            delegate?.browser(self, requestsNewTabWithURL: s, inBackground: false)
+            openShiftClickedLink(s)
             return decisionHandler(.cancel, preferences)
         }
         decisionHandler(.allow, preferences)
@@ -467,6 +467,15 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
         return true
     }
 
+    private func openShiftClickedLink(_ url: String) {
+        if let scheme = URL(string: url)?.scheme?.lowercased(), ["http", "https"].contains(scheme),
+           let open = delegate?.browser(_:requestsWindowWithURL:kind:) {
+            open(self, url, .new)
+        } else {
+            delegate?.browser(self, requestsNewTabWithURL: url, inBackground: false)
+        }
+    }
+
     // MARK: Windows and popups
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
@@ -482,7 +491,8 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
             if mods.contains(.command) || action.buttonNumber == 2 {
                 delegate?.browser(self, requestsNewTabWithURL: url, inBackground: !mods.contains(.shift))
             } else if delegate?.browser?(self, opensPeekForURL: url, shiftClick: mods.contains(.shift), newTab: true) != true {
-                delegate?.browser(self, requestsNewTabWithURL: url, inBackground: false)
+                if mods.contains(.shift) { openShiftClickedLink(url) }
+                else { delegate?.browser(self, requestsNewTabWithURL: url, inBackground: false) }
             }
             return nil
         }

@@ -1588,6 +1588,7 @@ public:
             && [o.delegate browser:o opensPeekForURL:NSStringFromCef(target_url)
                         shiftClick:target_disposition == CEF_WOD_NEW_WINDOW
                            newTab:target_disposition == CEF_WOD_NEW_FOREGROUND_TAB]) return true;
+        if (OpensNewWindow(o, target_url, target_disposition, user_gesture)) return true;
         BOOL background = (target_disposition == CEF_WOD_NEW_BACKGROUND_TAB);
         CraBrowser* host = [o.delegate browser:o popupHostForURL:NSStringFromCef(target_url) inBackground:background];
         if (!host) return true;  // blocked
@@ -1935,6 +1936,17 @@ public:
         return false;
     }
 
+    static bool OpensNewWindow(CraBrowser* owner, const CefString& target, WindowOpenDisposition disposition,
+                               bool userGesture) {
+        if (!userGesture || disposition != CEF_WOD_NEW_WINDOW ||
+            ![owner.delegate respondsToSelector:@selector(browser:requestsWindowWithURL:kind:)]) return false;
+        NSString* url = NSStringFromCef(target);
+        NSString* scheme = [NSURL URLWithString:url].scheme.lowercaseString;
+        if (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"]) return false;
+        [owner.delegate browser:owner requestsWindowWithURL:url kind:CraLinkWindowNew];
+        return true;
+    }
+
     // Arc's ⌥⌘-click opens the link in a Little Window (Settings ▸ Links). Chromium 156 reports a ⌘⌥-click
     // as its split view click (and an older one as a ⌘-click, a background tab) after the click, so the
     // keys are the click's own, as an Option-click's download reads them (#298); the keys held when this
@@ -1969,6 +1981,7 @@ public:
         if (user_gesture && target_disposition == CEF_WOD_NEW_WINDOW
             && [o.delegate respondsToSelector:@selector(browser:opensPeekForURL:shiftClick:newTab:)]
             && [o.delegate browser:o opensPeekForURL:NSStringFromCef(target_url) shiftClick:YES newTab:NO]) return true;
+        if (OpensNewWindow(o, target_url, target_disposition, user_gesture)) return true;
         BOOL background = (target_disposition == CEF_WOD_NEW_BACKGROUND_TAB);
         [o.delegate browser:o requestsNewTabWithURL:NSStringFromCef(target_url) inBackground:background];
         return true;

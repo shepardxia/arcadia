@@ -50,9 +50,9 @@ struct LinkPreviewTests {
                                  littleWindowOnOptionCommandClick: true).trail == " in Little Arc")
         // ⌥⇧ is a Shift-click to Chromium.
         #expect(LinkPreview.click(Self.link, modifiers: Self.option | Self.shift, peekOnShiftClick: true) == .peek)
-        // With Settings ▸ Links' Shift-click Peek off (or in incognito), Shift isn't a Peek: no hint.
-        #expect(LinkPreview.click(Self.link, modifiers: Self.shift, peekOnShiftClick: false) == nil)
-        #expect(LinkPreview.text(Self.link, modifiers: Self.shift, peekOnShiftClick: false).trail == "adblock-tester.com/ad-blockers")
+        // With Settings ▸ Links' Shift-click Peek off (or in incognito), Shift opens a new window.
+        #expect(LinkPreview.click(Self.link, modifiers: Self.shift, peekOnShiftClick: false) == .newWindow)
+        #expect(LinkPreview.text(Self.link, modifiers: Self.shift, peekOnShiftClick: false).trail == " in a new window")
         // ⌃-click is a right-click on a Mac.
         #expect(LinkPreview.click(Self.link, modifiers: Self.control, peekOnShiftClick: true) == nil)
         #expect(LinkPreview.click(Self.link, modifiers: Self.control | Self.command, peekOnShiftClick: true) == nil)

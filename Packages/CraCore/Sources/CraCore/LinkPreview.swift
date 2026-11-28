@@ -7,7 +7,7 @@ import Foundation
 /// (⌘), the address bright and the rest dim.
 public enum LinkPreview {
     public enum Click: Equatable, Sendable {
-        case peek, splitView, newTab, focusedTab, littleWindow
+        case peek, splitView, newTab, focusedTab, littleWindow, newWindow
     }
 
     /// The preview's text: `emphasis` shows bright between the dim `lead` and `trail`.
@@ -38,6 +38,7 @@ public enum LinkPreview {
         case .littleWindow: " in Little Arc"
         case .peek: " in Peek"
         case .splitView: " in Split View"
+        case .newWindow: " in a new window"
         case .focusedTab: " in a new tab and focus it"
         case .newTab: " in a new tab"
         }
@@ -54,7 +55,7 @@ public enum LinkPreview {
         if keys == [.option, .command] { return littleWindowOnOptionCommandClick ? .littleWindow : .splitView }
         if keys == .option { return .splitView }
         if keys.contains(.command) { return keys.contains(.shift) ? .focusedTab : .newTab }
-        if keys.contains(.shift) { return peekOnShiftClick ? .peek : nil }
+        if keys.contains(.shift) { return peekOnShiftClick ? .peek : .newWindow }
         return nil
     }
 

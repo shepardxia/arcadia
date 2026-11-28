@@ -1173,13 +1173,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// A page's context menu: Arc's Open Link in New Window, Little Arc (Little Window here)
     /// and Incognito Window. From an incognito page a new window is incognito too, as in Chrome,
     /// and nothing opens in a Little Window, whose pages load in the normal profile.
-    func openLink(_ url: String, in kind: CraLinkWindow, space: UUID?, fromIncognito: Bool) {
+    func openLink(_ url: String, in kind: CraLinkWindow, space: UUID?, opener: CraBrowser? = nil) {
         // cra:// is Cra's scripting scheme; a page must not drive it.
         if url.lowercased().hasPrefix("cra:") { return }
         switch kind {
-        case .little where !fromIncognito: openLittleWindow(url: url, space: space)
+        case .little where opener?.isIncognito != true: openLittleWindow(url: url, opener: opener, space: space)
         case .incognito: openNewWindow(incognito: true, url: url, from: space)
-        default: openNewWindow(incognito: fromIncognito, url: url, from: space)
+        default: openNewWindow(incognito: opener?.isIncognito == true, url: url, from: space)
         }
     }
 
@@ -3629,7 +3629,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             // incognitoWindow=<url>: a page's Open Link in Incognito Window, a new incognito window
             // showing that page, without the command bar's keys (#412).
             if let url = dict["incognitoWindow"] {
-                openLink(url, in: .incognito, space: nil, fromIncognito: false)
+                openLink(url, in: .incognito, space: nil)
                 return
             }
             // spaceMenu=<label>[&window=incognito]: the open space's header menu in the window in use,

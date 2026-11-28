@@ -2955,8 +2955,8 @@ private final class Observer: BrowserManagerDelegate {
     }
     var openedLinks: [(url: String, kind: CraLinkWindow, space: UUID?, incognito: Bool)] = []
     var capturedImages: [(point: NSPoint, tab: UUID)] = []
-    func browserManagerOpenLink(_ url: String, in kind: CraLinkWindow, space: UUID?, fromIncognito: Bool) {
-        openedLinks.append((url, kind, space, fromIncognito))
+    func browserManagerOpenLink(_ url: String, in kind: CraLinkWindow, space: UUID?, opener: CraBrowser) {
+        openedLinks.append((url, kind, space, opener.isIncognito))
     }
     func browserManagerCaptureImage(at point: NSPoint, tabID: UUID) { capturedImages.append((point, tabID)) }
     var splitLinks: [(url: String, tab: UUID)] = []

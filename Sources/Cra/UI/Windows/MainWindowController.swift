@@ -2903,8 +2903,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         capturePage(liftImageAt: point)
     }
 
-    func browserManagerOpenLink(_ url: String, in kind: CraLinkWindow, space: UUID?, fromIncognito: Bool) {
-        app.openLink(url, in: kind, space: space, fromIncognito: fromIncognito)
+    func browserManagerOpenLink(_ url: String, in kind: CraLinkWindow, space: UUID?, opener: CraBrowser) {
+        app.openLink(url, in: kind, space: space ?? focusedSpaceID, opener: opener)
     }
 
     func browserManagerOpenedInBackground(_ tabID: UUID) { toastBackgroundTab(tabID) }

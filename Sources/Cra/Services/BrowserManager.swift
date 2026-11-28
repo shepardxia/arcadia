@@ -141,7 +141,7 @@ protocol BrowserManagerDelegate: AnyObject {
     /// in a Little Window (after Chromium's call returns).
     func browserManagerOpensLittleWindow(url: String, fromTab tabID: UUID) -> Bool
     /// The page's context menu: Open Link in New Window, Little Window or Incognito Window.
-    func browserManagerOpenLink(_ url: String, in kind: CraLinkWindow, space: UUID?, fromIncognito: Bool)
+    func browserManagerOpenLink(_ url: String, in kind: CraLinkWindow, space: UUID?, opener: CraBrowser)
     /// The page's context menu: Open Link in Split View, a pane beside `tabID`'s (#257).
     func browserManagerOpenLinkInSplit(_ url: String, fromTab tabID: UUID)
     /// The page's context menu on an image: Capture Image… (page points from the top left).
@@ -2002,7 +2002,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
 
     func browser(_ browser: CraBrowser, requestsWindowWithURL url: String, kind: CraLinkWindow) {
         guard let id = tabID(of: browser) else { return }
-        delegate?.browserManagerOpenLink(url, in: kind, space: store.spaceID(ofItem: id, window: windowID), fromIncognito: browser.isIncognito)
+        delegate?.browserManagerOpenLink(url, in: kind, space: store.spaceID(ofItem: id, window: windowID), opener: browser)
     }
 
     func browser(_ browser: CraBrowser, requestsSplitPaneWithURL url: String) {

@@ -2521,7 +2521,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
 
     func browser(_ browser: CraBrowser, requestsWindowWithURL url: String, kind: CraLinkWindow) {
-        app.openLink(url, in: kind, space: state.targetSpaceID, fromIncognito: browser.isIncognito)
+        app.openLink(url, in: kind, space: state.targetSpaceID, opener: browser)
     }
 
     /// Arc 1.171 (#202): a link from a Peek that asks for a new tab is a Today tab in the space,

@@ -1764,13 +1764,21 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         (b as? EaselBrowser)?.usePageLook()
         closePopup()
         commandBar.close()
-        app.useNormalWindow()
-        if spaceID == nil { refreshTarget() }
-        let wanted = spaceID ?? state.targetSpaceID
-        let sid = store.space(wanted) != nil && !store.isIncognito(space: wanted) ? wanted : store.focusedSpaceID
-        // Held: closing this window can make another browser window key, which changes app.main.
-        let target = app.useNormalWindow(forSpace: sid)
-        let tab = store.createTab(url: b.currentURL, title: b.currentTitle, in: sid, select: true, window: target.windowID)
+        let target: MainWindowController
+        let sid: UUID
+        if spaceID == nil, let parent = peekParent {
+            target = parent
+            sid = parent.focusedSpaceID
+        } else {
+            app.useNormalWindow()
+            if spaceID == nil { refreshTarget() }
+            let wanted = spaceID ?? state.targetSpaceID
+            sid = store.space(wanted) != nil && !store.isIncognito(space: wanted) ? wanted : store.focusedSpaceID
+            target = app.useNormalWindow(forSpace: sid)
+        }
+        let referrer = peekSourceTab.flatMap { store.isInSpace($0, sid) ? $0 : nil }
+        let tab = store.createTab(url: b.currentURL, title: b.currentTitle, in: sid, select: true,
+                                  window: target.windowID, referrer: referrer)
         if let favicon, let key = FaviconKey.key(for: b.currentURL) { app.favicons.store(favicon, forKey: key) }
         promoted = true
         movedToTab = true

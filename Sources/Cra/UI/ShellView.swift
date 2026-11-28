@@ -842,16 +842,19 @@ final class ShellView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
-        let p = convert(event.locationInWindow, from: nil)
-        guard FloatingSidebarGeometry.mayReveal(sidebarShown: sidebarVisible, pageFullscreen: contentFullscreen) else { return }
-        onSidebarPointerMove?(p)
+        sampleSidebarPointer(event)
     }
 
-    /// Leaving the shell no longer hides the floating sidebar: the pointer moving onto
-    /// the floating panel or a page window counts as an exit here, so the window
-    /// controller's pointer monitor decides instead.
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
+        // A page child window can take tracking before the next poll. Finish the
+        // edge sample now, leaving dismissal of an open panel to its controller.
+        if !floatingSidebar { sampleSidebarPointer(event) }
+    }
+
+    private func sampleSidebarPointer(_ event: NSEvent) {
+        guard FloatingSidebarGeometry.mayReveal(sidebarShown: sidebarVisible, pageFullscreen: contentFullscreen) else { return }
+        onSidebarPointerMove?(convert(event.locationInWindow, from: nil))
     }
 
     /// While the sidebar floats in its own panel (Chrome-style hosting puts page

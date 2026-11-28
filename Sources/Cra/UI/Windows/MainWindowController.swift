@@ -5898,7 +5898,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         }
         switch s.kind {
         case .switchToTab(let id):
-            guard store.item(id)?.isTab == true else { return }
+            guard store.item(id)?.isTab == true else {
+                // Another window may have archived this exact tab since the results appeared.
+                app.restoreArchivedTab(id, from: windowID)
+                return
+            }
             store.recordQuerySelection(query: query, target: s.url ?? "", profile: store.profileID(space: focusedSpaceID), window: windowID)
             // Filling Add Split View's new pane, an open tab comes into the split, as in Arc (#645).
             let empty = selectedTab?.isEmptyTab == true ? selectedTabID : nil

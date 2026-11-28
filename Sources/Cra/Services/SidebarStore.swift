@@ -856,11 +856,12 @@ final class SidebarStore {
         // another app, the Library) opens in the last normal window.
         if window == nil, let id, isStandalone(window: w), spaceID(ofItem: id) != focusedSpaceID(window: w) { w = lastNormalWindowID }
         let focused = focusedSpaceID(window: w)
-        guard let id, let it = items[id], it.isTab else {
+        guard let id else {
             updateWindow(w) { $0.selectedTabPerSpace[focused] = nil }
             touch()
             return
         }
+        guard items[id]?.isTab == true else { return }
         let sid = spaceID(ofItem: id, window: w) ?? focused
         // Incognito and Blank Windows show only their own tabs, and only there.
         guard isStandalone(window: w) ? sid == focused : !isStandalone(space: sid) else { return }

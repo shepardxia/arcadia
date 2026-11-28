@@ -1489,6 +1489,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         }
         switch s.kind {
         case .switchToTab(let id):
+            guard store.item(id)?.isTab == true else { return }
             store.recordQuerySelection(query: query, target: s.url ?? "", profile: state.profileID, window: historyWindow)
             app.useNormalWindow()
             store.selectTab(id)

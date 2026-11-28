@@ -218,6 +218,10 @@ enum EaselThumbnail {
             t.scale(by: scale)
             t.translateX(by: -box.minX, yBy: -box.minY)
             t.concat()
+            let directory = EaselFiles.pictures(id)
+            func picture(_ file: String) -> NSImage? {
+                NSImage(contentsOf: directory.appendingPathComponent(file))
+            }
             for item in items {
                 let r = NSRect(x: item.frame.x, y: item.frame.y, width: item.frame.width, height: item.frame.height)
                 // The canvas's colours, in the palette's light look (black ink on the light card).
@@ -227,18 +231,11 @@ enum EaselThumbnail {
                 case .rectangle, .ellipse, .arrow, .freehand:
                     EaselSheetView.drawShape(item.kind, in: r, color: color)
                 case .image(let file):
-                    NSImage(contentsOf: EaselFiles.pictures(id).appendingPathComponent(file))?.draw(in: r)
-                case .link(let l):
-                    let card = NSBezierPath(roundedRect: r, xRadius: 8, yRadius: 8)
-                    NSColor.white.setFill(); card.fill()
-                    if let file = l.image, let pic = NSImage(contentsOf: EaselFiles.pictures(id).appendingPathComponent(file)) {
-                        NSGraphicsContext.saveGraphicsState(); card.addClip()
-                        EaselCards.drawCovering(pic, in: NSRect(x: r.minX, y: r.minY, width: r.width, height: max(0, r.height - Easel.linkBarHeight)))
-                        NSGraphicsContext.restoreGraphicsState()
-                    }
-                    ink.setStroke(); card.lineWidth = 1 / scale; card.stroke()
-                case .capture(let c):
-                    NSImage(contentsOf: EaselFiles.pictures(id).appendingPathComponent(c.image))?.draw(in: r)
+                    picture(file)?.draw(in: r)
+                case .link(let link):
+                    EaselCards.drawLink(link, in: r, picture: link.image.flatMap(picture), favicon: link.icon.flatMap(picture))
+                case .capture(let capture):
+                    EaselCards.drawCapture(capture, in: r, picture: picture(capture.image), live: false, hovered: false, favicon: nil)
                 case .text(let s, let size):
                     EaselSheetView.formattedText(item, string: s, size: size, color: color).draw(in: r)
                 }

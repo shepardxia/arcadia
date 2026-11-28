@@ -3985,6 +3985,7 @@ static void MarkProfileExitedCleanly(NSString* profileDir) {
 
 @implementation CraApplication {
     BOOL _handlingSendEvent;
+    BOOL _awaitingTerminationReply;
     NSHashTable<NSEvent*>* _forwardedKeyEvents;
 }
 
@@ -4098,12 +4099,26 @@ static BOOL CraIsSystemHotKey(NSEvent* event) {
 // Cmd-Q, the Dock, logout: give the delegate a say, then tear Chromium down
 // in order (browsers first, then the message loop, then CefShutdown in main).
 - (void)terminate:(id)sender {
+    if (_awaitingTerminationReply) return;
     id<NSApplicationDelegate> delegate = self.delegate;
     if ([delegate respondsToSelector:@selector(applicationShouldTerminate:)]) {
         NSApplicationTerminateReply reply = [delegate applicationShouldTerminate:self];
         if (reply == NSTerminateCancel) return;
+        if (reply == NSTerminateLater) {
+            _awaitingTerminationReply = YES;
+            return;
+        }
     }
     [CraCEFRuntime closeAllBrowsersAndQuit];
+}
+
+- (void)replyToApplicationShouldTerminate:(BOOL)shouldTerminate {
+    if (!_awaitingTerminationReply) {
+        [super replyToApplicationShouldTerminate:shouldTerminate];
+        return;
+    }
+    _awaitingTerminationReply = NO;
+    if (shouldTerminate) [CraCEFRuntime closeAllBrowsersAndQuit];
 }
 
 // Chromium sends this when "Stay" is picked on a "Leave site?" dialog, to stop a quit in

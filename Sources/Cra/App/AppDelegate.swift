@@ -736,7 +736,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                       warnBeforeQuitting: store.settings.warnBeforeQuitting)
     }
 
-    func applicationWillShutdown() { MCPServer.shared.stop(); store.saveAll() }
+    func applicationWillShutdown() {
+        for window in mainWindows { window.pageCapture.clearPrivateCopy() }
+        for window in littleWindows { window.pageCapture.clearPrivateCopy() }
+        MCPServer.shared.stop()
+        store.saveAll()
+    }
 
     /// Sparkle quits Cra to install an update and starts it again: no quit confirmation.
     func prepareForUpdateRelaunch() {

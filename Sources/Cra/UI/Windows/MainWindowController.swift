@@ -35,7 +35,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     private enum SwipeAxis { case undecided, horizontal, vertical }
     private var swipeAxis = SwipeAxis.vertical
     /// A space or Library swipe is under the fingers: begun, its release not yet seen.
-    private var swipeTracking = false
+    private var swipeOrigin: UUID?
     private var swipeX: CGFloat = 0
     private var swipeY: CGFloat = 0
     /// Points travelled since the space swipe locked, and recent deltas for its release speed.
@@ -4045,7 +4045,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                     self.cancelSidebarSwipe()
                 } else {
                     self.swipeSamples.removeAll { event.timestamp - $0.time > 0.08 }
-                    if self.creationSwiping { self.endCreationSwipe() } else if self.swipeTracking { self.endSpaceSwipe() }
+                    if self.creationSwiping { self.endCreationSwipe() } else if self.swipeOrigin != nil { self.endSpaceSwipe() }
                 }
                 return nil
             default:
@@ -4083,7 +4083,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     }
 
     private func beginSpaceSwipe() {
-        swipeTracking = true
+        swipeOrigin = focusedSpaceID
         swipeTravel = 0
         swipeSamples = []
         swipeHaptics = PageDetentHaptics()
@@ -4217,7 +4217,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             beginSpaceSwipe()
             if librarySwipeFrom != nil, shell.floatingSidebar { prepareHiddenLibraryReveal(sidebarUI.lastLibraryPage) }
         }
-        guard let h = hiddenLibrary else { swipeTracking = false; return CraLog.note("hidden library reveal: not offered") }
+        guard let h = hiddenLibrary else { swipeOrigin = nil; return CraLog.note("hidden library reveal: not offered") }
         setLibraryReveal(r)
         shell.layoutSubtreeIfNeeded()
         let page = shell.frames(sidebarVisible: shell.sidebarVisible, floating: shell.floatingSidebar, fullscreen: shell.contentFullscreen,
@@ -4520,7 +4520,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         }
     }
 
+    private func continuesSpaceSwipe() -> Bool {
+        guard let swipeOrigin else { return false }
+        if swipeOrigin == focusedSpaceID { return true }
+        cancelSidebarSwipe()
+        return false
+    }
+
     private func trackSpaceSwipe(by dx: CGFloat, at time: TimeInterval) {
+        guard continuesSpaceSwipe() else { return }
         let width = max(1, shell.sidebarWidth)
         swipeTravel += dx
         swipeSamples.append((time, dx))
@@ -4781,8 +4789,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             creationSwiping = false
             (shell.sidebarHost as? SidebarView)?.setCreationPull(0, animated: true)
         }
-        guard swipeTracking else { return }
-        swipeTracking = false
+        guard swipeOrigin != nil else { return }
+        swipeOrigin = nil
         newSpaceFullSince = nil
         sidebarUI.newSpacePull = 0
         let returnTo = librarySwipeToward ?? (sidebarUI.libraryPage == nil ? 0 : 1)
@@ -4797,9 +4805,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     }
 
     private func endSpaceSwipe() {
+        guard continuesSpaceSwipe() else { return }
         liftNewSpacePull()
         HitchMonitor.mark("swipe-lift")
-        swipeTracking = false
+        swipeOrigin = nil
         if let r = liveLibraryReveal, librarySwipeFrom != nil { return endLibrarySwipe(r) }
         if swipeSpent {
             swipeSpent = false

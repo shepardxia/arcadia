@@ -266,11 +266,8 @@ extension EaselFiles {
 
     @MainActor static func delete(_ id: UUID) {
         deleted.insert(id)
-        let names = [id.uuidString + ".json", id.uuidString + ".json.bak", id.uuidString]
-        let remove = { for n in names { try? FileManager.default.removeItem(at: folder.appendingPathComponent(n)) } }
-        remove()
-        // An edit made just before is written 0.4 s later (JSONStore.save): remove what it writes too.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: remove)
+        (canvas(for: id)?.store ?? store(id)).remove()
+        try? FileManager.default.removeItem(at: folder.appendingPathComponent(id.uuidString))
         listChanged()
     }
 }

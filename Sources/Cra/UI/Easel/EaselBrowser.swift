@@ -126,6 +126,7 @@ enum EaselFiles {
     /// Arc's capture menu ▸ Send To…: the capture added below what the easel holds. With `source`
     /// (the page it came from) it is a capture that can go live, else a plain picture.
     static func add(picture png: Data, to id: UUID, source: Easel.Capture? = nil) -> Bool {
+        guard !deleted.contains(id) else { return false }
         var easel = current(id)
         let bottom = easel.items.map { $0.frame.y + $0.frame.height }.max() ?? 160
         guard let item = captureItem(png, easel: id, source: source, at: .init(120, bottom + 40)) else { return false }

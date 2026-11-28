@@ -53,7 +53,7 @@ struct EaselClip: Codable {
 final class EaselCanvasView: NSView {
     private(set) var document: Easel
     var onTitle: (String) -> Void = { _ in }
-    private let store: JSONStore<Easel>
+    let store: JSONStore<Easel>
     private let scroll = NSScrollView()
     private let sheet: EaselSheetView
     private let toolbar = EaselToolbar()

@@ -95,6 +95,15 @@ final class JSONStore<T: Codable> {
         persistenceQueue.sync { write(value) }
     }
 
+    func remove() {
+        pending?.cancel()
+        pending = nil
+        persistenceQueue.sync {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: url.appendingPathExtension("bak"))
+        }
+    }
+
     private func write(_ value: T) {
         let started = Perf.now()
         defer { Perf.time(.jsonSave, ms: Perf.ms(since: started)) }

@@ -1461,8 +1461,12 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
 
     private func formattedText(_ item: Easel.Item, string: String, size: Double) -> NSAttributedString {
+        Self.formattedText(item, string: string, size: size, color: textColor(of: item))
+    }
+
+    static func formattedText(_ item: Easel.Item, string: String, size: Double, color: NSColor) -> NSAttributedString {
         let font = Self.font(item.style, size: size, title: false)
-        let text = NSMutableAttributedString(string: string, attributes: [.font: font, .foregroundColor: textColor(of: item)])
+        let text = NSMutableAttributedString(string: string, attributes: [.font: font, .foregroundColor: color])
         for run in item.emphasis ?? [] where run.start >= 0 && run.start <= text.length && run.length > 0 && run.length <= text.length - run.start {
             let range = NSRange(location: run.start, length: run.length)
             var traits: NSFontTraitMask = []

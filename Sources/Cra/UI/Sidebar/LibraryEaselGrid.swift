@@ -252,7 +252,7 @@ enum EaselThumbnail {
                 case .capture(let c):
                     NSImage(contentsOf: EaselFiles.pictures(id).appendingPathComponent(c.image))?.draw(in: r)
                 case .text(let s, let size):
-                    (s as NSString).draw(in: r, withAttributes: [.font: EaselSheetView.font(item.style, size: size, title: false), .foregroundColor: ink])
+                    EaselSheetView.formattedText(item, string: s, size: size, color: color).draw(in: r)
                 }
             }
             return true

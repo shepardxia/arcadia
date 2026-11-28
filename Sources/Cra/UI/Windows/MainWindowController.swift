@@ -612,8 +612,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             }
         }
         sidebarActions.editPaneURL = { [weak self] id in
-            guard let self else { return }
-            if self.selectedTabID != id { self.store.selectTab(id, window: windowID) }
+            guard let self, self.store.visiblePaneTabIDs(in: self.focusedSpaceID, window: self.windowID).contains(id) else { return }
+            self.focusPaneNow(id)
+            guard self.selectedTabID == id else { return }
             self.openCommandBar(.editURL)
         }
         // Toolbar buttons are ~34 pt wide and the click lands near the middle: the popup's

@@ -84,13 +84,18 @@ final class SpacePagerView: NSView {
             needsLayout = true
             return
         }
-        if placedSwipe == 0 { SpaceListView.endHover(for: ui) }
+        if placedSwipe == 0 { endPageHover() }
         // Under the fingers the strip follows at once, without a layout pass. The swipe counts
         // from the space shown, which a release can change before this view lays out.
         let index = placedIDs.firstIndex(of: store.focusedSpaceID(window: ui.windowID)) ?? placedIndex
         stopSpring()
         place(index: index, offset: -swipe * placedWidth)
         placedSwipe = swipe
+    }
+
+    private func endPageHover() {
+        SpaceListView.endHover(for: ui)
+        FavoritePreviewCard.shared.cancel(in: self)
     }
 
     /// Resume a page transition at the last position actually drawn on screen.
@@ -198,7 +203,7 @@ final class SpacePagerView: NSView {
         awaitingFirstSettleFrame = true
         let generation = ui.beginSpaceSettle()
         ownSettle = generation
-        SpaceListView.endHover(for: ui)
+        endPageHover()
         guard window != nil else { finishSpring(); return }
         // A hidden window may stop receiving display frames before the strip lands.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self, weak ui] in

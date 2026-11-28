@@ -87,6 +87,11 @@ final class FavoritePreviewCard {
         dismiss(animated: false)
     }
 
+    func cancel(in pager: SpacePagerView) {
+        guard tile?.isDescendant(of: pager) == true else { return }
+        dismiss(animated: false)
+    }
+
     fileprivate func pointerEnteredCard() { closeWork?.cancel() }
     fileprivate func pointerLeftCard() { scheduleClose() }
 

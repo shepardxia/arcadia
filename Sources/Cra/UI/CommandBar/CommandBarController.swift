@@ -61,6 +61,7 @@ final class CommandBarController {
 
     let engine: SuggestionEngine
     unowned let store: SidebarStore
+    var targetIsCurrent: () -> Bool = { true }
     var onCommit: (Suggestion?, String, CommandBarMode) -> Void = { _, _, _ in }
     /// Opens the row in a background tab; false when it has no page to open there.
     var onOpenInBackground: (Suggestion?, String) -> Bool = { _, _ in false }
@@ -353,7 +354,15 @@ final class CommandBarController {
         if !onOpenInSplit(selected, typed) { onCommit(selected, typed, mode) }
     }
 
+    private func canSubmit() -> Bool {
+        guard isOpen else { return false }
+        if targetIsCurrent() { return true }
+        close()
+        return false
+    }
+
     private func committed() -> (Suggestion?, String)? {
+        guard canSubmit() else { return nil }
         let selected = result.items.indices.contains(selectedIndex) ? result.items[selectedIndex] : nil
         // No tab or action matched: Return has nowhere to go, and neither scope searches the web.
         if scope == .tabs || scope == .actions, selected == nil { return nil }
@@ -364,6 +373,7 @@ final class CommandBarController {
     }
 
     func commit(_ suggestion: Suggestion) {
+        guard canSubmit() else { return }
         close()
         onCommit(suggestion, query, mode)
     }

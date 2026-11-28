@@ -5636,6 +5636,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         commandBar.theme = focusedSpace.theme.shown
         commandBar.focusedSpaceID = focusedSpaceID
         commandBar.engine.context = (focusedSpaceID, store.profileID(space: focusedSpaceID), isIncognito)
+        let editedTab = mode == .editURL || fillingEmptyPane ? selectedTabID : nil
+        commandBar.targetIsCurrent = { [weak self] in
+            editedTab == nil || self?.selectedTabID == editedTab
+        }
         commandBar.open(mode: effectiveMode, prefill: prefill)
         // Arc draws the New Tab row as the active one while the bar makes a new tab; the
         // sidebar scrolls to it (SpaceListView.revealActiveRow).

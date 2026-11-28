@@ -372,6 +372,11 @@ final class CommandBarView: NSView {
         needsLayout = true
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         let b = bounds
@@ -451,15 +456,13 @@ final class CommandBarView: NSView {
         } else {
             text.field.frame = NSRect(x: x - 1.5, y: (fh - 30) / 2 + 3, width: max(0, right - x), height: 30)
         }
+        let pixel = 1 / (window?.backingScaleFactor ?? 2)
         if let card {
-            // A hairline: one pixel.
-            let px = 1 / (window?.backingScaleFactor ?? 2)
-            divider.frame = NSRect(x: card.dividerInset, y: fh - px, width: max(0, b.width - 2 * card.dividerInset), height: px)
+            divider.frame = NSRect(x: card.dividerInset, y: fh - pixel, width: max(0, b.width - 2 * card.dividerInset), height: pixel)
         } else if developer != nil {
             // Arc: a hairline the panel's whole width under the bar's row.
-            divider.frame = NSRect(x: 0, y: fh - 0.5, width: b.width, height: 0.5)
+            divider.frame = NSRect(x: 0, y: fh - pixel, width: b.width, height: pixel)
         } else if browserField {
-            let pixel = 1 / (window?.backingScaleFactor ?? 2)
             divider.frame = NSRect(x: 12, y: fh - pixel, width: max(0, b.width - 24), height: pixel)
         } else {
             divider.frame = NSRect(x: 16, y: fh, width: max(0, b.width - 32), height: 1)

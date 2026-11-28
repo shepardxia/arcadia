@@ -102,6 +102,7 @@ final class FloatingSidebarController {
     }
 
     private var poll: Timer?
+    private var trackingMenus = Set<ObjectIdentifier>()
     private var activation: [NSObjectProtocol] = []
     /// Either panel moved or resized while on the window: the shadow and the window's outline follow (#550).
     private var panelMoves: [NSObjectProtocol] = []
@@ -143,6 +144,19 @@ final class FloatingSidebarController {
         for name in [NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
             activation.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refreshPolling() }
+            })
+        }
+        for name in [NSMenu.didBeginTrackingNotification, NSMenu.didEndTrackingNotification] {
+            activation.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                guard let menu = note.object as? NSMenu else { return }
+                MainActor.assumeIsolated {
+                    if name == NSMenu.didBeginTrackingNotification {
+                        self?.trackingMenus.insert(ObjectIdentifier(menu))
+                        self?.cancelPendingReveal()
+                    } else {
+                        self?.trackingMenus.remove(ObjectIdentifier(menu))
+                    }
+                }
             })
         }
         appActive = NSApp.isActive
@@ -198,11 +212,8 @@ final class FloatingSidebarController {
     /// screen (the tests stand one in).
     func pointerSample(at p: CGPoint) {
         guard isShown || sidebarHidden() else { return }
-        // A sheet or media preview owns interaction with this window until dismissed.
-        if window.attachedSheet != nil || mediaPreviewOpen() {
-            dwell.reset()
-            offEdge.reset()
-            if staged { unstage() }
+        if !trackingMenus.isEmpty || window.attachedSheet != nil || mediaPreviewOpen() {
+            cancelPendingReveal()
             return
         }
         if !isShown, pointerStillThere(p) { return }
@@ -241,9 +252,7 @@ final class FloatingSidebarController {
     /// window it stays as it did.
     func resignedActive(pointerAt p: CGPoint) {
         // Time spent in another app cannot count toward hovering over this window.
-        dwell.reset()
-        offEdge.reset()
-        if staged { unstage() }
+        cancelPendingReveal()
         guard !shell.bounds.contains(p) else { return }
         requestAutomaticHide()
     }
@@ -256,6 +265,10 @@ final class FloatingSidebarController {
     /// Library a hidden sidebar opened; #635): the strip under a resting pointer waits for it to move.
     func waitForPointerToMove(from p: CGPoint? = nil) {
         stillPointer = p ?? pointerInShell
+        cancelPendingReveal()
+    }
+
+    private func cancelPendingReveal() {
         dwell.reset()
         offEdge.reset()
         if staged { unstage() }

@@ -127,6 +127,8 @@ struct ImportPlan {
     var lastFocusedSpaceID: String?
     var selectedItemBySpace: [String: String] = [:]
     var collapsedPinnedSpaces: Set<String> = []
+    /// A present key with no tabs means the folder is fully expanded.
+    var expandedFolders: [String: [String]] = [:]
     var spaces: [ImportedSpace] = []
     /// Favorites that belong to no imported space; they go to the focused space.
     var favorites: [ImportedItem] = []
@@ -305,7 +307,7 @@ enum ArcImporter {
                 let symbol = icon(list).symbol.flatMap { name in FolderSymbol.allCases.first { $0.spaceSymbol == name } }
                 return ImportedItem(customTitle: custom, pageTitle: custom ?? "Folder", url: nil, isFolder: true,
                                     children: childIDs.compactMap(convert), createdAt: created,
-                                    liveFolder: liveFolder(list["automaticLiveFolderData"]), folderSymbol: symbol)
+                                    liveFolder: liveFolder(list["automaticLiveFolderData"]), arcItemID: id, folderSymbol: symbol)
             }
             if let layout = dataDict["splitView"] as? [String: Any] {
                 let panes = childIDs.compactMap { id in convert(id).map { (id, $0) } }
@@ -442,6 +444,13 @@ enum ArcImporter {
             if let focused = plan.lastFocusedSpaceID,
                let window = windows.first(where: { $0["focusedSpaceID"] as? String == focused }) {
                 plan.collapsedPinnedSpaces = Set(window["spacesWithCollapsedPinnedSections"] as? [String] ?? [])
+                for (id, state) in pairs(window["expandedItems"]) {
+                    if state["expanded"] != nil {
+                        plan.expandedFolders[id] = []
+                    } else if let peek = state["peeked"] as? [String: Any], let tabs = peek["_0"] as? [String], !tabs.isEmpty {
+                        plan.expandedFolders[id] = tabs
+                    }
+                }
             }
         }
         if let threshold = preference("autoArchiveTimeThreshold") as? String {
@@ -750,8 +759,23 @@ extension SidebarStore {
             return tab.id
         }
 
+        func restoreFolder(_ source: ImportedItem, folder: UUID) {
+            guard let id = source.arcItemID, let peeked = plan.expandedFolders[id] else { return }
+            let disclosure: FolderDisclosure
+            if peeked.isEmpty {
+                disclosure = .expanded
+            } else {
+                let descendants = Set(tabs(under: folder).map(\.id))
+                let mapped = peeked.compactMap { importedTabs[$0]?.first(where: descendants.contains) }
+                guard !mapped.isEmpty else { return }
+                disclosure = .peeked(mapped)
+            }
+            updateWindow(lastNormalWindowID) { $0[folder: folder] = disclosure }
+        }
+
         func insert(_ items: [ImportedItem], into parent: UUID, skip: Set<String>, pinned: Bool) {
             var skip = skip
+            var priorFolders = items.contains { $0.isFolder && $0.arcItemID != nil } ? children(of: parent).filter(\.isFolder) : []
             var priorSplits = items.contains { $0.split != nil } ? children(of: parent).filter(\.isSplit) : []
             for it in items {
                 if let live = it.liveFolder {
@@ -787,7 +811,9 @@ extension SidebarStore {
                     let name = it.customTitle ?? it.pageTitle
                     // Re-importing must not duplicate folders: reuse one with the same name.
                     let folder: SidebarItem
-                    if let existing = children(of: parent).first(where: { $0.isFolder && ($0.title ?? "") == name }) {
+                    if it.arcItemID != nil, let index = priorFolders.firstIndex(where: { $0.title == name }) {
+                        folder = priorFolders.remove(at: index)
+                    } else if it.arcItemID == nil, let existing = children(of: parent).first(where: { $0.isFolder && ($0.title ?? "") == name }) {
                         folder = existing
                     } else {
                         folder = createFolder(named: name, in: parent)
@@ -796,6 +822,7 @@ extension SidebarStore {
                         result.folders += 1
                     }
                     insert(it.children, into: folder.id, skip: existingURLs(under: folder.id), pinned: pinned)
+                    restoreFolder(it, folder: folder.id)
                 } else if let url = it.url, !skip.contains(url) {
                     // Arc rows have distinct IDs even when they share an address.
                     if it.arcItemID == nil && self.items[parent]?.isTabGroup != true { skip.insert(url) }
@@ -823,6 +850,7 @@ extension SidebarStore {
                 if let url = tab.url { result.report[.tabs].skipped.append(ImportSkip(title: tab.customTitle ?? tab.pageTitle, url: url, reason: .notALiveItem)) }
             }
             insert(it.children.filter { $0.liveItemURL != nil }, into: folder.id, skip: existingURLs(under: folder.id), pinned: pinned)
+            restoreFolder(it, folder: folder.id)
         }
 
         let current = (space ?? focusedSpace).favoritesContainerID

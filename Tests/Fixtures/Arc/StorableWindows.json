@@ -3,6 +3,7 @@
  "windows": [
   {
    "focusedSpaceID": "work",
+   "expandedItems": ["home-folder", {"peeked": {"_0": ["home-p2"]}}],
    "spacesWithCollapsedPinnedSections": [
     "home"
    ],

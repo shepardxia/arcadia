@@ -188,6 +188,7 @@ enum StoreTests {
                "an imported tab remembers its opener and its previously active tab even when listed first")
         let reading = composition.store.children(of: importedHome.pinnedContainerID).first { $0.isFolder }!
         let blog = composition.store.children(of: reading.id).first { $0.title == "My blog" }!
+        expect(composition.store.peekedTabs(in: reading.id).map(\.id) == [blog.id], "the imported folder shows its saved peeked tab")
         expect(reading.folderSymbol == .star && blog.isUnread && blog.tab?.homeTitle == "Blog",
                "the imported folder glyph, unread mark and pinned page title are retained")
         let split = composition.store.children(of: importedWork.todayContainerID).first { $0.isSplit }!

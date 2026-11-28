@@ -145,7 +145,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         windowID = session.id
         isIncognito = session.isIncognito
         commandBar = CommandBarController(engine: SuggestionEngine(store: app.store, bindings: app.bindings, ownerWindowID: session.id), store: app.store)
-        let frame = session.frame.map { NSRectFromString($0) } ?? NSRect(origin: .zero, size: Self.defaultSize)
+        let savedFrame = session.frame.map(NSRectFromString).flatMap { rect -> NSRect? in
+            guard rect.minX.isFinite, rect.minY.isFinite, rect.maxX.isFinite, rect.maxY.isFinite,
+                  rect.size.width > 0, rect.size.height > 0 else { return nil }
+            return rect
+        }
+        let frame = savedFrame ?? NSRect(origin: .zero, size: Self.defaultSize)
         let window = CraWindow(contentRect: frame,
                                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                backing: .buffered, defer: false)
@@ -162,9 +167,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         // Apply it after construction so a window on another display stays there.
         // A test instance (CRA_TEST_SCREEN) keeps every window on its display.
         if TestScreen.screen != nil {
-            if session.frame == nil { window.centerOnTestScreen() } else { window.setFrame(TestScreen.place(frame), display: false) }
-        } else if session.frame != nil, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) {
-            window.setFrame(frame, display: false)
+            if savedFrame == nil { window.centerOnTestScreen() } else { window.setFrame(TestScreen.place(frame), display: false) }
+        } else if let savedFrame {
+            // A sliver of page can remain visible after unplugging a display while
+            // the entire title bar is stranded. Keep spanning windows with a reachable title bar.
+            let titleBar = CGRect(x: savedFrame.minX, y: savedFrame.maxY - 28, width: savedFrame.width, height: 28)
+            if NSScreen.screens.contains(where: {
+                let visible = $0.visibleFrame.intersection(titleBar)
+                return visible.width >= 64 && visible.height >= 14
+            }) {
+                window.setFrame(savedFrame, display: false)
+            } else if let screen = NSScreen.main ?? NSScreen.screens.first {
+                let room = screen.visibleFrame
+                let width = min(savedFrame.width, room.width), height = min(savedFrame.height, room.height)
+                window.setFrame(NSRect(x: room.midX - width / 2, y: room.midY - height / 2,
+                                       width: width, height: height), display: false)
+            }
         } else {
             window.center()
         }

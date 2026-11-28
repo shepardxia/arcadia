@@ -224,9 +224,13 @@ enum EaselWebExport {
                     content["formats"] = runs.flatMap { run -> [JSON] in
                         let marks = [("bold", run.bold), ("italic", run.italic), ("underline", run.underline),
                                      ("strikethrough", run.strikethrough == true)]
-                        return marks.compactMap { name, enabled in
+                        var formats: [JSON] = marks.compactMap { name, enabled in
                             enabled ? ["type": name, "location": run.start, "length": run.length] : nil
                         }
+                        if let url = run.link.flatMap(Easel.webAddress) {
+                            formats.append(["type": "link", "url": url, "location": run.start, "length": run.length])
+                        }
+                        return formats
                     }
                 }
             case .ellipse: content = ["type": "shape", "kind": "circle"]

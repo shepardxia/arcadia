@@ -380,7 +380,9 @@ final class ImportFlowModel {
     }
 
     /// Dia 1.55 encrypts its sidebar with the same Keychain secret as passwords and cookies.
-    var unlockReadsSidebar: Bool { source?.kind == .dia && DiaImporter.hasEncryptedSidebar }
+    var unlockReadsSidebar: Bool {
+        !retryingCredentials && source?.kind == .dia && DiaImporter.hasEncryptedSidebar
+    }
 
     /// Reads the Keychain secret (macOS asks for the login password) and
     /// decrypts the picked profiles' passwords and cookies, then moves on.
@@ -460,8 +462,8 @@ final class ImportFlowModel {
             switch result {
             case .success(let export):
                 exportFileName = url.lastPathComponent
-                if kind == .safari { setPlan(export.plan) }
-                exportTopSites = export.topSites
+                if kind == .safari && !retryingCredentials { setPlan(export.plan) }
+                if !retryingCredentials { exportTopSites = export.topSites }
                 credentials = ImportedCredentials(logins: export.logins)
                 credentialsAttempted = !export.logins.isEmpty
             case .failure(let e):
@@ -473,7 +475,7 @@ final class ImportFlowModel {
 
     func clearExport() {
         exportReadID = nil
-        exportTopSites = []
+        if !retryingCredentials { exportTopSites = [] }
         exportFileName = nil
         exportError = nil
         credentials = ImportedCredentials()

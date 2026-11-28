@@ -139,7 +139,7 @@ enum ChromiumImporter {
         let version = le32(b, 4)
         guard version == 1 || version == 3 else { skip(.unreadable("Open tabs", file: file)); return [] }   // 2 and 4 are encrypted
         struct Tab { var window: Int32 = 0; var index: Int32 = 0; var selected: Int32 = -1; var navs: [Int32: (url: String, title: String, entry: Data)] = [:] }
-        var tabs: [Int32: Tab] = [:], closedTabs = Set<Int32>(), closedWindows = Set<Int32>()
+        var tabs: [Int32: Tab] = [:], closedWindows = Set<Int32>()
         var p = 8
         while p + 3 <= b.count {
             let size = Int(UInt16(b[p]) | UInt16(b[p + 1]) << 8)
@@ -182,14 +182,16 @@ enum ChromiumImporter {
                 tabs[tab, default: Tab()].navs[idx] = (url, title, entry)
             case 7 where body.count >= 8:   // SetSelectedNavigationIndex {tab, index}
                 tabs[le32s(body, 0), default: Tab()].selected = le32s(body, 4)
-            case 16 where body.count >= 4:  // TabClosed
-                closedTabs.insert(le32s(body, 0))
+            case 9 where body.count == 8:   // SetWindowType declares a restored window.
+                closedWindows.remove(le32s(body, 0))
+            case 16 where body.count >= 4:  // TabClosed discards the state accumulated so far.
+                tabs.removeValue(forKey: le32s(body, 0))
             case 17 where body.count >= 4:  // WindowClosed
                 closedWindows.insert(le32s(body, 0))
             default: break
             }
         }
-        return tabs.filter { !closedTabs.contains($0.key) && !closedWindows.contains($0.value.window) }
+        return tabs.filter { !closedWindows.contains($0.value.window) }
             .sorted { ($0.value.window, $0.value.index) < ($1.value.window, $1.value.index) }
             .compactMap { id, t -> ImportedItem? in
                 // Chromium restores the first surviving entry at or after the selected index.

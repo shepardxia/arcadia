@@ -1,6 +1,30 @@
 {
  "lastFocusedSpaceID": "work",
- "windows": [{"focusedSpaceID": "work", "spacesWithCollapsedPinnedSections": ["home"]}],
+ "windows": [
+  {
+   "focusedSpaceID": "work",
+   "spacesWithCollapsedPinnedSections": [
+    "home"
+   ],
+   "contents": {
+    "splitViewState": {
+     "windowContentIDs": [
+      "pane1",
+      "pane2"
+     ],
+     "focusedContentID": "pane2"
+    },
+    "windowContentSidebarItemMap": {
+     "keysToValues": [
+      "pane1",
+      "work-s1",
+      "pane2",
+      "work-s2"
+     ]
+    }
+   }
+  }
+ ],
  "sidebarViewPreferences": {
   "sidebarWidth": 280.0
  }

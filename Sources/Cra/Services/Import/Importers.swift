@@ -125,6 +125,7 @@ struct ImportedSettings {
 struct ImportPlan {
     var source: String
     var lastFocusedSpaceID: String?
+    var selectedItemBySpace: [String: String] = [:]
     var collapsedPinnedSpaces: Set<String> = []
     var spaces: [ImportedSpace] = []
     /// Favorites that belong to no imported space; they go to the focused space.
@@ -426,6 +427,18 @@ enum ArcImporter {
             plan.settings.sidebarWidth = prefs?["sidebarWidth"] as? Double
             let windows = wroot["windows"] as? [[String: Any]] ?? []
             plan.lastFocusedSpaceID = wroot["lastFocusedSpaceID"] as? String ?? windows.first?["focusedSpaceID"] as? String
+            for window in windows {
+                guard let space = window["focusedSpaceID"] as? String, plan.selectedItemBySpace[space] == nil,
+                      let contents = window["contents"] as? [String: Any],
+                      let layout = contents["splitViewState"] as? [String: Any],
+                      let focus = layout["focusedContentID"] as? String,
+                      let map = contents["windowContentSidebarItemMap"] as? [String: Any],
+                      let pairs = map["keysToValues"] as? [String] else { continue }
+                for index in stride(from: 0, to: pairs.count - 1, by: 2) where pairs[index] == focus {
+                    plan.selectedItemBySpace[space] = pairs[index + 1]
+                    break
+                }
+            }
             if let focused = plan.lastFocusedSpaceID,
                let window = windows.first(where: { $0["focusedSpaceID"] as? String == focused }) {
                 plan.collapsedPinnedSpaces = Set(window["spacesWithCollapsedPinnedSections"] as? [String] ?? [])
@@ -872,9 +885,16 @@ extension SidebarStore {
             result.preferredSpaceID = id
         }
         let collapsed = Set(plan.collapsedPinnedSpaces.compactMap { importedIDs[$0] }).intersection(newSpaces)
-        if !collapsed.isEmpty {
+        var selections: [UUID: UUID] = [:]
+        for (sourceSpace, sourceItem) in plan.selectedItemBySpace {
+            guard let space = importedIDs[sourceSpace], newSpaces.contains(space),
+                  let tab = importedTabs[sourceItem]?.first(where: { isInSpace($0, space) }) else { continue }
+            selections[space] = tab
+        }
+        if !collapsed.isEmpty || !selections.isEmpty {
             updateWindow(lastNormalWindowID) { window in
-                window.collapsedPinnedSpaces = (window.collapsedPinnedSpaces ?? []).union(collapsed)
+                if !collapsed.isEmpty { window.collapsedPinnedSpaces = (window.collapsedPinnedSpaces ?? []).union(collapsed) }
+                window.selectedTabPerSpace.merge(selections) { _, imported in imported }
             }
         }
         for id in replacing { deleteSpace(id) }

@@ -117,12 +117,12 @@
       if (!Number.isSafeInteger(run.start) || !Number.isSafeInteger(run.length) || run.start < offset ||
           run.length <= 0 || run.start + run.length > content.string.length) continue;
       text.append(content.string.slice(offset, run.start));
-      const span = document.createElement("span");
-      span.textContent = content.string.slice(run.start, run.start + run.length);
-      if (run.bold) span.style.fontWeight = "bold";
-      if (run.italic) span.style.fontStyle = "italic";
-      if (run.underline) span.style.textDecoration = "underline";
-      text.append(span);
+      const formats = [];
+      for (const type of ["bold", "italic", "underline", "strikethrough"]) {
+        if (run[type]) formats.push({ type });
+      }
+      if (run.link) formats.push({ type: "link", url: run.link });
+      text.append(renderRun(content.string.slice(run.start, run.start + run.length), formats));
       offset = run.start + run.length;
     }
     text.append(content.string.slice(offset));

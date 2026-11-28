@@ -3477,8 +3477,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     func separatePinnedTab(_ id: UUID) {
         guard let t = store.item(id)?.tab, store.isPinned(id), t.url != t.savedURL else { return }
         let page = store.createTab(url: t.url, title: t.savedTitle, in: store.spaceID(ofItem: id, window: windowID), select: false, index: 0, window: windowID)
-        app.mainWindows.first { $0.browsers.runtime(for: id) != nil }?.browsers.movePinnedPage(id, to: page.id)
-        resetPinnedTab(id)
+        moveSeparatedPage(id, to: page.id)
         store.selectTab(id, window: windowID)
     }
 
@@ -3491,11 +3490,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         let page = store.createTab(url: t.url, title: t.savedTitle, in: store.spaceID(ofItem: id, window: windowID), select: false, index: 0, window: windowID)
         store.markDuplicateRead(page.id)
         if t.url != t.savedURL {
-            app.mainWindows.first { $0.browsers.runtime(for: id) != nil }?.browsers.movePinnedPage(id, to: page.id)
-            resetPinnedTab(id)
+            moveSeparatedPage(id, to: page.id)
         }
         store.selectTab(id, window: windowID)
         CraLog.note("favorite separated: page to a new Today tab at the top, favorite \(t.url != t.savedURL ? "back on its pinned page" : "kept")")
+    }
+
+    private func moveSeparatedPage(_ id: UUID, to destination: UUID) {
+        if store.item(id)?.tab?.muted == true { store.setMuted(destination, true) }
+        app.mainWindows.first { $0.browsers.runtime(for: id) != nil }?.browsers.movePinnedPage(id, to: destination)
+        resetPinnedTab(id)
     }
 
     /// Edit Pinned URL… (#54): Arc's dialog with the pinned URL. A page showing the old

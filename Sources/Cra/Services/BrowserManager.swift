@@ -338,7 +338,15 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
               inRightProfile(current), store.profilePath(item: destination) == store.profilePath(item: id),
               store.isIncognito(item: destination) == current.browser.isIncognito,
               let page = release(id) else { return }
-        adopt(page.browser, for: destination, from: "the pinned tab's")
+        let moved = adopt(page.browser, for: destination, from: "the pinned tab's")
+        moved.snapshot = page.snapshot
+        moved.backgroundColor = page.backgroundColor
+        moved.soundPlaying = page.soundPlaying
+        moved.audibleAt = page.audibleAt
+        if !page.themeColor.isEmpty {
+            moved.themeColor = page.themeColor
+            store.setThemeColor(destination, page.themeColor)
+        }
     }
 
     private func transferDownloadSource(_ browser: CraBrowser, tab: UUID) {

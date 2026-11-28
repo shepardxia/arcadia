@@ -222,6 +222,10 @@ final class FloatingSidebarController {
     /// the pointer 100 pt left of the window, another app activated, back in 85 ms later). Over the
     /// window it stays as it did.
     func resignedActive(pointerAt p: CGPoint) {
+        // Time spent in another app cannot count toward hovering over this window.
+        dwell.reset()
+        offEdge.reset()
+        if staged { unstage() }
         guard !shell.bounds.contains(p) else { return }
         requestAutomaticHide()
     }

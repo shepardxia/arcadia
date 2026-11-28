@@ -19,6 +19,7 @@ final class GettingStartedBrowser: NativeBrowser {
     init(frame: NSRect, delegate: CraBrowserDelegate?, shortcuts: @escaping () -> Void, help: @escaping () -> Void) {
         let playlist = LessonPlaylist()
         let host = LessonHostingView(rootView: ArcBasics(playlist: playlist, shortcuts: shortcuts, help: help))
+        host.safeAreaRegions = []
         host.frame = frame
         super.init(content: host, address: Self.address, delegate: delegate)
     }
@@ -248,7 +249,7 @@ private struct ArcBasics: View {
                         Image(nsImage: glow).resizable().offset(y: geometry.size.height * 0.32).opacity(0.66)
                     }
                     if let grain = ArcLesson.artwork?.image(forResource: "grain-no-blend") {
-                        Image(nsImage: grain).resizable(resizingMode: .tile).opacity(0.18)
+                        Image(nsImage: grain).resizable(resizingMode: .tile).opacity(0.45)
                     }
                 }
             }

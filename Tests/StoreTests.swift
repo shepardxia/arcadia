@@ -1655,6 +1655,8 @@ enum StoreTests {
         store.settings.autoArchive = .twelveHours
         let idle = store.createTab(url: "https://example.com/idle", select: false)
         let shown = store.createTab(url: "https://example.com/shown", select: true)
+        let companion = store.createTab(url: "https://example.com/companion", select: false)
+        let split = store.createSplit(with: [shown.id, companion.id])
         composition.startPeriodicWork {}
         func archived(_ id: UUID) -> Bool { store.item(id) == nil }
         clock.advance(by: 12 * 3600 - 1)
@@ -1664,6 +1666,8 @@ enum StoreTests {
         clock.advance(by: AppComposition.autoArchiveInterval + 1)
         expect(archived(idle.id), "the next pass after the threshold archives it")
         expect(!archived(shown.id), "the selected tab is never archived")
+        expect(split.flatMap { store.item($0.id) }?.children == [shown.id, companion.id],
+               "both visible panes survive the archive pass in their original split")
         store.settings.autoArchiveEnabled = false
         let later = store.createTab(url: "https://example.com/later", select: false)
         clock.advance(by: 48 * 3600)

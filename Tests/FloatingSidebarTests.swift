@@ -422,6 +422,15 @@ enum FloatingSidebarTests {
         sidebar.resignedActive(pointerAt: CGPoint(x: 120, y: mid))
         expect(sidebar.isShown, "with the pointer over the window it stays, as before")
         sidebar.hide(animated: false)
+        sample(4, mid, at: 537)
+        expect(sidebar.staged, "entering the edge starts the reveal")
+        sidebar.resignedActive(pointerAt: CGPoint(x: 4, y: mid))
+        expect(!sidebar.staged && !shell.sidebarDetached, "switching apps cancels the pending reveal")
+        sample(4, mid, at: 538)
+        expect(sidebar.staged && !sidebar.isShown, "returning to the edge starts a fresh wait")
+        sample(4, mid, at: 538.12)
+        expect(sidebar.isShown, "the sidebar reveals after the fresh wait")
+        sidebar.hide(animated: false)
         // Only the key window's sidebar comes out, out there as at the edge (#82).
         sidebar.keyWindow = { nil }
         sample(300, mid, at: 540)

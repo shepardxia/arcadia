@@ -3173,7 +3173,8 @@ final class SidebarStore {
     func runAutoArchive() -> Int {
         var count = 0
         for space in orderedSpaces {
-            let selected = Set(prefs.windows.compactMap { $0.selectedTabPerSpace[space.id] })
+            let selections = prefs.windows.compactMap { $0.selectedTabPerSpace[space.id] }
+            let selected = Set(selections.flatMap { paneTabIDs(for: $0) })
             let today = tabs(under: space.todayContainerID).map { AutoArchive.Tab(id: $0.id, lastActive: $0.tab?.timeLastActiveAt ?? $0.createdAt) }
             let due = AutoArchive.due(today, selected: selected, choice: settings.autoArchive(profileID: space.profileID), now: clock.now)
             if !isIncognito(space: space.id) { count += due.filter { items[$0]?.isEmptyTab == false }.count }

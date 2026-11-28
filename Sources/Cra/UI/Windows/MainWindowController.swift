@@ -489,16 +489,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         }
         sidebarActions.goBack = { [weak self] in
             guard let self else { return }
-            guard let peek = self.sidebarPeek else { self.commandClicked ? self.openHistoryInNewTab(.back) : self.goBack(); return }
+            if self.commandClicked { self.openHistoryInNewTab(.back); return }
+            guard let peek = self.sidebarPeek else { self.goBack(); return }
             peek.goBack()
             peek.focusPage()
         }
         sidebarActions.goForward = { [weak self] in
             guard let self else { return }
-            guard let peek = self.sidebarPeek else {
-                if self.commandClicked { self.openHistoryInNewTab(.forward) } else { self.currentBrowser?.goForward() }
-                return
-            }
+            if self.commandClicked { self.openHistoryInNewTab(.forward); return }
+            guard let peek = self.sidebarPeek else { self.currentBrowser?.goForward(); return }
             peek.browser?.goForward()
             peek.focusPage()
         }
@@ -3285,14 +3284,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// front by default) opens in a new tab that comes to the front, where new tabs go, opened from
     /// `tab`; `tab` stays on its page, as in Arc. Logs "history new tab: <direction> <address>".
     func openHistoryInNewTab(_ direction: BackForwardMenu.Direction, from tab: UUID? = nil) {
-        guard let id = tab ?? browsers.visibleTabID, let b = browsers.runtime(for: id)?.browser,
+        let peek = tab == nil ? sidebarPeek : nil
+        guard let id = tab ?? browsers.visibleTabID, let b = peek?.browser ?? browsers.runtime(for: id)?.browser,
               let space = store.spaceID(ofItem: id, window: windowID) else { return }
         let profile = store.profileID(space: space)
+        let fromPeek = peek != nil
+        if fromPeek, peek?.browser !== b { return }
         let navigation = b.navigationStarts
         b.sendDevToolsMethod("Page.getNavigationHistory", params: "{}") { [weak self, weak b] result, _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isTornDown, !self.isPutAway, let b, b.navigationStarts == navigation,
-                      self.browsers.runtime(for: id)?.browser === b, self.store.isInSpace(id, space),
+                      (fromPeek ? self.sidebarPeek?.browser === b : self.browsers.runtime(for: id)?.browser === b),
+                      self.store.isInSpace(id, space),
                       self.store.profileID(space: space) == profile, let result, let page = BackForwardMenu.newTabPage(history: result, direction: direction) else { return }
                 self.store.createTab(url: page.url, title: page.title, in: space,
                                      select: self.focusedSpaceID == space && self.selectedTabID == id,

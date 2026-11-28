@@ -917,8 +917,14 @@ final class CommandBarRowView: NSView {
             deleteTile.frame = NSRect(x: right - 24, y: (h - 24) / 2, width: 24, height: 24)
             right -= 24 + 10
         }
+        let x: CGFloat = 10 + 24 + 8
+        let ls = label.intrinsicContentSize
         if !trailing.stringValue.isEmpty {
-            let tw = ceil(trailing.attributedStringValue.size().width)
+            // A long Space name shares the row with the page title. A short title
+            // gives its unused room back to the Space name.
+            let textRoom = max(0, right - x - 14 - 8)
+            let titleRoom = min(ls.width, textRoom / 2)
+            let tw = min(ceil(trailing.attributedStringValue.size().width), textRoom - titleRoom)
             let th = trailing.intrinsicContentSize.height
             trailing.frame = NSRect(x: right - tw - SidebarText.inset, y: (h - th) / 2, width: tw + 2 * SidebarText.inset, height: th)
             right -= tw + 14
@@ -926,8 +932,6 @@ final class CommandBarRowView: NSView {
             // The empty label still takes its spacing in the HStack.
             right -= 14
         }
-        let x: CGFloat = 10 + 24 + 8
-        let ls = label.intrinsicContentSize
         let available = max(0, right - 8 - x)
         let width = destinationBox.isHidden ? available : min(ls.width, available * 0.65)
         label.frame = NSRect(x: x - SidebarText.inset, y: (h - ls.height) / 2 - (browserLiteral ? 1 : 0), width: width + 2 * SidebarText.inset, height: ls.height)

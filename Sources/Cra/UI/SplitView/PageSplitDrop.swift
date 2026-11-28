@@ -46,6 +46,12 @@ final class PageSplitDrop: PageDropTarget {
 
     func pageDragUpdated(_ info: NSDraggingInfo) -> NSDragOperation? {
         exitPending += 1
+        if let cardDrag, cardDrag != info.draggingSequenceNumber {
+            _ = clear(nil)
+            savedImages.removeAll()
+            savedFrames.removeAll()
+            self.cardDrag = nil
+        }
         guard let owner, let shell = owner.shell, let payload = Self.payload(on: info.draggingPasteboard, source: info.draggingSource) else { return clear(info) }
         let store = owner.store
         var layout = shell.dropLayout
@@ -95,7 +101,10 @@ final class PageSplitDrop: PageDropTarget {
     /// The drag left: the page under it may take it at once, and the shell's own view may take
     /// it in the same pass, so the region waits a turn of the run loop before it goes.
     func pageDragExited(_ info: NSDraggingInfo?) {
-        if let info { restoreCard(info) }
+        if let info {
+            guard cardDrag == info.draggingSequenceNumber else { return }
+            restoreCard(info)
+        }
         if current != nil { CraLog.note("splitDrop: exited") }
         exitPending += 1
         let mark = exitPending
@@ -106,6 +115,7 @@ final class PageSplitDrop: PageDropTarget {
     }
 
     func pageDragPerform(_ info: NSDraggingInfo) -> Bool {
+        guard cardDrag == info.draggingSequenceNumber else { return false }
         CraLog.note("splitDrop: perform \(current.map(Self.describe) ?? "nothing")")
         defer { savedImages = [:]; savedFrames = [:]; cardDrag = nil }
         guard let owner, let target = current, let payload = Self.payload(on: info.draggingPasteboard, source: info.draggingSource) else {
@@ -291,7 +301,6 @@ final class PageSplitDrop: PageDropTarget {
 
     private func showCard(_ info: NSDraggingInfo, for payload: Payload) {
         guard let owner else { return }
-        if cardDrag != info.draggingSequenceNumber { savedImages = [:]; savedFrames = [:] }
         guard savedImages.isEmpty else { return }
         cardDrag = info.draggingSequenceNumber
         let title: String

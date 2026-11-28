@@ -845,6 +845,11 @@ final class ShellView: NSView {
         sampleSidebarPointer(event)
     }
 
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        sampleSidebarPointer(event)
+    }
+
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         // A page child window can take tracking before the next poll. Finish the
@@ -853,7 +858,7 @@ final class ShellView: NSView {
     }
 
     private func sampleSidebarPointer(_ event: NSEvent) {
-        guard FloatingSidebarGeometry.mayReveal(sidebarShown: sidebarVisible, pageFullscreen: contentFullscreen) else { return }
+        guard NSApp.isActive, FloatingSidebarGeometry.mayReveal(sidebarShown: sidebarVisible, pageFullscreen: contentFullscreen) else { return }
         onSidebarPointerMove?(convert(event.locationInWindow, from: nil))
     }
 

@@ -1,4 +1,5 @@
 import AppKit
+import WebKit
 import Observation
 import UniformTypeIdentifiers
 
@@ -237,6 +238,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     private(set) var picked: [UUID] = [] {
         didSet {
             guard picked != oldValue else { return }
+            stopVideo()
             if !picked.isEmpty { titlePicked = false }
             needsDisplay = true; placeSizePill(); window?.invalidateCursorRects(for: self)
         }
@@ -252,6 +254,24 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     /// ⌘ or ⇧ was held when the drag started.
     private var extending = false
     /// A plain click on an item of a picked group: it alone is picked if the click doesn't become a drag.
+    private var videoPlayer: WKWebView?
+
+    private func stopVideo() {
+        videoPlayer?.stopLoading()
+        videoPlayer?.removeFromSuperview()
+        videoPlayer = nil
+    }
+
+    private func playVideo(_ url: URL, in card: NSRect) {
+        stopVideo()
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let player = WKWebView(frame: EaselCards.linkPictureRect(in: card), configuration: configuration)
+        videoPlayer = player
+        addSubview(player)
+        player.load(URLRequest(url: url))
+    }
+
     private var liveClickOnUp: UUID?
     private var soloOnUp: UUID?
     /// A corner of the picked item being dragged (Arc's AspectRatioControlPoints).
@@ -389,6 +409,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
 
     private func show(_ easel: Easel, notify: Bool = true) {
+        stopVideo()
         document = easel
         let ids = Set(easel.items.map(\.id))
         for (id, f) in texts where !ids.contains(id) { f.removeFromSuperview(); texts[id] = nil }
@@ -678,6 +699,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     override func mouseDragged(with event: NSEvent) {
         guard let start = dragStart, let last = dragLast else { return }
         liveClickOnUp = nil
+        stopVideo()
         // An edit near the edge scrolls the visible page.
         autoscroll(with: event)
         defer { onDragged() }
@@ -742,6 +764,16 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         switch tool {
         case .pointer:
             let p = point(event)
+            if event.clickCount == 1, !extending, dragBefore == nil, let start = dragStart,
+               let hit = document.item(at: p), hit.id == selected, case .link(let link) = hit.kind,
+               Easel.isVideo(link.url) {
+                let card = rect(hit.frame)
+                let play = EaselCards.playButtonRect(in: card)
+                if play.contains(NSPoint(x: start.x, y: start.y)), play.contains(NSPoint(x: p.x, y: p.y)) {
+                    if let url = Easel.youtubePlayerURL(link.url) { playVideo(url, in: card) }
+                    else { openURL(link.url) }
+                }
+            }
             if let id = liveClickOnUp, id == selected, let hit = document.item(at: p), hit.id == id,
                let live = lives[id], let image = liveImages[id], case .capture(let capture) = hit.kind, let area = capture.area,
                let local = EaselCards.pointInCapture(p, area: area, imageSize: image.size, card: rect(hit.frame)) {
@@ -754,6 +786,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             if let before = dragBefore, before != document {
                 history.record(before, resizing == nil ? "Move" : "Resize")
                 onChange(document)
+                syncLives()
                 window?.invalidateCursorRects(for: self)
             }
         case .freehand:
@@ -1089,6 +1122,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
 
     func closeLives() {
+        stopVideo()
         for live in lives.values { live.close() }
         lives = [:]
         liveImages = [:]

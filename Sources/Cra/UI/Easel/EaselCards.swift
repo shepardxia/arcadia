@@ -14,6 +14,16 @@ enum EaselCards {
 
     // MARK: Link
 
+    static func linkPictureRect(in card: NSRect) -> NSRect {
+        NSRect(x: card.minX, y: card.minY, width: card.width, height: max(0, card.height - Easel.linkBarHeight))
+    }
+
+    static func playButtonRect(in card: NSRect) -> NSRect {
+        let top = linkPictureRect(in: card)
+        guard top.height > 60 else { return .zero }
+        return NSRect(x: top.midX - 28, y: top.midY - 28, width: 56, height: 56)
+    }
+
     /// Arc 1.172.2's link card (EaselLinkView, measured 11 Nov 2026 at 2x): 10 pt corners and a
     /// 1.5 pt #686A6B border; the page's picture fills the top (cropped to fill), then a 59 pt black
     /// bar: the site's icon (26 pt, 17 pt in), the title (21 pt medium, #D8D8D8, one line) and a
@@ -29,7 +39,7 @@ enum EaselCards {
         if let picture { drawCovering(picture, in: top) }
         NSGraphicsContext.restoreGraphicsState()
         if Easel.isVideo(link.url), top.height > 60 {
-            let disc = NSRect(x: top.midX - 28, y: top.midY - 28, width: 56, height: 56)
+            let disc = playButtonRect(in: r)
             NSColor(white: 0, alpha: 0.55).setFill(); NSBezierPath(ovalIn: disc).fill()
             let play = NSBezierPath()
             play.move(to: NSPoint(x: disc.minX + 22, y: disc.minY + 16)); play.line(to: NSPoint(x: disc.minX + 22, y: disc.maxY - 16))

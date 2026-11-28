@@ -158,6 +158,27 @@ extension Easel {
         return ["youtube.com", "youtu.be", "m.youtube.com", "vimeo.com", "player.vimeo.com", "twitch.tv", "dailymotion.com"].contains(h)
     }
 
+    public static func youtubePlayerURL(_ address: String) -> URL? {
+        guard let components = URLComponents(string: address),
+              let host = components.host?.lowercased(),
+              ["http", "https"].contains(components.scheme?.lowercased() ?? "") else { return nil }
+        let parts = components.path.split(separator: "/").map(String.init)
+        let id: String?
+        switch host {
+        case "youtu.be", "www.youtu.be": id = parts.first
+        case "youtube.com", "www.youtube.com", "m.youtube.com":
+            if parts.first == "watch" {
+                id = components.queryItems?.first { $0.name == "v" }?.value
+            } else {
+                id = parts.count == 2 && ["shorts", "embed", "live", "v"].contains(parts[0]) ? parts[1] : nil
+            }
+        default: return nil
+        }
+        guard let id, !id.isEmpty, id.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0)
+            || (48...57).contains($0) || $0 == 45 || $0 == 95 }) else { return nil }
+        return URL(string: "https://www.youtube.com/embed/\(id)?autoplay=1")
+    }
+
     /// Where the live page goes so that `capture.area` fills `frame`: the page's view at the
     /// capture's viewport size, scaled by the card's zoom, offset so the area sits on the card.
     /// The page is scrolled to `capture.scroll` first.

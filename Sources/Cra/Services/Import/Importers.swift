@@ -23,12 +23,15 @@ struct ImportedItem {
     /// The source's list a favorite came from, when it isn't its space's (Arc: the Top Apps
     /// container a space shows or borrows). The favorites tile counts each list once.
     var favoritesList: String?
+    var unread = false
+    var folderSymbol: FolderSymbol?
 }
 
 struct ImportedSplit {
     var orientation: SplitOrientation
     var focusIndex: Int?
     var widths: [Double?]
+    var icon: SpaceIcon
 }
 
 struct ImportedSpace {
@@ -268,6 +271,11 @@ enum ArcImporter {
         // What `convert` leaves out, taken by the list being converted.
         var refused: [ImportSkip] = []
 
+        func icon(_ record: [String: Any]) -> SpaceIcon {
+            let type = (record["customInfo"] as? [String: Any])?["iconType"] as? [String: Any]
+            return ArcSpaceIcon.icon(type, symbolExists: { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil })
+        }
+
         var ancestors = Set<String>()
         func convert(_ id: String) -> ImportedItem? {
             guard ancestors.insert(id).inserted else { return nil }
@@ -282,12 +290,14 @@ enum ArcImporter {
                     return nil
                 }
                 return ImportedItem(customTitle: custom, pageTitle: tab["savedTitle"] as? String ?? "", url: u, createdAt: created,
-                                    faviconPath: faviconFile(forItemID: id), liveItemURL: tagged(tab["liveItemID"], "url"))
+                                    faviconPath: faviconFile(forItemID: id), liveItemURL: tagged(tab["liveItemID"], "url"),
+                                    unread: it["isUnread"] as? Bool ?? false)
             }
             if let list = dataDict["list"] as? [String: Any] {
+                let symbol = icon(list).symbol.flatMap { name in FolderSymbol.allCases.first { $0.spaceSymbol == name } }
                 return ImportedItem(customTitle: custom, pageTitle: custom ?? "Folder", url: nil, isFolder: true,
                                     children: childIDs.compactMap(convert), createdAt: created,
-                                    liveFolder: liveFolder(list["automaticLiveFolderData"]))
+                                    liveFolder: liveFolder(list["automaticLiveFolderData"]), folderSymbol: symbol)
             }
             if let layout = dataDict["splitView"] as? [String: Any] {
                 let panes = childIDs.compactMap { id in convert(id).map { (id, $0) } }
@@ -304,7 +314,7 @@ enum ArcImporter {
                 }
                 let split = ImportedSplit(orientation: (layout["layoutOrientation"] as? String).flatMap(SplitOrientation.init(rawValue:)) ?? .horizontal,
                                           focusIndex: panes.firstIndex { $0.0 == layout["focusItemID"] as? String },
-                                          widths: panes.map { widths[$0.0] })
+                                          widths: panes.map { widths[$0.0] }, icon: icon(layout))
                 return ImportedItem(customTitle: custom, pageTitle: "Split", split: split, children: panes.map { $0.1 }, createdAt: created)
             }
             if dataDict["tabGroup"] != nil {
@@ -335,8 +345,7 @@ enum ArcImporter {
             let title = space["title"] as? String ?? "Space"
             spaceTitleByID[sid] = title
             // An emoji, an Icon-tab glyph as Cra's symbol in that slot, or no icon (a dot, #252).
-            let icon = ArcSpaceIcon.icon((space["customInfo"] as? [String: Any])?["iconType"] as? [String: Any],
-                                         symbolExists: { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil })
+            let icon = icon(space)
             var pinnedID: String?, todayID: String?
             if let ids = space["containerIDs"] as? [Any] {
                 var i = 0
@@ -690,10 +699,12 @@ extension SidebarStore {
         func insertTab(_ it: ImportedItem, url: String, parent: UUID, pinned: Bool) -> UUID {
             var tab = SidebarItem.tab(url, title: it.pageTitle, parent: parent)
             tab.title = it.customTitle
+            tab.isUnread = it.unread
             tab.createdAt = it.createdAt
             // An open tab was alive in the other browser: auto-archive counts from the import,
             // not from when the tab was made (Dia keeps tabs for weeks with auto-clean off).
             if var t = tab.tab {
+                if pinned { t.makeCurrentPageHome() }
                 t.timeLastActiveAt = pinned ? it.createdAt : clock.now
                 if self.items[parent]?.isLiveFolder == true { t.liveItemURL = it.liveItemURL }
                 if let key = ownIconKey(it.faviconPath, url: it.url, tabID: tab.id) { t.faviconKey = key }
@@ -723,6 +734,7 @@ extension SidebarStore {
                     row.title = it.customTitle
                     insertItem(row, into: parent, at: nil)
                     var data = SplitData()
+                    data.icon = layout.icon
                     data.orientation = layout.orientation
                     for (index, pane) in it.children.enumerated() {
                         guard let url = pane.url else { continue }
@@ -739,6 +751,7 @@ extension SidebarStore {
                         folder = existing
                     } else {
                         folder = createFolder(named: name, in: parent)
+                        self.items[folder.id]?.folderSymbol = it.folderSymbol
                         setExpanded(folder.id, false)
                         result.folders += 1
                     }

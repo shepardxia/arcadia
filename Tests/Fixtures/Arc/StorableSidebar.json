@@ -141,7 +141,7 @@
       "originatingDevice": "FIXTURE",
       "createdAt": 800000000.0,
       "data": {
-       "list": {}
+       "list": {"customInfo": {"iconType": {"icon": "star"}}}
       }
      },
      "home-p1",
@@ -168,7 +168,7 @@
       "title": "My blog",
       "parentID": "home-folder",
       "childrenIds": [],
-      "isUnread": false,
+      "isUnread": true,
       "originatingDevice": "FIXTURE",
       "createdAt": 800000000.0,
       "data": {
@@ -312,6 +312,7 @@
       "data": {
        "splitView": {
         "layoutOrientation": "vertical",
+        "customInfo": {"iconType": {"emoji_v2": "📚"}},
         "itemWidthFactors": ["work-s1", 0.35, "work-s2", 0.65],
         "focusItemID": "work-s2"
        }

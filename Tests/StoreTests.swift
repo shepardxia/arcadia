@@ -182,8 +182,13 @@ enum StoreTests {
         expect(titles.contains("Home") && titles.contains("Work"), "the imported spaces are in the sidebar")
         expect(composition.store.integrityProblems().isEmpty, "the imported sidebar is sound")
         let importedWork = composition.store.orderedSpaces.first { $0.title == "Work" }!
+        let importedHome = composition.store.orderedSpaces.first { $0.title == "Home" }!
+        let reading = composition.store.children(of: importedHome.pinnedContainerID).first { $0.isFolder }!
+        let blog = composition.store.children(of: reading.id).first { $0.title == "My blog" }!
+        expect(reading.folderSymbol == .star && blog.isUnread && blog.tab?.homeTitle == "Blog",
+               "the imported folder glyph, unread mark and pinned page title are retained")
         let split = composition.store.children(of: importedWork.todayContainerID).first { $0.isSplit }!
-        expect(split.children.count == 2 && split.split?.orientation == .vertical &&
+        expect(split.children.count == 2 && split.split?.orientation == .vertical && split.split?.icon == .emoji("📚") &&
                split.split?.focusTabID == split.children.last && split.split?.widthFactors[split.children[0]] == 0.35,
                "applying Arc’s split remaps the saved orientation, proportions and focused pane")
         arcLinkRoutes(store: composition.store)

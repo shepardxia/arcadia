@@ -350,6 +350,19 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         if titlePicked { placeSizePill() }
     }
 
+    static func arrowPath(from a: Easel.Point, to b: Easel.Point) -> NSBezierPath {
+        // Arc's CGPath+Easel arrow: two flares at the tip, 45° off the line, min(32, 0.3 × length) long.
+        let p = NSBezierPath()
+        p.move(to: NSPoint(x: a.x, y: a.y)); p.line(to: NSPoint(x: b.x, y: b.y))
+        let dx = a.x - b.x, dy = a.y - b.y, length = max(hypot(dx, dy), 1)
+        let k = min(32, 0.3 * length) / length
+        for angle in [Double.pi / 4, -Double.pi / 4] {
+            let fx = dx * k * cos(angle) - dy * k * sin(angle), fy = dx * k * sin(angle) + dy * k * cos(angle)
+            p.move(to: NSPoint(x: b.x + fx, y: b.y + fy)); p.line(to: NSPoint(x: b.x, y: b.y))
+        }
+        return p
+    }
+
     private func rect(_ r: Easel.Rect) -> NSRect { NSRect(x: r.x, y: r.y, width: r.width, height: r.height) }
     private func point(_ e: NSEvent) -> Easel.Point { let p = convert(e.locationInWindow, from: nil); return .init(p.x, p.y) }
 
@@ -508,16 +521,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         case .ellipse:
             paint(NSBezierPath(ovalIn: r), fill: true)
         case .arrow(let a, let b):
-            // Arc's CGPath+Easel arrow: two flares at the tip, 45° off the line, min(32, 0.3 × length) long.
-            let p = NSBezierPath()
-            p.move(to: NSPoint(x: a.x, y: a.y)); p.line(to: NSPoint(x: b.x, y: b.y))
-            let dx = a.x - b.x, dy = a.y - b.y, length = max(hypot(dx, dy), 1)
-            let k = min(32, 0.3 * length) / length
-            for angle in [Double.pi / 4, -Double.pi / 4] {
-                let fx = dx * k * cos(angle) - dy * k * sin(angle), fy = dx * k * sin(angle) + dy * k * cos(angle)
-                p.move(to: NSPoint(x: b.x + fx, y: b.y + fy)); p.line(to: NSPoint(x: b.x, y: b.y))
-            }
-            paint(p, fill: false)
+            paint(Self.arrowPath(from: a, to: b), fill: false)
         case .freehand(let pts):
             guard let first = pts.first else { return }
             let p = NSBezierPath()

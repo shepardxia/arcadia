@@ -203,9 +203,12 @@ enum EaselThumbnail {
         // A picture set as the easel's thumbnail stands for it on its own.
         let items = easel.thumbnailItem.map { [$0] } ?? easel.items
         guard !items.isEmpty else { cache[id] = nil; return nil }
-        let minX = items.map(\.frame.x).min()!, minY = items.map(\.frame.y).min()!
-        let maxX = items.map { $0.frame.x + $0.frame.width }.max()!, maxY = items.map { $0.frame.y + $0.frame.height }.max()!
-        let box = NSRect(x: minX, y: minY, width: max(1, maxX - minX), height: max(1, maxY - minY))
+        let box = items.reduce(NSRect.null) { bounds, item in
+            if case .arrow(let a, let b) = item.kind {
+                return bounds.union(EaselSheetView.arrowPath(from: a, to: b).bounds.insetBy(dx: -2, dy: -2))
+            }
+            return bounds.union(NSRect(x: item.frame.x, y: item.frame.y, width: max(1, item.frame.width), height: max(1, item.frame.height)))
+        }
         let side: CGFloat = 220
         let scale = min(side / box.width, side / box.height, 1)
         let size = NSSize(width: max(1, box.width * scale), height: max(1, box.height * scale))
@@ -228,7 +231,7 @@ enum EaselThumbnail {
                 case .ellipse:
                     let p = NSBezierPath(ovalIn: r); p.fill(); p.lineWidth = 3 / scale; p.stroke()
                 case .arrow(let a, let b):
-                    let p = NSBezierPath(); p.move(to: NSPoint(x: a.x, y: a.y)); p.line(to: NSPoint(x: b.x, y: b.y))
+                    let p = EaselSheetView.arrowPath(from: a, to: b)
                     p.lineWidth = 3 / scale; p.stroke()
                 case .freehand(let pts):
                     guard let first = pts.first else { continue }

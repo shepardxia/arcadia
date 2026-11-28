@@ -76,6 +76,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     private var shownLightMaterial: Bool?
     private var lastSidebarWidth: CGFloat = 0
     private var pendingSplitPane: (empty: UUID, anchor: UUID)?
+    private var historyMenuRequest: UInt64 = 0
     private var commandBarPaneID: UUID?
     private var commandBarOpenedAt = Date.distantPast
     /// The sidebar address the open bar hangs from (#663), nil while it is the centred bar.
@@ -3303,10 +3304,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         let peek = tab == nil ? sidebarPeek?.browser : nil
         guard let id = tab ?? browsers.visibleTabID, let b = peek ?? browsers.runtime(for: id)?.browser else { return }
         let forPeek = peek != nil
+        let navigation = b.navigationStarts
+        let currentPage = { [weak self, weak b] () -> CraBrowser? in
+            guard let self, let b, b.navigationStarts == navigation else { return nil }
+            if forPeek { return self.sidebarPeek?.browser === b ? b : nil }
+            if tab == nil, self.sidebarPeek != nil || self.browsers.visibleTabID != id { return nil }
+            guard self.browsers.visibleTabIDs.contains(id), self.browsers.runtime(for: id)?.browser === b else { return nil }
+            return b
+        }
+        historyMenuRequest &+= 1
+        let request = historyMenuRequest
         ArcTooltipController.shared.dismiss()
         b.sendDevToolsMethod("Page.getNavigationHistory", params: "{}") { [weak self, weak anchor] result, _ in
             MainActor.assumeIsolated {
-                guard let self, let anchor, let parent = anchor.window, let result else { return }
+                guard let self, self.historyMenuRequest == request, currentPage() != nil, let anchor, let parent = anchor.window, let result else { return }
                 let rows = BackForwardMenu.rows(history: result, direction: direction)
                 CraLog.note("back-forward menu: \(direction == .back ? "back" : "forward"), \(rows.count) rows")
                 guard !rows.isEmpty else { return }
@@ -3319,10 +3330,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                 func ink(_ c: RGB) -> NSColor { NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1) }
                 let colors = SidebarCreationMenuColors(fill: ink(tones.fill), hover: ink(tones.hover), separator: ink(tones.separator),
                                                        shortcut: ink(tones.shortcut), disabled: ink(tones.disabled))
-                let menu = BackForwardMenuView(items: items, colors: colors) { [weak self, weak b] index in
+                let menu = BackForwardMenuView(items: items, colors: colors) { [weak self] index in
                     guard let self else { return }
                     self.backForwardMenu.close()
-                    guard let index, let b = forPeek ? b : self.browsers.runtime(for: id)?.browser else { return }
+                    guard let index, self.historyMenuRequest == request, let b = currentPage() else { return }
                     if tab != nil, self.selectedTabID != id { self.store.selectTab(id, window: self.windowID) }
                     b.sendDevToolsMethod("Page.navigateToHistoryEntry", params: "{\"entryId\":\(rows[index].entryID)}") { _, error in
                         if let error { CraLog.note("back-forward menu: \(error)") }

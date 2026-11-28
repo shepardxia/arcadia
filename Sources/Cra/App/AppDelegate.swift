@@ -1109,7 +1109,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             return hidden
         }
         // From a window in full screen, the new one goes full screen on a Space of its own (#528).
-        let current = main.flatMap { m in m.window.flatMap { $0.isVisible ? (m, $0) : nil } }
+        let openerWindow = opener?.containerView.window.flatMap { window in
+            mainWindows.first { $0.window === window }
+        }
+        let current = (openerWindow ?? main).flatMap { m in m.window.flatMap { $0.isVisible ? (m, $0) : nil } }
         let placement = NewWindowPlacement.of(
             source: current?.1.frame,
             sourceFullScreen: current.map { $0.1.styleMask.contains(.fullScreen) && store.window($0.0.windowID).fullScreen } ?? false,

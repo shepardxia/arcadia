@@ -11,6 +11,7 @@ final class CommandBarController {
     var mode: CommandBarMode = .newTab
     var query = ""
     var result = SuggestionResult()
+    private(set) var hoveredIndex: Int?
     var selectedIndex = 0
     private var selectedByUser = false
     private var requestedSuggestionsForQuery = false
@@ -214,6 +215,11 @@ final class CommandBarController {
         if !allowCompletion { result.inlineCompletion = nil }
         if let i = result.items.firstIndex(where: { $0.id == selectedID }) {
             selectedIndex = i
+            let preview = i == 0 ? nil : fillText(for: result.items[i])
+            if previewText != preview {
+                previewText = preview
+                previewVersion += 1
+            }
         } else {
             selectedIndex = 0
             selectedByUser = false
@@ -429,17 +435,19 @@ final class CommandBarController {
         return true
     }
 
-    /// The pointer is over row `index`: it selects the row once the pointer has moved since the
-    /// rows last changed (CraCore HoverGate, #382).
-    func hover(row index: Int) {
-        guard hoverGate.isHover(pointerAt: NSEvent.mouseLocation), selectedIndex != index else { return }
-        selectedByUser = true
-        selectedIndex = index
+    func hover(row index: Int, inside: Bool) {
+        if inside {
+            guard result.items.indices.contains(index), hoverGate.isHover(pointerAt: NSEvent.mouseLocation) else { return }
+            if hoveredIndex != index { hoveredIndex = index }
+        } else if hoveredIndex == index {
+            hoveredIndex = nil
+        }
     }
 
     /// What the engine listed, as this window lists it. All of it: the rows past the ones in view
     /// scroll into it (#805); the banner takes a place in view, not a row.
     private func listed(_ r: SuggestionResult) -> SuggestionResult {
+        if hoveredIndex != nil { hoveredIndex = nil }
         hoverGate.listChanged(pointerAt: NSEvent.mouseLocation)
         var r = r
         r.items = r.items.map(inWindow)
@@ -448,6 +456,7 @@ final class CommandBarController {
 
     /// The list scrolled under a resting pointer (#805): the row now under it isn't hovered.
     func listScrolled() {
+        if hoveredIndex != nil { hoveredIndex = nil }
         hoverGate.listChanged(pointerAt: NSEvent.mouseLocation)
     }
 

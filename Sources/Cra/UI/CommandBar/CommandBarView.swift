@@ -334,9 +334,9 @@ final class CommandBarView: NSView {
 
         while rows.count < items.count {
             let r = CommandBarRowView()
-            r.onHover = { [weak self, weak r] in
+            r.onHover = { [weak self, weak r] inside in
                 guard let self, let r, let i = self.rows.firstIndex(where: { $0 === r }) else { return }
-                self.controller.hover(row: i)
+                self.controller.hover(row: i, inside: inside)
             }
             r.onClick = { [weak self, weak r] in
                 guard let self, let r, let i = self.rows.firstIndex(where: { $0 === r }), self.controller.result.items.indices.contains(i) else { return }
@@ -365,7 +365,7 @@ final class CommandBarView: NSView {
                 let incognito = c.engine.incognito || s.tabID.map(c.store.isIncognito(item:)) == true
                 SiteIconLoader.shared.want(.init(url: url, iconKey: s.faviconKey, preset: s.isPresetSite, incognito: incognito), into: favicons)
             }
-            r.show(s, icon: icon, selected: i == c.selectedIndex, highlight: highlight,
+            r.show(s, icon: icon, selected: i == c.selectedIndex, hovered: i == c.hoveredIndex, highlight: highlight,
                    otherSpace: s.spaceID.flatMap { $0 != c.focusedSpaceID && s.tabID != nil ? c.spaceName($0) : nil },
                    dark: dark, compact: compact, centeredBrowser: centeredBrowser, deletable: c.canDelete(row: i))
         }
@@ -678,7 +678,7 @@ enum FaviconMarks {
 }
 
 final class CommandBarRowView: NSView {
-    var onHover: () -> Void = {}
+    var onHover: (Bool) -> Void = { _ in }
     var onClick: () -> Void = {}
     /// Arc's ✕ on a visited page's row (#779).
     var onDelete: () -> Void = {}
@@ -693,6 +693,7 @@ final class CommandBarRowView: NSView {
     private let arrow = NSImageView()
     /// Arc's Delete Suggestion (#779): a 24 pt ✕ tile where the arrow goes, on the row the pointer is on.
     private let deleteTile = CommandBarDeleteTile()
+    private var rowHovered = false
     private var browserLiteral = false
     private var shown: (Suggestion, NSImage?, Bool, NSColor, String?, Bool, Bool, Bool)?
 
@@ -741,14 +742,16 @@ final class CommandBarRowView: NSView {
 
     /// `compact`: Arc's address panel from the sidebar (#663), 13 pt titles without their address.
     /// `deletable`: a visited page's row, which shows Arc's ✕ while selected (#779).
-    func show(_ s: Suggestion, icon image: NSImage?, selected: Bool, highlight: NSColor, otherSpace: String?, dark: Bool, compact: Bool = false,
+    func show(_ s: Suggestion, icon image: NSImage?, selected: Bool, hovered: Bool = false, highlight: NSColor, otherSpace: String?, dark: Bool, compact: Bool = false,
               centeredBrowser: Bool = false, deletable: Bool = false) {
         let literalRow = centeredBrowser && (s.kind == .search || s.kind == .navigate)
-        if browserLiteral == literalRow, let o = shown, o.0 == s, o.1 === image, o.2 == selected, o.3 == highlight, o.4 == otherSpace, o.5 == dark, o.6 == compact,
+        if rowHovered == hovered, browserLiteral == literalRow, let o = shown, o.0 == s, o.1 === image, o.2 == selected, o.3 == highlight, o.4 == otherSpace, o.5 == dark, o.6 == compact,
            o.7 == deletable { return }
+        rowHovered = hovered
         browserLiteral = literalRow
         shown = (s, image, selected, highlight, otherSpace, dark, compact, deletable)
-        layer?.backgroundColor = (selected ? highlight : .clear).cgColor
+        let hoverFill = (dark ? NSColor.white : .black).withAlphaComponent(0.05)
+        layer?.backgroundColor = (selected ? highlight : hovered ? hoverFill : .clear).cgColor
         // Selection changes all foregrounds too, including when reusable rows keep their content.
         // Arc 1.172.1 live (dark): titles (214,214,214), "Switch to Tab" and URLs (117,117,117), white when selected.
         let inks = CommandBarInk(dark: dark)
@@ -819,11 +822,11 @@ final class CommandBarRowView: NSView {
         // Arc: the arrow (189,189,189) on a white-5 % tile; selected, the row's colour on a white tile.
         arrow.contentTintColor = selected ? highlight.withAlphaComponent(1) : inks.accessoryForeground
         arrowBox.layer?.backgroundColor = (selected ? NSColor.white : inks.accessoryBackground).cgColor
-        deleteTile.isHidden = !(deletable && selected && !hasArrow)
+        deleteTile.isHidden = !(deletable && (selected || hovered) && !hasArrow)
         // Arc's ✕ is the arrow's tile (the reporter's Arc 1.172 capture: same 24 pt tile, same place, the arrow's
         // unselected look on a hovered row), so on the selected row it takes the arrow's selected look.
-        deleteTile.contentTintColor = highlight.withAlphaComponent(1)
-        deleteTile.layer?.backgroundColor = NSColor.white.cgColor
+        deleteTile.contentTintColor = arrow.contentTintColor
+        deleteTile.layer?.backgroundColor = arrowBox.layer?.backgroundColor
         setAccessibilityLabel([s.destinationName == nil ? label.stringValue : s.title, trailing.stringValue].filter { !$0.isEmpty }.joined(separator: ", "))
         setAccessibilitySelected(selected)
 
@@ -910,8 +913,9 @@ final class CommandBarRowView: NSView {
         }]
     }
 
-    override func mouseEntered(with event: NSEvent) { onHover() }
-    override func mouseMoved(with event: NSEvent) { onHover() }
+    override func mouseEntered(with event: NSEvent) { onHover(true) }
+    override func mouseMoved(with event: NSEvent) { onHover(true) }
+    override func mouseExited(with event: NSEvent) { onHover(false) }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick() }

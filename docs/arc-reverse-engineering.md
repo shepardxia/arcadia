@@ -201,8 +201,8 @@ Legend: [O] observed in shipped artifact or data file, [I] inference, [U] unknow
   keeps ⌘T as ⌘L (CraCore `CommandBarOpening`; scenario peek-command-t).
   The row view `CommandBar.CommandBarSuggestionRowView` keeps `isHovered` and a `trackingArea`, and its `Theme` has
   a `hoveredColor` (asset `CommandBarRowHoverBackgroundColor`) beside the selection colour, so hover in Arc's bar
-  is its own fill and not the selection. Cra's hover selects the row, and since #382 only after the pointer moves
-  from where it was when the rows last changed (CraCore `HoverGate`). Not done: Arc's separate hover fill.
+  is its own fill and not the selection. Cra uses the asset's 5% black (light) or white (dark) fill once the pointer
+  moves from where it was when the rows last changed (CraCore `HoverGate`). Arrow keys control selection.
 
 ## Key bindings (StorableKeyBindings.json + strings)
 - [O] Action = {identifier, name}; binding = {keyEquivalent, deviceIndependentModifierFlags}, priority, typeTravelTriggers;

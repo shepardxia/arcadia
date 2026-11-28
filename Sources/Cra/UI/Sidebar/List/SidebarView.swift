@@ -700,7 +700,10 @@ final class SidebarTopBarView: NSView {
             buttons[k] = nil
         }
         rowButtons = shown
-        for b in shown { b.glyphOffsetX = compact && !devNav && !narrow && b !== toggle ? -0.5 : 0 }
+        for b in shown {
+            let compactNavigation = compact && !devNav && !narrow && b !== toggle
+            b.glyphOffsetX = compactNavigation || (b === buttons["dreload"] && reloadSymbol == "arrow.clockwise") ? -0.5 : 0
+        }
         // The regular header's 32 pt buttons stand 2 pt apart, as in Arc; clicks reach across half of each gap (#818).
         // The narrow and Developer Mode rows touch already.
         for b in shown { b.hitOutset = narrow || (devNav && b !== toggle) ? 0 : CGFloat(SidebarHeaderLayout.hitOutset) }

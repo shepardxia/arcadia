@@ -1400,8 +1400,7 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
     private lazy var soundButton = SidebarGlyphButton(symbol: Self.soundSymbol, size: 20, iconSize: 13, weight: .regular,
                                                      help: "Mute Tab", colors: colors) { [weak self] in
         guard let self, let m = self.model, let list = self.list else { return }
-        list.store.setMuted(m.id, !m.muted)
-        list.actions.performAction("muteTab:\(m.id)")
+        list.actions.setTabMuted(m.id, !m.muted)
     }
     private static let soundSymbol = "speaker.wave.3"
     private static let soundGlyphWidth: CGFloat = 17.5

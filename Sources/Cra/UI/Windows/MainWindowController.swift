@@ -550,6 +550,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         sidebarActions.separateFavorite = { [weak self] id in self?.separateFavorite(id) }
         sidebarActions.editPinnedURL = { [weak self] id in self?.editPinnedURL(id) }
         sidebarActions.showToast = { [weak self] text in self?.showToast(text) }
+        sidebarActions.setTabMuted = { [weak app] id, muted in app?.setTabMuted(id, muted) }
         sidebarActions.loadInSelectedTab = { [weak self] url in self?.loadInSelectedTab(url) }
         sidebarActions.openURL = { [weak self] url in
             guard let self else { return }
@@ -711,8 +712,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                 window?.makeKeyAndOrderFront(nil)
             case .toggleMute:
                 let muted = !(store.item(id)?.tab?.muted ?? false)
-                store.setMuted(id, muted)
-                app.runtime(for: id)?.browser.setAudioMuted(muted)
+                app.setTabMuted(id, muted)
             default:
                 browsers.performNowPlaying(id, action)
             }
@@ -734,9 +734,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         sidebarActions.performAction = { [weak self] id in
             if id.hasPrefix("openInSplit:"), let uuid = UUID(uuidString: String(id.dropFirst(12))) {
                 self?.openTabInSplit(uuid)
-            } else if id.hasPrefix("muteTab:"), let uuid = UUID(uuidString: String(id.dropFirst(8))) {
-                let muted = self?.store.item(uuid)?.tab?.muted ?? false
-                self?.app.runtime(for: uuid)?.browser.setAudioMuted(muted)
             } else if id == "copyURL", let peek = self?.sidebarPeek {
                 // The address field's link button while the field shows a Peek copies the Peek's (#648).
                 peek.copyURL()

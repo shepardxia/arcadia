@@ -140,8 +140,7 @@ enum SidebarMenus {
     /// plays, and Unmute while the tab is muted.
     static func muteItem(_ menu: NSMenu, _ id: UUID, _ tab: TabData, ui: SidebarUIState, store: SidebarStore, actions: SidebarActions) {
         add(menu, action: "muteTab", tab.muted ? "Unmute" : "Mute", enabled: tab.muted || ui.audibleTabIDs.contains(id)) {
-            store.setMuted(id, !tab.muted)
-            actions.performAction("muteTab:\(id)")
+            actions.setTabMuted(id, !tab.muted)
         }
     }
 
@@ -205,8 +204,7 @@ enum SidebarMenus {
                 case "mute":
                     add(menu, title, enabled: enabled) {
                         for (id, _) in tabs {
-                            store.setMuted(id, !picks.allMuted)
-                            actions.performAction("muteTab:\(id)")
+                            actions.setTabMuted(id, !picks.allMuted)
                         }
                     }
                 case "openInSplitView":
@@ -606,8 +604,7 @@ enum SidebarMenus {
             SharePicker.addMenu(to: menu, url: url)
         }
         add(menu, tab.muted ? "Unmute" : "Mute", enabled: tab.muted || ui.audibleTabIDs.contains(id)) {
-            store.setMuted(id, !tab.muted)
-            actions.performAction("muteTab:\(id)")
+            actions.setTabMuted(id, !tab.muted)
         }
         add(menu, "Copy Link") { copy(tab.url) }
         add(menu, "Copy link as Markdown") { copy("[\(store.item(id)?.displayTitle ?? tab.savedTitle)](\(tab.url))") }

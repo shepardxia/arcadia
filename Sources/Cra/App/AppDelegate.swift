@@ -1193,6 +1193,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     /// A tab's live page, whichever window holds it.
+    func setTabMuted(_ id: UUID, _ muted: Bool) {
+        guard store.item(id)?.tab != nil else { return }
+        store.setMuted(id, muted)
+        runtime(for: id)?.browser.setAudioMuted(muted)
+    }
+
     func runtime(for tabID: UUID) -> TabRuntime? {
         for w in mainWindows { if let rt = w.browsers.runtime(for: tabID) { return rt } }
         return nil
@@ -4566,8 +4572,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         case "resetTab": if let c = current { main.resetPinnedTab(c) }
         case "muteTab":
             if let c = current, let t = store.item(c)?.tab {
-                store.setMuted(c, !t.muted)
-                runtime(for: c)?.browser.setAudioMuted(!t.muted)
+                setTabMuted(c, !t.muted)
             }
         case "clearToday": store.clearToday(playing: main.sidebarUI.audibleTabIDs, window: main.windowID)
         case "pictureInPicture": main.currentBrowser?.requestPictureInPicture(automatic: false)

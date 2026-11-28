@@ -1068,7 +1068,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// a new one. With `url` (a page's Open Link in New Window) the window opens on that page instead.
     /// Returns the window, for AppleScript's `make new window`.
     @discardableResult
-    func openNewWindow(incognito: Bool = false, blank: Bool = false, url: String? = nil, from sourceSpace: UUID? = nil) -> MainWindowController {
+    func openNewWindow(incognito: Bool = false, blank: Bool = false, url: String? = nil, from sourceSpace: UUID? = nil,
+                       opener: CraBrowser? = nil) -> MainWindowController {
         let source = sourceSpace.flatMap(store.space)
         let lastSpace = store.focusedSpaceID(window: store.lastNormalWindowID)
         let destination = source.flatMap { space in
@@ -1095,9 +1096,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let frame = placement.frame.map(NSStringFromRect)
         // Incognito from a space goes in that space's profile's off-the-record one, as in Chrome (#620).
         let fromSpace = source?.id ?? main?.focusedSpaceID ?? lastSpace
-        let session = incognito ? store.addIncognitoWindow(frame: frame, profileID: store.profileID(space: fromSpace))
-            : blank ? store.addBlankWindow(frame: frame)
-            : store.addWindow(spaceID: destination, frame: frame)
+        let session: WindowSession
+        if incognito {
+            // A private page omits its persistent profile path. Its Space keeps that association.
+            let profileID: UUID?
+            if let opener, !opener.isIncognito {
+                profileID = store.profileID(path: opener.profilePath)
+            } else {
+                profileID = store.profileID(space: fromSpace)
+            }
+            session = store.addIncognitoWindow(frame: frame, profileID: profileID)
+        } else {
+            session = blank ? store.addBlankWindow(frame: frame) : store.addWindow(spaceID: destination, frame: frame)
+        }
         if placement.opensFullScreen { store.updateWindow(session.id) { $0.fullScreen = true } }
         let c = showNewWindow(session)
         if let url { store.createTab(url: url, select: true, window: c.windowID) }
@@ -1178,7 +1189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if url.lowercased().hasPrefix("cra:") { return }
         switch kind {
         case .little where opener?.isIncognito != true: openLittleWindow(url: url, opener: opener, space: space)
-        case .incognito: openNewWindow(incognito: true, url: url, from: space)
+        case .incognito: openNewWindow(incognito: true, url: url, from: space, opener: opener)
         default: openNewWindow(incognito: opener?.isIncognito == true, url: url, from: space)
         }
     }

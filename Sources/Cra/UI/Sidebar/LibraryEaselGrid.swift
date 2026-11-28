@@ -222,22 +222,10 @@ enum EaselThumbnail {
                 let r = NSRect(x: item.frame.x, y: item.frame.y, width: item.frame.width, height: item.frame.height)
                 // The canvas's colours, in the palette's light look (black ink on the light card).
                 let shade = item.shade ?? (item.color == nil ? Easel.defaultShade(item.kind) : nil)
-                let color = shade.map { NSColor(hex: Easel.hex($0, palette: easel.palette, dark: false)) } ?? item.color.map { NSColor(hex: $0) } ?? ink
-                color.setStroke()
-                color.withAlphaComponent(Easel.shapeFillOpacity).setFill()
+                let color = shade.map { EaselSheetView.color($0, palette: easel.palette, dark: false) } ?? item.color.map { NSColor(hex: $0) } ?? ink
                 switch item.kind {
-                case .rectangle:
-                    let p = NSBezierPath(rect: r); p.fill(); p.lineWidth = 3 / scale; p.stroke()
-                case .ellipse:
-                    let p = NSBezierPath(ovalIn: r); p.fill(); p.lineWidth = 3 / scale; p.stroke()
-                case .arrow(let a, let b):
-                    let p = EaselSheetView.arrowPath(from: a, to: b)
-                    p.lineWidth = 3 / scale; p.stroke()
-                case .freehand(let pts):
-                    guard let first = pts.first else { continue }
-                    let p = NSBezierPath(); p.move(to: NSPoint(x: first.x, y: first.y))
-                    for q in pts.dropFirst() { p.line(to: NSPoint(x: q.x, y: q.y)) }
-                    p.lineWidth = 3 / scale; p.lineCapStyle = .round; p.stroke()
+                case .rectangle, .ellipse, .arrow, .freehand:
+                    EaselSheetView.drawShape(item.kind, in: r, color: color)
                 case .image(let file):
                     NSImage(contentsOf: EaselFiles.pictures(id).appendingPathComponent(file))?.draw(in: r)
                 case .link(let l):

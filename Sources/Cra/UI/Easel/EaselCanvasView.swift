@@ -505,6 +505,23 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     private func draw(_ item: Easel.Item) {
         let color = color(of: item)
         let r = rect(item.frame)
+        switch item.kind {
+        case .rectangle, .ellipse, .arrow, .freehand:
+            Self.drawShape(item.kind, in: r, color: color)
+        case .image(let file):
+            picture(file)?.draw(in: r)
+        case .link(let link):
+            EaselCards.drawLink(link, in: r, picture: link.image.flatMap(picture), favicon: link.icon.flatMap(picture) ?? EaselHooks.favicon?(link.url))
+        case .capture(let capture):
+            let shot = liveImages[item.id] ?? picture(capture.image)
+            EaselCards.drawCapture(capture, in: r, picture: shot, live: liveImages[item.id] != nil,
+                                   hovered: hovered == item.id, favicon: EaselHooks.favicon?(capture.url))
+        case .text:
+            break  // a text field of its own
+        }
+    }
+
+    static func drawShape(_ kind: Easel.Item.Kind, in r: NSRect, color: NSColor) {
         // Arc's shapes (EaselShapeView, its export viewer's renderShape): filled at 75 % and stroked
         // 2.5 pt in the same colour, round joins and caps.
         func paint(_ p: NSBezierPath, fill: Bool) {
@@ -515,7 +532,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             p.lineCapStyle = .round
             p.stroke()
         }
-        switch item.kind {
+        switch kind {
         case .rectangle:
             paint(NSBezierPath(rect: r), fill: true)
         case .ellipse:
@@ -528,16 +545,8 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             p.move(to: NSPoint(x: first.x, y: first.y))
             for q in pts.dropFirst() { p.line(to: NSPoint(x: q.x, y: q.y)) }
             paint(p, fill: false)
-        case .image(let file):
-            picture(file)?.draw(in: r)
-        case .link(let link):
-            EaselCards.drawLink(link, in: r, picture: link.image.flatMap(picture), favicon: link.icon.flatMap(picture) ?? EaselHooks.favicon?(link.url))
-        case .capture(let capture):
-            let shot = liveImages[item.id] ?? picture(capture.image)
-            EaselCards.drawCapture(capture, in: r, picture: shot, live: liveImages[item.id] != nil,
-                                   hovered: hovered == item.id, favicon: EaselHooks.favicon?(capture.url))
-        case .text:
-            break  // a text field of its own
+        case .image, .link, .capture, .text:
+            break
         }
     }
 

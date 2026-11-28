@@ -1749,15 +1749,16 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
     /// The tracking area covers the visible rect, which for another space's tile on the strip lies
     /// beside the sidebar, under the page: a pointer there is not on the tile (#527).
     private func pointerAt(_ event: NSEvent) {
-        guard shows(event) else {
+        guard let grid, grid.alphaValue > 0, grid.ui.spaceSwipe == 0, !grid.ui.spaceSettling,
+              grid.ui.libraryPage == nil, grid.ui.libraryReveal == nil, shows(event) else {
             if hovering { mouseExited(with: event) }
             return
         }
         let entering = !hovering
         hovering = true
         trackPointer(event)
-        if entering, let url = previewURL, let store = grid?.store {
-            FavoritePreviewCard.shared.hover(self, target: previewTarget(url, store: store))
+        if entering, let url = previewURL {
+            FavoritePreviewCard.shared.hover(self, target: previewTarget(url, store: grid.store))
         }
     }
 

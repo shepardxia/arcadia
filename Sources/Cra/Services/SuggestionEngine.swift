@@ -768,7 +768,7 @@ final class SuggestionEngine {
             s.subtitle = [spaceName, store.isPinned(id) ? "Pinned" : "", Self.humanURL(s.url ?? "")].filter { !$0.isEmpty }.joined(separator: " · ")
         case .archived(let id) where s.id.hasPrefix("arch:"):
             guard let entry = store.archive.first(where: { $0.id == id }) else { break }
-            let spaceName = entry.sourceSpaceID.flatMap { store.space($0)?.title } ?? ""
+            let spaceName = entry.sourceSpaceID.flatMap { store.space($0)?.title } ?? entry.sourceSpaceTitle ?? ""
             s.subtitle = ["Archived \(Self.relative(entry.archivedAt))", spaceName, Self.humanURL(s.url ?? "")].filter { !$0.isEmpty }.joined(separator: " · ")
         case .history where s.id.hasPrefix("hist:"):
             s.subtitle = Self.humanURL(s.url ?? "")

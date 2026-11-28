@@ -852,7 +852,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             spaceChoices = choices
             archiveFilter.places = archiveFilter.places.filter { place in
                 guard case .space(let id) = place else { return true }
-                return self.store.spaceOrder.contains(id)
+                return self.store.spaceOrder.contains(id) || self.store.archive.contains { $0.sourceSpaceID == id }
             }
             if page == .archive { refreshFilterPanel(); reload() }
         }
@@ -892,6 +892,12 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
                 var chip = choice
                 chip.on = selectedSpaces.contains(choice.id)
                 return chip
+            }
+            var known = Set(store.spaceOrder)
+            for entry in store.archive {
+                guard let id = entry.sourceSpaceID, let title = entry.sourceSpaceTitle,
+                      known.insert(id).inserted else { continue }
+                places.append(Chip(id: "space:" + id.uuidString, label: title, on: f.places.contains(.space(id))))
             }
             sections.append(.init(title: "Where was the tab?", chips: places))
         } else {

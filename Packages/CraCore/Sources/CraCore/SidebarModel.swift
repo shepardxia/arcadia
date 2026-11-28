@@ -454,6 +454,7 @@ public struct ArchivedItem: Codable, Identifiable, Equatable {
     public var importedArcItemID: String? = nil
     /// Profile at closure. A Space can later move to a different profile or disappear.
     public var sourceProfileKey: String? = nil
+    public var sourceSpaceTitle: String? = nil
     /// Closed from a Little Window (Arc: archive source `littleArc`); never
     /// had a place in the sidebar, so restoring puts it in the focused space.
     public var fromLittleWindow: Bool? = nil

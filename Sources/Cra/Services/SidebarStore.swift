@@ -2693,6 +2693,7 @@ final class SidebarStore {
         if !it.isEmptyTab, !isIncognito(space: sid) {
             var entry = ArchivedItem(archivedAt: clock.now, reason: reason, sourceSpaceID: sid, wasPinned: pinned, item: it,
                                      sourceFolderID: folder, sourceIndex: index)
+            entry.sourceSpaceTitle = sid.flatMap { spaces[$0]?.title }
             entry.sourceProfileKey = sid.map { CommandBarProfileScope.key(profileID(space: $0)) }
             archive.insert(entry, at: 0)
             if ArchiveLimit.overflow(archive.count) > 0 { archive.removeLast(ArchiveLimit.overflow(archive.count)) }

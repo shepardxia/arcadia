@@ -28,6 +28,7 @@ struct ImportedItem {
     var referrerID: String?
     var activeBeforeCreationID: String?
     var unread = false
+    var muted = false
     var folderSymbol: FolderSymbol?
 }
 
@@ -76,6 +77,7 @@ struct ImportedArchiveEntry {
     var archivedAt: Date
     var reason: ArchiveReason
     var origin: ImportedArchiveOrigin
+    var muted = false
     /// Cached favicon file in the source browser, if any.
     var faviconPath: String? = nil
 }
@@ -302,7 +304,8 @@ enum ArcImporter {
                 return ImportedItem(customTitle: custom, pageTitle: tab["savedTitle"] as? String ?? "", url: u, createdAt: created,
                                     faviconPath: faviconFile(forItemID: id), liveItemURL: tagged(tab["liveItemID"], "url"),
                                     arcItemID: id, referrerID: tab["referrerID"] as? String,
-                                    activeBeforeCreationID: tab["activeTabBeforeCreationID"] as? String, unread: it["isUnread"] as? Bool ?? false)
+                                    activeBeforeCreationID: tab["activeTabBeforeCreationID"] as? String, unread: it["isUnread"] as? Bool ?? false,
+                                    muted: tab["savedMuteStatus"] as? String == "mute")
             }
             if let list = dataDict["list"] as? [String: Any] {
                 let symbol = icon(list).symbol.flatMap { name in FolderSymbol.allCases.first { $0.spaceSymbol == name } }
@@ -412,6 +415,7 @@ enum ArcImporter {
                 plan.archive.append(ImportedArchiveEntry(arcItemID: si["id"] as? String, customTitle: si["title"] as? String,
                                                          pageTitle: tab["savedTitle"] as? String ?? "", url: u,
                                                          archivedAt: refDate(e["archivedAt"]), reason: reason, origin: origin,
+                                                         muted: tab["savedMuteStatus"] as? String == "mute",
                                                          faviconPath: (si["id"] as? String).flatMap { faviconFile(forItemID: $0, in: "ArchiveItemsFaviconCache") }))
             }
             plan.archive.sort { $0.archivedAt > $1.archivedAt }
@@ -750,6 +754,7 @@ extension SidebarStore {
             // An open tab was alive in the other browser: auto-archive counts from the import,
             // not from when the tab was made (Dia keeps tabs for weeks with auto-clean off).
             if var t = tab.tab {
+                t.muted = it.muted
                 if pinned { t.makeCurrentPageHome() }
                 t.timeLastActiveAt = pinned ? it.createdAt : clock.now
                 if self.items[parent]?.isLiveFolder == true { t.liveItemURL = it.liveItemURL }
@@ -1001,8 +1006,9 @@ extension SidebarStore {
                 }
                 var item = SidebarItem.tab(e.url, title: e.pageTitle, parent: nil)
                 item.title = e.customTitle
-                if var t = item.tab, let key = ownIconKey(e.faviconPath, url: e.url, tabID: item.id) {
-                    t.faviconKey = key
+                if var t = item.tab {
+                    t.muted = e.muted
+                    if let key = ownIconKey(e.faviconPath, url: e.url, tabID: item.id) { t.faviconKey = key }
                     item.data = .tab(t)
                 }
                 var entry = ArchivedItem(archivedAt: e.archivedAt, reason: e.reason, sourceSpaceID: sid,

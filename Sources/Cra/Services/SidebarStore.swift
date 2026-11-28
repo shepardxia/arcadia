@@ -2685,9 +2685,13 @@ final class SidebarStore {
         // ⌘Z now brings this tab back, not the tidy before it (Arc's undo stack).
         lastTidy = nil
         let sid = spaceID(ofItem: id, window: window)
-        // Each window and space that has it open, every space sharing it for a favorite.
-        let shownIn = spaceIDs(ofItem: id)
-        let selectedIn = prefs.windows.flatMap { w in shownIn.filter { w.selectedTabPerSpace[$0] == id }.map { (w.id, $0) } }
+        // A Space can keep a shared Favorite open after switching profiles, even though
+        // its Favorites grid now shows a different list.
+        let selectedIn = prefs.windows.flatMap { session in
+            session.selectedTabPerSpace.compactMap { space, selected in
+                selected == id ? (session.id, space) : nil
+            }
+        }
         let pinned = isPinned(id)
         let split = splitContaining(id)
         let folder = it.parentID.flatMap { items[$0]?.isFolder == true ? $0 : nil }

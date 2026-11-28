@@ -514,6 +514,32 @@ final class NowPlayingVolumeSlider: NSView {
     private(set) var isTracking = false
     private static let knob = NSSize(width: 20, height: 16)
 
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.slider)
+        setAccessibilityLabel("Volume")
+        setAccessibilityMinValue(0)
+        setAccessibilityMaxValue(1)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func accessibilityValue() -> Any? { NSNumber(value: value) }
+    override func setAccessibilityValue(_ newValue: Any?) {
+        if let number = newValue as? NSNumber { change(to: number.doubleValue) }
+    }
+    override func accessibilityPerformIncrement() -> Bool { change(to: value + 0.05); return true }
+    override func accessibilityPerformDecrement() -> Bool { change(to: value - 0.05); return true }
+
+    private func change(to proposed: Double) {
+        guard proposed.isFinite else { return }
+        let next = max(0, min(1, proposed))
+        guard next != value else { return }
+        value = next
+        onChange(next)
+    }
+
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -541,8 +567,7 @@ final class NowPlayingVolumeSlider: NSView {
 
     private func set(from event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        value = max(0, min(1, (p.x - Self.knob.width / 2) / max(1, bounds.width - Self.knob.width)))
-        onChange(value)
+        change(to: (p.x - Self.knob.width / 2) / max(1, bounds.width - Self.knob.width))
     }
 
     override func mouseDown(with event: NSEvent) { isTracking = true; set(from: event) }

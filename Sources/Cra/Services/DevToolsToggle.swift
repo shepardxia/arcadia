@@ -29,6 +29,13 @@ struct DevToolsToggle: Equatable {
         }
     }
 
+    /// The source window closed its frontend. A fresh shortcut in the receiving
+    /// window can reopen it as soon as Chromium acknowledges the close.
+    mutating func leaveWindow(frontendClosing: Bool) {
+        panel = nil
+        state = frontendClosing ? .closing(reopen: false) : .closed
+    }
+
     /// Inspect Element: DevTools must end up open (and CEF moves them to the element).
     mutating func show() -> Effect {
         switch state {

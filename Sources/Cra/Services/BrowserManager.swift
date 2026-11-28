@@ -385,7 +385,12 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         rt.historyWork = nil
         rt.playerCardRemoval?.cancel()
         rt.playerCardRemoval = nil
+        // The frontend belongs to this window. Its pending panel command and reopen
+        // request must not follow the page into the receiving window.
+        rt.devToolsCalls = DevToolsFrontendCalls()
+        rt.browser.devToolsAction = nil
         if rt.browser.hasDevTools { rt.browser.closeDevTools() }
+        rt.devTools.leaveWindow(frontendClosing: rt.browser.hasDevTools)
         devToolsViews[tabID] = nil
         devToolsPlaceholders[tabID] = nil
         devToolsDockedState[tabID] = nil

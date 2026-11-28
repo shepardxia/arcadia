@@ -121,7 +121,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                                         withLinks: !pendingURLs.isEmpty)
         let startOnNewTab = LaunchStart.startsOnNewTab(enabled: store.settings.startOnNewTab, launch: launch)
         CraLog.note("launch: \(launch)\(startOnNewTab ? ", on a new tab" : "")")
-        if startOnNewTab { store.selectTab(nil, window: store.activeWindowID) }
+        let launchWindowID = store.activeWindowID
+        if startOnNewTab { store.selectTab(nil, window: launchWindowID) }
         PageEngines.isNativePage = { GettingStartedBrowser.recognizes($0) || Easel.id(fromURL: $0) != nil }
         PageEngines.nativePage = { [weak self] frame, url, delegate, incognito, profilePath in
             if GettingStartedBrowser.recognizes(url) {
@@ -172,7 +173,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             for w in mainWindows.reversed() { w.showWindow(nil) }
             for w in mainWindows { w.enterSavedFullScreen() }
             // As ⌘T: the command bar makes the new tab, Esc leaves the window empty.
-            if startOnNewTab { DispatchQueue.main.async { [weak self] in self?.main.openCommandBar(.newTab) } }
+            if startOnNewTab {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, store.activeWindowID == launchWindowID,
+                          store.selectedTabID(window: launchWindowID) == nil,
+                          let window = mainWindows.first(where: { $0.windowID == launchWindowID }),
+                          !window.commandBar.isOpen else { return }
+                    window.openCommandBar(.newTab)
+                }
+            }
         }
         quickCaptureGesture.install(in: self)
         installKeyFallbackMonitor()

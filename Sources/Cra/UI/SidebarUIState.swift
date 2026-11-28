@@ -297,6 +297,7 @@ final class SidebarActions {
     var separatePane: (UUID) -> Void = { _ in }
     /// Split view: pane-level navigation (goBack/goForward/reload by tab).
     var paneDevTools: (UUID, DevToolsToggle.Command, String) -> Void = { _, _, _ in }
+    var reloadMenuAction: (UUID, String, String) -> Void = { _, _, _ in }
     var paneNavigate: (UUID, String) -> Void = { _, _ in }
     /// Split view: open the command bar for one pane (edit its URL / fill an empty pane).
     var editPaneURL: (UUID) -> Void = { _ in }

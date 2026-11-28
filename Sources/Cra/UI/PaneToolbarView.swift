@@ -435,13 +435,13 @@ final class PaneToolbarView: NSView {
             case .reload(let loading, let enabled):
                 let b = glyph("reload", loading ? "xmark" : "arrow.clockwise", help: enabled ? "Refresh (⌘R)" : "", enabled: enabled, width: 37,
                               iconSize: 15, animated: enabled) { if !wide { $0.navigate("reload") } }
-                // A right-click (or ⌃-click) shows the reload menu: Force Refresh, Clear Cookies, Clear Cache and the
-                // developer items. Its commands act on the focused page, so a split pane's bar focuses its own
-                // first, while the menu opens: the window catches up before a row is picked.
                 b.menuProvider = bar.reloadMenu ? { [weak self] in
-                    guard let self else { return nil }
-                    if let id = self.paneTabID { self.actions.focusPane(id) }
-                    return ReloadMenu.make(self.actions)
+                    guard let self, let id = self.model.tabID else { return nil }
+                    let url = self.model.url
+                    if self.paneTabID != nil { self.actions.focusPane(id) }
+                    return ReloadMenu.make { [actions = self.actions] command in
+                        actions.reloadMenuAction(id, url, command)
+                    }
                 } : nil
                 return b
             case .copyURL:

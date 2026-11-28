@@ -906,12 +906,12 @@ private final class DevMenuChevron: NSView {
 /// The page toolbar’s extended context menu for a right-click on Reload.
 @MainActor
 enum ReloadMenu {
-    static func make(_ actions: SidebarActions) -> NSMenu {
+    static func make(_ perform: @escaping (String) -> Void) -> NSMenu {
         let m = NSMenu()
         m.autoenablesItems = false
         for group in [["reload", "hardReload"], ["clearCookies", "clearCache"], ["viewSource", "devTools"]] {
             if m.numberOfItems > 0 { m.addItem(.separator()) }
-            for id in group { MenuItems.add(m, action: id, on: id == "reload" ? true : nil) { actions.performAction(id) } }
+            for id in group { MenuItems.add(m, action: id, on: id == "reload" ? true : nil) { perform(id) } }
         }
         return m
     }

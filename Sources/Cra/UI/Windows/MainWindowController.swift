@@ -600,6 +600,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             self.store.recordCommandUse(actionID, profile: self.store.profileID(space: self.focusedSpaceID), window: self.windowID)
             self.browsers.runDevTools(command)
         }
+        sidebarActions.reloadMenuAction = { [weak self] id, url, command in
+            guard let self, self.store.visiblePaneTabIDs(in: self.focusedSpaceID, window: self.windowID).contains(id),
+                  self.store.item(id)?.tab?.url == url else { return }
+            self.focusPaneNow(id)
+            guard self.browsers.visibleTabID == id, let browser = self.currentBrowser else { return }
+            self.store.recordCommandUse(command, profile: self.store.profileID(space: self.focusedSpaceID), window: self.windowID)
+            switch command {
+            case "reload": browser.reload()
+            case "hardReload": browser.reloadIgnoringCache()
+            case "clearCache": browser.clearSiteDataAndReload(cookies: false)
+            case "clearCookies": browser.clearSiteDataAndReload(cookies: true)
+            case "viewSource": browser.viewSource()
+            case "devTools": self.browsers.runDevTools(.toggle)
+            default: break
+            }
+        }
         sidebarActions.paneNavigate = { [weak self] id, what in
             guard let self else { return }
             if self.selectedTabID != id { self.store.selectTab(id, window: windowID) }

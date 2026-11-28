@@ -2696,6 +2696,15 @@ final class SidebarStore {
 
     func archiveTab(_ id: UUID, reason: ArchiveReason, window: UUID? = nil) { archiveTabs([id], reason: reason, window: window) }
 
+    /// Deleting an Easel removes links to that document from open tabs and the Archive.
+    func removeTabsForDeletedEasel(_ easel: UUID) {
+        let tabs = allTabs().filter { $0.tab.flatMap { Easel.id(fromURL: $0.url) } == easel }
+        let count = archive.count
+        archive.removeAll { $0.item.tab.flatMap { Easel.id(fromURL: $0.url) } == easel }
+        for tab in tabs { _ = archiveOne(tab.id, reason: nil, window: nil) }
+        if !tabs.isEmpty || archive.count != count { touch() }
+    }
+
     /// Archives `ids` in order, as archiveTab one by one would, with one save and one change for the
     /// lot. Clear Today, auto-archive, deleting a space and Archive Tabs Above/Below archive thousands
     /// at 5,000 tabs; a full touch() per tab (the document copied, empty groups pruned, a save) made

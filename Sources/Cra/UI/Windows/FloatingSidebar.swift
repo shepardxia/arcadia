@@ -212,7 +212,7 @@ final class FloatingSidebarController {
     /// screen (the tests stand one in).
     func pointerSample(at p: CGPoint) {
         guard isShown || sidebarHidden() else { return }
-        if !trackingMenus.isEmpty || window.attachedSheet != nil || mediaPreviewOpen() {
+        if (!isShown && shell.inLiveResize) || !trackingMenus.isEmpty || window.attachedSheet != nil || mediaPreviewOpen() {
             cancelPendingReveal()
             return
         }
@@ -904,9 +904,14 @@ final class FloatingSidebarController {
         CATransaction.commit()
     }
 
-    /// Window moved or resized while floating.
     func setFullScreen(_ fullScreen: Bool) {
         trafficLights?.isHidden = fullScreen
+    }
+
+    /// The pointer samples used for a reveal belong to the previous window frame.
+    func windowFrameChanged() {
+        if !isShown { cancelPendingReveal() }
+        reposition()
     }
 
     func reposition() {

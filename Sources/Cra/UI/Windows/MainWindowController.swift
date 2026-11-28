@@ -6505,7 +6505,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         if tabSwitcher.isOpen, let window, tabSwitcherPanel.parent === window {
             positionTabSwitcherPanel(in: window)
         }
-        floatingSidebar?.reposition()
+        floatingSidebar?.windowFrameChanged()
         for p in peeks { p.repositionPeek() }
         // A toast that stays (the protected media one) follows the page's corner, once laid out.
         DispatchQueue.main.async { [weak self] in
@@ -6526,7 +6526,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     func windowDidMove(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
         if commandBar.isOpen { positionCommandPanel() }
-        floatingSidebar?.reposition()
+        floatingSidebar?.windowFrameChanged()
         saveFrame()
     }
 

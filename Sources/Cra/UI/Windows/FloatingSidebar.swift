@@ -168,7 +168,12 @@ final class FloatingSidebarController {
         guard on != (poll != nil) else { return }
         poll?.invalidate()
         poll = nil
-        guard on else { return }
+        guard on else {
+            dwell.reset()
+            offEdge.reset()
+            if staged { unstage() }
+            return
+        }
         // Fired on the main run loop, so no hop to the main actor: one wake-up per tick, not two.
         poll = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.pointerMoved() }

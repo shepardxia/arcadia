@@ -314,7 +314,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             }
         }
         for item in document.items { if case .text = item.kind { addTextField(for: item) } }
-        registerForDraggedTypes([.fileURL, .png, .tiff, .URL, .string, .easelSidebarRow])
+        registerForDraggedTypes([.fileURL, .png, .tiff, .URL, .string, .rtf, .easelSidebarRow])
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -1113,17 +1113,22 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             addPicture(image, at: nil)
             return
         }
-        let rich = pb.data(forType: .rtf).flatMap { NSAttributedString(rtf: $0, documentAttributes: nil) }
-        guard let string = rich?.string ?? pb.string(forType: .string), !string.isEmpty else { return }
         let visible = enclosingScrollView?.documentVisibleRect ?? bounds
+        _ = insertText(from: pb, centeredAt: NSPoint(x: visible.midX, y: visible.midY))
+    }
+
+    private func insertText(from pb: NSPasteboard, centeredAt point: NSPoint) -> Bool {
+        let rich = pb.data(forType: .rtf).flatMap { NSAttributedString(rtf: $0, documentAttributes: nil) }
+        guard let string = rich?.string ?? pb.string(forType: .string), !string.isEmpty else { return false }
         var item = Easel.Item(kind: .text(string, size: 18), frame: .init(x: 0, y: 0, width: 240, height: 26))
         item.emphasis = rich.flatMap(Self.emphasis)
         item.frame = fittedTextFrame(item, string: string, size: 18)
-        item.frame.x = visible.midX - item.frame.width / 2
-        item.frame.y = visible.midY - item.frame.height / 2
+        item.frame.x = point.x - item.frame.width / 2
+        item.frame.y = point.y - item.frame.height / 2
         commit("Paste") { $0.items.append(item) }
         addTextField(for: item)
         selected = item.id
+        return true
     }
 
     private func pasteItems(_ clip: EaselClip) {
@@ -1272,7 +1277,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             addLink(url, title: nil, at: at)
             return true
         }
-        return false
+        return insertText(from: pb, centeredAt: at)
     }
 
     // MARK: Text

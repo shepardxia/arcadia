@@ -108,7 +108,9 @@ public enum EaselShareLink {
             w.alt = item.altText.flatMap { clip($0, limit: 1_000) }
             switch item.kind {
             case .text(let s, let size):
-                (w.k, w.s, w.z, w.st, w.fw) = ("text", String(s.prefix(maxTextLength)), round1(size), item.style?.rawValue, item.fixedWidth == true ? true : nil)
+                let text = String(s.prefix(maxTextLength))
+                w.emphasis = sharedEmphasis(item.emphasis, in: text)
+                (w.k, w.s, w.z, w.st, w.fw) = ("text", text, round1(size), item.style?.rawValue, item.fixedWidth == true ? true : nil)
             case .rectangle: w.k = "rect"
             case .ellipse: w.k = "ellipse"
             case .arrow(let a, let b): (w.k, w.a) = ("arrow", [a.x, a.y, b.x, b.y].map(round1))
@@ -217,7 +219,8 @@ public enum EaselShareLink {
             var item = Easel.Item(kind: kind, frame: frame, color: w.c.flatMap(hexColor))
             item.shade = w.sh.flatMap(Easel.Shade.init(rawValue:))
             item.altText = w.alt.flatMap { clip($0, limit: 1_000) }
-            if case .text = kind {
+            if case .text(let text, _) = kind {
+                item.emphasis = sharedEmphasis(w.emphasis, in: text)
                 item.style = w.st.flatMap(Easel.FontStyle.init(rawValue:))
                 item.fixedWidth = w.fw == true ? true : nil
             }
@@ -262,6 +265,7 @@ public enum EaselShareLink {
         var z: Double?
         var st: String?
         var fw: Bool?
+        var emphasis: [Easel.Item.Emphasis]?
         var a: [Double]?
         var pts: [Double]?
         /// A picture, by its place in `m`.
@@ -274,6 +278,19 @@ public enum EaselShareLink {
     }
 
     // MARK: Helpers
+
+    private static func sharedEmphasis(_ runs: [Easel.Item.Emphasis]?, in text: String) -> [Easel.Item.Emphasis]? {
+        guard let runs else { return nil }
+        let length = text.utf16.count
+        let kept = runs.compactMap { original -> Easel.Item.Emphasis? in
+            var run = original
+            guard run.start >= 0, run.start < length, run.length > 0 else { return nil }
+            run.length = min(run.length, length - run.start)
+            run.link = run.link.flatMap(webURL)
+            return run.bold || run.italic || run.underline || run.strikethrough == true || run.link != nil ? run : nil
+        }
+        return kept.isEmpty ? nil : kept
+    }
 
     static func rect(_ f: [Double]) -> Easel.Rect? {
         guard f.count == 4, f.allSatisfy(isCoordinate), f[2] >= 0, f[3] >= 0 else { return nil }

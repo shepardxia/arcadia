@@ -1836,7 +1836,13 @@ final class SpaceCellView: NSView, ArcTooltipTarget {
     private var selected = false
     private var colors = SidebarColors()
     private var state: (Bool, Bool, Bool)?
-    private var targeted = false { didSet { if targeted != oldValue { refreshFill() } } }
+    private var hoverSwitch: DispatchWorkItem?
+    private var targeted = false {
+        didSet {
+            if !targeted { hoverSwitch?.cancel(); hoverSwitch = nil }
+            if targeted != oldValue { refreshFill() }
+        }
+    }
     private var lit = false
 
     init(spaceID: UUID, store: SidebarStore, ui: SidebarUIState) {
@@ -1965,7 +1971,8 @@ final class SpaceCellView: NSView, ArcTooltipTarget {
 
     private func draggedID(_ info: NSDraggingInfo) -> UUID? {
         guard let data = info.draggingPasteboard.data(forType: .craSidebarItem),
-              let d = try? JSONDecoder().decode(SidebarDragItem.self, from: data) else { return nil }
+              let d = try? JSONDecoder().decode(SidebarDragItem.self, from: data),
+              store.canMoveItem(d.id, toSpace: spaceID) else { return nil }
         return d.id
     }
 
@@ -1974,10 +1981,13 @@ final class SpaceCellView: NSView, ArcTooltipTarget {
         targeted = true
         if !selected {
             let id = spaceID
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            hoverSwitch?.cancel()
+            let work = DispatchWorkItem { [weak self] in
                 guard let self, self.targeted else { return }
                 self.store.focusSpace(id, window: self.ui.windowID)
             }
+            hoverSwitch = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
         }
         return sender.draggingSourceOperationMask.contains(.move) ? .move : .copy
     }

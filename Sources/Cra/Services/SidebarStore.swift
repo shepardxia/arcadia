@@ -537,7 +537,10 @@ final class SidebarStore {
         let own = focusedSpaceID(window: window)
         guard isBlank(space: own), let blank = spaces[own], let target = spaces[sid], !isStandalone(space: sid) else { return nil }
         let open = selectedTabID(in: own, window: window)
-        moveItems(children(of: blank.todayContainerID).map(\.id), to: target.todayContainerID, index: 0)
+        // Move bottom to top so each insertion at zero preserves the visible order.
+        for row in children(of: blank.todayContainerID).reversed() {
+            moveItem(row.id, to: target.todayContainerID, index: 0, movingBlankWindow: true)
+        }
         let movedSelection = open.flatMap { isInSpace($0, sid) ? $0 : nil }
         if movedSelection != nil { updateWindow(window) { $0.selectedTabPerSpace[own] = nil } }
         touch()
@@ -1343,7 +1346,7 @@ final class SidebarStore {
     /// Move an item (tab or folder) under `newParent` at `index`. Folders may
     /// only live in pinned sections or favorites; dropping a folder into the
     /// today list unpacks it.
-    func moveItem(_ id: UUID, to newParent: UUID, index: Int?) {
+    func moveItem(_ id: UUID, to newParent: UUID, index: Int?, movingBlankWindow: Bool = false) {
         guard var it = items[id], items[newParent] != nil, id != newParent, !isDescendant(newParent, of: id) else { return }
         // A page can't change profile: nothing moves into or out of an incognito window.
         guard let destination = spaceID(ofItem: newParent), canMoveItem(id, toSpace: destination) else { return }
@@ -1376,7 +1379,10 @@ final class SidebarStore {
         if !movingLiveFolders.isEmpty, case .today? = rootContainerKind(newParent) { return }
         let previousProfiles = Dictionary(uniqueKeysWithValues: movingLiveFolders.map { ($0.id, profileDirectoryName(item: $0.id)) })
         // A tab group lives at the top of Today and holds tabs and splits only (Arc's tabGroup items).
-        if it.isTabGroup, items[newParent]?.container != .today(spaceID: spaceID(ofItem: id) ?? UUID()) { return }
+        if it.isTabGroup {
+            guard case .today(let target)? = items[newParent]?.container,
+                  movingBlankWindow || target == spaceID(ofItem: id) else { return }
+        }
         if items[newParent]?.isTabGroup == true, !(it.isTab || it.isSplit) { return }
         // A live folder fills itself: nothing is dropped into it, and it never unpacks into Today.
         if liveFolder(containing: newParent) != nil, fromParent != newParent { return }

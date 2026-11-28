@@ -3458,7 +3458,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     private func openRecentCards(limit: Int, allSpaces: Bool = false) -> [RecentTabOrder.Card] {
         let recent = allSpaces ? store.recentCardsInAllSpaces(limit: .max, window: windowID)
             : store.recentCards(in: focusedSpaceID, limit: .max, window: windowID)
-        return Array(recent.filter { card in
+        return Array(recent.lazy.filter { [self] card in
             card.panes.contains {
                 RecentTabOrder.listsPane(selected: $0 == selectedTabID, pinned: store.isPinned($0), loaded: app.runtime(for: $0) != nil,
                                          closedWithCmdW: store.favoritesClosedWithCmdW.contains($0))
@@ -3476,7 +3476,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// to its page and stays open.
     func separatePinnedTab(_ id: UUID) {
         guard let t = store.item(id)?.tab, store.isPinned(id), t.url != t.savedURL else { return }
-        _ = store.createTab(url: t.url, title: t.savedTitle, in: store.spaceID(ofItem: id), select: false, index: 0)
+        _ = store.createTab(url: t.url, title: t.savedTitle, in: store.spaceID(ofItem: id, window: windowID), select: false, index: 0, window: windowID)
         resetPinnedTab(id)
         store.selectTab(id, window: windowID)
     }
@@ -3487,7 +3487,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// Favorite at home keeps its own.
     func separateFavorite(_ id: UUID) {
         guard let t = store.item(id)?.tab, store.isFavorite(id) else { return }
-        let page = store.createTab(url: t.url, title: t.savedTitle, in: store.spaceID(ofItem: id), select: false, index: 0)
+        let page = store.createTab(url: t.url, title: t.savedTitle, in: store.spaceID(ofItem: id, window: windowID), select: false, index: 0, window: windowID)
         store.markDuplicateRead(page.id)
         if t.url != t.savedURL { resetPinnedTab(id) }
         store.selectTab(id, window: windowID)
@@ -5621,7 +5621,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             let id = card.opens
             guard let it = store.item(id), let tab = it.tab else { return nil }
             let space = allSpaces ? store.spaceID(ofItem: id, window: windowID).flatMap(store.space) : nil
-            var item = TabSwitcher.Item(id: id, title: it.displayTitle, iconKey: tab.iconKey, snapshot: browsers.runtime(for: id)?.snapshot?.switcher,
+            var item = TabSwitcher.Item(id: id, title: it.displayTitle, iconKey: tab.iconKey, snapshot: app.runtime(for: id)?.snapshot?.switcher,
                                         space: space.map { TabSwitcher.SpaceLabel(title: $0.title, icon: SpaceMenuIcon.image(for: $0)) })
             if card.isSplit {
                 let split = store.item(card.id)?.split
@@ -5629,7 +5629,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                 let factors = SplitPaneLayout.normalizedFactors(ids: card.panes, stored: split?.widthFactors ?? [:])
                 item.panes = card.panes.compactMap { pid in
                     guard let p = store.item(pid), let t = p.tab else { return nil }
-                    return TabSwitcher.Pane(id: pid, title: p.displayTitle, iconKey: t.iconKey, snapshot: browsers.runtime(for: pid)?.snapshot?.switcher,
+                    return TabSwitcher.Pane(id: pid, title: p.displayTitle, iconKey: t.iconKey, snapshot: app.runtime(for: pid)?.snapshot?.switcher,
                                             width: factors[pid] ?? 1 / CGFloat(card.panes.count))
                 }
             }

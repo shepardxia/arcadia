@@ -60,8 +60,8 @@ struct LibrarySwipeTests {
     }
 
     @Test func velocityFromRecentSamples() {
-        let samples: [(time: Double, dx: CGFloat)] = [(1.00, 10), (1.02, 10), (1.04, 10)]
-        #expect(abs(LibrarySwipe.velocity(samples: samples, width: 375) - 2) < 0.001)
+        let samples: [(time: Double, dx: CGFloat)] = [(1.00, -50), (1.02, 10), (1.04, 10)]
+        #expect(abs(LibrarySwipe.velocity(samples: samples, width: 375) - 4.0 / 3.0) < 0.001)
         #expect(LibrarySwipe.velocity(samples: [(1, 5)], width: 375) == 0)
     }
 

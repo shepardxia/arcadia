@@ -4634,9 +4634,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         guard creationSwiping else { return }
         creationSwiping = false
         guard sidebarUI.spaceCreation != nil, let sidebar = shell.sidebarHost as? SidebarView else { return }
-        let span = (swipeSamples.last?.time ?? 0) - (swipeSamples.first?.time ?? 0)
-        let moved = swipeSamples.reduce(0) { $0 + $1.dx }
-        let velocity = span > 0.004 ? moved / CGFloat(span) / max(1, shell.sidebarWidth) : 0
+        let velocity = LibrarySwipe.velocity(samples: swipeSamples, width: shell.sidebarWidth)
         let pull = sidebar.creationPull
         let leaves = SpaceCreationSwipe.leaves(pull: pull, velocity: velocity)
         CraLog.note("space creation swipe: lifted \(String(format: "%.2f", Double(pull))) out, \(leaves ? "leaves" : "goes back")")
@@ -4811,10 +4809,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         librarySwipeFrom = nil
         let width = max(1, shell.sidebarWidth)
         let pages = sidebarUI.spaceSwipe
-        let span = (swipeSamples.last?.time ?? 0) - (swipeSamples.first?.time ?? 0)
-        let moved = swipeSamples.reduce(0) { $0 + $1.dx }
-        // Pages per second; a lone sample carries no timing, so treat it as a slow lift.
-        let velocity = span > 0.004 ? -moved / CGFloat(span) / width : 0
+        let velocity = -LibrarySwipe.velocity(samples: swipeSamples, width: width)
         let index = store.spaceOrder.firstIndex(of: focusedSpaceID) ?? 0
         var step = 0
         if abs(velocity) > 0.8 { step = velocity > 0 ? 1 : -1 } else if abs(pages) > 0.5 { step = pages > 0 ? 1 : -1 }

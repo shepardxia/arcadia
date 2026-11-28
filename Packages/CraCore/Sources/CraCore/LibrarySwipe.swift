@@ -132,7 +132,8 @@ public enum LibrarySwipe {
     /// Release velocity in reveals per second from the last moments' `(time, delta)` samples.
     public static func velocity(samples: [(time: TimeInterval, dx: CGFloat)], width: CGFloat) -> CGFloat {
         guard let first = samples.first, let last = samples.last, last.time - first.time > 0.004 else { return 0 }
-        return samples.reduce(0) { $0 + $1.dx } / CGFloat(last.time - first.time) / max(1, width)
+        // The first delta ends at the start of the measured interval.
+        return samples.dropFirst().reduce(0) { $0 + $1.dx } / CGFloat(last.time - first.time) / max(1, width)
     }
 
     /// The settle `t` seconds after release from reveal `r` moving at `velocity` reveals per second.

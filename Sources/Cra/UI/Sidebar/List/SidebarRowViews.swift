@@ -1637,6 +1637,7 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
         switch action {
         case .separateFromPinnedTab:
             setOverIcon(false)
+            list.ui.clearPicks(anchor: m.id)
             list.actions.separatePinnedTab(m.id)
         case .backToPinnedPage:
             setOverIcon(false)

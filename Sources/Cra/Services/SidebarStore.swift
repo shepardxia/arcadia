@@ -1138,7 +1138,6 @@ final class SidebarStore {
         s.emoji = data.emoji
         s.symbol = data.symbol
         s.widthFactors = Dictionary(uniqueKeysWithValues: data.widthFactors.compactMap { k, v in copies[k].map { ($0, v) } })
-        s.focusTabID = data.focusTabID.flatMap { copies[$0] } ?? split.children.first
         split.data = .split(s)
         items[split.id] = split
         items[parent]!.children.insert(split.id, at: min(at, items[parent]!.children.count))

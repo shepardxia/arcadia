@@ -4084,6 +4084,8 @@ enum StoreTests {
                "with a new tab for each pane's page, in order")
         expect(twinData.orientation == .vertical && twinData.widthFactors[twin.children[0]] == 0.7 && twinData.widthFactors[twin.children[1]] == 0.3,
                "the split's orientation and sizes come along")
+        expect(twinData.focusTabID == nil && store.focusedPane(of: twin, selected: right.id) == twin.children.first,
+               "a fresh copy has no previous focus and opens on its first pane")
         expect(store.selectedTabID == right.id && store.item(split.id)?.children == [left.id, right.id],
                "the original split stays open with its panes")
         expect(twin.children.allSatisfy { store.item($0)?.isUnread == false && store.item($0)?.tab?.timeLastActiveAt == nil },

@@ -259,18 +259,18 @@ final class SidebarCreationMenuView: NSView, ArcMenuContent {
             let outline = NSBezierPath()
             outline.move(to: .init(x: 2.85, y: 7.5))
             outline.curve(to: .init(x: 5, y: 5.15), controlPoint1: .init(x: 2.85, y: 5.9), controlPoint2: .init(x: 3.5, y: 5.15))
-            outline.line(to: .init(x: 7.2, y: 5.3))
-            outline.curve(to: .init(x: 10.35, y: 6.85), controlPoint1: .init(x: 8.7, y: 5.3), controlPoint2: .init(x: 8.65, y: 6.85))
-            outline.line(to: .init(x: 18.95, y: 6.85))
+            outline.line(to: .init(x: 7.7, y: 5.15))
+            outline.curve(to: .init(x: 10.8, y: 6.65), controlPoint1: .init(x: 9.2, y: 5.15), controlPoint2: .init(x: 9.1, y: 6.65))
+            outline.line(to: .init(x: 18.95, y: 6.65))
             outline.curve(to: .init(x: 21.05, y: 8.85), controlPoint1: .init(x: 20.5, y: 6.65), controlPoint2: .init(x: 21.05, y: 7.3))
             outline.line(to: .init(x: 21.05, y: 17.1))
             outline.curve(to: .init(x: 18.95, y: 19.15), controlPoint1: .init(x: 21.05, y: 18.55), controlPoint2: .init(x: 20.45, y: 19.15))
             outline.line(to: .init(x: 5, y: 19.15))
             outline.curve(to: .init(x: 2.85, y: 17.1), controlPoint1: .init(x: 3.45, y: 19.15), controlPoint2: .init(x: 2.85, y: 18.5))
             outline.close()
-            outline.move(to: .init(x: 2.85, y: 10.12))
-            outline.line(to: .init(x: 21.05, y: 10.12))
-            outline.lineWidth = 1.55
+            outline.move(to: .init(x: 2.85, y: 10.05))
+            outline.line(to: .init(x: 21.05, y: 10.05))
+            outline.lineWidth = 1.7
             NSColor.black.setStroke()
             outline.stroke()
             return true
@@ -313,7 +313,7 @@ final class SidebarCreationMenuView: NSView, ArcMenuContent {
                 icon.image = Self.folderIcon
             } else if item.symbol == "scribble" {
                 icon.image = NSImage(systemSymbolName: "scribble", accessibilityDescription: nil)?
-                    .withSymbolConfiguration(.init(pointSize: 24, weight: .medium))
+                    .withSymbolConfiguration(.init(pointSize: 24, weight: .semibold))
                 // The scribble sits low inside its symbol box. Centre its ink on the title line.
                 icon.frame.origin.y -= 1
             } else {

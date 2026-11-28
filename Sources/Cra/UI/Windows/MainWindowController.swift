@@ -5944,7 +5944,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             DispatchQueue.main.async { SpaceListView.reveal(.folder(id), for: ui, space: space) }
         case .moveToFolder(let id):
             guard let tab = selectedTabID, let folder = store.item(id), folder.isFolder,
-                  !folder.isLiveFolder, !folder.isTabGroup, store.isInSpace(id, focusedSpaceID) else { return }
+                  store.liveFolder(containing: id) == nil, !folder.isTabGroup, store.isInSpace(id, focusedSpaceID) else { return }
             let row = store.splitContaining(tab)?.id ?? tab
             store.moveIntoFolder([row], folder: id, index: nil)
         }

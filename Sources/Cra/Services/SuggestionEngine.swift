@@ -682,7 +682,7 @@ final class SuggestionEngine {
             }
         }
         if currentTabID != nil, let space = store.space(searchSpace) {
-            for f in folders(in: space) where store.isPinned(f.id) && !f.isLiveFolder {
+            for f in folders(in: space) where store.isPinned(f.id) && store.liveFolder(containing: f.id) == nil {
                 let name = f.title ?? "Folder"
                 let m = nameScore("Move Tab to Folder \(name)", triggers: [name.lowercased()])
                 if m > 0 {

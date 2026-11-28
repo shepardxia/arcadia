@@ -33,6 +33,11 @@ final class PaneToolbarView: NSView {
         var url = ""
         var host = ""
         var path = ""
+        var toggleHelp = ""
+        var backHelp = ""
+        var forwardHelp = ""
+        var reloadHelp = ""
+        var copyHelp = ""
         var sidebarVisible = true
         var sidebarSide = SidebarSide.left
         var pinned: [Ext] = []
@@ -202,6 +207,11 @@ final class PaneToolbarView: NSView {
         m.canGoForward = nav.canGoForward
         m.isLoading = nav.isLoading
         m.sidebarVisible = store.window(ui.windowID).sidebarVisible
+        m.toggleHelp = KeyBindingRegistry.shared.tooltip(m.sidebarVisible ? "Hide Sidebar" : "Show Sidebar", for: "toggleSidebar")
+        m.backHelp = KeyBindingRegistry.shared.tooltip("Go Back", for: "goBack")
+        m.forwardHelp = KeyBindingRegistry.shared.tooltip("Go Forward", for: "goForward")
+        m.reloadHelp = KeyBindingRegistry.shared.tooltip("Refresh", for: "reload")
+        m.copyHelp = KeyBindingRegistry.shared.tooltip("Copy URL", for: "copyURL")
         m.sidebarSide = store.settings.sidebarSide
         if let item, item.isEmptyTab {
             m.kind = .emptyPane
@@ -424,16 +434,16 @@ final class PaneToolbarView: NSView {
             switch item {
             case .toggleSidebar:
                 // At the bar's right end with the sidebar on the right, a right-hand box like its neighbours (#464).
-                return glyph("toggle", m.sidebarSide.toggleSymbol, help: KeyBindingRegistry.shared.tooltip(m.sidebarVisible ? "Hide Sidebar" : "Show Sidebar", for: "toggleSidebar"),
+                return glyph("toggle", m.sidebarSide.toggleSymbol, help: m.toggleHelp,
                              width: m.sidebarSide == .right ? rightBox : 37, iconSize: 15.5) { $0.actions.toggleSidebar() }
             case .back(let enabled):
-                return glyph("back", "arrow.left", help: wide ? "" : KeyBindingRegistry.shared.tooltip("Go Back", for: "goBack"), enabled: enabled, width: 37, iconSize: 15,
+                return glyph("back", "arrow.left", help: wide ? "" : m.backHelp, enabled: enabled, width: 37, iconSize: 15,
                              history: wide ? nil : .back) { if !wide { $0.navigate("goBack") } }
             case .forward(let enabled):
-                return glyph("forward", "arrow.right", help: wide ? "" : KeyBindingRegistry.shared.tooltip("Go Forward", for: "goForward"), enabled: enabled, width: 37, iconSize: 15,
+                return glyph("forward", "arrow.right", help: wide ? "" : m.forwardHelp, enabled: enabled, width: 37, iconSize: 15,
                              history: wide ? nil : .forward) { if !wide { $0.navigate("goForward") } }
             case .reload(let loading, let enabled):
-                let b = glyph("reload", loading ? "xmark" : "arrow.clockwise", help: enabled ? KeyBindingRegistry.shared.tooltip("Refresh", for: "reload") : "", enabled: enabled, width: 37,
+                let b = glyph("reload", loading ? "xmark" : "arrow.clockwise", help: enabled ? m.reloadHelp : "", enabled: enabled, width: 37,
                               iconSize: 15, animated: enabled) { if !wide { $0.navigate("reload") } }
                 b.menuProvider = bar.reloadMenu ? { [weak self] in
                     guard let self, let id = self.model.tabID else { return nil }
@@ -445,7 +455,7 @@ final class PaneToolbarView: NSView {
                 } : nil
                 return b
             case .copyURL:
-                return glyph("copy", "link", help: "Copy URL (⇧⌘C)", width: 28, iconSize: 14) { $0.copyURL() }
+                return glyph("copy", "link", help: m.copyHelp, width: 28, iconSize: 14) { $0.copyURL() }
             case .divider:
                 return devDivider
             case .portraitCapture:
@@ -554,7 +564,7 @@ final class PaneToolbarView: NSView {
             // Arc's developer URL has no hover fill (it edits in place on a click).
             let urlHover = m.kind == .developer ? NSColor.clear : m.urlHover
             urlButton.show(host: m.host, path: m.path, url: m.url, developer: m.kind == .developer,
-                           fg: m.fg, fgDim: m.fgDim, hover: urlHover, copyHover: m.hover)
+                           fg: m.fg, fgDim: m.fgDim, hover: urlHover, copyHover: m.hover, copyHelp: m.copyHelp)
             urlButton.selection = m.selection
         case .noTab, .emptyPane:
             urlButton.isHidden = true
@@ -1058,7 +1068,6 @@ final class ToolbarURLButton: NSView, NSTextFieldDelegate {
         addSubview(content)
         tip.followsCursor = true
         addSubview(tip)
-        (copyTip.text, copyTip.keys) = ArcTooltipLabel.split("Copy URL (⇧⌘C)")
         addSubview(copyTip)
         for v in [icon, label] as [NSView] { v.setAccessibilityElement(false) }
     }
@@ -1124,7 +1133,8 @@ final class ToolbarURLButton: NSView, NSTextFieldDelegate {
     private var iconWidth: CGFloat { developer ? 14 : ceil(icon.image?.size.width ?? 12) }
 
     func show(host: String, path: String, url: String, developer: Bool, fg: NSColor, fgDim: NSColor, hover: NSColor,
-              copyHover: NSColor) {
+              copyHover: NSColor, copyHelp: String? = nil) {
+        (copyTip.text, copyTip.keys) = ArcTooltipLabel.split(copyHelp ?? KeyBindingRegistry.shared.tooltip("Copy URL", for: "copyURL"))
         self.developer = developer
         self.hover = hover
         self.copyHover = copyHover

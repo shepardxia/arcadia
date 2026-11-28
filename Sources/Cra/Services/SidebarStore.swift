@@ -696,12 +696,13 @@ final class SidebarStore {
     /// What ⌘1…⌘9 go to, one entry per sidebar item (Arc: "Go to Sidebar Item N"): a split is
     /// one item, opened on the pane focused last as a click on its row does, so a split favorite
     /// takes one number. Folders open or closed list their tabs, as before.
-    func numberedTabs(in spaceID: UUID) -> [UUID] {
+    func numberedTabs(in spaceID: UUID, window: UUID? = nil) -> [UUID] {
         guard let space = spaces[spaceID] else { return [] }
+        let selected = selectedTabID(in: spaceID, window: window)
         func walk(_ id: UUID) -> [UUID] {
             children(of: id).flatMap { c -> [UUID] in
                 if c.isTab { return [c.id] }
-                if c.isSplit { return [focusedPane(of: c)].compactMap { $0 } }
+                if c.isSplit { return [focusedPane(of: c, selected: selected)].compactMap { $0 } }
                 return c.isFolder ? walk(c.id) : []
             }
         }
@@ -709,8 +710,9 @@ final class SidebarStore {
     }
 
     /// The pane a split opens on: the one focused last, else its first.
-    private func focusedPane(of split: SidebarItem) -> UUID? {
-        split.split?.focusTabID.flatMap { split.children.contains($0) ? $0 : nil } ?? split.children.first
+    func focusedPane(of split: SidebarItem, selected: UUID?) -> UUID? {
+        if let selected, split.children.contains(selected) { return selected }
+        return split.split?.focusTabID.flatMap { split.children.contains($0) ? $0 : nil } ?? split.children.first
     }
 
     /// Which container an item ultimately lives in.
@@ -2230,7 +2232,7 @@ final class SidebarStore {
     func shownTabs(under id: UUID, window: UUID? = nil) -> [UUID] {
         children(of: id).flatMap { c -> [UUID] in
             if c.isTab { return [c.id] }
-            if c.isSplit { return [focusedPane(of: c)].compactMap { $0 } }
+            if c.isSplit { return [focusedPane(of: c, selected: selectedTabID(window: window))].compactMap { $0 } }
             guard c.isFolder else { return [] }
             return isExpanded(c.id, window: window) ? shownTabs(under: c.id, window: window) : peekedTabs(in: c.id, window: window).map(\.id)
         }

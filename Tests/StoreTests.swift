@@ -5276,6 +5276,11 @@ enum StoreTests {
         expect(store.numberedTabs(in: sid) == [x.id, fb.id, yt.id, a.id, c.id], "a split takes one number, opening its first pane")
         store.selectTab(tg.id)
         expect(store.numberedTabs(in: sid) == [x.id, tg.id, yt.id, a.id, c.id], "and then the pane focused last")
+        let original = store.activeWindowID
+        let other = store.addWindow(spaceID: sid, frame: nil)
+        store.selectTab(fb.id, window: other.id)
+        expect(store.numberedTabs(in: sid, window: original)[1] == tg.id &&
+               store.numberedTabs(in: sid, window: other.id)[1] == fb.id, "each window keeps its own pane for the same shortcut")
     }
 
     /// Arc's Today tab menu: "Archive Tabs Below" archives every Today row under the one clicked.

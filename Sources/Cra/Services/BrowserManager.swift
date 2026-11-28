@@ -332,6 +332,15 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         return rt
     }
 
+    /// Keep the document and its navigation stack when separating a pinned page into Today.
+    func movePinnedPage(_ id: UUID, to destination: UUID) {
+        guard let current = runtimes[id], !current.discarded, runtimes[destination] == nil,
+              inRightProfile(current), store.profilePath(item: destination) == store.profilePath(item: id),
+              store.isIncognito(item: destination) == current.browser.isIncognito,
+              let page = release(id) else { return }
+        adopt(page.browser, for: destination, from: "the pinned tab's")
+    }
+
     private func transferDownloadSource(_ browser: CraBrowser, tab: UUID) {
         guard let previous = browser.delegate as? BrowserManager, previous !== self,
               let previousWindow = previous.windowID else { return }

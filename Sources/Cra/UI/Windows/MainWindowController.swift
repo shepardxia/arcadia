@@ -3476,20 +3476,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// to its page and stays open.
     func separatePinnedTab(_ id: UUID) {
         guard let t = store.item(id)?.tab, store.isPinned(id), t.url != t.savedURL else { return }
-        _ = store.createTab(url: t.url, title: t.savedTitle, in: store.spaceID(ofItem: id, window: windowID), select: false, index: 0, window: windowID)
+        let page = store.createTab(url: t.url, title: t.savedTitle, in: store.spaceID(ofItem: id, window: windowID), select: false, index: 0, window: windowID)
+        app.mainWindows.first { $0.browsers.runtime(for: id) != nil }?.browsers.movePinnedPage(id, to: page.id)
         resetPinnedTab(id)
         store.selectTab(id, window: windowID)
     }
 
     /// Arc's ⌘-click on a Favorite (#801, Arc 1.174.2 measured 25 Nov 2026): its page moves to a new Today
     /// tab at the top, in the background and saved read, never visited; the Favorite stays open, back on its
-    /// pinned page if it was away, on it or not. Arc moves the live page; here the new tab loads it, and a
+    /// pinned page if it was away, on it or not. The new tab takes over the live page when away, and a
     /// Favorite at home keeps its own.
     func separateFavorite(_ id: UUID) {
         guard let t = store.item(id)?.tab, store.isFavorite(id) else { return }
         let page = store.createTab(url: t.url, title: t.savedTitle, in: store.spaceID(ofItem: id, window: windowID), select: false, index: 0, window: windowID)
         store.markDuplicateRead(page.id)
-        if t.url != t.savedURL { resetPinnedTab(id) }
+        if t.url != t.savedURL {
+            app.mainWindows.first { $0.browsers.runtime(for: id) != nil }?.browsers.movePinnedPage(id, to: page.id)
+            resetPinnedTab(id)
+        }
         store.selectTab(id, window: windowID)
         CraLog.note("favorite separated: page to a new Today tab at the top, favorite \(t.url != t.savedURL ? "back on its pinned page" : "kept")")
     }

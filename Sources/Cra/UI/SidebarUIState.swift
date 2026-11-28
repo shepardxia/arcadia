@@ -35,12 +35,16 @@ final class SidebarUIState {
         draggingID = id
         draggedGroup = group(for: id, in: store)
     }
+    func itemsBeingDragged(_ id: UUID) -> [UUID]? {
+        draggingID == id ? draggedGroup : nil
+    }
+
     func adoptSidebarDrag(_ id: UUID, from sender: NSDraggingInfo) {
         let source = sender.draggingSource as? SidebarDragSource
         if source?.dragUI === self { return }
         draggingID = id
         let origin = source?.dragUI
-        draggedGroup = origin?.draggingID == id ? origin?.draggedGroup : nil
+        draggedGroup = origin?.itemsBeingDragged(id)
         if draggedGroup == nil { draggedGroup = [id] }
     }
 
@@ -206,7 +210,7 @@ final class SidebarUIState {
     /// order, when the row is one of several picks; otherwise just the row.
     /// The row's own space, since a drag can switch spaces on the way to its drop.
     func group(for id: UUID, in store: SidebarStore) -> [UUID] {
-        if draggingID == id, let draggedGroup { return draggedGroup }
+        if let group = itemsBeingDragged(id) { return group }
         guard multiSelection.count > 1, multiSelection.contains(id) else { return [id] }
         let space = store.spaceID(ofItem: id, window: windowID) ?? store.focusedSpaceID(window: windowID)
         return store.listedTabIDs(in: space, window: windowID).filter { multiSelection.contains($0) }

@@ -718,9 +718,15 @@ final class FavoritesGridView: NSView {
         self.favicons = favicons
         super.init(frame: .zero)
         clipsToBounds = false
-        strip.onDrop = { [weak self] id in
+        strip.onDrop = { [weak self] ids in
             guard let self else { return false }
-            return self.store.addToFavorites(id, in: self.spaceID)
+            var added = false
+            for id in ids {
+                guard let tile = self.store.favoriteItem(id, for: self.spaceID),
+                      self.store.item(tile)?.parentID != self.store.space(self.spaceID)?.favoritesContainerID else { continue }
+                if self.store.addToFavorites(tile, in: self.spaceID) { added = true }
+            }
+            return added
         }
         strip.onTargetChange = { [weak self] _ in self?.onHeightChange(true) }
         // A Blank Window has no favorites (Arc, #220).
@@ -1073,7 +1079,7 @@ final class FavoritesGridView: NSView {
 /// Takes a sidebar item dropped on it into the favorites: the strip under the grid, or the
 /// empty-state card in its place.
 class FavoritesDropTarget: NSView {
-    var onDrop: (UUID) -> Bool = { _ in false }
+    var onDrop: ([UUID]) -> Bool = { _ in false }
     var accepts: (UUID) -> Bool = { _ in true }
     var onTargetChange: (Bool) -> Void = { _ in }
     var palette: SpacePalette? { didSet { refresh() } }
@@ -1108,7 +1114,8 @@ class FavoritesDropTarget: NSView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         targeted = false
         guard let id = draggedID(sender) else { return false }
-        return onDrop(id)
+        let source = (sender.draggingSource as? SidebarDragSource)?.dragUI
+        return onDrop(source?.itemsBeingDragged(id) ?? [id])
     }
 }
 

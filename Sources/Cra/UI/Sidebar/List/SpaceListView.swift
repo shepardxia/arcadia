@@ -1171,7 +1171,7 @@ final class SpaceListView: NSView, SidebarDragSource {
             open: { [weak self] u in
                 guard let self else { return }
                 self.store.selectTab(id, window: self.ui.windowID)
-                (self.window?.windowController as? MainWindowController)?.loadInSelectedTab(u)
+                self.actions.loadInSelectedTab(u)
             },
             openNewTab: { [weak self] u in self?.actions.openURL(u) }))
     }

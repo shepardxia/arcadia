@@ -299,6 +299,7 @@ final class SidebarActions {
     var separatePinnedTab: (UUID) -> Void = { _ in }
     var separateFavorite: (UUID) -> Void = { _ in }
     var editPinnedURL: (UUID) -> Void = { _ in }
+    var loadInSelectedTab: (String) -> Void = { _ in }
     var openURL: (String) -> Void = { _ in }
     /// Cra's one toast (ShinyToast) in this window.
     var showToast: (String) -> Void = { _ in }

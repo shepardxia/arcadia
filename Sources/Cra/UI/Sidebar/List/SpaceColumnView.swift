@@ -1808,7 +1808,7 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
         grid.ui.clearPicks(anchor: itemID)
         grid.ui.keyboardFocusID = nil
         grid.store.selectTab(itemID, window: grid.ui.windowID)
-        (window?.windowController as? MainWindowController)?.loadInSelectedTab(url)
+        grid.actions.loadInSelectedTab(url)
     }
 
     private func calendarChanged() {

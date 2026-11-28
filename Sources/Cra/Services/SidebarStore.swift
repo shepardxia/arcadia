@@ -2333,12 +2333,16 @@ final class SidebarStore {
     /// peeked ones, one pane per split (its focused one). Arc hands a close over to the row
     /// above or below among these, never to a tab hidden in a closed folder (#105).
     func shownTabs(under id: UUID, window: UUID? = nil) -> [UUID] {
-        children(of: id).flatMap { c -> [UUID] in
-            if c.isTab { return [c.id] }
-            if c.isSplit { return [focusedPane(of: c, selected: selectedTabID(window: window))].compactMap { $0 } }
-            guard c.isFolder else { return [] }
-            return isExpanded(c.id, window: window) ? shownTabs(under: c.id, window: window) : peekedTabs(in: c.id, window: window).map(\.id)
+        let selected = spaceID(ofItem: id, window: window).flatMap { selectedTabID(in: $0, window: window) }
+        func walk(_ parent: UUID) -> [UUID] {
+            children(of: parent).flatMap { child -> [UUID] in
+                if child.isTab { return [child.id] }
+                if child.isSplit { return [focusedPane(of: child, selected: selected)].compactMap { $0 } }
+                guard child.isFolder else { return [] }
+                return isExpanded(child.id, window: window) ? walk(child.id) : peekedTabs(in: child.id, window: window).map(\.id)
+            }
         }
+        return walk(id)
     }
 
     /// The folders an item sits in, outermost first.

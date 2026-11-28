@@ -12,7 +12,7 @@ final class MediaPreviewController {
     static let shared = MediaPreviewController()
     private var overlay: MediaPreviewOverlay?
 
-    var isShown: Bool { overlay != nil }
+    func isShown(over window: NSWindow) -> Bool { overlay?.parent === window }
 
     /// `thumbnail` is where the picked picture is drawn, in screen points.
     func show(_ files: [MediaLibrary.File], at index: Int, from thumbnail: NSRect?, over parent: NSWindow) {

@@ -20,6 +20,7 @@ final class FloatingSidebarController {
     var staysShown: () -> Bool = { false }
     /// Out whatever the pointer does, for a scenario on screen (cra://debug?floatingSidebar=hold), where
     /// the real pointer is somewhere else and the poll would send the sidebar away.
+    var mediaPreviewOpen: () -> Bool = { false }
     var heldOut = false
     private let makeBackground: () -> NSView
     var palette: () -> SpacePalette
@@ -187,6 +188,13 @@ final class FloatingSidebarController {
     /// screen (the tests stand one in).
     func pointerSample(at p: CGPoint) {
         guard isShown || sidebarHidden() else { return }
+        // A sheet or media preview owns interaction with this window until dismissed.
+        if window.attachedSheet != nil || mediaPreviewOpen() {
+            dwell.reset()
+            offEdge.reset()
+            if staged { unstage() }
+            return
+        }
         if !isShown, pointerStillThere(p) { return }
         if !isShown {
             let t = now()

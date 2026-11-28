@@ -3763,6 +3763,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             // And while a swipe is bringing the Library in under it.
             return keep.staysOut(now: Date()) || self?.sidebarPresentation.mayRetract == false || self?.hiddenLibrary != nil
         }
+        f.mediaPreviewOpen = { [weak window] in
+            guard let window else { return false }
+            return MediaPreviewController.shared.isShown(over: window)
+        }
         f.didAttachPanel = { [weak self] in
             // Keep the find bar above the floating sidebar.
             self?.raiseOverlayPanels()

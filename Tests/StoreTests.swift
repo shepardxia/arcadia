@@ -1014,7 +1014,8 @@ enum StoreTests {
             <DL><p>
             <DT><H3>Favorites</H3>
             <DL><p>
-            <DT><A HREF="https://example.com/docs">Docs</A>
+            <DT>
+              <A DATA-HREF="ignored" HREF = 'https://example.com/docs?q=&amp;lt;'>Docs</A>
             <DT><A HREF="cra://settings">Cra Settings</A>
             </DL><p>
             <DT><H3>Reading List</H3>
@@ -1025,7 +1026,7 @@ enum StoreTests {
             </DL><p>
             """.utf8).write(to: folder.appendingPathComponent("Bookmarks.html"))
         let plan = try SafariImporter.read(folder).plan
-        expect(plan.spaces.first?.pinned.map(\.url) == ["https://example.com/docs"]
+        expect(plan.spaces.first?.pinned.map(\.url) == ["https://example.com/docs?q=&lt;"]
                && plan.spaces.first?.skipped == [cra("Cra Settings", "cra://settings")],
                "Safari's cra: bookmark is listed; the Reading List stays out whole, so nothing in it is")
     }

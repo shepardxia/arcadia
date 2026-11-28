@@ -74,7 +74,7 @@ enum SafariImporter {
     /// a `<DL>`, `<DT><A HREF>` is a bookmark. Safari's Favorites folder becomes
     /// the pinned list; the Reading List is left out. `skip` hears of each bookmark left out.
     static func bookmarks(html: String, skip: (ImportSkip) -> Void = { _ in }) -> (favorites: [ImportedItem], folders: [ImportedItem]) {
-        let pattern = #"<DT><H3[^>]*>(.*?)</H3>|<DT><A [^>]*HREF="([^"]*)"[^>]*>(.*?)</A>|</DL>"#
+        let pattern = #"<DT>\s*<H3\b[^>]*>(.*?)</H3>|<DT>\s*<A\s+(?:[^>]*?\s)?HREF\s*=\s*(["'])(.*?)\2[^>]*>(.*?)</A>|</DL>"#
         guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) else { return ([], []) }
         // Stack of open folders; the bottom one is the file's root.
         var stack: [(name: String, items: [ImportedItem])] = [("", [])]
@@ -83,8 +83,8 @@ enum SafariImporter {
             if m.range(at: 1).location != NSNotFound {
                 stack.append((unescape(ns.substring(with: m.range(at: 1))), []))
             } else if m.range(at: 2).location != NSNotFound {
-                let url = unescape(ns.substring(with: m.range(at: 2)))
-                let title = unescape(ns.substring(with: m.range(at: 3)))
+                let url = unescape(ns.substring(with: m.range(at: 3)))
+                let title = unescape(ns.substring(with: m.range(at: 4)))
                 guard ImportedAddress.keeps(url) else {
                     // The Reading List stays out whole, so nothing in it is listed.
                     if stack.count < 2 || stack[1].name.lowercased() != "reading list" { ImportSkip.leftOut(url, title: title).map(skip) }
@@ -114,8 +114,9 @@ enum SafariImporter {
     }
 
     private static func unescape(_ s: String) -> String {
-        s.replacingOccurrences(of: "&amp;", with: "&").replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
+        s.replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
             .replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&amp;", with: "&")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 

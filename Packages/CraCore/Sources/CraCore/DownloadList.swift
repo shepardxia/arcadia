@@ -138,8 +138,15 @@ public enum DownloadList {
     /// them by date, as finished files, as Arc's Library button listed them.
     public static func tray(entries: [Entry], live: [Live], screenshots: [Entry] = [], limit: Int,
                             fileExists: (String) -> Bool) -> [Listed] {
-        let finished = (entries + screenshots).filter { fileExists($0.path) }.map(Listed.finished)
-        return Array((finished + live.map(Listed.live)).sorted { $0.date < $1.date }.suffix(limit))
+        guard limit > 0 else { return [] }
+        let candidates = (entries + screenshots).map(Listed.finished) + live.map(Listed.live)
+        var recent: [Listed] = []
+        for row in candidates.sorted(by: { $0.date < $1.date }).reversed() {
+            if case .finished(let entry) = row, !fileExists(entry.path) { continue }
+            recent.append(row)
+            if recent.count == limit { break }
+        }
+        return recent.reversed()
     }
 
     /// Library ▸ Downloads, newest first, narrowed to names containing `query`: the same rows as the
@@ -148,8 +155,9 @@ public enum DownloadList {
     /// people go to look for it.
     public static func library(entries: [Entry], live: [Live], query: String, fileExists: (String) -> Bool) -> [Listed] {
         let needle = query.lowercased().trimmingCharacters(in: .whitespaces)
-        let finished = entries.filter { fileExists($0.path) }.map(Listed.finished)
-        let all = (finished + live.map(Listed.live)).sorted { $0.date > $1.date }
-        return needle.isEmpty ? all : all.filter { $0.name.lowercased().contains(needle) }
+        func matches(_ name: String) -> Bool { needle.isEmpty || name.lowercased().contains(needle) }
+        let finished = entries.filter { matches($0.name) && fileExists($0.path) }.map(Listed.finished)
+        let active = live.filter { matches($0.name) }.map(Listed.live)
+        return (finished + active).sorted { $0.date > $1.date }
     }
 }

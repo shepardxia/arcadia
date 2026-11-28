@@ -146,7 +146,7 @@ final class PageSplitDrop: PageDropTarget {
             guard panes.count < store.splitPaneLimit else { return nil }
             insert = i
         case .replace(let index):
-            guard panes.indices.contains(index), panes.count > 1 else { return nil }
+            guard !payload.isLink, panes.indices.contains(index), panes.count > 1 else { return nil }
             insert = .init(index: index, orientation: splitOrientation)
             replaced = panes[index]
         }
@@ -159,7 +159,7 @@ final class PageSplitDrop: PageDropTarget {
             pane = joined
         case .link(let link):
             let ref = index < panes.count ? panes[index] : panes[panes.count - 1]
-            guard let tab = store.addEmptyPane(nextTo: ref, at: index, replacing: replaced, url: link.url, title: link.title, window: window, select: false) else { return nil }
+            guard let tab = store.addEmptyPane(nextTo: ref, at: index, url: link.url, title: link.title, window: window, select: false) else { return nil }
             pane = tab.id
         }
         guard let split = store.splitContaining(pane) else { return nil }

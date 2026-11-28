@@ -63,21 +63,15 @@ extension Easel {
     public static let pickerRows: [[Shade]] = [[.black, .yellow, .pink, .red, .lightGreen, .darkGreen],
                                                [.white, .gray, .purple, .lightBlue, .darkBlue]]
 
-    /// Whether the colour picker applies: shapes, arrows and strokes, and text. Text is Cra's own (GitHub
-    /// #658): Arc's text pill has only +, Aa and −. A text with no colour picked is drawn in the canvas's
-    /// ink, as before.
+    /// Existing documents can store a palette shade on text as well as shapes.
     public static func takesShade(_ kind: Item.Kind) -> Bool {
         if case .text = kind { return true }
         return defaultShade(kind) != nil
     }
 
-    /// Whether the colour picker shows over these picks: every one takes a colour, and they are all
-    /// shapes or all text (#658). Text among shapes keeps it hidden, as #580 shipped it: a colour
-    /// for both would paint a shape's fill and a text's ink at once.
+    /// Arc shows its palette over selected shapes, arrows and strokes. Text has a separate size and font pill.
     public static func pickerApplies(to kinds: [Item.Kind]) -> Bool {
-        guard !kinds.isEmpty, kinds.allSatisfy(takesShade) else { return false }
-        let texts = kinds.filter { if case .text = $0 { return true } else { return false } }.count
-        return texts == 0 || texts == kinds.count
+        !kinds.isEmpty && kinds.allSatisfy { defaultShade($0) != nil }
     }
 
     /// How a shape is painted: Arc fills rectangles and ellipses at 75 % and strokes everything

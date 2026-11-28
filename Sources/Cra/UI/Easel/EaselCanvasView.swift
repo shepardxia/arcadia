@@ -1392,7 +1392,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         sizePill.frame = NSRect(x: item.frame.x - 44, y: item.frame.y, width: 24, height: 72)
     }
 
-    /// The colour picker sits over the picked shapes, or the picked text, when it applies to every pick
+    /// The colour picker sits over the picked shapes, when it applies to every pick
     /// (Easel.pickerApplies; not while one is being dragged or drawn). Several show the colour they share, if they do.
     private func placeColorPicker() {
         let items = document.items.filter { picked.contains($0.id) }
@@ -1405,14 +1405,13 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         colorPicker.isHidden = false
     }
 
-    /// A colour from the picker for the picked shapes and text (#658).
+    /// Apply a swatch only while the selected items can display the palette.
     func setShade(_ shade: Easel.Shade) {
         let ids = picked
-        guard !ids.isEmpty else { return }
+        guard Easel.pickerApplies(to: document.items.filter { ids.contains($0.id) }.map(\.kind)) else { return }
         commit("Change Color") {
             for i in $0.items.indices where ids.contains($0.items[i].id) { $0.items[i].shade = shade; $0.items[i].color = nil }
         }
-        for item in document.items where ids.contains(item.id) { texts[item.id]?.textColor = textColor(of: item) }
         placeColorPicker()
     }
 
@@ -1422,8 +1421,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         return item.color.flatMap { NSColor(hexString: $0) } ?? .white
     }
 
-    /// Scenarios (#658): the first text box picked, the picker's colour `name` applied as a click on its dot
-    /// does, then "easel text color: picker=1 shade=red ink=#RRGGBB" (picker: whether it showed over the text).
+    /// Report the selected text’s controls and ink after attempting to apply a shape swatch.
     func debugTextColor(_ name: String) -> String {
         func firstText() -> Easel.Item? { document.items.first { if case .text = $0.kind { return true } else { return false } } }
         if firstText() == nil {

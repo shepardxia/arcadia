@@ -1546,7 +1546,7 @@ final class SidebarStore {
     /// window as it is: the split shows when the user next picks it.
     @discardableResult
     func addEmptyPane(nextTo tabID: UUID, at index: Int? = nil, orientation: SplitOrientation? = nil, url: String = "", title: String = "", window: UUID? = nil, select: Bool = true) -> SidebarItem? {
-        guard let anchor = items[tabID], anchor.isTab else { return nil }
+        guard let anchor = items[tabID], anchor.isTab, paneTabIDs(for: tabID).count < splitPaneLimit else { return nil }
         let split: SidebarItem
         if let s = splitContaining(tabID) { split = s } else if let s = createSplit(with: [tabID], window: window) { split = s } else { return nil }
         guard let anchorPane = paneID(for: tabID, in: items[split.id] ?? split),
@@ -1612,6 +1612,10 @@ final class SidebarStore {
             items[copy.id] = copy
             paneID = copy.id
         } else {
+            if isPinned(splitID), var data = tab.tab {
+                data.makeCurrentPageHome()
+                tab.data = .tab(data)
+            }
             detach(tabID)
             tab.parentID = splitID
             items[tabID] = tab

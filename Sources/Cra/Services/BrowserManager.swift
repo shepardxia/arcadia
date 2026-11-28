@@ -320,6 +320,12 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         browser.containerView.removeFromSuperview()
         browser.delegate = self
         let rt = register(browser: browser, tabID: tabID)
+        // A settled Peek or Little Window finished loading under its old delegate.
+        // Sample its toolbar as soon as the promoted page is visible.
+        if !browser.isLoading {
+            rt.toolbarSamplePending = true
+            sampleToolbarColor(tabID)
+        }
         log(tabID, "takes over \(origin) page")
         store.updateTab(tabID, url: browser.currentURL, title: browser.currentTitle)
         scheduleHistorySave(tabID)

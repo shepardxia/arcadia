@@ -474,7 +474,10 @@ final class SuggestionEngine {
     /// Asks the search engine about `rawQuery`; `done` runs when its answer is in, to list again.
     func fetchSearchSuggestions(for rawQuery: String, done: @escaping @MainActor () -> Void) {
         let query = rawQuery.trimmingCharacters(in: .whitespaces)
-        guard suggestionsEnabled, !query.isEmpty, !query.contains("://") else { return }
+        guard suggestionsEnabled, !query.isEmpty, !query.contains("://") else {
+            remote.reset()
+            return
+        }
         remote.fetch(query, engine: searchEngine, done: done)
     }
 

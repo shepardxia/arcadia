@@ -68,6 +68,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     private var keyboardLockEscape = KeyboardLockEscape()
     /// A page's notice that came while the window was still going full screen: shown once it is there.
     private var pendingNoticeToast: ExclusiveAccessNotice.Toast?
+    private var appliedStayOnTop = false
     private var lastSidebarVisible = true
     /// The theme the window's root views were made with.
     private var shownTheme: SpaceTheme?
@@ -776,6 +777,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     func refresh() {
         LinkSummaryPreviewController.shared.validate(windowID: windowID)
         guard !isTornDown, !isPutAway else { return }
+        applyStayOnTop()
         let space = focusedSpace
         // Every palette reads the setting; the store's change reaches the windows here (SidebarGlassSetting).
         if SidebarGlassSetting.shared.isOn != store.settings.translucentSidebar { SidebarGlassSetting.shared.isOn = store.settings.translucentSidebar }
@@ -5543,8 +5545,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     // MARK: Arc parity (docs/arc-parity.md)
 
     /// Arc's Window ▸ Stay On Top: the window floats over other apps' windows.
-    var staysOnTop: Bool { window?.level == .floating }
-    func toggleStayOnTop() { window?.level = staysOnTop ? .normal : .floating }
+    var staysOnTop: Bool { store.window(windowID).stayOnTop }
+    func toggleStayOnTop() {
+        store.updateWindow(windowID) { $0.stayOnTop.toggle() }
+        applyStayOnTop()
+    }
+
+    private func applyStayOnTop() {
+        let enabled = staysOnTop
+        guard enabled != appliedStayOnTop, let window else { return }
+        window.level = enabled ? .floating : .normal
+        appliedStayOnTop = enabled
+    }
 
     /// Arc's Reveal Tab in Sidebar / Reveal Current Tab (⌃Space): the sidebar comes out with the
     /// open tab's folders and pinned section open, and scrolls to it.

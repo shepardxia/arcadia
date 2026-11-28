@@ -955,6 +955,7 @@ public struct WindowSession: Codable, Equatable, Identifiable {
     public var expandedItems: [UUID: FolderDisclosure]?
     public var frame: String?
     public var sidebarVisible = true
+    public var stayOnTop = false
     /// In macOS full screen (the green button, ⌃⌘F; not a page's video), so the window opens in
     /// full screen again (#426). `frame` stays the windowed frame it leaves full screen to.
     public var fullScreen = false
@@ -1301,6 +1302,7 @@ extension WindowSession {
         dismissedFavoritesProfiles = try c.decodeIfPresent(Set<String>.self, forKey: .dismissedFavoritesProfiles)
         frame = try c.decodeIfPresent(String.self, forKey: .frame)
         sidebarVisible = try c.decodeIfPresent(Bool.self, forKey: .sidebarVisible) ?? true
+        stayOnTop = try c.decodeIfPresent(Bool.self, forKey: .stayOnTop) ?? false
         fullScreen = try c.decodeIfPresent(Bool.self, forKey: .fullScreen) ?? false
     }
 }

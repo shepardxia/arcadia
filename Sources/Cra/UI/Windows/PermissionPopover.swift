@@ -70,12 +70,8 @@ final class PermissionPopover: NSObject {
         p.orderFront(nil)
         Self.showing.add(self)
         // The page moves with the sidebar, a split's divider and the window's own size.
-        view.postsFrameChangedNotifications = true
         let center = NotificationCenter.default
         observers = [
-            center.addObserver(forName: NSView.frameDidChangeNotification, object: view, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.follow() }
-            },
             center.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.follow() }
             },
@@ -83,6 +79,15 @@ final class PermissionPopover: NSObject {
                 MainActor.assumeIsolated { self?.end(.abort) }
             },
         ]
+        // A pane can move with its parent while its own frame stays unchanged.
+        var ancestor: NSView? = view
+        while let current = ancestor {
+            current.postsFrameChangedNotifications = true
+            observers.append(center.addObserver(forName: NSView.frameDidChangeNotification, object: current, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.follow() }
+            })
+            ancestor = current.superview
+        }
         CraLog.note("permission card: \(title)")
     }
 

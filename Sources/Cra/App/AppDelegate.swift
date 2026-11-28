@@ -1068,12 +1068,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// a new one. With `url` (a page's Open Link in New Window) the window opens on that page instead.
     /// Returns the window, for AppleScript's `make new window`.
     @discardableResult
-    func openNewWindow(incognito: Bool = false, blank: Bool = false, url: String? = nil) -> MainWindowController {
+    func openNewWindow(incognito: Bool = false, blank: Bool = false, url: String? = nil, from sourceSpace: UUID? = nil) -> MainWindowController {
+        let source = sourceSpace.flatMap(store.space)
+        let lastSpace = store.focusedSpaceID(window: store.lastNormalWindowID)
+        let destination = source.flatMap { space in
+            if !store.isStandalone(space: space.id) { return space.id }
+            if store.profileID(space: lastSpace) == space.profileID { return lastSpace }
+            return store.orderedSpaces.first(where: { $0.profileID == space.profileID })?.id
+        } ?? lastSpace
         if !incognito, !blank, let hidden = mainWindows.first(where: { !$0.isStandalone }),
            !mainWindows.contains(where: { $0.window?.isVisible == true || $0.window?.isMiniaturized == true }) {
             hidden.showWindow(nil)
             if !HitchMonitor.background { NSApp.activate(ignoringOtherApps: true) }
-            if let url { store.createTab(url: url, select: true, window: hidden.windowID) }
+            if let url {
+                if source != nil { store.focusSpace(destination, window: hidden.windowID) }
+                store.createTab(url: url, select: true, window: hidden.windowID)
+            }
             return hidden
         }
         // From a window in full screen, the new one goes full screen on a Space of its own (#528).
@@ -1084,10 +1094,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             screen: (current?.1.screen ?? NSScreen.main)?.visibleFrame, defaultSize: MainWindowController.defaultSize)
         let frame = placement.frame.map(NSStringFromRect)
         // Incognito from a space goes in that space's profile's off-the-record one, as in Chrome (#620).
-        let fromSpace = main.map { $0.focusedSpaceID } ?? store.focusedSpaceID(window: store.lastNormalWindowID)
+        let fromSpace = source?.id ?? main?.focusedSpaceID ?? lastSpace
         let session = incognito ? store.addIncognitoWindow(frame: frame, profileID: store.profileID(space: fromSpace))
             : blank ? store.addBlankWindow(frame: frame)
-            : store.addWindow(spaceID: store.focusedSpaceID(window: store.lastNormalWindowID), frame: frame)
+            : store.addWindow(spaceID: destination, frame: frame)
         if placement.opensFullScreen { store.updateWindow(session.id) { $0.fullScreen = true } }
         let c = showNewWindow(session)
         if let url { store.createTab(url: url, select: true, window: c.windowID) }
@@ -1168,8 +1178,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if url.lowercased().hasPrefix("cra:") { return }
         switch kind {
         case .little where !fromIncognito: openLittleWindow(url: url, space: space)
-        case .incognito: openNewWindow(incognito: true, url: url)
-        default: openNewWindow(incognito: fromIncognito, url: url)
+        case .incognito: openNewWindow(incognito: true, url: url, from: space)
+        default: openNewWindow(incognito: fromIncognito, url: url, from: space)
         }
     }
 

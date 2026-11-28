@@ -242,8 +242,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             MainActor.assumeIsolated {
                 // A cra: address never opens from a page or an extension, as BrowserManager drops page popups to one.
                 guard let self, !url.lowercased().hasPrefix("cra:"), !dropsStartUpPage(url) else { return nil }
-                let window = self.useNormalWindow()
-                guard let opened = self.openExtensionPage(url, window: window.windowID, profile: profile, select: !background),
+                let manager = opener?.delegate as? BrowserManager
+                let sourceWindow = self.mainWindows.first { $0.windowID == manager?.windowID && !$0.isStandalone }
+                let window = sourceWindow ?? self.mainWindows.first { $0.windowID == self.store.lastNormalWindowID } ?? self.useNormalWindow()
+                let sourceProfile = opener.flatMap { page in
+                    manager?.tabID(of: page).map { self.store.profileDirectoryName(item: $0) }
+                }
+                guard let opened = self.openExtensionPage(url, window: window.windowID, profile: profile ?? sourceProfile, select: !background),
                       let controller = self.mainWindows.first(where: { $0.windowID == opened.window }) else { return nil }
                 let host = controller.browsers.makePopupHost(for: opened.tab, opener: opener)
                 if !background {
@@ -1000,14 +1005,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         let page = { (u: String) in u.split(separator: "#", maxSplits: 1).first.map(String.init) ?? u }
         let space = { (id: UUID) in ExtensionPagePlacement.Space(id: id, profile: self.store.profileDirectoryName(space: id)) }
-        let open = store.allTabs().compactMap { t -> (tab: UUID, space: UUID)? in
-            guard t.tab.map({ page($0.url) == page(url) }) == true, let sid = store.spaceID(ofItem: t.id) else { return nil }
+        let reuse = singleton || ExtensionStore.shared.optionsPageOwner(url) != nil
+        let open = reuse ? store.allTabs().compactMap { t -> (tab: UUID, space: UUID)? in
+            guard t.tab.map({ page($0.url) == page(url) }) == true, let sid = store.spaceID(ofItem: t.id, window: window) else { return nil }
             return (t.id, sid)
-        }
+        } : []
         let target = ExtensionPagePlacement.target(
             focused: space(store.focusedSpaceID(window: window)),
             spaces: store.orderedSpaces.filter { !store.isIncognito(space: $0.id) }.map { space($0.id) },
-            profile: profile, openTabs: open, singleton: singleton || ExtensionStore.shared.optionsPageOwner(url) != nil)
+            profile: profile, openTabs: open, singleton: reuse)
         switch target {
         case .select(let tab):
             store.selectTab(tab, window: window)

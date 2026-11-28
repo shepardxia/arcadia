@@ -83,6 +83,21 @@ struct EaselShareLinkTests {
         #expect(back.pictures.count == 4)
     }
 
+    @Test func preservesInlineFormattingAfterEmoji() throws {
+        var e = Easel(title: "Formatted note")
+        let string = "📌 Read more"
+        let range = (string as NSString).range(of: "more")
+        let run = Easel.Item.Emphasis(start: range.location, length: range.length, bold: true, italic: true,
+                                      underline: true, strikethrough: true, link: "https://example.test/more")
+        var item = Easel.Item(kind: .text(string, size: 18), frame: .init(x: 0, y: 0, width: 200, height: 30))
+        item.emphasis = [run]
+        e.items = [item]
+        let share = try #require(EaselShareLink.link(for: e, picture: { _ in nil }))
+        let restored = try #require(EaselShareLink.easel(from: share.link)?.easel.items.first)
+        #expect(restored.kind == item.kind)
+        #expect(restored.emphasis == [run])
+    }
+
     @Test func picturesShrinkUntilTheLinkFitsThenGo() throws {
         let original = easel()
         // Incompressible pictures, 300 bytes per pixel of side: 1280 doesn't fit, 800 does.

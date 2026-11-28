@@ -30,8 +30,10 @@ final class CommandTextField {
         Self.update(field, controller: controller, coordinator: coordinator)
         // A completion needs the field's editor, which exists once the field is first responder
         // (made so on the next turn when the bar opens): apply what is pending again then.
+        guard field.currentEditor() == nil else { return }
+        let version = controller.fieldTextVersion
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.controller.isOpen, self.controller.fieldTextVersion == version else { return }
             Self.update(self.field, controller: self.controller, coordinator: self.coordinator)
         }
     }
@@ -81,7 +83,10 @@ final class CommandTextField {
             coord.lastTyped = controller.fieldText
             coord.suppressChange = false
             let selected = controller.fieldTextSelected
+            let version = controller.fieldTextVersion
             DispatchQueue.main.async {
+                guard controller.isOpen, controller.fieldTextVersion == version,
+                      field.stringValue == controller.fieldText else { return }
                 field.window?.makeFirstResponder(field)
                 guard let editor = field.currentEditor() else { return }
                 if (editor as? NSTextView)?.hasMarkedText() == true { return }

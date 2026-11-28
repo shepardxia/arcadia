@@ -5595,6 +5595,9 @@ enum StoreTests {
         store.togglePinnedCollapsed(sid)
         store.revealInSidebar(today.id)
         expect(store.isPinnedCollapsed(sid), "a Today tab leaves the pinned section as it is")
+        expect(store.addToFavorites(today.id, in: sid), "the tab moves into the Favorites grid")
+        store.revealInSidebar(today.id)
+        expect(store.isPinnedCollapsed(sid), "revealing a Favorite keeps the separate pinned list collapsed")
     }
 
     /// Arc's ⌃Tab after a ⌘-click: the tab the link opened in the background is next after the

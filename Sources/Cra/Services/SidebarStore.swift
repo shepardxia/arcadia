@@ -2362,7 +2362,9 @@ final class SidebarStore {
     /// pinned section when that is collapsed and the tab is in it.
     func revealInSidebar(_ id: UUID, window: UUID? = nil) {
         for f in folderChain(of: id) where !isExpanded(f, window: window) { setExpanded(f, true, window: window) }
-        if isPinned(id), let sid = spaceID(ofItem: id), isPinnedCollapsed(sid, window: window) { togglePinnedCollapsed(sid, window: window) }
+        if case .pinned(let sid) = rootContainer(of: id), isPinnedCollapsed(sid, window: window) {
+            togglePinnedCollapsed(sid, window: window)
+        }
     }
 
     /// Arc's spacesWithCollapsedPinnedSections: clicking the space name hides its pinned tabs.

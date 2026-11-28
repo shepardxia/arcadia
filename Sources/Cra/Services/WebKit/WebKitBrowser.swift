@@ -1050,9 +1050,11 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
         }
         if params["captureBeyondViewport"] as? Bool == true, let clip {
             let rect = NSRect(x: clip["x"] as? Double ?? 0, y: clip["y"] as? Double ?? 0,
-                              width: clip["width"] as? Double ?? Double(web.bounds.width), height: clip["height"] as? Double ?? Double(web.bounds.height))
+                              width: clip["width"] as? Double ?? Double(web.bounds.width / web.pageZoom), height: clip["height"] as? Double ?? Double(web.bounds.height / web.pageZoom))
             let config = WKPDFConfiguration()
-            config.rect = rect
+            // DevTools supplies document CSS pixels. WebKit takes the PDF rectangle
+            // in view points, including the page zoom.
+            config.rect = rect.applying(CGAffineTransform(scaleX: web.pageZoom, y: web.pageZoom))
             web.createPDF(configuration: config) { r in encode((try? r.get()).flatMap(Self.render(pdf:))) }
             return
         }

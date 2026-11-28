@@ -153,9 +153,10 @@ extension Easel {
 
     /// The video a link plays, for its card's ▶ (Arc's EaselVideo, the hosts its viewer embeds).
     public static func isVideo(_ url: String) -> Bool {
-        guard let host = URL(string: url)?.host?.lowercased() else { return false }
+        guard let address = URL(string: url), let scheme = address.scheme?.lowercased(),
+              ["http", "https"].contains(scheme), let host = address.host?.lowercased() else { return false }
         let h = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-        return ["twitch.tv", "dailymotion.com"].contains(h) || videoPlayerURL(url) != nil
+        return ["twitch.tv", "player.twitch.tv", "dailymotion.com"].contains(h) || videoPlayerURL(url) != nil
     }
 
     public static func videoPlayerURL(_ address: String) -> URL? {

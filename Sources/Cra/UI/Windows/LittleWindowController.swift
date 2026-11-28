@@ -162,9 +162,15 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// Esc in the page's full screen while the page holds the keyboard (Arc: "[⎋] again to exit fullscreen").
     private var keyboardLockEscape = KeyboardLockEscape()
     private let shell: LittleShellView
-    /// The page's permission cards up (#371); each asks until it is answered or the window closes.
     private var extensionsPopover: NSPopover?
-    private var permissionCards: [PermissionPopover] = []
+    private struct PermissionRequest {
+        let origin: String
+        let kinds: UInt
+        let completion: (Bool) -> Void
+    }
+
+    private var permissionRequests: [PermissionRequest] = []
+    private var permissionCard: PermissionPopover?
     private var favicon: NSImage?
     private var promoted = false
     /// The app the window was opened over (a link from it, the shortcut pressed in it), which gets
@@ -1335,6 +1341,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         endDevTools(of: b)
         browser = nil
         parent.browsers.adopt(b, for: tab.id)
+        transferPermissions(for: b, to: parent.browsers)
         window?.close()
         parent.joinSplit(tab.id, with: partner)
     }
@@ -1751,6 +1758,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         endDevTools(of: b)
         browser = nil
         target.browsers.adopt(b, for: tab.id)
+        transferPermissions(for: b, to: target.browsers)
         window?.close()
         target.showWindow(nil)
         target.window?.makeKeyAndOrderFront(nil)
@@ -2104,6 +2112,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
 
     func windowWillClose(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
+        clearPermissionRequests()
         pageCapture.cancel()
         handBackFocus()  // closes that skip windowShouldClose: the page's own window.close()
         extensionsPopover?.performClose(nil)
@@ -2730,16 +2739,43 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     func browser(_ browser: CraBrowser, didUpdateDownload download: CraDownloadInfo) { app.main.browserManager(download: download, incognito: browser.isIncognito) }
 
     func browser(_ browser: CraBrowser, requestsPermissionForOrigin origin: String, kinds: UInt, completion: @escaping (Bool) -> Void) {
-        // The main window's card, in the page's top left corner as in a Little Arc (#371). A quiet
-        // notification deny here would save a block for the site that its tabs then hit too (#137).
-        let card = PermissionPopover(title: PermissionPrompt.message(origin: origin, kinds: kinds),
+        guard self.browser === browser else { return }
+        permissionRequests.append(PermissionRequest(origin: origin, kinds: kinds, completion: completion))
+        showNextPermission()
+    }
+
+    private func showNextPermission() {
+        guard permissionCard == nil, window != nil, let request = permissionRequests.first else { return }
+        let card = PermissionPopover(title: PermissionPrompt.message(origin: request.origin, kinds: request.kinds),
                                      actions: [DialogAction("Allow"), DialogAction("Not Now", role: .cancel)])
-        guard window != nil else { completion(false); return }
+        permissionCard = card
         let page = shell.page
-        permissionCards.append(card)
-        card.present(relativeTo: page.bounds, of: page) { [weak self, weak card] resp in
-            self?.permissionCards.removeAll { $0 === card }
-            completion(resp == .alertFirstButtonReturn)
+        card.present(relativeTo: page.bounds, of: page) { [weak self, weak card] response in
+            guard let self, let card, self.permissionCard === card else { return }
+            self.permissionCard = nil
+            guard response != .abort else { return }
+            self.permissionRequests.removeFirst()
+            request.completion(response == .alertFirstButtonReturn)
+            self.showNextPermission()
+        }
+    }
+
+    func browserWithdrewPermissionRequest(_ browser: CraBrowser) {
+        if self.browser === browser { clearPermissionRequests() }
+    }
+
+    private func clearPermissionRequests() {
+        permissionRequests.removeAll()
+        let card = permissionCard
+        permissionCard = nil
+        card?.close()
+    }
+
+    private func transferPermissions(for browser: CraBrowser, to manager: BrowserManager) {
+        let requests = permissionRequests
+        clearPermissionRequests()
+        for request in requests {
+            manager.browser(browser, requestsPermissionForOrigin: request.origin, kinds: request.kinds, completion: request.completion)
         }
     }
 

@@ -1408,10 +1408,14 @@ final class SidebarStore {
     func createSplit(with tabIDs: [UUID], at anchorID: UUID? = nil, inPlace: Bool = false, window: UUID? = nil) -> SidebarItem? {
         let tabs = tabIDs.compactMap { items[$0] }.filter { $0.isTab }
         guard let first = anchorID.flatMap({ a in tabs.first { $0.id == a } }) ?? tabs.first else { return nil }
+        guard Set(tabs.map(\.id)).count == tabs.count else { return nil }
         if let existing = splitContaining(first.id) {
-            for t in tabs where t.id != first.id { addToSplit(existing.id, tabID: t.id, at: nil) }
+            let additions = tabs.filter { $0.parentID != existing.id }
+            guard additions.isEmpty || existing.children.count + additions.count <= splitPaneLimit else { return nil }
+            for tab in additions { addToSplit(existing.id, tabID: tab.id, at: nil) }
             return items[existing.id]
         }
+        guard tabs.count <= splitPaneLimit else { return nil }
         let previousAskProfiles = askProfileOwnership(of: tabs.map(\.id))
         defer { notifyAskProfileChanges(previousAskProfiles) }
         // Observed in Arc 1.170: splitting a favorite or pinned tab leaves it in

@@ -5169,6 +5169,10 @@ enum StoreTests {
         let main = store.activeWindowID
         let today = store.space(sid)!.todayContainerID
         let tabs = (1...4).map { store.createTab(url: "https://example.com/pane-\($0)", in: sid, window: main) }
+        let extra = store.createTab(url: "https://example.com/extra", in: sid, window: main)
+        let rowOrder = store.children(of: today).map(\.id)
+        expect(store.createSplit(with: tabs.map(\.id) + [extra.id]) == nil, "a bulk request respects the pane limit")
+        expect(store.children(of: today).map(\.id) == rowOrder, "declining the split preserves the original order")
         guard let split = store.createSplit(with: tabs.map(\.id)) else { return expect(false, "four tabs make a split") }
         let panes = store.children(of: split.id).map(\.id)
         expect(panes.count == SplitDropProposal.maximumPanes, "a split of four panes")

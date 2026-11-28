@@ -27,37 +27,35 @@ final class GettingStartedBrowser: NativeBrowser {
     override var currentTitle: String { Self.title }
 
     @MainActor static func open(in store: SidebarStore, space: UUID, window: UUID, firstRun: Bool = false, selectGuide: Bool = true) {
-        let existing = store.allTabs().first { $0.tab.map { recognizes($0.url) } == true && store.isInSpace($0.id, space) }
+        let existing = store.allTabs().first { item in
+            guard let tab = item.tab, recognizes(tab.url) || (firstRun && recognizes(tab.savedURL)) else { return false }
+            return store.isInSpace(item.id, space)
+        }
         guard firstRun, let destination = store.space(space) else {
             if let existing { store.selectTab(existing.id, window: window) }
             else { store.createTab(url: address, title: title, in: space, window: window) }
             return
         }
         let parent = destination.pinnedContainerID
-        let priorFolder = store.children(of: parent).first { $0.isFolder && $0.displayTitle == "Arc Basics" }
-        if let existing, existing.parentID != priorFolder?.id {
+        if let existing {
             if selectGuide { store.selectTab(existing.id, window: window) }
             return
         }
+        let priorFolder = store.children(of: parent).first { $0.isFolder && $0.displayTitle == "Arc Basics" }
         let folder = priorFolder ?? store.createFolder(named: "Arc Basics", in: parent, index: 0, window: window)
         func pin(_ page: ArcBasicsPage) -> SidebarItem {
-            if let tab = store.children(of: folder.id).first(where: { $0.tab?.savedURL == page.rawValue }) { return tab }
             let tab = store.createTab(url: page.rawValue, title: page.title, in: space, pinned: true,
                                       select: false, parent: folder.id, index: page == .guide ? 0 : nil, window: window)
             store.markUnread(tab.id, false)
             return tab
         }
-        let guide = existing ?? pin(.guide)
-        for page: ArcBasicsPage in [.resources, .importHelp, .videos] { _ = pin(page) }
-        let hasSplit = store.children(of: folder.id).contains { item in
-            item.isSplit && store.children(of: item.id).compactMap { $0.tab?.savedURL } ==
-                [ArcBasicsPage.newsletter.rawValue, ArcBasicsPage.social.rawValue]
-        }
-        if !hasSplit {
+        let guide = pin(.guide)
+        if priorFolder == nil {
+            for page: ArcBasicsPage in [.resources, .importHelp, .videos] { _ = pin(page) }
             let newsletter = pin(.newsletter), social = pin(.social)
             store.createSplit(with: [newsletter.id, social.id], inPlace: true, window: window)
         }
-        store.setExpanded(folder.id, true, window: window)
+        if priorFolder == nil || selectGuide { store.setExpanded(folder.id, true, window: window) }
         if selectGuide { store.selectTab(guide.id, window: window) }
     }
 }

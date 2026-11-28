@@ -69,6 +69,8 @@ final class CommandTextField {
         if field.placeholderAttributedString?.string != controller.placeholder {
             field.placeholderAttributedString = placeholder(controller.placeholder, size: field.font?.pointSize ?? 18)
         }
+        // AppKit owns the marked range and candidate selection until the input method commits it.
+        if (field.currentEditor() as? NSTextView)?.hasMarkedText() == true { return }
         if coord.appliedVersion != controller.fieldTextVersion {
             coord.appliedVersion = controller.fieldTextVersion
             // Text the bar put in itself (opening, a completion accepted): typing before it isn't undone into it.
@@ -82,6 +84,7 @@ final class CommandTextField {
             DispatchQueue.main.async {
                 field.window?.makeFirstResponder(field)
                 guard let editor = field.currentEditor() else { return }
+                if (editor as? NSTextView)?.hasMarkedText() == true { return }
                 if let container = (editor as? NSTextView)?.textContainer {
                     // The full browser field's first glyph aligns with the result titles.
                     container.lineFragmentPadding = controller.window == .browser && !controller.compact && controller.developer == nil ? 0 : 2
@@ -174,6 +177,10 @@ final class CommandTextField {
 
         func controlTextDidChange(_ obj: Notification) {
             guard !suppressChange, let field else { return }
+            if (field.currentEditor() as? NSTextView)?.hasMarkedText() == true {
+                pendingCompletion = nil
+                return
+            }
             let text = field.stringValue
             let deleting = text.count < lastTyped.count || (pendingCompletion != nil && text == lastTyped)
             undo?.adopt(field.currentEditor())
@@ -184,6 +191,7 @@ final class CommandTextField {
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard !textView.hasMarkedText() else { return false }
             switch selector {
             case #selector(NSResponder.moveDown(_:)):
                 controller.moveSelection(by: 1); return true

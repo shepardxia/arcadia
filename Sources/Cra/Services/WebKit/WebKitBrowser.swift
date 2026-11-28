@@ -1071,13 +1071,15 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
     static func render(pdf data: Data) -> CGImage? {
         guard let provider = CGDataProvider(data: data as CFData), let doc = CGPDFDocument(provider), let page = doc.page(at: 1) else { return nil }
         let box = page.getBoxRect(.mediaBox)
-        let scale: CGFloat = min(2, 16384 / max(box.height, 1))
+        guard !box.isEmpty else { return nil }
+        let scale: CGFloat = min(2, 16384 / max(box.width, box.height))
         let w = Int(box.width * scale), h = Int(box.height * scale)
         guard w > 0, h > 0, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         ctx.setFillColor(.white)
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
         ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: -box.minX, y: -box.minY)
         ctx.drawPDFPage(page)
         return ctx.makeImage()
     }

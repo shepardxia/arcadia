@@ -18,7 +18,7 @@ final class EaselBrowser: NativeBrowser {
     init(frame: NSRect, url: String?, delegate: CraBrowserDelegate?, incognito: Bool, profilePath: String?) {
         let container = NSView(frame: frame)
         let id = url.flatMap(Easel.id(fromURL:)) ?? UUID()
-        canvas = MainActor.assumeIsolated { EaselCanvasView(document: EaselFiles.load(id)) }
+        canvas = MainActor.assumeIsolated { EaselCanvasView(document: EaselFiles.current(id)) }
         super.init(content: container, address: url ?? "", delegate: delegate)
         MainActor.assumeIsolated {
             container.wantsLayer = true
@@ -88,20 +88,28 @@ enum EaselFiles {
     /// A canvas holds what its easel is now; its file follows 0.4 s after an edit (JSONStore.save)
     /// and is written over when the tab closes. So whatever reads or changes an easel that is open
     /// goes through its canvas.
-    private final class Open { weak var canvas: EaselCanvasView? }
-    private static var open: [UUID: Open] = [:]
+    private static var open: [UUID: NSHashTable<EaselCanvasView>] = [:]
 
     static func opened(_ canvas: EaselCanvasView) {
-        let entry = Open()
-        entry.canvas = canvas
-        open[canvas.document.id] = entry
+        let id = canvas.document.id
+        let copies = open[id] ?? NSHashTable<EaselCanvasView>.weakObjects()
+        copies.add(canvas)
+        open[id] = copies
     }
 
     static func closed(_ canvas: EaselCanvasView) {
-        if open[canvas.document.id]?.canvas === canvas { open[canvas.document.id] = nil }
+        let id = canvas.document.id
+        open[id]?.remove(canvas)
+        if open[id]?.allObjects.isEmpty == true { open[id] = nil }
     }
 
-    static func canvas(for id: UUID) -> EaselCanvasView? { open[id]?.canvas }
+    static func canvas(for id: UUID) -> EaselCanvasView? { open[id]?.anyObject }
+
+    static func propagate(_ document: Easel, from sender: EaselCanvasView) {
+        for canvas in open[document.id]?.allObjects ?? [] where canvas !== sender {
+            canvas.receive(document)
+        }
+    }
 
     /// The easel as it is now: its canvas's, or its file's.
     static func current(_ id: UUID) -> Easel { canvas(for: id)?.document ?? load(id) }
@@ -157,7 +165,7 @@ enum EaselFiles {
     }
 
     static func exportSource(_ selected: UUID?) -> EaselWebExport.Source {
-        .init(directory: folder, open: open.compactMapValues { $0.canvas?.document }, deleted: deleted, selected: selected)
+        .init(directory: folder, open: open.compactMapValues { $0.anyObject?.document }, deleted: deleted, selected: selected)
     }
 
     /// Every easel on disk, newest edit first, for Library ▸ Easels.
@@ -171,7 +179,7 @@ enum EaselFiles {
             return (e.id, canvas(for: e.id)?.document.title ?? e.title, date)
         }
         for (id, entry) in open where !deleted.contains(id) && !listed.contains(where: { $0.id == id }) {
-            if let canvas = entry.canvas { listed.append((id, canvas.document.title, Date())) }
+            if let canvas = entry.anyObject { listed.append((id, canvas.document.title, Date())) }
         }
         return listed.sorted { $0.edited > $1.edited }
     }

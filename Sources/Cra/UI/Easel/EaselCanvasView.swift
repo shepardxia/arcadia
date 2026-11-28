@@ -61,7 +61,7 @@ final class EaselCanvasView: NSView {
 
     init(document: Easel) {
         self.document = document
-        store = EaselFiles.store(document.id)
+        store = EaselFiles.canvas(for: document.id)?.store ?? EaselFiles.store(document.id)
         // A new easel is on disk from the start, so Library ▸ Easels lists it.
         let isNew = !FileManager.default.fileExists(atPath: store.url.path)
         if isNew { store.saveNow(document) }
@@ -122,11 +122,20 @@ final class EaselCanvasView: NSView {
         document = doc
         fitPage()
         guard !EaselFiles.deleted.contains(doc.id) else { return }
+        EaselFiles.propagate(doc, from: self)
         store.save(doc)
         if renamed {
             onTitle(doc.title)
             EaselFiles.listChanged()
         }
+    }
+
+    func receive(_ doc: Easel) {
+        let renamed = document.title != doc.title
+        document = doc
+        sheet.receive(doc)
+        fitPage()
+        if renamed { onTitle(doc.title) }
     }
 
     /// A deleted easel's tab, closing, writes nothing back.
@@ -354,7 +363,13 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
 
     /// The easel as it was or will be again (Undo, Redo): text boxes, pictures and live pages follow.
-    private func show(_ easel: Easel) {
+    func receive(_ easel: Easel) {
+        history = EaselHistory()
+        dragBefore = nil
+        show(easel, notify: false)
+    }
+
+    private func show(_ easel: Easel, notify: Bool = true) {
         document = easel
         let ids = Set(easel.items.map(\.id))
         for (id, f) in texts where !ids.contains(id) { f.removeFromSuperview(); texts[id] = nil }
@@ -375,7 +390,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         picked = picked.filter(ids.contains)
         placeSizePill()
         needsDisplay = true
-        onChange(document)
+        if notify { onChange(document) }
         syncLives()
     }
 

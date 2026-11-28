@@ -101,7 +101,7 @@
     const pointSize = Number.isFinite(content.pointSize) && content.pointSize > 0 ? content.pointSize : presetSize;
     const text = element("div", "text");
     text.style.fontFamily = params.family;
-    text.style.fontWeight = weight;
+    text.style.fontWeight = content.fontWeight ?? weight;
     text.style.lineHeight = params.lineHeight;
     text.style.textAlign = content.alignment || (content.paragraphStyle === "body" ? "left" : "center");
     if (content.hexColor || content.color) text.style.color = content.hexColor || `var(--easel-${content.color})`;

@@ -849,6 +849,7 @@ final class SidebarStore {
         var tab = SidebarItem.tab(url, title: title, parent: parentID)
         tab.data = .tab({
             var t = TabData(url: url, title: title)
+            if !title.isEmpty, isPinned(parentID) { t.makeCurrentPageHome() }
             t.activeTabBeforeCreationID = selectedTabID(in: sid, window: window)
             t.referrerID = referrer
             // A background tab joins ⌃Tab's recent tabs when opened, as in Arc.
@@ -1124,6 +1125,7 @@ final class SidebarStore {
             copy.title = items[pane]?.title
             copy.data = .tab({
                 var c = TabData(url: t.url, title: t.savedTitle)
+                if isPinned(parent) { c.makeCurrentPageHome() }
                 c.faviconKey = t.faviconKey
                 c.activeTabBeforeCreationID = selectedTabID(window: window)
                 return c

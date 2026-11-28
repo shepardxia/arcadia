@@ -4064,7 +4064,10 @@ enum StoreTests {
                "a Today tab's copy is right after it, and the open tab stays open")
         expect(store.item(tabCopy.id)?.isUnread == false, "with no unread dot")
         let pinned = store.createTab(url: "https://example.com/pinned", in: sid, pinned: true, select: false)
+        store.updateTab(pinned.id, url: "https://example.com/away", title: "Away")
         guard let pinnedCopy = store.duplicateTab(pinned.id) else { return expect(false, "a pinned tab duplicates") }
+        expect(pinnedCopy.tab?.savedURL == "https://example.com/away" && pinnedCopy.tab?.homeTitle == "Away",
+               "the copied page supplies both the new pin's home URL and its title")
         expect(store.children(of: space.pinnedContainerID).map(\.id).suffix(2) == [pinned.id, pinnedCopy.id] && store.isPinned(pinnedCopy.id),
                "a pinned tab's copy is pinned, right after it")
         guard let opened = store.duplicateTab(open.id, select: true) else { return expect(false, "Duplicate Tab duplicates") }

@@ -479,7 +479,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         syncFloatingBar()
         ChromiumChildFocus.attach(w)
         layoutPageWindows()
-        w.orderFront(nil)
+        // Keep a late-arriving Chromium child with its shell, including shells behind another app.
+        if window.isVisible { w.order(.above, relativeTo: window.windowNumber) }
         rejoinPage()
         // The command bar and the spaces popup stay above the page window.
         if commandPanel.parent === window { window.removeChildWindow(commandPanel); window.addChildWindow(commandPanel, ordered: .above) }
@@ -601,7 +602,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             window.removeChildWindow(w)
             w.orderOut(nil)
             window.addChildWindow(w, ordered: .above)
-            w.orderFront(nil)
+            w.order(.above, relativeTo: window.windowNumber)
         }
         // Only DevTools were away: the page's window goes back over them, without leaving the
         // screen (ordered out and back, Chromium scrolls the page to the top).
@@ -2541,8 +2542,9 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
 
     func browser(_ browser: CraBrowser, didCreateHostWindow window: NSWindow) {
+        let hadKeyboard = self.window?.isKeyWindow == true
         attachHostWindow(window)
-        if hasPage || isPopupHost, self.window?.isKeyWindow == true || window.isKeyWindow { focusPage() }
+        if hadKeyboard && (hasPage || isPopupHost) { focusPage() }
     }
 
     // MARK: DevTools

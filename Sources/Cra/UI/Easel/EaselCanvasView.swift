@@ -1291,9 +1291,10 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         placeColorPicker()
     }
 
-    /// A text's colour: its shade in the easel's palette (#658), else the canvas's white ink.
+    /// A text box keeps its saved palette shade or its earlier explicit ink colour.
     private func textColor(of item: Easel.Item) -> NSColor {
-        item.shade.map { Self.color($0, palette: document.palette, dark: Self.dark) } ?? .white
+        if let shade = item.shade { return Self.color(shade, palette: document.palette, dark: Self.dark) }
+        return item.color.flatMap { NSColor(hexString: $0) } ?? .white
     }
 
     /// Scenarios (#658): the first text box picked, the picker's colour `name` applied as a click on its dot

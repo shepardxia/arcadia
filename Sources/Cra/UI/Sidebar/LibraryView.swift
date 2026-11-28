@@ -1077,6 +1077,14 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             guard response == .alertFirstButtonReturn, let self else { return }
             let url = Easel(id: e.id).url
             EaselFiles.delete(e.id)
+            if let app = NSApp.delegate as? AppDelegate {
+                for peek in app.littleWindows where peek.isPeek && Easel.id(fromURL: peek.currentURL) == e.id {
+                    peek.dropPeek()
+                }
+                for browser in app.mainWindows where browser.closedPeek.flatMap({ Easel.id(fromURL: $0.url) }) == e.id {
+                    browser.closedPeek = nil
+                }
+            }
             for tab in self.store.allTabs() where tab.tab?.url == url { self.actions.closeTab(tab.id) }
             CraLog.note("easel deleted")
             self.reload()

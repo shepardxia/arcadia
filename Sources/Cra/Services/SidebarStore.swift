@@ -1929,15 +1929,15 @@ final class SidebarStore {
     /// each keeping its order.
     func moveTabs(_ ids: [UUID], toSpace sid: UUID, following: UUID? = nil) {
         let ids = ids.filter { canMoveItem($0, toSpace: sid) }
-        guard let space = spaces[sid], let first = ids.first else { return }
-        let from = spaceID(ofItem: first, window: following)
+        guard let space = spaces[sid], !ids.isEmpty else { return }
         let moved = Set(ids + ids.flatMap { tabs(under: $0).map(\.id) })
-        var todayByWindow: [UUID: [UUID]] = [:]
-        if let from, let source = spaces[from] {
-            for session in prefs.windows where session.id != following {
-                if let selected = session.selectedTabPerSpace[from], moved.contains(selected) {
-                    todayByWindow[session.id] = shownTabs(under: source.todayContainerID, window: session.id)
-                }
+        // A shared Favorite can be selected in several Spaces before it changes profiles.
+        var selections: [(window: UUID, space: UUID, tab: UUID, today: [UUID])] = []
+        for session in prefs.windows {
+            for (from, tab) in session.selectedTabPerSpace where from != sid && moved.contains(tab) {
+                guard let source = spaces[from], isInSpace(tab, from) else { continue }
+                let today = session.id == following ? [] : shownTabs(under: source.todayContainerID, window: session.id)
+                selections.append((session.id, from, tab, today))
             }
         }
         // Favorites the space already shows (#154) stay where they are.
@@ -1948,14 +1948,12 @@ final class SidebarStore {
         moveItems(ids.filter { !isFavorite($0) && !pinned.contains($0) }, to: space.todayContainerID, index: 0)
         // The window that goes along leaves nothing selected in the old space (Arc 1.171, Move to
         // Today in <space>); another window that had it open there picks the next tab, as on close.
-        guard let from, from != sid else { return }
-        for w in prefs.windows {
-            guard let sel = w.selectedTabPerSpace[from], moved.contains(sel), !isInSpace(sel, from), isInSpace(sel, sid) else { continue }
-            let today = todayByWindow[w.id] ?? []
-            let list = today.contains(sel) ? today.filter { $0 == sel || !moved.contains($0) } : []
-            let next = w.id == following ? nil : closeSuccessor(of: sel, in: from, window: w.id, list: list)
-            updateWindow(w.id) { $0.selectedTabPerSpace[from] = next }
-            if let next, w.focusedSpaceID == from { noteShown(next, window: w.id) }
+        for (window, from, tab, today) in selections {
+            guard !isInSpace(tab, from), isInSpace(tab, sid) else { continue }
+            let list = today.contains(tab) ? today.filter { $0 == tab || !moved.contains($0) } : []
+            let next = window == following ? nil : closeSuccessor(of: tab, in: from, window: window, list: list)
+            updateWindow(window) { $0.selectedTabPerSpace[from] = next }
+            if let next, focusedSpaceID(window: window) == from { noteShown(next, window: window) }
         }
     }
 

@@ -190,7 +190,7 @@ final class SidebarUIState {
     /// The row's own space, since a drag can switch spaces on the way to its drop.
     func group(for id: UUID, in store: SidebarStore) -> [UUID] {
         guard multiSelection.count > 1, multiSelection.contains(id) else { return [id] }
-        let space = store.spaceID(ofItem: id) ?? store.focusedSpaceID(window: windowID)
+        let space = store.spaceID(ofItem: id, window: windowID) ?? store.focusedSpaceID(window: windowID)
         return store.listedTabIDs(in: space, window: windowID).filter { multiSelection.contains($0) }
     }
 

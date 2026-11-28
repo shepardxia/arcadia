@@ -349,10 +349,17 @@
   function renderWebCard(content) {
     const card = element("div", "card webcard");
 
-    const link = element("a", "webcard-link");
-    link.href = safeURL(content.url);
-    link.target = "_blank";
-    link.rel = "noopener";
+    const url = safeURL(content.url);
+    function sourceLabel(className) {
+      const node = element(url ? "a" : "span", className);
+      if (url) {
+        node.href = url;
+        node.target = "_blank";
+        node.rel = "noopener";
+      }
+      return node;
+    }
+    const link = sourceLabel("webcard-link");
     if (content.image && content.image.src) {
       const image = element("img", "webcard-image");
       image.src = content.image.src;
@@ -370,18 +377,17 @@
       favicon.alt = "";
       overlay.appendChild(favicon);
     }
-    const title = element("a", "webcard-title");
-    title.href = safeURL(content.url);
-    title.target = "_blank";
-    title.rel = "noopener";
+    const title = sourceLabel("webcard-title");
     title.textContent = content.title || hostname(content.url);
     overlay.appendChild(title);
 
-    const open = iconButton("a", OPEN_ICON, "Open link");
-    open.href = safeURL(content.url);
-    open.target = "_blank";
-    open.rel = "noopener";
-    overlay.appendChild(open);
+    if (url) {
+      const open = iconButton("a", OPEN_ICON, "Open link");
+      open.href = url;
+      open.target = "_blank";
+      open.rel = "noopener";
+      overlay.appendChild(open);
+    }
 
     card.appendChild(overlay);
     return card;

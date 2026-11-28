@@ -1983,6 +1983,10 @@ final class SplitRowView: SidebarRowView, NSTextFieldDelegate, ArcTooltipTarget 
         guard m != model else { return }
         if m.named != model?.named { needsLayout = true }
         model = m
+        setAccessibilityElement(true)
+        setAccessibilityRole(m.named ? .button : .group)
+        setAccessibilityLabel(m.shownTitle)
+        setAccessibilitySelected(m.selected)
         if cells.map(\.cellID) != m.cells.map(\.id) {
             cells.forEach { $0.removeFromSuperview() }
             separators.forEach { $0.removeFromSuperview() }
@@ -2150,7 +2154,14 @@ final class SplitRowView: SidebarRowView, NSTextFieldDelegate, ArcTooltipTarget 
             pane = cell(at: point)?.cellID
         }
         guard let pane else { return }
-        list.store.selectTab(pane, window: list.ui.windowID)
+        list.activateTab(pane)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let m = model, m.named, !m.editing, let list, let split = list.store.item(m.id),
+              let pane = list.store.focusedPane(of: split, selected: list.store.selectedTabID(window: list.ui.windowID)) else { return false }
+        list.activateTab(pane)
+        return true
     }
 
     // MARK: Rename (Arc: CustomInfo.isEditingTitle)
@@ -2309,6 +2320,9 @@ final class SplitCellView: NSView, ArcTooltipTarget {
     }
 
     func apply(_ m: SplitRowModel.Cell, colors: SidebarColors, pill shown: Bool) {
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(m.title)
         capturing = m.capturing
         title = m.title
         favicon.show(m.icon, flip: m.flipIcon, colors: colors)
@@ -2319,6 +2333,12 @@ final class SplitCellView: NSView, ArcTooltipTarget {
         pill.backgroundColor = (colors.isDark ? NSColor.white : .black).withAlphaComponent(0.07).cgColor
         pill.isHidden = !shown
         needsLayout = true
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard !isHiddenOrHasHiddenAncestor, let list = row?.list, list.store.item(cellID)?.isTab == true else { return false }
+        list.activateTab(cellID)
+        return true
     }
 
     /// An open Today split's ✕ in this pane, or none.

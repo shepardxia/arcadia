@@ -395,7 +395,7 @@ enum ArcImporter {
 
         // Favorites (topApps): one container per profile, shared by that profile's spaces.
         var favoritesByProfile: [(profile: NSDictionary, id: String, items: [ImportedItem])] = []
-        var unscopedFavorites: [ImportedItem] = [], unscopedSkipped: [ImportSkip] = []
+        var allFavorites: [ImportedItem] = []
         var favoritesSkipped: [String: [ImportSkip]] = [:]
         for (id, it) in items {
             guard let d = it["data"] as? [String: Any], let c = d["itemContainer"] as? [String: Any],
@@ -405,11 +405,9 @@ enum ArcImporter {
             // A favorite left out goes with every space that shows its list, and is listed once.
             favoritesSkipped[id] = refused.map { var s = $0; s.kind = .favorites; s.favoritesList = id; return s }
             refused = []
+            allFavorites += favs
             if let profile = top["_0"] as? NSDictionary {
                 favoritesByProfile.append((profile, id, favs))
-            } else {
-                unscopedFavorites += favs
-                unscopedSkipped += favoritesSkipped[id] ?? []
             }
         }
 
@@ -433,10 +431,16 @@ enum ArcImporter {
             var sp = ImportedSpace(sourceID: sid, title: title, emoji: icon.emoji, symbol: icon.symbol, theme: ArcThemeImport.theme(from: space) ?? SpaceThemeVariants.defaultSpace)
             let profile = space["profile"] as? NSDictionary
             let own = favoritesByProfile.first { $0.profile.isEqual(profile) }
-            sp.favorites = own?.items ?? unscopedFavorites
-            sp.skipped = own.map { favoritesSkipped[$0.id] ?? [] } ?? unscopedSkipped
             sp.profile = ImportProfileMap.arcProfileFolder(space["profile"]).map { ImportedProfile(folder: $0, name: profileNames[$0] ?? $0) }
             sourceFolder = sp.profile?.folder ?? "Default"
+            func borrowedFavorite(_ item: ImportedItem) -> ImportedItem {
+                var copy = item
+                copy.currentPage = item.arcItemID.flatMap { currentPages[SessionItem(folder: sourceFolder, id: $0)] }
+                copy.children = item.children.map(borrowedFavorite)
+                return copy
+            }
+            sp.favorites = own?.items ?? allFavorites.map(borrowedFavorite)
+            sp.skipped = own.map { favoritesSkipped[$0.id] ?? [] } ?? favoritesSkipped.keys.sorted().flatMap { favoritesSkipped[$0] ?? [] }
             if let p = pinnedID, let c = items[p] { sp.pinned = (c["childrenIds"] as? [String] ?? []).compactMap(convert) }
             if let t = todayID, let c = items[t] { sp.today = (c["childrenIds"] as? [String] ?? []).compactMap(convert) }
             sp.skipped += refused

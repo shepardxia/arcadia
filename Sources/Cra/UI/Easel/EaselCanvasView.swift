@@ -348,11 +348,12 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         addSubview(colorPicker)
         // Boxes saved by Cra before #580 are one 240 pt line whatever their text: fit them to it.
         for i in self.document.items.indices {
-            if case .text(let string, let size) = self.document.items[i].kind {
-                self.document.items[i].frame = fittedTextFrame(self.document.items[i], string: string, size: size)
-            }
+            var item = self.document.items[i]
+            guard case .text(let string, let size) = item.kind else { continue }
+            item.frame = fittedTextFrame(item, string: string, size: size)
+            self.document.items[i] = item
+            addTextField(for: item)
         }
-        for item in document.items { if case .text = item.kind { addTextField(for: item) } }
         registerForDraggedTypes([.fileURL, .png, .tiff, .URL, .string, .rtf, .rtfd, .easelSidebarRow])
     }
 
@@ -1542,10 +1543,19 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         let text = NSMutableAttributedString(string: string, attributes: [.font: font, .foregroundColor: color])
         for run in item.emphasis ?? [] where run.start >= 0 && run.start <= text.length && run.length > 0 && run.length <= text.length - run.start {
             let range = NSRange(location: run.start, length: run.length)
-            var traits: NSFontTraitMask = []
-            if run.bold { traits.insert(.boldFontMask) }
-            if run.italic { traits.insert(.italicFontMask) }
-            if !traits.isEmpty { text.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: traits), range: range) }
+            if run.bold || run.italic {
+                var face = font
+                if run.bold && !face.fontDescriptor.symbolicTraits.contains(.bold) {
+                    let bold = NSFont.systemFont(ofSize: size, weight: .bold)
+                    if item.style == .serif, let descriptor = bold.fontDescriptor.withDesign(.serif) {
+                        face = NSFont(descriptor: descriptor, size: size) ?? bold
+                    } else {
+                        face = bold
+                    }
+                }
+                if run.italic { face = NSFontManager.shared.convert(face, toHaveTrait: .italicFontMask) }
+                text.addAttribute(.font, value: face, range: range)
+            }
             if let link = run.link.flatMap(Easel.webAddress) { text.addAttribute(.link, value: link, range: range) }
             if run.strikethrough == true { text.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range) }
             if run.underline { text.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range) }

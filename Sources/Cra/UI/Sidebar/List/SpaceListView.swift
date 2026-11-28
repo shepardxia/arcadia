@@ -15,7 +15,8 @@ extension NSPasteboard.PasteboardType {
 /// when it differs. Hover is one tracking area for the whole list, so scrolling under a resting
 /// pointer costs a lookup, not a tracking-area pass over every row.
 @MainActor
-final class SpaceListView: NSView, NSDraggingSource {
+final class SpaceListView: NSView, SidebarDragSource {
+    var dragUI: SidebarUIState? { ui }
     enum RowKey: Hashable {
         case item(UUID)
         case liveStatus(UUID)
@@ -1339,8 +1340,8 @@ final class SpaceListView: NSView, NSDraggingSource {
         // Rows here set draggingID when the drag starts; a drag from another window only says
         // what it carries through the pasteboard.
         if entered, let data = info.draggingPasteboard.data(forType: .craSidebarItem),
-           let d = try? JSONDecoder().decode(SidebarDragItem.self, from: data), ui.draggingID != d.id {
-            ui.draggingID = d.id
+           let d = try? JSONDecoder().decode(SidebarDragItem.self, from: data) {
+            ui.adoptSidebarDrag(d.id, from: info)
         }
         autoscroller.update()
         guard let id = ui.draggingID, store.item(id) != nil else { return [] }

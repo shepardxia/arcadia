@@ -35,6 +35,15 @@ final class SidebarUIState {
         draggingID = id
         draggedGroup = group(for: id, in: store)
     }
+    func adoptSidebarDrag(_ id: UUID, from sender: NSDraggingInfo) {
+        let source = sender.draggingSource as? SidebarDragSource
+        if source?.dragUI === self { return }
+        draggingID = id
+        let origin = source?.dragUI
+        draggedGroup = origin?.draggingID == id ? origin?.draggedGroup : nil
+        if draggedGroup == nil { draggedGroup = [id] }
+    }
+
     /// The tab that was open before the press that switched to the row being dragged: Arc shows it
     /// again while the drag over the page offers a split, and splits the dragged tab with it.
     var tabBeforePress: UUID?
@@ -352,6 +361,10 @@ extension EnvironmentValues {
 
 extension UTType {
     static let craSidebarItem = UTType(exportedAs: "dk.kildahl.cra.sidebar-item")
+}
+
+@MainActor protocol SidebarDragSource: NSDraggingSource {
+    var dragUI: SidebarUIState? { get }
 }
 
 struct SidebarDragItem: Codable, Transferable {

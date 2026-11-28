@@ -1427,7 +1427,8 @@ enum FavoriteTileMetrics {
 }
 
 /// A Favorite tile keeps its badge and shadow outside the clipped icon background.
-final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
+final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
+    var dragUI: SidebarUIState? { grid?.ui }
     let itemID: UUID
     private let spaceID: UUID
     private weak var grid: FavoritesGridView?

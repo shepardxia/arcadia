@@ -896,6 +896,12 @@ enum StoreTests {
         let session = Data("SNSS".utf8) + le32(1)
             + command(6, pickle([le32(7), le32(0), string("cra://settings"), string16("Cra Settings")]))
             + command(7, le32(7) + le32(0))
+        let sparse = session
+            + command(6, pickle([le32(7), le32(3), string("https://example.org/three"), string16("Three")]))
+            + command(6, pickle([le32(7), le32(5), string("https://example.org/five"), string16("Five")]))
+            + command(7, le32(7) + le32(2))
+        expect(ChromiumImporter.parseSession(sparse).first?.url == "https://example.org/three",
+               "a missing selected entry opens the next surviving page in history")
         var rows: [ImportSkip] = []
         _ = ChromiumImporter.parseSession(session, file: "Session_8") { rows.append($0) }
         expect(rows == [cra("Cra Settings", "cra://settings")], "a cra: tab in the session is listed")

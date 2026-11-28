@@ -479,8 +479,12 @@
     }
     const host = url.hostname.replace(/^www\./, "");
 
-    if (host === "youtube.com" || host === "youtu.be") {
-      const id = url.searchParams.get("v") || url.pathname.split("/").filter(Boolean).pop();
+    if (host === "youtube.com" || host === "m.youtube.com" || host === "youtu.be") {
+      const [route, video] = url.pathname.split("/").filter(Boolean);
+      let id;
+      if (host === "youtu.be") id = route;
+      else if (route === "watch") id = url.searchParams.get("v");
+      else if (["embed", "shorts", "live", "v"].includes(route)) id = video;
       return id ? `https://www.youtube.com/embed/${encodeURIComponent(id)}` : null;
     }
     if (host === "vimeo.com" || host === "player.vimeo.com") {

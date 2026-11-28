@@ -129,16 +129,23 @@ final class FolderPreviewController {
     }
 
     private func observeFolder(in list: SpaceListView, presentation: Int) {
+        guard let id = folderID else { return }
         withObservationTracking {
             _ = list.store.revision
+            _ = list.store.isExpanded(id, window: list.ui.windowID)
         } onChange: { [weak self, weak list] in
             Task { @MainActor in
-                guard let self, self.presentation == presentation, let list, self.isOpen,
-                      let id = self.folderID, let panel = self.panel else { return }
-                guard let row = self.anchor, row.model?.id == id, let host = row.window,
+                guard let self, self.presentation == presentation, self.isOpen,
+                      let panel = self.panel else { return }
+                guard let list, list.store.focusedSpaceID(window: list.ui.windowID) == list.spaceID else {
+                    return self.close(restoreFocus: false)
+                }
+                guard let folder = list.store.item(id), !list.store.isExpanded(id, window: list.ui.windowID),
+                      let row = self.anchor, row.model?.id == id, let host = row.window,
                       list.store.isInSpace(id, list.spaceID) else { return self.close() }
                 let items = Self.items(in: id, store: list.store, favicons: list.favicons)
                 guard !items.isEmpty else { return self.close() }
+                panel.preview.setFolderTitle(folder.title ?? "Folder")
                 panel.preview.replaceItems(items)
                 self.position(panel, row: row, list: list, host: host, count: items.count)
                 self.observeFolder(in: list, presentation: presentation)
@@ -447,10 +454,16 @@ final class FolderPreviewView: NSView, NSTextFieldDelegate {
 
     override var isFlipped: Bool { true }
 
-    func show(title: String, items: [FolderPreviewItem]) {
-        field.placeholderAttributedString = NSAttributedString(string: "Search \(title)…", attributes: [
+    func setFolderTitle(_ title: String) {
+        let placeholder = "Search \(title)…"
+        guard field.placeholderAttributedString?.string != placeholder else { return }
+        field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
             .foregroundColor: FolderPreviewMetrics.secondary, .font: NSFont.systemFont(ofSize: 13),
         ])
+    }
+
+    func show(title: String, items: [FolderPreviewItem]) {
+        setFolderTitle(title)
         field.stringValue = ""
         self.items = items
         filter()

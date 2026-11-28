@@ -125,7 +125,10 @@ enum PageCommands {
                 host.showCommandToast("This page is too large to capture in full", action: nil)
                 return
             }
-            let params = #"{"format":"png","captureBeyondViewport":true,"clip":{"x":0,"y":0,"width":\#(width),"height":\#(height),"scale":1}}"#
+            // Right-to-left pages can extend left of the document origin.
+            let x = size["x"] as? Double ?? 0
+            let y = size["y"] as? Double ?? 0
+            let params = #"{"format":"png","captureBeyondViewport":true,"clip":{"x":\#(x),"y":\#(y),"width":\#(width),"height":\#(height),"scale":1}}"#
             let result = await captureReply(browser, "Page.captureScreenshot", params: params)
             guard current() else { return }
             guard let result,

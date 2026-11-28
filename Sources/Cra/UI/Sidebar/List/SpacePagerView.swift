@@ -16,6 +16,7 @@ final class SpacePagerView: NSView {
     private let strip = NSView()
     private var columns: [UUID: NSView] = [:]
     /// The page the strip was placed at, and the width it was placed with.
+    private var placedIDs: [UUID] = []
     private var placedIndex = 0
     private var placedWidth: CGFloat = 0
     private var placedSwipe: CGFloat = 0
@@ -86,7 +87,7 @@ final class SpacePagerView: NSView {
         if placedSwipe == 0 { SpaceListView.endHover(for: ui) }
         // Under the fingers the strip follows at once, without a layout pass. The swipe counts
         // from the space shown, which a release can change before this view lays out.
-        let index = store.pagedSpaces(window: ui.windowID).map(\.id).firstIndex(of: store.focusedSpaceID(window: ui.windowID)) ?? placedIndex
+        let index = placedIDs.firstIndex(of: store.focusedSpaceID(window: ui.windowID)) ?? placedIndex
         stopSpring()
         place(index: index, offset: -swipe * placedWidth)
         placedSwipe = swipe
@@ -126,7 +127,7 @@ final class SpacePagerView: NSView {
     /// as Arc's do: each page's copy is held back by the page's offset, the nearer one shown.
     private func holdSharedFavorites() {
         guard placedWidth > 0 else { return }
-        let ids = store.pagedSpaces(window: ui.windowID).map(\.id)
+        let ids = placedIDs
         let shown = -strip.frame.minX / placedWidth
         let left = Int(shown.rounded(.down))
         let moving = abs(shown - shown.rounded()) > 0.001
@@ -170,6 +171,10 @@ final class SpacePagerView: NSView {
         }
         CATransaction.commit()
 
+        placedIDs = ids
+        let previousX = strip.frame.minX
+        // A relayout can change the neighboring columns without moving the strip.
+        defer { if strip.frame.minX == previousX { holdSharedFavorites() } }
         let moved = index != placedIndex || placedSwipe != 0
         placedIndex = index
         placedWidth = width

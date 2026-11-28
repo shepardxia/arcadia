@@ -78,7 +78,7 @@ struct TabsMenuStateTests {
         for id in ["nextTab", "previousTab"] {
             #expect(TabsMenu.state(of: id, F(tabs: 0)).enabled)
             #expect(TabsMenu.state(of: id, F(tabs: 1)).enabled, "one tab, not selected: it goes there")
-            #expect(!TabsMenu.state(of: id, F(selection: .pinned, tabs: 1)).enabled, "the only tab, already selected")
+            #expect(TabsMenu.state(of: id, F(selection: .pinned, tabs: 1)).enabled)
             #expect(TabsMenu.state(of: id, F(selection: .today, tabs: 2)).enabled)
         }
     }

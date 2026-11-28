@@ -125,9 +125,9 @@ extension TabsMenu {
         case "newFolder":
             return RowState(enabled: f.window != .blank && !f.makingSpace)
         case "nextTab", "previousTab":
-            // Arc keeps both commands available in an empty Space.
-            let elsewhere = f.selection == .none ? (f.window == .normal || f.tabs > 0) : f.tabs > 1
-            return RowState(enabled: tabWindow && elsewhere)
+            // Arc keeps both commands available even with zero or one tab in a regular Space.
+            let canCycle = f.window == .normal || f.tabs > (f.selection == .none ? 0 : 1)
+            return RowState(enabled: tabWindow && canCycle)
         case "revealTab":
             return RowState(enabled: tabWindow && f.selection != .none)
         case "clearToday":

@@ -301,6 +301,9 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
             release(rt.tabID)?.browser.close()
             return false
         }
+        // The old manager cancels pending history saves when it releases a page.
+        // A settled page may never emit another navigation in its new window.
+        scheduleHistorySave(rt.tabID)
         log(rt.tabID, "moves its page in from another window")
         return true
     }
@@ -316,6 +319,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         let rt = register(browser: browser, tabID: tabID)
         log(tabID, "takes over \(origin) page")
         store.updateTab(tabID, url: browser.currentURL, title: browser.currentTitle)
+        scheduleHistorySave(tabID)
         return rt
     }
 

@@ -14,6 +14,7 @@ import Foundation
         await entryGuards()
         await failureEndsTheRunLikeArc()
         await emptyAndFittedSuccess()
+        undoAfterMovingTab()
         await settingsOffOn()
         await availabilityChanges()
         await removedSpace()
@@ -22,6 +23,20 @@ import Foundation
         await ownerLifetimes()
         await fittedConvergence()
         print("Tidy Tabs lifecycle: \(checks) checks passed")
+    }
+
+    private static func undoAfterMovingTab() {
+        let f = Fixture(count: 6)
+        let tabs = f.store.looseTodayTabs(f.sid).map(\.id)
+        let other = f.store.createSpace(title: "Other", emoji: "", focus: false)
+        let plan = TidyTabs.plan([.init(name: "Reading", tabs: [0, 1])], tabCount: tabs.count, existingGroups: [])
+        f.store.applyTidy(plan, tabIDs: tabs, in: f.sid)
+        f.store.moveTab(tabs[0], toSpace: other.id)
+        expect(!f.store.undoTidy(in: other.id), "another Space leaves the pending tidy undo available")
+        expect(f.store.undoTidy(in: f.sid), "the original Space can still undo the tidy")
+        expect(f.store.item(tabs[0])?.parentID == other.todayContainerID
+               && f.store.item(tabs[1])?.parentID == f.store.space(f.sid)?.todayContainerID,
+               "undo preserves a later move and ungroups the remaining tab")
     }
 
     private static func entryGuards() async {
@@ -252,6 +267,7 @@ import Foundation
         await f.generator.waitFor(1)
         let secondClock = Clock(), second = SidebarStore(clock: secondClock)
         second.replace(document: f.store.document)
+        second.settings.tidyTabs = true
         wire(second, service: f.service)
         let independent = f.service.tidy(f.sid, store: second)
         expect(independent != nil, "identical space UUIDs in distinct stores have independent request authority")

@@ -1306,14 +1306,17 @@ final class SidebarStore {
         let previousAskProfiles = askProfileOwnership(of: it.isTab ? [id] : tabs(under: id).map(\.id))
         defer { notifyAskProfileChanges(previousAskProfiles) }
         if it.isFolder, !it.isTabGroup, case .today? = rootContainerKind(newParent) {
-            // Unpack: move the folder's tabs instead.
-            let kids = it.children
-            detach(id)
-            items[id] = nil
-            var at = index ?? 0
-            for k in kids {
-                moveItem(k, to: newParent, index: at)
-                at += 1
+            // Keep the source ancestry intact while moving children so private tabs retain
+            // their window ownership. A nested folder can contribute several Today rows.
+            var at = min(max(0, index ?? 0), items[newParent]!.children.count)
+            for child in it.children {
+                let countBefore = items[newParent]!.children.count
+                moveItem(child, to: newParent, index: at)
+                at += items[newParent]!.children.count - countBefore
+            }
+            if items[id]?.children.isEmpty == true {
+                detach(id)
+                items[id] = nil
             }
             touch()
             return

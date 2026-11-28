@@ -567,7 +567,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// leaves the last saved list. `now` writes before `completion` (quit).
     func saveHistory(_ id: UUID, now: Bool = false, completion: (() -> Void)? = nil) {
         guard let rt = runtimes[id], !rt.browser.isIncognito, PageEngines.savesHistory(rt.browser), rt.browser.isCreated,
-              !rt.browser.isClosed, store.item(id)?.isTab == true else { completion?(); return }
+              !rt.browser.isClosed, store.item(id)?.isTab == true, inRightProfile(rt) else { completion?(); return }
         rt.historyWork?.cancel()
         rt.historyWork = nil
         if let page = rt.browser as? WebKitBrowser {
@@ -580,7 +580,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         rt.browser.sendDevToolsMethod("Cra.getHistory", params: "{}") { [weak self, weak rt] result, _ in
             MainActor.assumeIsolated {
                 defer { completion?() }
-                guard let self, let rt, self.runtimes[id] === rt, let result,
+                guard let self, let rt, self.currentPageRuntime(rt.browser) === rt, let result,
                       let reply = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any],
                       let encoded = reply["history"] as? String, let state = Data(base64Encoded: encoded), !state.isEmpty,
                       let url = reply["url"] as? String else { return }

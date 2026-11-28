@@ -3532,8 +3532,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
     /// Send To… an easel: the capture goes on it, under what is there, and its tab comes forward
     /// (a new one when it has none open).
-    private func sendCapture(_ png: Data, toEasel id: UUID, source: Easel.Capture? = nil) {
-        guard EaselFiles.add(picture: png, to: id, source: source) else { return }
+    private func sendCapture(_ png: Data, toEasel id: UUID, source: Easel.Capture? = nil, in little: LittleWindowController? = nil) {
+        guard EaselFiles.add(picture: png, to: id, source: source) else {
+            showEaselCaptureFailure(png, in: little)
+            return
+        }
         CraLog.note("capture sent to an easel, which now holds \(EaselFiles.current(id).items.count) items")
         let url = Easel(id: id).url
         // Prefer the copy in this Space. Standalone windows can only select their
@@ -3648,16 +3651,27 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         case .message?:
             if let png { sendCaptureViaMessages(png) }
         case .newEasel?:
-            guard let png, let easel = EaselFiles.create(withPicture: png, source: source) else { return }
+            guard let png else { return }
+            guard let easel = EaselFiles.create(withPicture: png, source: source) else {
+                showEaselCaptureFailure(png, in: little)
+                return
+            }
             _ = store.createTab(url: easel.url, title: easel.title, select: true, window: windowID)
         case .sendToEasel(let id)?:
             guard let png else { return }
-            sendCapture(png, toEasel: id, source: source)
+            sendCapture(png, toEasel: id, source: source, in: little)
         case .retake?:
             capturePage(in: little)
         case nil:
             break
         }
+    }
+
+    private func showEaselCaptureFailure(_ png: Data, in little: LittleWindowController?) {
+        let message = "Couldn’t save the screenshot to the Easel"
+        let copy = ShinyToast.Action(title: "Copy Screenshot", run: { PageCommands.copyCapture(png) }, answers: true)
+        if let little { little.showToast(message, action: copy) }
+        else { showToast(message, action: copy) }
     }
 
     /// Arc's "Send via iMessage…": Messages' compose sheet with the capture attached.

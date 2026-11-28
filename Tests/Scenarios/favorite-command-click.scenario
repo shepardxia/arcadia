@@ -15,6 +15,10 @@ wait 1.5
 cra://debug?cdp=Runtime.evaluate&params={"expression":"'at=' + location.search"}
 expect-log "value":"at=\?n=away"
 
+# An unsaved field distinguishes the live page from another load of its URL.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(()=>{const field=document.body.appendChild(document.createElement('input'));field.id='handoff-draft';field.value='away draft';return field.value})()"}
+expect-log "value":"away draft"
+
 # Away from its pinned page: the page goes to the top of Today, the Favorite goes home and stays shown.
 cra://debug?clickAt=40,105&mods=1048576
 expect-log favorite separated: page to a new Today tab at the top, favorite back on its pinned page
@@ -26,6 +30,8 @@ expect-log "value":"shown=\?n=home"
 
 # At home: the page gets a new Today tab on top, the Favorite stays where it is. (A second for its page to settle.)
 wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(()=>{const field=document.body.appendChild(document.createElement('input'));field.id='handoff-draft';field.value='home draft';return field.value})()"}
+expect-log "value":"home draft"
 cra://debug?clickAt=40,105&mods=1048576
 expect-log favorite separated: page to a new Today tab at the top, favorite kept
 wait 1.5
@@ -33,5 +39,17 @@ cra://debug?todayOrder=home
 expect-log today order home: [^ |]*\?n=home \| [^ |]*\?n=away( |$)
 cra://debug?cdp=Runtime.evaluate&params={"expression":"'still=' + location.search"}
 expect-log "value":"still=\?n=home"
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'fresh-home=' + (document.getElementById('handoff-draft') === null)"}
+expect-log "value":"fresh-home=true"
+
+# Favorite is item 1, followed by the two separated Today pages in newest-first order.
+cra://action/item2
+wait 0.5
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'moved-home=' + document.getElementById('handoff-draft')?.value"}
+expect-log "value":"moved-home=home draft"
+cra://action/item3
+wait 0.5
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'moved-away=' + document.getElementById('handoff-draft')?.value"}
+expect-log "value":"moved-away=away draft"
 reject-log favorite double-click
 cra://debug?checkStore=1

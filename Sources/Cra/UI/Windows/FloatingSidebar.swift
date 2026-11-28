@@ -140,6 +140,11 @@ final class FloatingSidebarController {
                 }
             }
         }
+        for name in [NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
+            activation.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshPolling() }
+            })
+        }
         appActive = NSApp.isActive
         refreshPolling()
         displayOptions = NSWorkspace.shared.notificationCenter.addObserver(
@@ -156,7 +161,7 @@ final class FloatingSidebarController {
     /// floating (it may leave). With the sidebar anchored, the timer was most of an idle Cra's
     /// wake-ups with its window in front.
     private func refreshPolling() {
-        setPolling(appActive && (isShown || sidebarHidden()))
+        setPolling(appActive && !window.isMiniaturized && (isShown || sidebarHidden()))
     }
 
     private func setPolling(_ on: Bool) {

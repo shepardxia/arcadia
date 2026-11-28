@@ -27,10 +27,19 @@ final class ChromiumHistory {
     /// Asks the engine about `query`; `done` runs when its answer is in, to list again.
     func fetch(_ query: String, profile: UUID?, profilePath: String?,
                done: @escaping @MainActor () -> Void) {
-        guard let q = ChromiumHistorySearch.query(for: query) else { return }
+        guard let q = ChromiumHistorySearch.query(for: query) else {
+            pending = nil
+            last = nil
+            return
+        }
         let p = CommandBarProfileScope.key(profile)
         let key = "\(p)|\(q)"
-        guard answers[key] == nil, pending != key else { return }
+        if let rows = answers[key] {
+            pending = nil
+            last = (p, rows)
+            return
+        }
+        guard pending != key else { return }
         pending = key
         generation &+= 1
         let request = generation

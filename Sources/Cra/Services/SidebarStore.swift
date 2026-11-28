@@ -3070,7 +3070,9 @@ final class SidebarStore {
 
         switch decision.restoration {
         case .pinned(let id, let url, let title, let paneStates):
-            for p in paneStates {
+            // A pane may have been separated and navigated since this split closed.
+            let currentPanes = paneTabIDs(for: id)
+            for p in paneStates where currentPanes.contains(p.id) {
                 if let u = p.url, !u.isEmpty, u != "about:blank" {
                     updateTab(p.id, url: u, title: p.title)
                 }

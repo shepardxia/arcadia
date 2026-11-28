@@ -3476,9 +3476,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// to its page and stays open.
     func separatePinnedTab(_ id: UUID) {
         guard let t = store.item(id)?.tab, store.isPinned(id), t.url != t.savedURL else { return }
-        let page = store.createTab(url: t.url, title: t.savedTitle, in: store.spaceID(ofItem: id, window: windowID), select: false, index: 0, window: windowID)
-        moveSeparatedPage(id, to: page.id)
-        store.selectTab(id, window: windowID)
+        separatePageIntoToday(id, tab: t)
     }
 
     /// Arc's ⌘-click on a Favorite (#801, Arc 1.174.2 measured 25 Nov 2026): its page moves to a new Today
@@ -3486,17 +3484,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// pinned page. Even at home, the existing document moves and the Favorite opens a fresh page.
     func separateFavorite(_ id: UUID) {
         guard let t = store.item(id)?.tab, store.isFavorite(id) else { return }
-        let page = store.createTab(url: t.url, title: t.savedTitle, in: store.spaceID(ofItem: id, window: windowID), select: false, index: 0, window: windowID)
-        store.markDuplicateRead(page.id)
-        moveSeparatedPage(id, to: page.id)
-        store.selectTab(id, window: windowID)
+        separatePageIntoToday(id, tab: t)
         CraLog.note("favorite separated: page to a new Today tab at the top, favorite \(t.url != t.savedURL ? "back on its pinned page" : "kept")")
     }
 
-    private func moveSeparatedPage(_ id: UUID, to destination: UUID) {
-        if store.item(id)?.tab?.muted == true { store.setMuted(destination, true) }
-        app.mainWindows.first { $0.browsers.runtime(for: id) != nil }?.browsers.movePinnedPage(id, to: destination)
+    private func separatePageIntoToday(_ id: UUID, tab: TabData) {
+        let page = store.createTab(url: tab.url, title: tab.savedTitle, in: store.spaceID(ofItem: id, window: windowID), select: false, index: 0, window: windowID)
+        store.markDuplicateRead(page.id)
+        if store.item(id)?.tab?.muted == true { store.setMuted(page.id, true) }
+        app.mainWindows.first { $0.browsers.runtime(for: id) != nil }?.browsers.movePinnedPage(id, to: page.id)
         resetPinnedTab(id)
+        store.selectTab(id, window: windowID)
     }
 
     /// Edit Pinned URL… (#54): Arc's dialog with the pinned URL. A page showing the old

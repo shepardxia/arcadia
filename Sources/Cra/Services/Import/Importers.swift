@@ -113,6 +113,7 @@ struct ImportedSiteProfile: Equatable {
 struct ImportedSettings {
     var autoArchive: AutoArchiveThreshold?
     var stayOnTop: Bool?
+    var sidebarVisibleInNewWindows: Bool?
     var sidebarVisible: Bool?
     var sidebarWidth: Double?
     var showToolbar: Bool?
@@ -124,7 +125,7 @@ struct ImportedSettings {
     var siteProfiles: [ImportedSiteProfile] = []
 
     var isEmpty: Bool {
-        autoArchive == nil && stayOnTop == nil && sidebarVisible == nil && sidebarWidth == nil && showToolbar == nil && toolbarShowsFullURL == nil && sharedQuotesEnabled == nil && linkRoutes == nil && defaultLinkDestination == nil
+        autoArchive == nil && stayOnTop == nil && sidebarVisibleInNewWindows == nil && sidebarVisible == nil && sidebarWidth == nil && showToolbar == nil && toolbarShowsFullURL == nil && sharedQuotesEnabled == nil && linkRoutes == nil && defaultLinkDestination == nil
             && siteProfiles.isEmpty
     }
 }
@@ -469,10 +470,15 @@ enum ArcImporter {
             let focusedWindow = plan.lastFocusedSpaceID.flatMap { id in windows.first { $0["focusedSpaceID"] as? String == id } }
             plan.settings.stayOnTop = focusedWindow?["stayOnTop"] as? Bool
             plan.settings.sidebarWidth = focusedWindow?["sidebarWidth"] as? Double ?? prefs?["sidebarWidth"] as? Double
-            let modes = [focusedWindow, prefs].compactMap { $0?["sidebarMode"] as? String }
-            if let mode = modes.first(where: { $0 == "anchored" || $0 == "noChrome" }) {
-                plan.settings.sidebarVisible = mode == "anchored"
+            func sidebarVisible(in record: [String: Any]?) -> Bool? {
+                switch record?["sidebarMode"] as? String {
+                case "anchored": return true
+                case "noChrome": return false
+                default: return nil
+                }
             }
+            plan.settings.sidebarVisibleInNewWindows = sidebarVisible(in: prefs)
+            plan.settings.sidebarVisible = sidebarVisible(in: focusedWindow) ?? plan.settings.sidebarVisibleInNewWindows
             for window in windows {
                 guard let space = window["focusedSpaceID"] as? String, plan.selectedItemBySpace[space] == nil,
                       let contents = window["contents"] as? [String: Any],
@@ -1063,6 +1069,7 @@ extension SidebarStore {
 
         if includeSettings {
             if let a = plan.settings.autoArchive { settings.autoArchive = a }
+            if let visible = plan.settings.sidebarVisibleInNewWindows { prefs.sidebarVisibleInNewWindows = visible }
             if let enabled = plan.settings.stayOnTop { updateWindow(lastNormalWindowID) { $0.stayOnTop = enabled } }
             if let visible = plan.settings.sidebarVisible {
                 updateWindow(lastNormalWindowID) { $0.sidebarVisible = visible }

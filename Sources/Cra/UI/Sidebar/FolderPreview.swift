@@ -15,6 +15,7 @@ final class FolderPreviewController {
     private weak var list: SpaceListView?
     private weak var anchor: FolderRowView?
     private(set) var folderID: UUID?
+    private var presentation = 0
     private var showWork: DispatchWorkItem?
     private var closeWork: DispatchWorkItem?
     private weak var returnKeyWindow: NSWindow?
@@ -95,16 +96,7 @@ final class FolderPreviewController {
         let panel = self.panel ?? FolderPreviewPanel()
         self.panel = panel
         panel.preview.show(title: folder.title ?? "Folder", items: items)
-        // Right of the sidebar (left of one on the right, #464), centred on the folder, kept 18 pt inside the window.
-        let size = NSSize(width: FolderPreviewMetrics.width, height: FolderPreviewMetrics.height(rows: items.count))
-        let rowRect = host.convertToScreen(row.convert(row.bounds, to: nil))
-        let sidebarRect = host.convertToScreen(list.convert(list.bounds, to: nil))
-        let inset = FolderPreviewMetrics.windowInset
-        let x = host.sidebarSide.cardMinX(beside: sidebarRect, gap: FolderPreviewMetrics.gapFromSidebar, width: size.width)
-        var origin = NSPoint(x: x, y: rowRect.midY - size.height / 2)
-        let bounds = host.parent?.frame ?? host.frame
-        origin.y = max(min(origin.y, bounds.maxY - inset - size.height), bounds.minY + inset)
-        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        position(panel, row: row, list: list, host: host, count: items.count)
         if panel.parent !== host {
             panel.parent?.removeChildWindow(panel)
             host.addChildWindow(panel, ordered: .above)
@@ -119,6 +111,39 @@ final class FolderPreviewController {
         panel.makeKey()
         panel.preview.focusSearch()
         installMonitors()
+        presentation &+= 1
+        observeFolder(in: list, presentation: presentation)
+    }
+
+    private func position(_ panel: FolderPreviewPanel, row: FolderRowView, list: SpaceListView, host: NSWindow, count: Int) {
+        // Right of the sidebar (left of one on the right, #464), centred on the folder, kept 18 pt inside the window.
+        let size = NSSize(width: FolderPreviewMetrics.width, height: FolderPreviewMetrics.height(rows: count))
+        let rowRect = host.convertToScreen(row.convert(row.bounds, to: nil))
+        let sidebarRect = host.convertToScreen(list.convert(list.bounds, to: nil))
+        let inset = FolderPreviewMetrics.windowInset
+        let x = host.sidebarSide.cardMinX(beside: sidebarRect, gap: FolderPreviewMetrics.gapFromSidebar, width: size.width)
+        var origin = NSPoint(x: x, y: rowRect.midY - size.height / 2)
+        let bounds = host.parent?.frame ?? host.frame
+        origin.y = max(min(origin.y, bounds.maxY - inset - size.height), bounds.minY + inset)
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+    }
+
+    private func observeFolder(in list: SpaceListView, presentation: Int) {
+        withObservationTracking {
+            _ = list.store.revision
+        } onChange: { [weak self, weak list] in
+            Task { @MainActor in
+                guard let self, self.presentation == presentation, let list, self.isOpen,
+                      let id = self.folderID, let panel = self.panel else { return }
+                guard let row = self.anchor, row.model?.id == id, let host = row.window,
+                      list.store.isInSpace(id, list.spaceID) else { return self.close() }
+                let items = Self.items(in: id, store: list.store, favicons: list.favicons)
+                guard !items.isEmpty else { return self.close() }
+                panel.preview.replaceItems(items)
+                self.position(panel, row: row, list: list, host: host, count: items.count)
+                self.observeFolder(in: list, presentation: presentation)
+            }
+        }
     }
 
     func debugOpen(_ id: UUID, row: FolderRowView, list: SpaceListView) {
@@ -210,9 +235,7 @@ final class FolderPreviewController {
     func archive(_ id: UUID) {
         guard let list else { return }
         list.store.archiveTab(id, reason: .manual)
-        guard let folderID, list.store.item(folderID) != nil else { return close() }
-        let items = Self.items(in: folderID, store: list.store, favicons: list.favicons)
-        if items.isEmpty { close() } else { panel?.preview.replaceItems(items) }
+
     }
 }
 
@@ -431,6 +454,7 @@ final class FolderPreviewView: NSView, NSTextFieldDelegate {
     }
 
     func replaceItems(_ items: [FolderPreviewItem]) {
+        guard self.items != items else { return }
         self.items = items
         filter(keepSelection: true)
     }

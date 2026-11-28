@@ -355,8 +355,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             lastSidebarWidth = width
             CraLog.note("sidebar edge double click: \(Int(width)) pt")
         }
-        shell.onEdgeHover = { [weak self] inStrip in
-            if inStrip { self?.floatingSidebar?.edgeHovered() } else { self?.floatingSidebar?.edgeLeft() }
+        shell.onSidebarPointerMove = { [weak self] point in
+            self?.floatingSidebar?.pointerSample(at: point)
         }
 
         installSwipeMonitor()

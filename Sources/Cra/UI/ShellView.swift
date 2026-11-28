@@ -247,7 +247,7 @@ final class ShellView: NSView {
         return self.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
     }
     var hasTab = false { didSet { needsLayout = true } }
-    var onEdgeHover: ((Bool) -> Void)?
+    var onSidebarPointerMove: ((CGPoint) -> Void)?
     /// Set again each time the window becomes key; only a change rebuilds the backdrop.
     var windowActive = true {
         didSet { if windowActive != oldValue { refreshLift() } }
@@ -844,14 +844,7 @@ final class ShellView: NSView {
         super.mouseMoved(with: event)
         let p = convert(event.locationInWindow, from: nil)
         guard FloatingSidebarGeometry.mayReveal(sidebarShown: sidebarVisible, pageFullscreen: contentFullscreen) else { return }
-        if !floatingSidebar, FloatingSidebarGeometry.shouldReveal(at: p, in: bounds, edgeToEdge: fillsWindow, side: sidebarSide,
-                                                                              pageMargin: pageMargin) {
-            onEdgeHover?(true)
-        } else if floatingSidebar, FloatingSidebarGeometry.shouldHide(at: p, in: bounds, sidebarWidth: sidebarWidth,
-                                                                     pressedMouseButtons: NSEvent.pressedMouseButtons, edgeToEdge: fillsWindow,
-                                                                     side: sidebarSide, pageMargin: pageMargin) {
-            onEdgeHover?(false)
-        }
+        onSidebarPointerMove?(p)
     }
 
     /// Leaving the shell no longer hides the floating sidebar: the pointer moving onto

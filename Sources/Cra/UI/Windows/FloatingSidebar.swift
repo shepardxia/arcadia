@@ -234,13 +234,6 @@ final class FloatingSidebarController {
         resignedActive(pointerAt: shell.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil))
     }
 
-    /// The shell saw the pointer move in the strip: a sample toward the same wait as the poll's, so a
-    /// moving pointer can't skip it (#293).
-    func edgeHovered() {
-        guard !isShown, sidebarHidden(), isKey, !pointerStillThere(pointerInShell) else { return }
-        edgeSample(inStrip: true)
-    }
-
     /// The sidebar went away with no move of the pointer (a swipe out of the Library, ⇧⌘L or Esc out of a
     /// Library a hidden sidebar opened; #635): the strip under a resting pointer waits for it to move.
     func waitForPointerToMove(from p: CGPoint? = nil) {
@@ -261,10 +254,6 @@ final class FloatingSidebarController {
     }
 
     private var pointerInShell: CGPoint { shell.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil) }
-
-    /// The shell saw the pointer leave the sidebar over the window itself, where no page window takes
-    /// the pointer (an empty window, GitHub #483).
-    func edgeLeft() { requestAutomaticHide() }
 
     /// Docking a floating sidebar in place, on the window's own slide as its clock
     /// (ShellView.animateSidebar's `alongside` and `completion`): the panel grows from where the sidebar
@@ -372,14 +361,6 @@ final class FloatingSidebarController {
         slider.frame = slideFrame(shown: true)
         CATransaction.commit()
         placeShadow()
-    }
-
-    /// One look at the pointer while the sidebar is in. Arriving in the strip stages the sidebar (in its
-    /// panel, tucked out of sight), so the costly part of a reveal happens during the wait: done at the
-    /// reveal, it held the first frame back ~90 ms. Leaving before the wait is over puts it back.
-    func edgeSample(inStrip: Bool) {
-        // The wait runs from the sample, not from after the staging: that takes ~90 ms on the main thread.
-        wait(atEdge: inStrip, over: dwell.sample(inStrip: inStrip, at: now()), why: "the edge strip", at: pointerInShell)
     }
 
     /// The pointer is at the edge (in the strip, or thrown past it) or not, and its wait is over or not.

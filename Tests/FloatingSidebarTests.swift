@@ -575,21 +575,21 @@ enum FloatingSidebarTests {
         sidebar.now = { clock }
         sidebar.keyWindow = { window }
         sidebar.hide(animated: false)
-        sidebar.edgeHovered()
+        sidebar.pointerSample(at: CGPoint(x: 2, y: shell.bounds.midY))
         expect(!sidebar.isShown, "a move into the strip doesn't reveal at once")
         expect(sidebar.staged && shell.sidebarDetached && panel.parent === window && panel.ignoresMouseEvents,
                "it stages the sidebar in its panel during the wait, out of sight and letting clicks through")
         clock = 100.05
-        sidebar.edgeSample(inStrip: false)
+        sidebar.pointerSample(at: CGPoint(x: 15, y: shell.bounds.midY))
         expect(!sidebar.staged && !shell.sidebarDetached && panel.parent == nil && shell.sidebarHost.superview === shell,
                "leaving the strip before the wait is over puts the sidebar back")
         clock = 100.1
-        sidebar.edgeHovered()
+        sidebar.pointerSample(at: CGPoint(x: 2, y: shell.bounds.midY))
         clock = 100.18
-        sidebar.edgeHovered()
+        sidebar.pointerSample(at: CGPoint(x: 2, y: shell.bounds.midY))
         expect(!sidebar.isShown, "coming back waits again: 80 ms is not enough")
         clock = 100.2
-        sidebar.edgeHovered()
+        sidebar.pointerSample(at: CGPoint(x: 2, y: shell.bounds.midY))
         expect(sidebar.isShown && !sidebar.staged && !panel.ignoresMouseEvents, "it reveals once the pointer has waited 0.1 s")
         sidebar.now = { ProcessInfo.processInfo.systemUptime }
         drainAnimations()
@@ -696,20 +696,14 @@ enum FloatingSidebarTests {
         sidebar.show()
         sidebar.pointerSample(at: CGPoint(x: 700, y: mid))
         expect(sidebar.isShown, "with no tab, the pointer moving off over the window leaves the sidebar out")
-        sidebar.edgeLeft()
-        expect(sidebar.isShown, "with no tab, the shell's own tracking leaves it out too")
         sidebar.resignedActive(pointerAt: CGPoint(x: -400, y: mid))
         expect(sidebar.isShown, "with no tab, another app coming to the front leaves it out")
         sidebar.hide(animated: false)
         expect(!sidebar.isShown, "an explicit hide still sends it away")
         hasSelectedTab = true
         sidebar.show()
-        sidebar.edgeLeft()
-        expect(!sidebar.isShown, "with a tab, the shell's tracking sends it in as before")
-        sidebar.hide(animated: false)
-        sidebar.show()
         sidebar.pointerSample(at: CGPoint(x: 700, y: mid))
-        expect(!sidebar.isShown, "with a tab, so does the poll")
+        expect(!sidebar.isShown, "with a tab, moving away dismisses the sidebar")
         sidebar.hide(animated: false)
         sidebar.staysShown = { false }
     }

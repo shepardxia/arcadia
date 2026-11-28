@@ -1699,12 +1699,14 @@ struct FolderRowModel: Equatable {
     var liveHelp: String
     var liveIcon: NSImage? = nil
     var symbol: FolderSymbol? = nil
+    var focusRing = false
 }
 
 final class FolderRowView: SidebarRowView, NSTextFieldDelegate {
     private(set) var model: FolderRowModel?
     private let glyph = FolderGlyphView(frame: NSRect(x: 0, y: 0, width: CraMetrics.favicon, height: 20))
     private let titleLabel = NSTextField.sidebarLabel(size: 14, weight: .semibold)
+    private var focusRing: FocusRingLayer?
     private var renameField: NSTextField?
     private var accessory: NSView?
 
@@ -1724,6 +1726,15 @@ final class FolderRowView: SidebarRowView, NSTextFieldDelegate {
         // The same folder opening or closing turns its glyph; a row taking another folder doesn't.
         let toggled = model.map { $0.id == m.id && $0.expanded != m.expanded } ?? false
         model = m
+        if m.focusRing && focusRing == nil {
+            let ring = FocusRingLayer()
+            ring.zPosition = 10
+            layer?.addSublayer(ring)
+            focusRing = ring
+        } else if !m.focusRing {
+            focusRing?.removeFromSuperlayer()
+            focusRing = nil
+        }
         let emblem: FolderEmblem? = m.live
             ? m.liveIcon.map { FolderEmblem(image: $0, coloring: .template) }
             : m.symbol.map { FolderEmblem(image: $0.image, coloring: .template) }
@@ -1800,6 +1811,7 @@ final class FolderRowView: SidebarRowView, NSTextFieldDelegate {
 
     override func layout() {
         super.layout()
+        focusRing?.frame = fillRect
         guard let m = model else { return }
         let h = bounds.height
         var x = CraMetrics.rowLeading + CGFloat(m.depth) * CraMetrics.indent

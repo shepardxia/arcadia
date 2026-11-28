@@ -138,10 +138,11 @@ private final class MediaPreviewOverlay: NSWindow {
         onClose()
         let finish = { [weak self] in
             guard let self else { return }
+            let restoreFocus = self.isKeyWindow && NSApp.isActive
             self.hostWindow?.removeChildWindow(self)
             self.orderOut(nil)
             self.panel.stop()
-            self.hostWindow?.makeKey()
+            if restoreFocus { self.hostWindow?.makeKey() }
         }
         guard animated, let layer = panel.layer else { finish(); return }
         let c = MediaPreview.curve

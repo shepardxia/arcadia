@@ -893,12 +893,13 @@ private final class DevMenuChevron: NSView {
     }
 
     private func showMenu() {
+        guard let perform = actions.sidebarReloadMenuAction() else { return }
         let menu = NSMenu()
         menu.autoenablesItems = false
-        MenuItems.add(menu, action: "reload", title: "Reload", on: true) { [actions] in actions.performAction("reload") }
-        MenuItems.add(menu, action: "hardReload", title: "Refresh (Ignore Cache)") { [actions] in actions.performAction("hardReload") }
+        MenuItems.add(menu, action: "reload", title: "Reload", on: true) { perform("reload") }
+        MenuItems.add(menu, action: "hardReload", title: "Refresh (Ignore Cache)") { perform("hardReload") }
         menu.addItem(.separator())
-        MenuItems.add(menu, action: "clearCookies", title: "Clear Cookies and Refresh") { [actions] in actions.performAction("clearCookies") }
+        MenuItems.add(menu, action: "clearCookies", title: "Clear Cookies and Refresh") { perform("clearCookies") }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: self)
     }
 }

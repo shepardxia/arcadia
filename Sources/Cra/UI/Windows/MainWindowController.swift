@@ -600,6 +600,25 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             self.store.recordCommandUse(actionID, profile: self.store.profileID(space: self.focusedSpaceID), window: self.windowID)
             self.browsers.runDevTools(command)
         }
+        sidebarActions.sidebarReloadMenuAction = { [weak self] in
+            guard let self else { return nil }
+            if let peek = self.sidebarPeek, let browser = peek.browser {
+                let navigation = browser.navigationStarts
+                return { [weak self, weak peek, weak browser] command in
+                    guard let self, let peek, self.sidebarPeek === peek, let browser,
+                          peek.browser === browser, browser.navigationStarts == navigation else { return }
+                    self.store.recordCommandUse(command, profile: peek.state.profileID, window: self.windowID)
+                    switch command {
+                    case "reload": browser.reload()
+                    case "hardReload": browser.reloadIgnoringCache()
+                    case "clearCookies": browser.clearSiteDataAndReload(cookies: true)
+                    default: break
+                    }
+                }
+            }
+            guard let id = self.selectedTabID, let url = self.selectedTab?.tab?.url else { return nil }
+            return { [weak self] command in self?.sidebarActions.reloadMenuAction(id, url, command) }
+        }
         sidebarActions.reloadMenuAction = { [weak self] id, url, command in
             guard let self, self.store.visiblePaneTabIDs(in: self.focusedSpaceID, window: self.windowID).contains(id),
                   self.store.item(id)?.tab?.url == url else { return }

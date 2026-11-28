@@ -5637,8 +5637,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         commandBar.focusedSpaceID = focusedSpaceID
         commandBar.engine.context = (focusedSpaceID, store.profileID(space: focusedSpaceID), isIncognito)
         let editedTab = mode == .editURL || fillingEmptyPane ? selectedTabID : nil
+        let editProfile = commandBar.engine.context?.profile
         commandBar.targetIsCurrent = { [weak self] in
-            editedTab == nil || self?.selectedTabID == editedTab
+            guard let editedTab else { return true }
+            guard let self, self.selectedTabID == editedTab else { return false }
+            return self.store.profileID(space: self.focusedSpaceID) == editProfile
         }
         commandBar.open(mode: effectiveMode, prefill: prefill)
         // Arc draws the New Tab row as the active one while the bar makes a new tab; the

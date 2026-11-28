@@ -126,9 +126,11 @@ final class CommandBarController {
     /// The window's space changed under the open bar: its tab list follows, as Arc's does (#721).
     /// "Only this space's tabs" and the other-space labels both read the space when the bar lists.
     func follow(space: UUID) {
+        guard isOpen else { return }
+        guard targetIsCurrent() else { close(); return }
         let profile = store.profileID(space: space)
         let changedProfile = window == .browser && engine.context?.profile != profile
-        guard isOpen, focusedSpaceID != space || changedProfile else { return }
+        guard focusedSpaceID != space || changedProfile else { return }
         focusedSpaceID = space
         if window == .browser {
             engine.context = (space, profile, store.isIncognito(space: space))

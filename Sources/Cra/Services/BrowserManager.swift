@@ -266,13 +266,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         // An empty split pane has no page yet (Arc shows the tinted card and the command bar).
         guard let item = store.item(tabID), let tab = item.tab, !item.isEmptyTab else { return nil }
         // The page moves between windows with its history and state, never loads twice.
-        if let rt = takeRuntimeFromOtherWindow?(tabID) {
-            transferDownloadSource(rt.browser, tab: tabID)
-            rt.browser.delegate = self
-            add(rt)
-            if inRightProfile(rt) { log(tabID, "moves its page in from another window"); return rt }
-            release(tabID)?.browser.close()
-        }
+        if let rt = takeRuntimeFromOtherWindow?(tabID), adopt(rt) { return rt }
         log(tabID, "opens a page for \(site(tab.url, tabID))")
         if sleptTabs.remove(tabID) != nil { Perf.begin(.tabWake, tabID.uuidString) }
         // Chromium, or WebKit for a DRM service (ProtectedMediaSites), with the back and forward
@@ -295,6 +289,20 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         }
         if !incognito { SparePages.shared.refill(profilePath: profilePath, frame: container.bounds, clock: clock) }
         return register(browser: browser, tabID: tabID)
+    }
+
+    /// Move the existing tab runtime with its page, including translation and blocked pop-ups.
+    @discardableResult
+    func adopt(_ rt: TabRuntime) -> Bool {
+        transferDownloadSource(rt.browser, tab: rt.tabID)
+        rt.browser.delegate = self
+        add(rt)
+        guard inRightProfile(rt) else {
+            release(rt.tabID)?.browser.close()
+            return false
+        }
+        log(rt.tabID, "moves its page in from another window")
+        return true
     }
 
     /// Take over a live browser from elsewhere (a Little Window being promoted

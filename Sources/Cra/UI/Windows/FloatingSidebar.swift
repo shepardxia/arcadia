@@ -524,9 +524,10 @@ final class FloatingSidebarController {
     /// `entering`: the sidebar comes out from tucked away; the spring starts from there a beat late,
     /// because its first frames reach the screen ~2–3 frames after the animation is added, and those
     /// frames of the spring were lost (it appeared 25–40 % out, Arc's first frame is at 1 %).
-    private func slide(shown: Bool, entering: Bool = false, completion: @escaping () -> Void) {
+    private func slide(shown: Bool, entering: Bool = false, fromScreenX: CGFloat? = nil, completion: @escaping () -> Void) {
         guard let layer = slider.layer else { completion(); return }
-        let from = entering ? layer.position.x : (layer.presentation()?.position.x ?? layer.position.x)
+        let from = fromScreenX.flatMap { x in panel.map { x - $0.frame.minX } }
+            ?? (entering ? layer.position.x : (layer.presentation()?.position.x ?? layer.position.x))
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         slider.frame = slideFrame(shown: shown)
@@ -701,10 +702,18 @@ final class FloatingSidebarController {
         offEdge.reset()
         transitionGeneration &+= 1
         panel?.ignoresMouseEvents = false
+        // Growing a right-hand panel moves its origin. Keep the interrupted slide's
+        // visible position in screen coordinates across that resize.
+        let interruptedX: CGFloat?
+        if !tucked, let panel, let layer = slider.layer {
+            interruptedX = panel.frame.minX + (layer.presentation()?.position.x ?? layer.position.x)
+        } else {
+            interruptedX = nil
+        }
         // Staged with it already; back from a hide in flight it is set here.
         setRevealRoom(ceil(FloatingSidebarGeometry.revealOvershoot(sidebarWidth: shell.sidebarWidth)) + 2)
         let generation = transitionGeneration
-        slide(shown: true, entering: tucked) { [weak self] in
+        slide(shown: true, entering: tucked, fromScreenX: interruptedX) { [weak self] in
             guard let self, self.transitionGeneration == generation, self.isShown else { return }
             self.setRevealRoom(0)
         }

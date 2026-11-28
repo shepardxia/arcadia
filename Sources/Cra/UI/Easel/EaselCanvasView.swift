@@ -1461,9 +1461,13 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             return
         }
         guard let id = selected, let i = document.items.firstIndex(where: { $0.id == id }), case .text(let string, let size) = document.items[i].kind else { return }
-        commit("Change Font") { $0.items[i].style = ($0.items[i].style ?? .standard).next }
-        texts[id]?.attributedStringValue = formattedText(document.items[i], string: string, size: size)
-        refitText(id, record: false)
+        var item = document.items[i]
+        item.style = (item.style ?? .standard).next
+        item.frame = fittedTextFrame(item, string: string, size: size)
+        commit("Change Font") { $0.items[i] = item }
+        texts[id]?.attributedStringValue = formattedText(item, string: string, size: size)
+        texts[id]?.frame = rect(item.frame)
+        placeSizePill()
     }
 
     private func resizeSelectedText(by step: Double) {
@@ -1608,16 +1612,6 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         let wrappedHeight = Double(measured.boundingRect(with: bounds, options: [.usesLineFragmentOrigin, .usesFontLeading]).height) + 4
         let height = Easel.textHeight(wrappedHeight: wrappedHeight, size: size)
         return Easel.Rect(x: item.frame.x, y: item.frame.y, width: width, height: height)
-    }
-
-    /// The text box `id` fitted to its text again, after its font changed.
-    private func refitText(_ id: UUID, record: Bool) {
-        guard let i = document.items.firstIndex(where: { $0.id == id }), case .text(let string, let size) = document.items[i].kind else { return }
-        let frame = fittedTextFrame(document.items[i], string: string, size: size)
-        guard frame != document.items[i].frame else { return }
-        commit(record: record) { $0.items[i].frame = frame }
-        texts[id]?.frame = rect(frame)
-        placeSizePill()
     }
 
     override func resetCursorRects() {

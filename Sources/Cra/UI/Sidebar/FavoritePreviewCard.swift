@@ -77,8 +77,11 @@ final class FavoritePreviewCard {
 
     func leave(_ tile: NSView) {
         guard self.tile === tile else { return }
-        showWork?.cancel()
-        scheduleClose()
+        if panel == nil {
+            dismiss(animated: false)
+        } else {
+            scheduleClose()
+        }
     }
 
     /// The tile was clicked, or its window went: the card goes at once.
@@ -87,7 +90,7 @@ final class FavoritePreviewCard {
         dismiss(animated: false)
     }
 
-    func cancel(in pager: SpacePagerView) {
+    func cancel(in pager: NSView) {
         guard tile?.isDescendant(of: pager) == true else { return }
         dismiss(animated: false)
     }

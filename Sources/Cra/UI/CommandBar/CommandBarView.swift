@@ -344,13 +344,15 @@ final class CommandBarView: NSView {
                 guard let self, let r, let i = self.rows.firstIndex(where: { $0 === r }) else { return }
                 self.controller.hover(row: i, inside: inside)
             }
-            r.onClick = { [weak self, weak r] in
-                guard let self, let r, let i = self.rows.firstIndex(where: { $0 === r }), self.controller.result.items.indices.contains(i) else { return }
-                self.controller.commit(self.controller.result.items[i])
+            r.onClick = { [weak self] shown in
+                guard let controller = self?.controller, controller.isOpen,
+                      controller.result.items.contains(where: { $0.id == shown.id && $0.kind == shown.kind && $0.url == shown.url }) else { return }
+                controller.commit(shown)
             }
-            r.onDelete = { [weak self, weak r] in
-                guard let self, let r, let i = self.rows.firstIndex(where: { $0 === r }) else { return }
-                self.controller.delete(row: i)
+            r.onDelete = { [weak self] id in
+                guard let controller = self?.controller, controller.isOpen,
+                      let index = controller.result.items.firstIndex(where: { $0.id == id }) else { return }
+                controller.delete(row: index)
             }
             rows.append(r)
             list.addSubview(r)
@@ -721,9 +723,10 @@ enum FaviconMarks {
 
 final class CommandBarRowView: NSView {
     var onHover: (Bool) -> Void = { _ in }
-    var onClick: () -> Void = {}
+    private var pressedSuggestion: Suggestion?
+    var onClick: (Suggestion) -> Void = { _ in }
     /// Arc's ✕ on a visited page's row (#779).
-    var onDelete: () -> Void = {}
+    var onDelete: (String) -> Void = { _ in }
     private let iconBox = NSView()
     private let icon = NSImageView()
     private let emoji = NSTextField.sidebarLabel(size: 16)
@@ -764,7 +767,7 @@ final class CommandBarRowView: NSView {
         deleteTile.imageScaling = .scaleNone
         deleteTile.image = SidebarSymbols.image("xmark", size: 11, weight: .semibold)
         deleteTile.isHidden = true
-        deleteTile.onPress = { [weak self] in self?.onDelete() }
+        deleteTile.onPress = { [weak self] id in self?.onDelete(id) }
         _ = ArcTooltipAnchorView.attach(to: deleteTile, help: SuggestionDeletion.tooltip)
         destination.lineBreakMode = .byTruncatingTail
         destinationBox.wantsLayer = true
@@ -864,6 +867,7 @@ final class CommandBarRowView: NSView {
         // Arc: the arrow (189,189,189) on a white-5 % tile; selected, the row's colour on a white tile.
         arrow.contentTintColor = selected ? highlight.withAlphaComponent(1) : inks.accessoryForeground
         arrowBox.layer?.backgroundColor = (selected ? NSColor.white : inks.accessoryBackground).cgColor
+        deleteTile.suggestionID = s.id
         deleteTile.isHidden = !(deletable && (selected || hovered) && !hasArrow)
         // Arc's ✕ is the arrow's tile (the reporter's Arc 1.172 capture: same 24 pt tile, same place, the arrow's
         // unselected look on a hovered row), so on the selected row it takes the arrow's selected look.
@@ -941,16 +945,16 @@ final class CommandBarRowView: NSView {
     }
 
     override func accessibilityPerformPress() -> Bool {
-        guard !isHidden else { return false }
-        onClick()
+        guard !isHidden, let suggestion = shown?.0 else { return false }
+        onClick(suggestion)
         return true
     }
 
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction] {
         guard !deleteTile.isHidden else { return [] }
         return [NSAccessibilityCustomAction(name: "Delete Suggestion") { [weak self] in
-            guard let self, !isHidden, !deleteTile.isHidden else { return false }
-            onDelete()
+            guard let self, !isHidden, !deleteTile.isHidden, let id = shown?.0.id else { return false }
+            onDelete(id)
             return true
         }]
     }
@@ -958,24 +962,35 @@ final class CommandBarRowView: NSView {
     override func mouseEntered(with event: NSEvent) { onHover(true) }
     override func mouseMoved(with event: NSEvent) { onHover(true) }
     override func mouseExited(with event: NSEvent) { onHover(false) }
-    override func mouseDown(with event: NSEvent) {}
+    override func mouseDown(with event: NSEvent) { pressedSuggestion = shown?.0 }
     override func mouseUp(with event: NSEvent) {
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick() }
+        defer { pressedSuggestion = nil }
+        guard let pressedSuggestion, let current = shown?.0, current.id == pressedSuggestion.id,
+              current.url == pressedSuggestion.url, current.kind == pressedSuggestion.kind, !isHidden,
+              visibleRect.contains(convert(event.locationInWindow, from: nil)) else { return }
+        onClick(current)
     }
 }
 
 /// Arc's ✕ on a visited page's row (#779): a click (or an accessibility press) deletes the suggestion; the row
 /// under it isn't clicked.
 final class CommandBarDeleteTile: NSImageView {
-    var onPress: () -> Void = {}
+    var suggestionID: String?
+    private var pressedID: String?
+    var onPress: (String) -> Void = { _ in }
 
-    override func mouseDown(with event: NSEvent) {}
+    override func mouseDown(with event: NSEvent) { pressedID = suggestionID }
     override func mouseUp(with event: NSEvent) {
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { onPress() }
+        defer { pressedID = nil }
+        if let pressedID, pressedID == suggestionID, !isHiddenOrHasHiddenAncestor, visibleRect.contains(convert(event.locationInWindow, from: nil)) { onPress(pressedID) }
     }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
     override func accessibilityLabel() -> String? { "Delete Suggestion" }
-    override func accessibilityPerformPress() -> Bool { onPress(); return true }
+    override func accessibilityPerformPress() -> Bool {
+        guard let suggestionID, !isHiddenOrHasHiddenAncestor else { return false }
+        onPress(suggestionID)
+        return true
+    }
 }
 
 /// The info badge: a click (or an accessibility press) runs `onPress`, as the bar's rows do.

@@ -2984,7 +2984,7 @@ final class SidebarStore {
     /// Not saved, like Arc's.
     private(set) var tidiedTabs: [UUID: Set<UUID>] = [:]
     /// What ⌘Z puts back: the last tidy, until a tab closes or a group's header is used.
-    @ObservationIgnored private var lastTidy: (spaceID: UUID, todayBefore: [UUID], moved: [UUID], date: Date)?
+    @ObservationIgnored private var lastTidy: (spaceID: UUID, todayBefore: [UUID], moved: [(tab: UUID, group: UUID)], date: Date)?
 
     /// Today's top-level tabs, outside any group: what Tidy sorts.
     func looseTodayTabs(_ sid: UUID) -> [SidebarItem] {
@@ -3045,13 +3045,13 @@ final class SidebarStore {
             indices.compactMap { tabIDs.indices.contains($0) ? tabIDs[$0] : nil }
                 .filter { looseOrder[$0] != nil }.sorted { looseOrder[$0]! < looseOrder[$1]! }
         }
-        var moved: [UUID] = []
+        var moved: [(tab: UUID, group: UUID)] = []
         // Match captured identities against live Today headers, never against their current indexes.
         for group in tabGroups(in: sid) {
             guard let indices = plan.joins[group.id] else { continue }
             let tabs = ids(indices)
             moveItems(tabs, to: group.id, index: nil)
-            moved += tabs
+            moved += tabs.map { ($0, group.id) }
         }
         // Prompt priority can differ from Today order; it must not reorder the resulting rows.
         let proposals = plan.newGroups.map { (name: $0.name, tabs: ids($0.tabs)) }
@@ -3068,7 +3068,7 @@ final class SidebarStore {
             items[today] = t
             moveItems(tabs, to: g.id, index: nil)
             newGroups.append(g.id)
-            moved += tabs
+            moved += tabs.map { ($0, g.id) }
         }
         if var t = items[today] {
             let rest = t.children.filter { !newGroups.contains($0) }
@@ -3100,8 +3100,8 @@ final class SidebarStore {
               let space = spaces[u.spaceID] else { return false }
         lastTidy = nil
         let today = space.todayContainerID
-        for id in u.moved where items[id] != nil && items[id]?.parentID != today {
-            moveItem(id, to: today, index: nil)
+        for (tab, group) in u.moved where items[tab]?.parentID == group && items[group]?.parentID == today {
+            moveItem(tab, to: today, index: nil)
         }
         if var t = items[today] {
             let remaining = Set(t.children)

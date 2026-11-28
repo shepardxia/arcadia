@@ -181,8 +181,11 @@ final class SidebarStore {
         settings.sharedFavorites ? shareFavorites() : unshareFavorites()
         for session in prefs.windows {
             let valid = session.selectedTabPerSpace.filter { space, tab in
-                guard spaces[space] != nil, items[tab]?.isTab == true else { return false }
-                // A shared Favorite can stay open after the Space switches profiles.
+                guard let owner = spaces[space], items[tab]?.isTab == true else { return false }
+                if let windowID = owner.standaloneWindowID {
+                    return windowID == session.id && isInSpace(tab, space)
+                }
+                // A shared Favorite can stay open after an ordinary Space switches profiles.
                 return isInSpace(tab, space) || profileList(ofItem: tab) != nil
             }
             if valid.count != session.selectedTabPerSpace.count {

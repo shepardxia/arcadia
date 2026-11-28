@@ -635,8 +635,15 @@ enum EaselCanvasTests {
         precondition(made[0].closed && liveSheet.liveImages.isEmpty, "back to the screenshot closes the page")
         liveSheet.undo(nil)
         precondition(made.count == 2, "Undo shows the live website again")
+        liveSheet.isHidden = true
+        precondition(made[1].closed, "hiding the easel closes its live pages")
+        liveSheet.isHidden = false
+        precondition(made.count == 3, "returning to the easel restarts its live page")
+        made[1].onFail()
+        made[2].onFrame(NSImage(size: NSSize(width: 200, height: 100)))
+        precondition(liveSheet.liveImages[capture.id] != nil, "a late failure from the hidden page leaves its replacement intact")
         liveSheet.closeLives()
-        precondition(made[1].closed, "closing the easel closes its pages")
+        precondition(made[2].closed, "closing the easel closes its pages")
         EaselHooks.live = nil
         EaselHooks.fetchLink = nil
         print("Easel canvas: undo, copy and paste, layering, colours, links, guides and live captures passed")

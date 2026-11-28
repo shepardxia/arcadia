@@ -999,7 +999,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
 
     /// Live pages for the captures that show one, while the easel is in a window.
     func syncLives() {
-        let wanted: [UUID: Easel.Capture] = window == nil ? [:] : Dictionary(uniqueKeysWithValues: document.items.compactMap { item in
+        let wanted: [UUID: Easel.Capture] = window == nil || isHiddenOrHasHiddenAncestor ? [:] : Dictionary(uniqueKeysWithValues: document.items.compactMap { item in
             if case .capture(let c) = item.kind, c.live == true, c.canGoLive { return (item.id, c) }
             return nil
         })
@@ -1011,14 +1011,14 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         }
         for (id, capture) in wanted where lives[id] == nil {
             guard let live = EaselHooks.live?(capture, profilePath) else { continue }
-            live.onFrame = { [weak self] image in
-                guard let self, self.lives[id] != nil else { return }
+            live.onFrame = { [weak self, weak live] image in
+                guard let self, let live, self.lives[id] === live else { return }
                 self.liveImages[id] = image
                 self.liveFrameCount += 1
                 if let item = self.item(id) { self.setNeedsDisplay(self.rect(item.frame).insetBy(dx: -2, dy: -2)) }
             }
-            live.onFail = { [weak self] in
-                guard let self else { return }
+            live.onFail = { [weak self, weak live] in
+                guard let self, let live, self.lives[id] === live else { return }
                 self.lives[id] = nil
                 self.liveImages[id] = nil
                 self.needsDisplay = true
@@ -1029,6 +1029,16 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        syncLives()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        closeLives()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
         syncLives()
     }
 

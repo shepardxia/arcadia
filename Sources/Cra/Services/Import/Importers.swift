@@ -323,6 +323,7 @@ enum ArcImporter {
             return ArcSpaceIcon.icon(type, symbolExists: { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil })
         }
 
+        var survivingPane: [String: String] = [:]
         var ancestors = Set<String>()
         func convert(_ id: String) -> ImportedItem? {
             guard ancestors.insert(id).inserted else { return nil }
@@ -350,7 +351,14 @@ enum ArcImporter {
             }
             if let layout = dataDict["splitView"] as? [String: Any] {
                 let panes = childIDs.compactMap { id in convert(id).map { (id, $0) } }
-                guard panes.count > 1 else { return panes.first?.1 }
+                guard panes.count > 1 else {
+                    guard let (_, only) = panes.first else { return nil }
+                    if only.url != nil, let tab = only.arcItemID {
+                        survivingPane[id] = tab
+                        for child in childIDs where child != tab { survivingPane[child] = tab }
+                    }
+                    return only
+                }
                 if panes.contains(where: { $0.1.url == nil }) {
                     return ImportedItem(customTitle: custom ?? "Split", isFolder: true, children: panes.map { $0.1 }, createdAt: created)
                 }
@@ -489,7 +497,8 @@ enum ArcImporter {
                       let map = contents["windowContentSidebarItemMap"] as? [String: Any],
                       let pairs = map["keysToValues"] as? [String] else { continue }
                 for index in stride(from: 0, to: pairs.count - 1, by: 2) where pairs[index] == focus {
-                    plan.selectedItemBySpace[space] = pairs[index + 1]
+                    let selected = pairs[index + 1]
+                    plan.selectedItemBySpace[space] = survivingPane[selected] ?? selected
                     break
                 }
             }

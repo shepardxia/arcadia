@@ -915,12 +915,23 @@ enum ReloadMenu {
 
 /// The URL pill on the sidebar's second row while the toolbar is hidden.
 final class SidebarURLPill: NSView, NSTextFieldDelegate {
+    private final class SidebarAddressLabel: NSTextField {
+        var openAddress: (() -> Void)?
+
+        override func accessibilityRole() -> NSAccessibility.Role? { .button }
+        override func accessibilityPerformPress() -> Bool {
+            guard !isHiddenOrHasHiddenAncestor, let openAddress else { return false }
+            openAddress()
+            return true
+        }
+    }
+
     private static let copyLinkIcon = SidebarSymbols.image("link", size: 14, weight: .medium)
     var actions: SidebarActions?
     /// The Chromium profile folder its pinned extensions are listed for, for their menus' Unpin (#695).
     var pinsProfile = "Default"
     var showAccessories = false { didSet { if showAccessories != oldValue { refreshAccessories(animated: true) } } }
-    private let label = NSTextField.sidebarLabel(size: 13, weight: .medium)
+    private let label = SidebarAddressLabel(labelWithString: "")
     private let addressFade = CAGradientLayer()
     private let search = NSButton()
     private let tip: ArcTooltipAnchorView
@@ -958,6 +969,10 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
         wantsLayer = true
         layer?.cornerRadius = 12
         layer?.cornerCurve = .continuous
+        label.font = .systemFont(ofSize: 13, weight: .medium)
+        label.usesSingleLineMode = true
+        label.maximumNumberOfLines = 1
+        label.openAddress = { [weak self] in self?.click() }
         label.lineBreakMode = .byClipping
         label.cell?.truncatesLastVisibleLine = false
         label.wantsLayer = true
@@ -1058,6 +1073,8 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
         } else {
             label.stringValue = url
         }
+        label.setAccessibilityElement(!empty)
+        label.setAccessibilityLabel(url)
         label.font = .systemFont(ofSize: quote ? 11 : 13, weight: empty && !quote ? .medium : .regular)
         label.textColor = quote ? colors.textSecondary : empty ? colors.textTertiary : colors.textPrimary
         model = (pinned, active)

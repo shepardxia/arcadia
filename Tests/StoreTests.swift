@@ -99,6 +99,7 @@ enum StoreTests {
         folderSymbols()
         moveTabToSpace()
         moveFolderToSpace()
+        unpackNestedFolderIntoToday()
         folderPeek()
         folderPeekAfterClosing()
         collapsedPinnedPeek()
@@ -3205,6 +3206,28 @@ enum StoreTests {
                && store.isIncognito(item: secret.id) && store.focusedSpaceID(window: incognito.id) != home,
                "an incognito tab never leaves its window")
         expect(store.integrityProblems().isEmpty, "the sidebar stays sound")
+    }
+
+    @MainActor
+    private static func unpackNestedFolderIntoToday() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let space = store.createSpace(title: "Unpack", emoji: "📁", focus: false)
+        func tab(_ name: String, in parent: UUID) -> UUID {
+            store.createTab(url: "https://example.org/" + name, in: space.id, select: false, parent: parent,
+                            index: store.children(of: parent).count).id
+        }
+        let today = space.todayContainerID
+        let first = tab("first", in: today)
+        let last = tab("last", in: today)
+        let outer = store.createFolder(named: "Outer", in: space.pinnedContainerID).id
+        let a = tab("a", in: outer)
+        let inner = store.createFolder(named: "Inner", in: outer, index: 1).id
+        let b = tab("b", in: inner)
+        let c = tab("c", in: inner)
+        let d = tab("d", in: outer)
+        store.moveItem(outer, to: today, index: 1)
+        expect(store.item(today)?.children == [first, a, b, c, d, last], "nested tabs unpack in sidebar order")
+        expect(store.item(inner) == nil && store.item(outer) == nil, "unpacked folders are removed")
     }
 
     // promise: #662

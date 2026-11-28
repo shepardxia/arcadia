@@ -2782,7 +2782,7 @@ final class SidebarStore {
             return source.id
         }
         if let profileKey = entry.sourceProfileKey, profileKey != CommandBarProfileScope.key(profileID(space: current)),
-           let matching = orderedSpaces.first(where: { CommandBarProfileScope.key($0.profileID) == profileKey }) {
+           let matching = orderedSpaces.first(where: { CommandBarProfileScope.key(profileID(space: $0.id)) == profileKey }) {
             return matching.id
         }
         return current

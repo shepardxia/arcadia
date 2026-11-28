@@ -9,6 +9,8 @@ struct ImportedItem {
     var customTitle: String?
     var pageTitle: String = ""
     var url: String?
+    var split: ImportedSplit?
+    var isContainer: Bool { isFolder || split != nil }
     var isFolder = false
     var children: [ImportedItem] = []
     var createdAt = Date()
@@ -21,6 +23,12 @@ struct ImportedItem {
     /// The source's list a favorite came from, when it isn't its space's (Arc: the Top Apps
     /// container a space shows or borrows). The favorites tile counts each list once.
     var favoritesList: String?
+}
+
+struct ImportedSplit {
+    var orientation: SplitOrientation
+    var focusIndex: Int?
+    var widths: [Double?]
 }
 
 struct ImportedSpace {
@@ -120,7 +128,7 @@ struct ImportPlan {
     var archiveSkipped: [ImportSkip] = []
 
     var tabCount: Int {
-        func count(_ items: [ImportedItem]) -> Int { items.reduce(0) { $0 + ($1.isFolder ? count($1.children) : 1) } }
+        func count(_ items: [ImportedItem]) -> Int { items.reduce(0) { $0 + ($1.isContainer ? count($1.children) : 1) } }
         return spaces.reduce(count(favorites)) { $0 + count($1.favorites) + count($1.pinned) + count($1.today) }
     }
     var folderCount: Int {
@@ -144,7 +152,7 @@ struct ImportPlan {
     /// favorites, the archive when it comes over, and the skips that go with them. Favorites of no
     /// space are a list of their own ("").
     func report(includeArchive: Bool) -> ImportReports {
-        func urls(_ items: [ImportedItem]) -> [String] { items.flatMap { $0.isFolder ? urls($0.children) : [$0.url].compactMap { $0 } } }
+        func urls(_ items: [ImportedItem]) -> [String] { items.flatMap { $0.isContainer ? urls($0.children) : [$0.url].compactMap { $0 } } }
         let lists = spaces.enumerated().map { i, sp in sp.favoritesList.map { "list " + $0 } ?? "space \(i)" }
         let favorites = urls(favorites).map { (list: "", url: $0) } + spaces.indices.flatMap { i in
             spaces[i].favorites.flatMap { item in urls([item]).map { (list: item.favoritesList.map { "list " + $0 } ?? lists[i], url: $0) } }
@@ -157,7 +165,7 @@ struct ImportPlan {
 
 extension ImportedSpace {
     var itemCount: Int {
-        func count(_ items: [ImportedItem]) -> Int { items.reduce(0) { $0 + ($1.isFolder ? count($1.children) : 1) } }
+        func count(_ items: [ImportedItem]) -> Int { items.reduce(0) { $0 + ($1.isContainer ? count($1.children) : 1) } }
         return count(pinned) + count(today)
     }
 }
@@ -260,7 +268,10 @@ enum ArcImporter {
         // What `convert` leaves out, taken by the list being converted.
         var refused: [ImportSkip] = []
 
+        var ancestors = Set<String>()
         func convert(_ id: String) -> ImportedItem? {
+            guard ancestors.insert(id).inserted else { return nil }
+            defer { ancestors.remove(id) }
             guard let it = items[id], let dataDict = it["data"] as? [String: Any] else { return nil }
             let custom = it["title"] as? String
             let created = refDate(it["createdAt"])
@@ -278,8 +289,25 @@ enum ArcImporter {
                                     children: childIDs.compactMap(convert), createdAt: created,
                                     liveFolder: liveFolder(list["automaticLiveFolderData"]))
             }
-            if dataDict["splitView"] != nil || dataDict["tabGroup"] != nil {
-                // Flatten split views into their tabs.
+            if let layout = dataDict["splitView"] as? [String: Any] {
+                let panes = childIDs.compactMap { id in convert(id).map { (id, $0) } }
+                guard panes.count > 1 else { return panes.first?.1 }
+                if panes.contains(where: { $0.1.url == nil }) {
+                    return ImportedItem(customTitle: custom ?? "Split", isFolder: true, children: panes.map { $0.1 }, createdAt: created)
+                }
+                let raw = layout["itemWidthFactors"] as? [Any] ?? []
+                var widths: [String: Double] = [:]
+                for index in stride(from: 0, to: raw.count - 1, by: 2) {
+                    if let id = raw[index] as? String, let width = raw[index + 1] as? Double, width.isFinite, width >= 0 {
+                        widths[id] = width
+                    }
+                }
+                let split = ImportedSplit(orientation: (layout["layoutOrientation"] as? String).flatMap(SplitOrientation.init(rawValue:)) ?? .horizontal,
+                                          focusIndex: panes.firstIndex { $0.0 == layout["focusItemID"] as? String },
+                                          widths: panes.map { widths[$0.0] })
+                return ImportedItem(customTitle: custom, pageTitle: "Split", split: split, children: panes.map { $0.1 }, createdAt: created)
+            }
+            if dataDict["tabGroup"] != nil {
                 let kids = childIDs.compactMap(convert)
                 return kids.count == 1 ? kids[0] : ImportedItem(customTitle: custom ?? "Split", pageTitle: "", url: nil, isFolder: true, children: kids, createdAt: created)
             }
@@ -642,7 +670,7 @@ extension SidebarStore {
         }
         func copyFavicons(_ items: [ImportedItem]) {
             for it in items {
-                if it.isFolder { copyFavicons(it.children) } else { copyFavicon(it.faviconPath, url: it.url) }
+                if it.isContainer { copyFavicons(it.children) } else { copyFavicon(it.faviconPath, url: it.url) }
             }
         }
         copyFavicons(plan.favorites)
@@ -659,11 +687,50 @@ extension SidebarStore {
             return (try? FileManager.default.copyItem(atPath: src, toPath: dst.path)) != nil ? key : nil
         }
 
+        func insertTab(_ it: ImportedItem, url: String, parent: UUID, pinned: Bool) -> UUID {
+            var tab = SidebarItem.tab(url, title: it.pageTitle, parent: parent)
+            tab.title = it.customTitle
+            tab.createdAt = it.createdAt
+            // An open tab was alive in the other browser: auto-archive counts from the import,
+            // not from when the tab was made (Dia keeps tabs for weeks with auto-clean off).
+            if var t = tab.tab {
+                t.timeLastActiveAt = pinned ? it.createdAt : clock.now
+                if self.items[parent]?.isLiveFolder == true { t.liveItemURL = it.liveItemURL }
+                if let key = ownIconKey(it.faviconPath, url: it.url, tabID: tab.id) { t.faviconKey = key }
+                tab.data = .tab(t)
+            }
+            insertItem(tab, into: parent, at: nil)
+            result.tabs += 1
+            return tab.id
+        }
+
         func insert(_ items: [ImportedItem], into parent: UUID, skip: Set<String>, pinned: Bool) {
             var skip = skip
+            var priorSplits = items.contains { $0.split != nil } ? children(of: parent).filter(\.isSplit) : []
             for it in items {
                 if let live = it.liveFolder {
                     insertLiveFolder(it, live, into: parent, pinned: pinned)
+                } else if let layout = it.split {
+                    let urls = it.children.compactMap(\.url)
+                    if let index = priorSplits.firstIndex(where: { row in
+                        row.title == it.customTitle && children(of: row.id).map { $0.tab?.savedURL ?? $0.tab?.url } == urls
+                    }) {
+                        priorSplits.remove(at: index)
+                        continue
+                    }
+                    var row = SidebarItem.split(parent: parent)
+                    row.createdAt = it.createdAt
+                    row.title = it.customTitle
+                    insertItem(row, into: parent, at: nil)
+                    var data = SplitData()
+                    data.orientation = layout.orientation
+                    for (index, pane) in it.children.enumerated() {
+                        guard let url = pane.url else { continue }
+                        let id = insertTab(pane, url: url, parent: row.id, pinned: pinned)
+                        if let width = layout.widths[index] { data.widthFactors[id] = width }
+                        if index == layout.focusIndex { data.focusTabID = id }
+                    }
+                    self.items[row.id]?.data = .split(data)
                 } else if it.isFolder {
                     let name = it.customTitle ?? it.pageTitle
                     // Re-importing must not duplicate folders: reuse one with the same name.
@@ -678,19 +745,7 @@ extension SidebarStore {
                     insert(it.children, into: folder.id, skip: existingURLs(under: folder.id), pinned: pinned)
                 } else if let url = it.url, !skip.contains(url) {
                     skip.insert(url)
-                    var tab = SidebarItem.tab(url, title: it.pageTitle, parent: parent)
-                    tab.title = it.customTitle
-                    tab.createdAt = it.createdAt
-                    // An open tab was alive in the other browser: auto-archive counts from the import,
-                    // not from when the tab was made (Dia keeps tabs for weeks with auto-clean off).
-                    if var t = tab.tab {
-                        t.timeLastActiveAt = pinned ? it.createdAt : clock.now
-                        if self.items[parent]?.isLiveFolder == true { t.liveItemURL = it.liveItemURL }
-                        if let key = ownIconKey(it.faviconPath, url: it.url, tabID: tab.id) { t.faviconKey = key }
-                        tab.data = .tab(t)
-                    }
-                    insertItem(tab, into: parent, at: nil)
-                    result.tabs += 1
+                    _ = insertTab(it, url: url, parent: parent, pinned: pinned)
                 }
             }
         }
@@ -708,7 +763,7 @@ extension SidebarStore {
                 result.folders += 1
             }
             // A child that stands for no live item stays out, a folder with every tab in it.
-            func tabs(_ item: ImportedItem) -> [ImportedItem] { item.isFolder ? item.children.flatMap(tabs) : [item] }
+            func tabs(_ item: ImportedItem) -> [ImportedItem] { item.isContainer ? item.children.flatMap(tabs) : [item] }
             for tab in it.children.filter({ $0.liveItemURL == nil }).flatMap(tabs) {
                 result.report[.tabs].copied -= 1
                 if let url = tab.url { result.report[.tabs].skipped.append(ImportSkip(title: tab.customTitle ?? tab.pageTitle, url: url, reason: .notALiveItem)) }

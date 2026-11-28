@@ -272,7 +272,9 @@ private struct PreviewRow: View {
     let palette: SpacePalette
     var body: some View {
         HStack(spacing: 9) {
-            if item.isFolder {
+            if let split = item.split {
+                Image(systemName: split.orientation == .horizontal ? "rectangle.split.2x1" : "rectangle.split.1x2").frame(width: 16)
+            } else if item.isFolder {
                 Image(systemName: "folder.fill").font(.system(size: 13)).foregroundStyle(palette.folderTint).frame(width: 16)
             } else {
                 Favicon(image: model.favicon(for: item), size: 16, palette: palette)

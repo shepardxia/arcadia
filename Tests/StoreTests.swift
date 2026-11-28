@@ -168,8 +168,8 @@ enum StoreTests {
                && home.pinned[0].children.count == 2, "a pinned folder keeps its title and tabs")
         expect(home.pinned[0].children[1].customTitle == "My blog", "a renamed tab keeps its custom title")
         expect(home.today.count == 3, "Today tabs come over")
-        expect(work.pinned.isEmpty && work.today.count == 1 && work.today[0].isFolder && work.today[0].children.count == 2,
-               "a split view is flattened into a folder of its tabs")
+        expect(work.pinned.isEmpty && work.today.count == 1 && work.today[0].split != nil && work.today[0].children.count == 2,
+               "a split view retains its panes")
         expect(plan.archive.map(\.pageTitle) == ["Old two", "Old one"], "archived tabs are newest first, about:blank and blob: ones left out")
         expect(plan.archive.map(\.reason) == [.manual, .auto] && plan.archive.map(\.origin) == [.spaceID("work"), .spaceID("home")],
                "archive entries keep their reason and space")
@@ -181,6 +181,11 @@ enum StoreTests {
         let titles = composition.store.orderedSpaces.map(\.title)
         expect(titles.contains("Home") && titles.contains("Work"), "the imported spaces are in the sidebar")
         expect(composition.store.integrityProblems().isEmpty, "the imported sidebar is sound")
+        let importedWork = composition.store.orderedSpaces.first { $0.title == "Work" }!
+        let split = composition.store.children(of: importedWork.todayContainerID).first { $0.isSplit }!
+        expect(split.children.count == 2 && split.split?.orientation == .vertical &&
+               split.split?.focusTabID == split.children.last && split.split?.widthFactors[split.children[0]] == 0.35,
+               "applying Arc’s split remaps the saved orientation, proportions and focused pane")
         arcLinkRoutes(store: composition.store)
         arcProfiles(plan: plan, store: composition.store)
         arcSiteProfiles(plan: plan, store: composition.store)

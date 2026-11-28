@@ -901,9 +901,15 @@ final class SidebarStore {
         return tab
     }
 
-    /// Where a tab a link in `source` opens goes when it goes below `source` (`LinkTabPlacement`, #532).
-    func linkTabSlot(below source: UUID, afterEarlierLinks: Bool) -> LinkTabPlacement.Slot? {
-        LinkTabPlacement.belowSource(source, afterEarlierLinks: afterEarlierLinks) { self.items[$0] }
+    /// Links from Today go directly below their source row, including links from a split pane.
+    /// A background link can follow earlier links from the same source when that preference is enabled.
+    func createLinkTab(_ url: String, from source: UUID?, background: Bool, window: UUID?) -> SidebarItem {
+        let space = source.flatMap { spaceID(ofItem: $0, window: window) }
+        let slot = source.flatMap { id in
+            LinkTabPlacement.belowSource(id, afterEarlierLinks: background && settings.backgroundTabsBelowCurrent) { items[$0] }
+        }
+        return createTab(url: url, in: space, select: !background, parent: slot?.parent,
+                         index: slot?.index, window: window, referrer: source)
     }
 
     /// What Back does on tab `id`, whose page `canGoBack` or not: a tab a link opened, with no

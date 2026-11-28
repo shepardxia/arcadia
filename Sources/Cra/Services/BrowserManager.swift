@@ -2024,18 +2024,8 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     func openLinkTab(_ url: String, from source: UUID?, inBackground background: Bool) {
         // cra:// is Cra's scripting scheme (DevTools Protocol, key presses); a page must not drive it.
         if url.lowercased().hasPrefix("cra:") { return }
-        let sourceSpace = source.flatMap { store.spaceID(ofItem: $0, window: windowID) }
-        // Links from a today tab open right below it (Arc), a split's below the split; otherwise at
-        // the top. With "Open background tabs below the current tab" on, one behind the page goes
-        // after the tabs `source` opened before (#532). Back on the new tab, with no page behind,
-        // closes it and shows `source` again (#273).
-        let slot = source.flatMap {
-            store.linkTabSlot(below: $0, afterEarlierLinks: background && store.settings.backgroundTabsBelowCurrent)
-        }
-        let tab = store.createTab(url: url, in: sourceSpace, select: !background,
-                                  parent: slot?.parent, index: slot?.index, window: windowID, referrer: source)
+        let tab = store.createLinkTab(url, from: source, background: background, window: windowID)
         if background {
-            store.markUnread(tab.id, true)
             loadBehind(tab.id)  // load it so the title and favicon fill in
             delegate?.browserManagerOpenedInBackground(tab.id)
         }
@@ -2055,14 +2045,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
             show(pane.id, focus: true)
             return host
         }
-        let sourceSpace = source.flatMap { store.spaceID(ofItem: $0, window: windowID) }
-        // A ⌘-click or middle click goes where new tabs go, or with "Open background tabs below the
-        // current tab" on right below `source`, after the tabs it opened before (#532).
-        let slot = background && store.settings.backgroundTabsBelowCurrent
-            ? source.flatMap { store.linkTabSlot(below: $0, afterEarlierLinks: true) } : nil
-        let tab = store.createTab(url: url, in: sourceSpace, select: !background, parent: slot?.parent, index: slot?.index,
-                                  window: windowID, referrer: source)
-        if background { store.markUnread(tab.id, true) }
+        let tab = store.createLinkTab(url, from: source, background: background, window: windowID)
         let host = makePopupHost(for: tab.id, opener: browser)
         if background { delegate?.browserManagerOpenedInBackground(tab.id) } else { show(tab.id, focus: true) }
         return host

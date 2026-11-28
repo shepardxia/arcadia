@@ -216,7 +216,11 @@ enum EaselWebExport {
             }
             var content: JSON
             switch item.kind {
-            case .text(let string, let size): content = text(string, style: item.style, size: size)
+            case .text(let string, let size):
+                content = text(string, style: item.style, size: size)
+                content["emphasis"] = item.emphasis?.map { run -> JSON in
+                    ["start": run.start, "length": run.length, "bold": run.bold, "italic": run.italic, "underline": run.underline]
+                }
             case .ellipse: content = ["type": "shape", "kind": "circle"]
             case .rectangle: content = ["type": "shape", "kind": "rectangle"]
             case .freehand(let points): content = ["type": "shape", "kind": "freehand", "points": points.map(point)]

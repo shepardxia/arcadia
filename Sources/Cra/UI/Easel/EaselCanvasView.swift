@@ -364,6 +364,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
                 if f.stringValue != string { f.stringValue = string }
                 f.font = Self.font(item.style, size: size, title: false)
                 f.textColor = textColor(of: item)
+                f.attributedStringValue = formattedText(item, string: string, size: size)
                 f.frame = rect(item.frame)
             } else {
                 addTextField(for: item)
@@ -877,7 +878,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     var canPaste: Bool {
         let pb = NSPasteboard.general
         return pb.availableType(from: [.craEaselItems]) != nil || NSImage.canInit(with: pb)
-            || (pb.string(forType: .URL) ?? pb.string(forType: .string)).flatMap(Easel.webAddress) != nil
+            || pb.availableType(from: [.string, .rtf]) != nil || pb.string(forType: .URL).flatMap(Easel.webAddress) != nil
     }
 
     func canvasMenu(at p: NSPoint) -> NSMenu {
@@ -1095,8 +1096,21 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             addLink(url, title: nil, at: nil)
             return
         }
-        guard let image = NSImage(pasteboard: pb) else { return }
-        addPicture(image, at: nil)
+        if let image = NSImage(pasteboard: pb) {
+            addPicture(image, at: nil)
+            return
+        }
+        let rich = pb.data(forType: .rtf).flatMap { NSAttributedString(rtf: $0, documentAttributes: nil) }
+        guard let string = rich?.string ?? pb.string(forType: .string), !string.isEmpty else { return }
+        let visible = enclosingScrollView?.documentVisibleRect ?? bounds
+        var item = Easel.Item(kind: .text(string, size: 18), frame: .init(x: 0, y: 0, width: 240, height: 26))
+        item.emphasis = rich.flatMap(Self.emphasis)
+        item.frame = fittedTextFrame(item, string: string, size: 18)
+        item.frame.x = visible.midX - item.frame.width / 2
+        item.frame.y = visible.midY - item.frame.height / 2
+        commit("Paste") { $0.items.append(item) }
+        addTextField(for: item)
+        selected = item.id
     }
 
     private func pasteItems(_ clip: EaselClip) {
@@ -1338,9 +1352,9 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             title.font = Self.font(document.titleStyle, size: document.titleSize ?? 34, title: true)
             return
         }
-        guard let id = selected, let i = document.items.firstIndex(where: { $0.id == id }), case .text(_, let size) = document.items[i].kind else { return }
+        guard let id = selected, let i = document.items.firstIndex(where: { $0.id == id }), case .text(let string, let size) = document.items[i].kind else { return }
         commit("Change Font") { $0.items[i].style = ($0.items[i].style ?? .standard).next }
-        texts[id]?.font = Self.font(document.items[i].style, size: size, title: false)
+        texts[id]?.attributedStringValue = formattedText(document.items[i], string: string, size: size)
         refitText(id, record: false)
     }
 
@@ -1359,7 +1373,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             $0.items[i].kind = .text(string, size: new)
             $0.items[i].frame = frame
         }
-        texts[id]?.font = Self.font(document.items[i].style, size: new, title: false)
+        texts[id]?.attributedStringValue = formattedText(document.items[i], string: string, size: new)
         texts[id]?.frame = rect(document.items[i].frame)
         placeSizePill()
     }
@@ -1374,6 +1388,8 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         f.focusRingType = .none
         f.font = Self.font(item.style, size: size, title: false)
         f.textColor = textColor(of: item)
+        f.allowsEditingTextAttributes = true
+        f.attributedStringValue = formattedText(item, string: string, size: size)
         f.placeholderString = "Type something"
         // Several lines that wrap in the box, as Arc's (#580).
         f.usesSingleLineMode = false
@@ -1386,6 +1402,33 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         f.frame = rect(item.frame)
         addSubview(f)
         texts[item.id] = f
+    }
+
+    private static func emphasis(_ text: NSAttributedString) -> [Easel.Item.Emphasis]? {
+        var runs: [Easel.Item.Emphasis] = []
+        text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attrs, range, _ in
+            let traits = (attrs[.font] as? NSFont)?.fontDescriptor.symbolicTraits
+            let bold = traits?.contains(.bold) == true, italic = traits?.contains(.italic) == true
+            let underline = ((attrs[.underlineStyle] as? NSNumber)?.intValue ?? 0) != 0
+            if bold || italic || underline {
+                runs.append(.init(start: range.location, length: range.length, bold: bold, italic: italic, underline: underline))
+            }
+        }
+        return runs.isEmpty ? nil : runs
+    }
+
+    private func formattedText(_ item: Easel.Item, string: String, size: Double) -> NSAttributedString {
+        let font = Self.font(item.style, size: size, title: false)
+        let text = NSMutableAttributedString(string: string, attributes: [.font: font, .foregroundColor: textColor(of: item)])
+        for run in item.emphasis ?? [] where run.start >= 0 && run.start <= text.length && run.length > 0 && run.length <= text.length - run.start {
+            let range = NSRange(location: run.start, length: run.length)
+            var traits: NSFontTraitMask = []
+            if run.bold { traits.insert(.boldFontMask) }
+            if run.italic { traits.insert(.italicFontMask) }
+            if !traits.isEmpty { text.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: traits), range: range) }
+            if run.underline { text.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range) }
+        }
+        return text
     }
 
     /// A text box being typed in is the picked one: its size pill shows.
@@ -1424,25 +1467,27 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         guard let id = f.identifier.flatMap({ UUID(uuidString: $0.rawValue) }),
               let i = document.items.firstIndex(where: { $0.id == id }), case .text(_, let size) = document.items[i].kind else { return }
         // An editable field has no intrinsic width, so the box stayed 240 pt and cut the rest off (#580).
-        let frame = fittedTextFrame(document.items[i], string: f.stringValue, size: size)
-        commit(record: false) {
-            $0.items[i].kind = .text(f.stringValue, size: size)
-            $0.items[i].frame = frame
-        }
-        f.frame = rect(frame)
+        var item = document.items[i]
+        item.emphasis = Self.emphasis((f.currentEditor() as? NSTextView)?.attributedString() ?? f.attributedStringValue)
+        item.kind = .text(f.stringValue, size: size)
+        item.frame = fittedTextFrame(item, string: f.stringValue, size: size)
+        commit(record: false) { $0.items[i] = item }
+        f.frame = rect(item.frame)
         placeSizePill()
     }
 
     /// `item`'s frame fitted to `string` at `size` in its font: as wide as its longest line up to Easel's
     /// widest text (#580), or the width a drag set (#680), wrapped there, and as tall as its lines.
     private func fittedTextFrame(_ item: Easel.Item, string: String, size: Double) -> Easel.Rect {
-        let attrs: [NSAttributedString.Key: Any] = [.font: Self.font(item.style, size: size, title: false)]
-        let longest = string.components(separatedBy: "\n").map { ($0 as NSString).size(withAttributes: attrs).width }.max() ?? 0
-        // A last empty line counts: it is where the caret is after Return.
-        let measured = (string.isEmpty || string.hasSuffix("\n") ? string + " " : string) as NSString
+        let measured = formattedText(item, string: string.isEmpty || string.hasSuffix("\n") ? string + " " : string, size: size)
+        var longest: CGFloat = 0
+        measured.string.enumerateSubstrings(in: measured.string.startIndex..<measured.string.endIndex, options: .byLines) { _, range, _, _ in
+            let line = measured.attributedSubstring(from: NSRange(range, in: measured.string))
+            longest = max(longest, line.size().width)
+        }
         let width = Easel.textBoxWidth(item, longestLine: Double(longest))
         let bounds = NSSize(width: width - Easel.textPadding, height: .greatestFiniteMagnitude)
-        let wrappedHeight = Double(measured.boundingRect(with: bounds, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attrs).height) + 4
+        let wrappedHeight = Double(measured.boundingRect(with: bounds, options: [.usesLineFragmentOrigin, .usesFontLeading]).height) + 4
         let height = Easel.textHeight(wrappedHeight: wrappedHeight, size: size)
         return Easel.Rect(x: item.frame.x, y: item.frame.y, width: width, height: height)
     }

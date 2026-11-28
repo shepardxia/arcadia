@@ -146,6 +146,22 @@ public struct Easel: Codable, Equatable, Sendable {
         public var id: UUID
         public var kind: Kind
         public var frame: Rect
+        /// Inline emphasis ranges use the UTF-16 offsets of AppKit and the web viewer.
+        public struct Emphasis: Codable, Equatable, Sendable {
+            public var start: Int
+            public var length: Int
+            public var bold: Bool
+            public var italic: Bool
+            public var underline: Bool
+            public init(start: Int, length: Int, bold: Bool, italic: Bool, underline: Bool) {
+                self.start = start
+                self.length = length
+                self.bold = bold
+                self.italic = italic
+                self.underline = underline
+            }
+        }
+        public var emphasis: [Emphasis]?
         /// A text's Aa style (nil: standard).
         public var style: FontStyle?
         /// #RRGGBB; nil draws in the palette's foreground.

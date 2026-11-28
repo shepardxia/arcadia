@@ -107,7 +107,20 @@
     if (content.hexColor || content.color) text.style.color = content.hexColor || `var(--easel-${content.color})`;
     text.style.fontSize = `${pointSize}rem`;
     text.dataset.maxPointSize = pointSize;
-    text.textContent = content.string;
+    let offset = 0;
+    for (const run of content.emphasis || []) {
+      if (!Number.isSafeInteger(run.start) || !Number.isSafeInteger(run.length) || run.start < offset ||
+          run.length <= 0 || run.start + run.length > content.string.length) continue;
+      text.append(content.string.slice(offset, run.start));
+      const span = document.createElement("span");
+      span.textContent = content.string.slice(run.start, run.start + run.length);
+      if (run.bold) span.style.fontWeight = "bold";
+      if (run.italic) span.style.fontStyle = "italic";
+      if (run.underline) span.style.textDecoration = "underline";
+      text.append(span);
+      offset = run.start + run.length;
+    }
+    text.append(content.string.slice(offset));
     return text;
   }
 

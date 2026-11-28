@@ -3286,11 +3286,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// `tab`; `tab` stays on its page, as in Arc. Logs "history new tab: <direction> <address>".
     func openHistoryInNewTab(_ direction: BackForwardMenu.Direction, from tab: UUID? = nil) {
         let peek = tab == nil ? sidebarPeek : nil
-        guard let id = tab ?? browsers.visibleTabID, let b = peek?.browser ?? browsers.runtime(for: id)?.browser,
+        guard let id = peek?.peekSourceTab ?? tab ?? browsers.visibleTabID,
+              let b = peek == nil ? browsers.runtime(for: id)?.browser : peek?.browser,
               let space = store.spaceID(ofItem: id, window: windowID) else { return }
         let profile = store.profileID(space: space)
         let fromPeek = peek != nil
-        if fromPeek, peek?.browser !== b { return }
         let navigation = b.navigationStarts
         b.sendDevToolsMethod("Page.getNavigationHistory", params: "{}") { [weak self, weak b] result, _ in
             MainActor.assumeIsolated {
@@ -3299,7 +3299,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                       self.store.isInSpace(id, space),
                       self.store.profileID(space: space) == profile, let result, let page = BackForwardMenu.newTabPage(history: result, direction: direction) else { return }
                 self.store.createTab(url: page.url, title: page.title, in: space,
-                                     select: self.focusedSpaceID == space && self.selectedTabID == id,
+                                     select: self.focusedSpaceID == space && (fromPeek || self.selectedTabID == id),
                                      window: self.windowID, referrer: id)
                 CraLog.note("history new tab: \(direction == .back ? "back" : "forward") \(page.url)")
             }
@@ -3311,8 +3311,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// its page. Chromium's history comes over DevTools, so the main thread never waits for it.
     func showBackForwardMenu(tab: UUID?, direction: BackForwardMenu.Direction, anchor: NSView) {
         // The sidebar's ← → while its address field shows a Peek: the Peek's history (#648).
-        let peek = tab == nil ? sidebarPeek?.browser : nil
-        guard let id = tab ?? browsers.visibleTabID, let b = peek ?? browsers.runtime(for: id)?.browser else { return }
+        let peek = tab == nil ? sidebarPeek : nil
+        guard let id = peek?.peekSourceTab ?? tab ?? browsers.visibleTabID,
+              let b = peek == nil ? browsers.runtime(for: id)?.browser : peek?.browser else { return }
         let forPeek = peek != nil
         let navigation = b.navigationStarts
         let currentPage = { [weak self, weak b] () -> CraBrowser? in

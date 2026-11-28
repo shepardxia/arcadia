@@ -1404,6 +1404,13 @@ final class SidebarStore {
         return paneTabIDs(for: sel)
     }
 
+    func canShareSplit(_ item: UUID, with anchor: UUID) -> Bool {
+        guard let source = spaceID(ofItem: item), let destination = spaceID(ofItem: anchor) else { return false }
+        if source == destination { return true }
+        return !isIncognito(space: source) && !isIncognito(space: destination) &&
+            profileDirectoryName(item: item) == profileDirectoryName(item: anchor)
+    }
+
     /// Put tabs into a new split, panes in the given order, at the place of
     /// `anchorID` (default: the first tab) in the sidebar. `inPlace` keeps a pinned anchor's split
     /// where the anchor is, with the tabs themselves as panes (a sidebar drop, `combineIntoSplit`).
@@ -1411,7 +1418,7 @@ final class SidebarStore {
     func createSplit(with tabIDs: [UUID], at anchorID: UUID? = nil, inPlace: Bool = false, window: UUID? = nil) -> SidebarItem? {
         let tabs = tabIDs.compactMap { items[$0] }.filter { $0.isTab }
         guard let first = anchorID.flatMap({ a in tabs.first { $0.id == a } }) ?? tabs.first else { return nil }
-        guard Set(tabs.map(\.id)).count == tabs.count else { return nil }
+        guard Set(tabs.map(\.id)).count == tabs.count, tabs.allSatisfy({ canShareSplit($0.id, with: first.id) }) else { return nil }
         if let existing = splitContaining(first.id) {
             let additions = tabs.filter { $0.parentID != existing.id }
             guard additions.isEmpty || existing.children.count + additions.count <= splitPaneLimit else { return nil }
@@ -1478,7 +1485,7 @@ final class SidebarStore {
     @discardableResult
     func combineIntoSplit(_ draggedID: UUID, onto targetID: UUID, leading: Bool, window: UUID? = nil) -> SidebarItem? {
         guard draggedID != targetID, items[draggedID]?.isTab == true, let target = items[targetID], target.isTab,
-              let parentID = target.parentID else { return nil }
+              let parentID = target.parentID, canShareSplit(draggedID, with: targetID) else { return nil }
         if let split = splitContaining(targetID), let index = split.children.firstIndex(of: targetID) {
             guard let pane = addToSplit(split.id, tabID: draggedID, at: leading ? index : index + 1) else { return nil }
             selectTab(pane, window: window)
@@ -1560,7 +1567,7 @@ final class SidebarStore {
     /// one of its panes (`replacing`, a drop on a pane), which leaves right after.
     @discardableResult
     func addToSplit(_ splitID: UUID, tabID: UUID, at index: Int?, replacing: UUID? = nil) -> UUID? {
-        guard var split = items[splitID], split.isSplit, var tab = items[tabID], tab.isTab else { return nil }
+        guard var split = items[splitID], split.isSplit, var tab = items[tabID], tab.isTab, canShareSplit(tabID, with: splitID) else { return nil }
         if tab.parentID == splitID {
             if let index { moveWithinSplit(splitID, tabID: tabID, to: index) }
             return tabID

@@ -6349,6 +6349,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         guard (notification.object as? NSWindow) === window else { return }
         if let host = browsers.visibleRuntime?.hostWindow { ChromiumPageFocus.focus(host) }
         refreshMaterialActive()
+        browsers.askNextPermission()
         // Cra came forward for a press on Picture in Picture's window only (#741): this window is still behind the app in
         // use, and an automatic Picture in Picture's video stays out.
         if !PictureInPictureChrome.shared.isInFrontForWindow { browsers.windowVisibilityChanged(covered: false) }
@@ -6685,6 +6686,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     override func showWindow(_ sender: Any?) {
         app.browserWindowWillShow(self)
         super.showWindow(sender)
+        browsers.askNextPermission()
         // A window that opens with no tab and its sidebar hidden (a relaunch) holds it open now that
         // it is on screen; the first refresh ran before it was.
         holdSidebarOpenIfEmpty()

@@ -2366,12 +2366,13 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
             return
         }
         let logName = site(origin, id, browser)
-        let shown = visibleTabIDs.contains(id)
+        let shown = visibleTabIDs.contains(id) && permissionPage(for: id).window?.isVisible == true
         let waits = PermissionAsk.waits(tabShown: shown, sheetUp: permissionSheet != nil)
         CraLog.note(PermissionAsk.requestLine(origin: logName, kinds: kinds, tab: String(id.uuidString.prefix(8)), shown: shown, waits: waits,
                                               camera: CaptureAccess.camera, microphone: CaptureAccess.microphone))
         let request = PermissionRequest(tabID: id, browser: browser, origin: origin, logName: logName, kinds: kinds, completion: completion)
-        if waits { waitingPermissions.append(request) } else { askPermission(request) }
+        waitingPermissions.append(request)
+        askNextPermission()
     }
 
     /// Chromium dropped the page's request (it navigated, or a newer request replaced it): its
@@ -2382,12 +2383,10 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
 
     /// Arc's permission card (#371) in the top left corner of the tab's page: it leaves the page
     /// and the window usable, where Cra's sheet blocked the whole window until it was answered.
-    private func askPermission(_ request: PermissionRequest) {
+    private func askPermission(_ request: PermissionRequest, in page: NSView) {
         let alert = PermissionPopover(title: PermissionPrompt.message(origin: request.origin, kinds: request.kinds),
                                       actions: [DialogAction("Allow"), DialogAction("Not Now", role: .cancel)])
-        guard container.window != nil else { request.completion(false); return }
         permissionSheet = (request, alert)
-        let page = paneHost?(request.tabID) ?? container
         alert.present(relativeTo: page.bounds, of: page) { [weak self] resp in
             // A card Cra took down (the request was withdrawn, its tab went behind) answers nothing.
             guard let self, self.permissionSheet?.dialog === alert else { return }
@@ -2420,13 +2419,15 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     }
 
     /// The oldest waiting request whose tab is on screen asks, once no card is up.
-    private func askNextPermission() {
+    func askNextPermission() {
         guard permissionSheet == nil,
-              let i = waitingPermissions.firstIndex(where: { visibleTabIDs.contains($0.tabID) }) else { return }
+              let i = waitingPermissions.firstIndex(where: { visibleTabIDs.contains($0.tabID) && permissionPage(for: $0.tabID).window?.isVisible == true }) else { return }
         let request = waitingPermissions.remove(at: i)
         CraLog.note(PermissionAsk.shownLine(origin: request.logName, kinds: request.kinds))
-        askPermission(request)
+        askPermission(request, in: permissionPage(for: request.tabID))
     }
+
+    private func permissionPage(for id: UUID) -> NSView { paneHost?(id) ?? container }
 
     /// The tab's page left this manager: it closed or slept, or it moved to another window or a
     /// Little Window. Its requests go with the page to its new owner, once the move is done; a

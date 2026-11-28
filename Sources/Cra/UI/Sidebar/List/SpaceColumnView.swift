@@ -1924,7 +1924,7 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
         let id = itemID
         if item.isSplit, let m = model {
             return SidebarMenus.split(id, panes: m.cells.map { ($0.id, $0.title) }, open: m.selected, store: store, ui: ui, actions: actions,
-                                      window: window) {
+                                      window: sidebarBrowserWindow ?? window) {
                 MenuItems.add($0, action: "favoriteTab", title: Self.removeTitle(id, store)) {
                     // A shared split is deleted (⌘Z brings it back, #806); a space's own goes to Pinned.
                     if store.profileList(ofItem: id) != nil { store.removeFavorite(id) } else { store.withPinningWindow(ui.windowID) { store.removeFromFavorites(id) } }

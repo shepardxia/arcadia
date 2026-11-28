@@ -98,7 +98,7 @@ enum SidebarMenus {
         // Arc's Share on an easel copied an arc.net link; Cra's carries the easel after its # (EaselShare).
         if let easel = Easel.id(fromURL: tab.url) {
             let toast = list.actions.showToast
-            add(menu, "Share Easel…") { EaselShare.share(easel, over: list.window, toast: toast) }
+            add(menu, "Share Easel…") { EaselShare.share(easel, over: list.sidebarBrowserWindow ?? list.window, toast: toast) }
             add(menu, "Export Easel…") { [weak list] in
                 guard let window = list?.window else { return }
                 EaselExportPanel.show(over: window, document: easel, theme: store.focusedSpace(window: ui.windowID).theme)
@@ -197,7 +197,7 @@ enum SidebarMenus {
                     let link = FolderShareLink.url(for: FolderShareLink.picked(ids.compactMap(store.item)))
                     add(menu, title, enabled: link != nil) {
                         guard let link else { return }
-                        confirmShare(over: list.window) {
+                        confirmShare(over: list.sidebarBrowserWindow ?? list.window) {
                             copy(link)
                             actions.showToast("Copied Folder URL")
                         }
@@ -280,7 +280,7 @@ enum SidebarMenus {
         let toast = list.actions.showToast
         add(menu, "Share Folder…", enabled: link != nil) {
             guard let link else { return }
-            confirmShare(over: list.window) {
+            confirmShare(over: list.sidebarBrowserWindow ?? list.window) {
                 copy(link)
                 toast("Copied Folder URL")
             }
@@ -389,7 +389,7 @@ enum SidebarMenus {
             copy(lines.joined(separator: "\n"))
         }
         menu.addItem(.separator())
-        let window = list.window
+        let window = list.sidebarBrowserWindow ?? list.window
         add(menu, "Delete Live Folder") { confirmDeleteLiveFolder(item, store: store, in: window) }
         return menu
     }
@@ -533,7 +533,7 @@ enum SidebarMenus {
     /// Archive Item and Close while it's open. It is pinned with Pin Tab (⌘D) or by dragging.
     static func split(_ m: SplitRowModel, list: SpaceListView) -> NSMenu {
         split(m.id, panes: m.cells.map { ($0.id, $0.title) }, open: m.selected, store: list.store, ui: list.ui, actions: list.actions,
-              window: list.window, changeIcon: { [weak list] in list?.showSplitIconPicker(m.id) })
+              window: list.sidebarBrowserWindow ?? list.window, changeIcon: { [weak list] in list?.showSplitIconPicker(m.id) })
     }
 
     /// A split's menu, from its sidebar row or its favorite tile. `changeIcon` shows the icon picker

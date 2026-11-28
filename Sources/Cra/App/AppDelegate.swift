@@ -4613,8 +4613,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             } else if id.hasPrefix("space"), let n = Int(id.dropFirst(5)) {
                 if n > 0, n <= store.spaceOrder.count { store.focusSpace(store.spaceOrder[n - 1], window: main.windowID) }
             } else if id.hasPrefix("moveTabToSpace"), let n = Int(id.dropFirst(14)) {
-                if let tab = main.selectedTabID, n > 0, n <= store.spaceOrder.count {
-                    store.moveTabAndFollow(tab, toSpace: store.spaceOrder[n - 1], window: main.windowID)
+                if n > 0, n <= store.spaceOrder.count {
+                    main.moveSelectedTab(toSpace: store.spaceOrder[n - 1])
                 }
             }
         }

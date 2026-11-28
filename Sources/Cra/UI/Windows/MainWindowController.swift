@@ -5932,17 +5932,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         case .switchSpace(let id):
             store.focusSpace(id, window: windowID)
         case .moveToSpace(let id):
-            guard let tab = selectedTabID else { return }
-            if isBlank, store.canMoveItem(tab, toSpace: id), !store.isStandalone(space: id) {
-                let existing = app.useNormalWindow(forSpace: id)
-                let destination = existing.isStandalone ? app.openNewWindow() : existing
-                destination.commandBar.close()
-                if store.moveTabAndFollow(tab, toSpace: id, window: destination.windowID) {
-                    destination.showWindow(nil)
-                }
-            } else {
-                store.moveTabAndFollow(tab, toSpace: id, window: windowID)
-            }
+            moveSelectedTab(toSpace: id)
         case .revealFolder(let id):
             guard store.spaceID(ofItem: id) == focusedSpaceID else { return }
             store.revealInSidebar(id, window: windowID)
@@ -5957,6 +5947,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                   store.liveFolder(containing: id) == nil, !folder.isTabGroup, store.isInSpace(id, focusedSpaceID) else { return }
             let row = store.splitContaining(tab)?.id ?? tab
             store.moveIntoFolder([row], folder: id, index: nil)
+        }
+    }
+
+    func moveSelectedTab(toSpace id: UUID) {
+        guard let tab = selectedTabID, store.space(id) != nil, !store.isStandalone(space: id),
+              store.canMoveItem(tab, toSpace: id) else { return }
+        if isBlank {
+            let existing = app.useNormalWindow(forSpace: id)
+            let destination = existing.isStandalone ? app.openNewWindow() : existing
+            if store.moveTabAndFollow(tab, toSpace: id, window: destination.windowID) {
+                destination.commandBar.close()
+                destination.showWindow(nil)
+            }
+        } else {
+            store.moveTabAndFollow(tab, toSpace: id, window: windowID)
         }
     }
 

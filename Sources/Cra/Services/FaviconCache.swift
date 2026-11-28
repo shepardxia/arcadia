@@ -171,17 +171,23 @@ final class FaviconCache {
 
     /// `persist` false keeps the icon in memory only (incognito pages).
     func store(_ image: NSImage, forKey key: String, persist: Bool = true) {
-        dominant[key] = nil
-        glyphTone[key] = nil
-        images[key] = image
-        selectionPalettes[key] = nil
+        store(image, forKeys: [key], persist: persist)
+    }
+
+    func store(_ image: NSImage, forKeys keys: [String], persist: Bool) {
+        for key in keys {
+            dominant[key] = nil
+            glyphTone[key] = nil
+            images[key] = image
+            selectionPalettes[key] = nil
+        }
         guard persist else { return }
-        let file = AppPaths.favicons.appendingPathComponent(Self.fileName(key))
+        let files = keys.map { AppPaths.favicons.appendingPathComponent(Self.fileName($0)) }
         Self.persistenceQueue.async {
             guard let tiff = image.tiffRepresentation,
                   let rep = NSBitmapImageRep(data: tiff),
                   let png = rep.representation(using: .png, properties: [:]) else { return }
-            try? png.write(to: file, options: .atomic)
+            for file in files { try? png.write(to: file, options: .atomic) }
         }
     }
 

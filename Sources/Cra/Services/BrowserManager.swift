@@ -1857,8 +1857,12 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         guard let site = FaviconKey.key(for: tab.url) ?? tab.faviconKey.map(FaviconKey.siteKey(of:)) else { return }
         let key = FaviconKey.key(site: site, tabID: id)
         let persist = !browser.isIncognito
-        favicons.store(image, forKey: site, persist: persist)
-        favicons.store(image, forKey: key, persist: persist)
+        var keys = [site, key]
+        if tab.url == tab.savedURL, browser.currentURL == tab.url, store.isPinned(id),
+           let home = FaviconKey.pinnedHome(tab.url, tabID: id) {
+            keys.append(home)
+        }
+        favicons.store(image, forKeys: keys, persist: persist)
         store.setFaviconKey(id, key)
     }
 

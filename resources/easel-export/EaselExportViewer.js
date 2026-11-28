@@ -142,20 +142,18 @@
     text.style.fontSize = `${maxPointSize}rem`;
     if (text.scrollHeight <= maxHeight) return;
 
-    let low = 0;
+    let low = Math.min(0.1, maxPointSize);
     let high = maxPointSize;
-    let fit = maxPointSize;
-    while (high - low > 0.2) {
+    while (high - low > 0.05) {
       const middle = (high + low) / 2;
       text.style.fontSize = `${middle}rem`;
       if (text.scrollHeight > maxHeight) {
         high = middle;
       } else {
         low = middle;
-        fit = middle;
       }
     }
-    text.style.fontSize = `${fit}rem`;
+    text.style.fontSize = `${low}rem`;
   }
 
   function pointSizeInPixels() {

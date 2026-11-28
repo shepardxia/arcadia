@@ -373,6 +373,7 @@ final class PagedGradientView: NSView {
     private var pendingVelocity = 0.0
     private let positionLayer = CALayer()
     private var displayLink: CADisplayLink?
+    private var spaceIDs: [UUID] = []
     private var shownPalettes: [SpacePalette] = []
 
     private static let samples = SpaceBackground.sampleCount
@@ -402,6 +403,8 @@ final class PagedGradientView: NSView {
             _ = store.pagedSpaces(window: ui.windowID).map(\.theme)
             _ = store.focusedSpaceID(window: ui.windowID)
             _ = CraTuning.shared.gradientAlphaScale
+            _ = SystemAppearance.shared.isDark
+            _ = SystemAppearance.shared.forcedDark
             _ = SidebarGlassSetting.shared.isOn
         } onChange: { [weak self] in
             Task { @MainActor in
@@ -415,7 +418,9 @@ final class PagedGradientView: NSView {
         guard window?.isVisible == true else { needsLayout = true; return }
         if ui.spaceSwipe == 0 { pendingVelocity = ui.spaceSettleVelocity }
         // Under the fingers the tint follows at once; a settle waits for the space change.
-        if ui.spaceSwipe != 0 { update() } else { needsLayout = true }
+        if ui.spaceSwipe != 0 {
+            if needsLayout { layoutSubtreeIfNeeded() } else { update() }
+        } else { needsLayout = true }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -471,15 +476,17 @@ final class PagedGradientView: NSView {
         gradient.startPoint = axis.start
         gradient.endPoint = axis.end
         CATransaction.commit()
+        let spaces = store.pagedSpaces(window: ui.windowID)
+        spaceIDs = spaces.map(\.id)
+        shownPalettes = spaces.map(\.theme.palette)
         update()
     }
 
     private func update() {
-        let spaces = store.pagedSpaces(window: ui.windowID)
-        guard !spaces.isEmpty else { return }
-        let ids = spaces.map(\.id)
+        let ids = spaceIDs
+        let palettes = shownPalettes
+        guard !ids.isEmpty else { return }
         let index = ids.firstIndex(of: store.focusedSpaceID(window: ui.windowID)) ?? 0
-        let palettes = spaces.map(\.theme.palette)
         let swipe = ui.spaceSwipe
         let position = min(max(Double(index) + Double(swipe), 0), Double(palettes.count - 1))
         let target = Self.colors(palettes, at: position)
@@ -492,7 +499,6 @@ final class PagedGradientView: NSView {
         let moved = placed.map { $0.index != index || $0.swipe != 0 } ?? false
         let sameSpaces = placed?.ids == ids
         let oldPosition = positionLayer.presentation()?.zPosition ?? positionLayer.zPosition
-        shownPalettes = palettes
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         positionLayer.zPosition = position

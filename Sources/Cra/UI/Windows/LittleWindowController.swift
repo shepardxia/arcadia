@@ -2333,9 +2333,12 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         if !loading { state.progress = 0 }
         peekParent?.syncPeekAddress()
         // Peek's bar takes the page's colour as the main window's does (#629): its top-right corner.
+        if isPeek, browser === self.browser { toolbarSampleRevision &+= 1 }
         if isPeek, !loading, browser === self.browser {
+            let revision = toolbarSampleRevision
             ToolbarSampler.sample(browser, background: { [weak self] in self?.pageBackground }) { [weak self, weak browser] hex in
-                guard let self, let browser, browser === self.browser, !browser.isLoading else { return }
+                guard let self, let browser, browser === self.browser,
+                      self.toolbarSampleRevision == revision, !browser.isLoading else { return }
                 self.stripColor.sampled(hex)
                 self.state.themeColor = self.stripColor.hex
             }
@@ -2413,6 +2416,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// The strip's page colour: the page's background as soon as it is reported, then its corner's reading.
     private var stripColor = LittleStripColor()
     /// The page's own background as the engine last reported it ("" while a new page has none), for the bar's sample.
+    private var toolbarSampleRevision: UInt = 0
     private var pageBackground = ""
     /// The page window trails the shell during a fast resize; the gap shows the page's colour
     /// (Arc's canvas while a new page has none yet).

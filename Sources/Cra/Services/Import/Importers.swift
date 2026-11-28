@@ -31,7 +31,8 @@ struct ImportedItem {
     var muted = false
     var folderSymbol: FolderSymbol?
     var sessionTabID: Int32?
-    var currentPage: (url: String, title: String)?
+    var sessionHistory: PageHistory?
+    var currentPage: (url: String, title: String, history: PageHistory?)?
 }
 
 struct ImportedSplit {
@@ -267,13 +268,13 @@ enum ArcImporter {
         return plan
     }
 
-    private static func sessionPages() -> [String: (url: String, title: String)] {
+    private static func sessionPages() -> [String: (url: String, title: String, history: PageHistory?)] {
         let file = supportDir.appendingPathComponent("StorableSessionRestorationData.json")
         guard let data = try? Data(contentsOf: file),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let mapping = root["mapping"] as? [String: Any], let entries = mapping["keysToValues"] as? [Any] else { return [:] }
         var profiles: [String: [Int32: ImportedItem]] = [:]
-        var pages: [String: (url: String, title: String)] = [:]
+        var pages: [String: (url: String, title: String, history: PageHistory?)] = [:]
         var ambiguous = Set<String>()
         for index in stride(from: 0, to: entries.count - 1, by: 2) {
             guard let key = entries[index] as? [String: Any], let item = key["itemId"] as? String,
@@ -289,7 +290,7 @@ enum ArcImporter {
             }
             guard let row = profiles[folder]?[number], let url = row.url else { continue }
             if let existing = pages[item], existing.url != url { ambiguous.insert(item) }
-            pages[item] = (url, row.pageTitle)
+            pages[item] = (url, row.pageTitle, row.sessionHistory)
         }
         for id in ambiguous { pages[id] = nil }
         return pages
@@ -798,6 +799,9 @@ extension SidebarStore {
                 tab.data = .tab(t)
             }
             insertItem(tab, into: parent, at: nil)
+            if let history = it.currentPage?.history ?? it.sessionHistory {
+                PageHistoryStore.shared.save(history, for: tab.id)
+            }
             if let source = it.arcItemID { importedTabs[source, default: []].append(tab.id) }
             if it.referrerID != nil || it.activeBeforeCreationID != nil {
                 relatedTabs.append((tab.id, it.referrerID, it.activeBeforeCreationID))

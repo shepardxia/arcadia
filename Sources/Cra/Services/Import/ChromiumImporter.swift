@@ -138,7 +138,7 @@ enum ChromiumImporter {
         guard b.count > 8, b[0] == 0x53, b[1] == 0x4E, b[2] == 0x53, b[3] == 0x53 else { skip(.unreadable("Open tabs", file: file)); return [] }
         let version = le32(b, 4)
         guard version == 1 || version == 3 else { skip(.unreadable("Open tabs", file: file)); return [] }   // 2 and 4 are encrypted
-        struct Tab { var window: Int32 = 0; var index: Int32 = 0; var selected: Int32 = -1; var navs: [Int32: (String, String)] = [:] }
+        struct Tab { var window: Int32 = 0; var index: Int32 = 0; var selected: Int32 = -1; var navs: [Int32: (url: String, title: String, entry: Data)] = [:] }
         var tabs: [Int32: Tab] = [:], closedTabs = Set<Int32>(), closedWindows = Set<Int32>()
         var p = 8
         while p + 3 <= b.count {
@@ -176,7 +176,10 @@ enum ChromiumImporter {
                 var r = PickleReader(body)
                 guard let tab = r.int32(), let idx = r.int32(), let url = r.string() else { continue }
                 let title = r.string16() ?? ""
-                tabs[tab, default: Tab()].navs[idx] = (url, title)
+                // Skip the command pickle header and tab ID. The remaining bytes are
+                // Chromium's SerializedNavigationEntry, including the document state.
+                let entry = r.p < body.count && Int(le32(body, 0)) == body.count - 4 ? Data(body.dropFirst(8)) : Data()
+                tabs[tab, default: Tab()].navs[idx] = (url, title, entry)
             case 7 where body.count >= 8:   // SetSelectedNavigationIndex {tab, index}
                 tabs[le32s(body, 0), default: Tab()].selected = le32s(body, 4)
             case 16 where body.count >= 4:  // TabClosed
@@ -194,7 +197,20 @@ enum ChromiumImporter {
                     : (t.navs.keys.lazy.filter { $0 >= t.selected }.min() ?? t.navs.keys.max())
                 let nav = index.flatMap { t.navs[$0] }
                 guard let nav, ImportedAddress.keeps(nav.0) else { ImportSkip.leftOut(nav?.0, title: nav?.1 ?? "").map(skip); return nil }
-                return ImportedItem(pageTitle: nav.1, url: nav.0, sessionTabID: id)
+                var row = ImportedItem(pageTitle: nav.title, url: nav.url, sessionTabID: id)
+                let keys = t.navs.keys.sorted()
+                if let index, let current = keys.firstIndex(of: index) {
+                    let first = max(0, current - 6)
+                    let entries = keys[first...min(current + 6, keys.count - 1)].compactMap { t.navs[$0] }
+                    if entries.count > 1 && entries.allSatisfy({ !$0.entry.isEmpty && ImportedAddress.keeps($0.url) }) {
+                        func word(_ n: Int) -> Data { withUnsafeBytes(of: UInt32(n).littleEndian) { Data($0) } }
+                        var payload = word(entries.count)
+                        for entry in entries { payload.append(entry.entry) }
+                        row.sessionHistory = PageHistory(engine: .chromium, url: nav.url, state: word(payload.count) + payload,
+                                                         index: current - first, savedAt: Date())
+                    }
+                }
+                return row
             }
     }
 

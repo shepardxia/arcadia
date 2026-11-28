@@ -56,9 +56,9 @@ struct TabsMenuStateTests {
     static let acting = ["pinTab", "nextTab", "previousTab", "revealTab", "clearToday", "resetSpaceTabs"]
 
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/622"))
-    func anEmptySpaceOffersOnlyNewTabAndNewFolder() {
+    func anEmptySpaceKeepsTabCyclingEnabled() {
         let empty = F()
-        for id in Self.acting { #expect(!TabsMenu.state(of: id, empty).enabled, "\(id)") }
+        for id in ["pinTab", "revealTab", "clearToday", "resetSpaceTabs"] { #expect(!TabsMenu.state(of: id, empty).enabled, "\(id)") }
         #expect(TabsMenu.state(of: "newTab", empty).enabled)
         #expect(TabsMenu.state(of: "newFolder", empty).enabled)
         #expect(TabsMenu.state(of: "pinTab", empty).title == "Pin Tab")
@@ -74,9 +74,9 @@ struct TabsMenuStateTests {
     }
 
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/622"))
-    func nextAndPreviousNeedAnotherTab() {
+    func nextAndPreviousReflectTheSelection() {
         for id in ["nextTab", "previousTab"] {
-            #expect(!TabsMenu.state(of: id, F(tabs: 0)).enabled)
+            #expect(TabsMenu.state(of: id, F(tabs: 0)).enabled)
             #expect(TabsMenu.state(of: id, F(tabs: 1)).enabled, "one tab, not selected: it goes there")
             #expect(!TabsMenu.state(of: id, F(selection: .pinned, tabs: 1)).enabled, "the only tab, already selected")
             #expect(TabsMenu.state(of: id, F(selection: .today, tabs: 2)).enabled)

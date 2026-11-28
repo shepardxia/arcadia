@@ -3514,9 +3514,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     func cycleTab(_ delta: Int) {
         let tabs = store.visibleTabs(in: focusedSpaceID)
         guard !tabs.isEmpty else { return }
-        let idx = selectedTabID.flatMap { id in tabs.firstIndex { $0.id == id } } ?? -1
+        let idx = selectedTabID.flatMap { id in tabs.firstIndex { $0.id == id } } ?? (delta > 0 ? -1 : 0)
         let n = tabs.count
-        store.selectTab(tabs[((idx + delta) % n + n) % n].id)
+        store.selectTab(tabs[((idx + delta) % n + n) % n].id, window: windowID)
     }
 
     func zoom(by delta: Double) {

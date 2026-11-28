@@ -130,7 +130,7 @@ final class PageSplitDrop: PageDropTarget {
         }
         let orientation = owner.shell.splitOrientation
         current = nil
-        owner.shell.setDropPreview(nil, animated: false)
+        owner.shell.setDropPreview(nil)
         owner.shell.dropReplaceID = nil
         guard Self.drop(payload, at: target, panes: layout.ids, splitOrientation: orientation, store: owner.store, window: owner.windowID) != nil else {
             clear(info)
@@ -247,8 +247,7 @@ final class PageSplitDrop: PageDropTarget {
         guard let proposal else { CraLog.note("dropSplit: none"); return }
         switch proposal {
         case .insert(let insert):
-            shell.setDropPreview(insert, animated: false)
-            shell.layoutSubtreeIfNeeded()
+            shell.setDropPreview(insert)
             if let r = shell.dropLayout.frames[ShellView.dropRegionID] {
                 let area = layout.area
                 let share = insert.orientation == .horizontal ? r.width / area.width : r.height / area.height
@@ -256,7 +255,7 @@ final class PageSplitDrop: PageDropTarget {
                                                              : (r.maxY >= area.maxY ? "top" : r.minY <= area.minY ? "bottom" : "middle")
                 CraLog.note("dropSplit: proposed \(insert.orientation.rawValue) \(insert.index), region \(side) \(String(format: "%.2f", share))")
             }
-            shell.setDropPreview(nil, animated: false)
+            shell.setDropPreview(nil)
         case .replace(let index):
             let url = store.item(layout.ids[index])?.tab?.url.split(separator: "?").last.map(String.init) ?? "-"
             CraLog.note("dropSplit: proposed replace \(index) (\(url))")

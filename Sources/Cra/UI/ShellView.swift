@@ -694,55 +694,19 @@ final class ShellView: NSView {
 
     // MARK: Drop region
 
-    /// Shows the empty pane a dropped tab or link would become (nil takes it away), with the
-    /// others making room as in Arc: the same move a pane being added makes.
-    func setDropPreview(_ preview: SplitDropProposal.Insert?, animated: Bool = true) {
+    /// Show the prospective pane at its final size before the next drag update hit-tests it.
+    func setDropPreview(_ preview: SplitDropProposal.Insert?) {
         guard preview != dropPreview else { return }
-        let opening = dropPreview == nil
         dropPreview = preview
-        if preview == nil { dropDividerInk.removeFromSuperlayer() }
-        if preview != nil, dropRegion.superview !== contentContainer {
+        if preview == nil {
+            dropDividerInk.removeFromSuperlayer()
+            dropRegion.removeFromSuperview()
+        } else if dropRegion.superview !== contentContainer {
             dropRegion.isDark = isDarkTheme
             contentContainer.addSubview(dropRegion, positioned: .below, relativeTo: sidePanel)
         }
-        let target = paneLayout(in: contentContainer.bounds)
-        if let f = target.frames[Self.dropRegionID], opening {
-            // It grows from a sliver at its slot, as a new pane does.
-            let horizontal = preview?.orientation != .vertical
-            dropRegion.frame = horizontal ? NSRect(x: f.midX, y: f.minY, width: 0, height: f.height)
-                                          : NSRect(x: f.minX, y: f.midY, width: f.width, height: 0)
-            dropRegion.alphaValue = 0
-        }
-        guard animated, SplitPaneLayout.Constants.transitionDuration > 0, window != nil else {
-            if preview == nil { dropRegion.removeFromSuperview() }
-            needsLayout = true
-            return
-        }
-        for c in paneCards {
-            guard let f = target.frames[c.tabID] else { continue }
-            c.frozenWebBounds = NSRect(x: 0, y: 0, width: f.width, height: max(0, f.height - barInset(c, panes: paneCards.count, fullscreen: contentFullscreen)))
-        }
-        animatingPanes = true
-        onAnimatePaneFrames?(paneWebFrames(target), SplitPaneLayout.Constants.transitionDuration, SplitPaneLayout.Constants.transitionTiming)
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = SplitPaneLayout.Constants.transitionDuration
-            ctx.timingFunction = SplitPaneLayout.Constants.transitionTiming
-            ctx.allowsImplicitAnimation = true
-            for c in paneCards { if let f = target.frames[c.tabID] { c.animator().frame = f } }
-            if let f = target.frames[Self.dropRegionID] {
-                dropRegion.animator().frame = f
-                dropRegion.animator().alphaValue = 1
-            } else {
-                dropRegion.animator().alphaValue = 0
-            }
-        } completionHandler: { [weak self] in
-            guard let self else { return }
-            if self.dropPreview == nil { self.dropRegion.removeFromSuperview() }
-            self.animatingPanes = false
-            for c in self.paneCards { c.frozenWebBounds = nil }
-            self.needsLayout = true
-            self.layoutSubtreeIfNeeded()
-        }
+        needsLayout = true
+        layoutSubtreeIfNeeded()
     }
 
     private func layoutDropRegion(_ layout: SplitPaneLayout.Result, animated: Bool) {

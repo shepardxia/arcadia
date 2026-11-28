@@ -308,6 +308,7 @@ final class FloatingSidebarController {
         p.setFrame(room, display: false)
         clipToWindow()
         slider.frame = from
+        placeShadow()
         CATransaction.commit()
         return true
     }

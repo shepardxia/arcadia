@@ -545,7 +545,10 @@ enum SpaceMenu {
         case .changeIcon:
             MenuItems.add(m, "Change Space Icon…") { [weak anchor] in if let anchor { actions.changeSpaceIcon(space, anchor) } }
         case .rename:
-            MenuItems.add(m, "Rename Space…") { open(); rename() }
+            MenuItems.add(m, "Rename Space…") {
+                guard origin != .dock || store.focusedSpaceID(window: ui.windowID) == id else { return }
+                rename()
+            }
         case .editTheme:
             MenuItems.add(m, "Edit Theme Color…") { [weak anchor] in
                 open()
@@ -560,8 +563,6 @@ enum SpaceMenu {
             }
             profiles.addItem(.separator())
             MenuItems.add(profiles, "New Profile…") { actions.newProfile(id) }
-        case .searchEngine:
-            addSearchEngines(to: MenuItems.submenu(m, "Search Engine"), space: space, store: store)
         case .newFolder:
             MenuItems.add(m, action: "newFolder") {
                 open()
@@ -583,22 +584,6 @@ enum SpaceMenu {
             MenuItems.add(m, "Hide Space Header") { store.settings.showSpaceHeaderOnSingleSpace = false }
         case .delete:
             MenuItems.add(m, action: "deleteSpace", title: "Delete Space") { actions.deleteSpace(space) }
-        }
-    }
-}
-
-extension SpaceMenu {
-    /// GitHub #306, not in Arc: the engine the command bar searches in this space, in the Set Profile
-    /// submenu's form. "Default" follows Settings ▸ Advanced's engine (the profile's).
-    static func addSearchEngines(to menu: NSMenu, space: Space, store: SidebarStore) {
-        let profile = store.profilePath(space: space.id)
-        let fallback = SearchEngines.shared.defaultEngine(profilePath: profile, legacy: store.settings.searchEngine)
-        let choices = ChromiumSearchEngine.spaceChoices(among: SearchEngines.shared.keywords(profilePath: profile))
-        let current = space.searchEngine?.lowercased()
-        MenuItems.add(menu, "Default (\(fallback.name))", on: current == nil) { store.setSearchEngine(nil, forSpace: space.id) }
-        menu.addItem(.separator())
-        for e in choices {
-            MenuItems.add(menu, e.name, on: current == e.keyword.lowercased()) { store.setSearchEngine(e.keyword, forSpace: space.id) }
         }
     }
 }

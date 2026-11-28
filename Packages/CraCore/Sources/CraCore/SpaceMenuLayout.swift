@@ -3,11 +3,10 @@ import Foundation
 /// Arc's space menu (SpaceMenu.swift in Arc 1.171), the same from the space header's ••• and
 /// right-click, the Library's Spaces cards and, since GitHub #339, a right-click on a space's
 /// icon in the bottom bar (Arc 1.172.2): no Move Left or Move Right there, dragging reorders.
-/// "Share Space…" is left out: it publishes the space through Arc's servers. Search Engine is
-/// Cra's (#306).
+/// "Share Space…" is left out: it publishes the space through Arc's servers.
 public enum SpaceMenuLayout {
     public enum Item: Equatable, Sendable {
-        case changeIcon, rename, editTheme, setProfile, searchEngine
+        case changeIcon, rename, editTheme, setProfile
         case newFolder, liveFolders
         case export
         case manageSpaces, hideSpaceHeader
@@ -25,9 +24,9 @@ public enum SpaceMenuLayout {
     /// Export (its tabs never move into a saved space) and none of what the window's Spaces menu
     /// turns off there: Manage Spaces…, Hide Space Header, Delete Space.
     public static func sections(spaceCount: Int, incognito: Bool = false) -> [[Item]] {
-        if incognito { return [[.changeIcon, .rename, .editTheme, .searchEngine], [.newFolder]] }
+        if incognito { return [[.changeIcon, .rename, .editTheme], [.newFolder]] }
         return [
-            [.changeIcon, .rename, .editTheme, .setProfile, .searchEngine],
+            [.changeIcon, .rename, .editTheme, .setProfile],
             [.newFolder, .liveFolders],
             [.export],
             spaceCount == 1 ? [.manageSpaces, .hideSpaceHeader] : [.manageSpaces],
@@ -36,14 +35,11 @@ public enum SpaceMenuLayout {
     }
 
     /// Whether choosing `item` opens the space first. From the dock on a space that isn't open,
-    /// Arc switches to it for Edit Theme Color… (the editor previews on the sidebar). Cra also
-    /// switches for Rename Space…, which renames in the header (Arc does nothing there), and New
-    /// Folder, whose name field is in the space's list. Change Space Icon… points at the clicked
-    /// icon and leaves the open space open, as in Arc.
+    /// Edit Theme Color… previews the theme on the sidebar. New Folder edits the new row there.
     public static func opensSpaceFirst(_ item: Item, from origin: Origin, spaceIsOpen: Bool) -> Bool {
         guard origin == .dock, !spaceIsOpen else { return false }
         switch item {
-        case .rename, .editTheme, .newFolder: return true
+        case .editTheme, .newFolder: return true
         default: return false
         }
     }

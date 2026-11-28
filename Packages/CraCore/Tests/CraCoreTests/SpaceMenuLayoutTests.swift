@@ -8,7 +8,7 @@ struct SpaceMenuLayoutTests {
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/339"))
     func dockShowsArcsWholeSpaceMenu() {
         #expect(SpaceMenuLayout.sections(spaceCount: 3) == [
-            [.changeIcon, .rename, .editTheme, .setProfile, .searchEngine],
+            [.changeIcon, .rename, .editTheme, .setProfile],
             [.newFolder, .liveFolders],
             [.export],
             [.manageSpaces],
@@ -26,17 +26,17 @@ struct SpaceMenuLayoutTests {
     func incognitoSpaceOffersNoProfile() {
         for count in [1, 3] {
             #expect(SpaceMenuLayout.sections(spaceCount: count, incognito: true) == [
-                [.changeIcon, .rename, .editTheme, .searchEngine],
+                [.changeIcon, .rename, .editTheme],
                 [.newFolder],
             ])
         }
     }
 
-    /// From the dock on another space, Edit Theme Color…, Rename Space… and New Folder open that
+    /// From the dock on another space, Edit Theme Color… and New Folder open that
     /// space first; Change Space Icon… points at the icon and the open space stays open.
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/339"))
     func dockOpensTheSpaceForItsListAndHeader() {
-        let switching: [SpaceMenuLayout.Item] = [.rename, .editTheme, .newFolder]
+        let switching: [SpaceMenuLayout.Item] = [.editTheme, .newFolder]
         for item in SpaceMenuLayout.sections(spaceCount: 1).flatMap({ $0 }) {
             #expect(SpaceMenuLayout.opensSpaceFirst(item, from: .dock, spaceIsOpen: false) == switching.contains(item), "\(item)")
             #expect(!SpaceMenuLayout.opensSpaceFirst(item, from: .dock, spaceIsOpen: true), "\(item)")

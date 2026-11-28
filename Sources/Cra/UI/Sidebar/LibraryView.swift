@@ -844,15 +844,23 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         typealias Chip = LibraryFilterPanel.Chip
         observeChanges(of: { [weak store] in
             guard let store else { return [Chip]() }
-            return store.spaceOrder.compactMap { id in
+            var known = Set(store.spaceOrder)
+            var choices = store.spaceOrder.compactMap { id in
                 store.space(id).map { Chip(id: "space:" + id.uuidString, label: $0.title, icon: $0.icon) }
             }
+            for entry in store.archive {
+                guard let id = entry.sourceSpaceID, let title = entry.sourceSpaceTitle,
+                      known.insert(id).inserted else { continue }
+                choices.append(Chip(id: "space:" + id.uuidString, label: title))
+            }
+            return choices
         }) { [weak self] choices in
             guard let self else { return }
             spaceChoices = choices
+            let available = Set(choices.map(\.id))
             archiveFilter.places = archiveFilter.places.filter { place in
                 guard case .space(let id) = place else { return true }
-                return self.store.spaceOrder.contains(id) || self.store.archive.contains { $0.sourceSpaceID == id }
+                return available.contains("space:" + id.uuidString)
             }
             if page == .archive { refreshFilterPanel(); reload() }
         }
@@ -892,12 +900,6 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
                 var chip = choice
                 chip.on = selectedSpaces.contains(choice.id)
                 return chip
-            }
-            var known = Set(store.spaceOrder)
-            for entry in store.archive {
-                guard let id = entry.sourceSpaceID, let title = entry.sourceSpaceTitle,
-                      known.insert(id).inserted else { continue }
-                places.append(Chip(id: "space:" + id.uuidString, label: title, on: f.places.contains(.space(id))))
             }
             sections.append(.init(title: "Where was the tab?", chips: places))
         } else {

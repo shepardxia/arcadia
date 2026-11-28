@@ -339,6 +339,16 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
               store.isIncognito(item: destination) == current.browser.isIncognito,
               let page = release(id) else { return }
         let moved = adopt(page.browser, for: destination, from: "the pinned tab's")
+        // The live page may never report its favicon again. The pinned tab will
+        // overwrite its own cache entry as soon as its home page loads.
+        if let site = FaviconKey.key(for: page.browser.currentURL),
+           let sourceKey = store.item(id)?.tab?.faviconKey,
+           sourceKey == FaviconKey.key(site: site, tabID: id),
+           let image = favicons.image(forKey: sourceKey) {
+            let key = FaviconKey.key(site: site, tabID: destination)
+            favicons.store(image, forKey: key, persist: !page.browser.isIncognito)
+            store.setFaviconKey(destination, key)
+        }
         moved.snapshot = page.snapshot
         moved.backgroundColor = page.backgroundColor
         moved.soundPlaying = page.soundPlaying

@@ -1057,14 +1057,6 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
         let png = (params["format"] as? String ?? "png") == "png"
         let quality = Double(params["quality"] as? Int ?? 80) / 100
         let clip = params["clip"] as? [String: Any]
-        let encode: (CGImage?) -> Void = { [weak self] image in
-            guard let image else { return MainActor.assumeIsolated { self?.reply(completion, nil, "no image") } }
-            let rep = NSBitmapImageRep(cgImage: image)
-            let data = png ? rep.representation(using: .png, properties: [:])
-                : rep.representation(using: .jpeg, properties: [.compressionFactor: quality])
-            let json = data.map { #"{"data":""# + $0.base64EncodedString() + #""}"# }
-            MainActor.assumeIsolated { self?.reply(completion, json, "encoding failed") }
-        }
         if params["captureBeyondViewport"] as? Bool == true, let clip {
             let rect = NSRect(x: clip["x"] as? Double ?? 0, y: clip["y"] as? Double ?? 0,
                               width: clip["width"] as? Double ?? Double(web.bounds.width / web.pageZoom), height: clip["height"] as? Double ?? Double(web.bounds.height / web.pageZoom))
@@ -1072,7 +1064,15 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
             // DevTools supplies document CSS pixels. WebKit takes the PDF rectangle
             // in view points, including the page zoom.
             config.rect = rect.applying(CGAffineTransform(scaleX: web.pageZoom, y: web.pageZoom))
-            web.createPDF(configuration: config) { r in encode((try? r.get()).flatMap(Self.render(pdf:))) }
+            web.createPDF(configuration: config) { result in
+                guard let pdf = try? result.get() else { return self.reply(completion, nil, "no image") }
+                Task { @MainActor in
+                    let json = await Task.detached(priority: .userInitiated) {
+                        Self.render(pdf: pdf).flatMap { Self.encodedScreenshot($0, png: png, quality: quality) }
+                    }.value
+                    self.reply(completion, json, "encoding failed")
+                }
+            }
             return
         }
         let config = WKSnapshotConfiguration()
@@ -1082,8 +1082,18 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
         }
         config.afterScreenUpdates = false
         web.takeSnapshot(with: config) { image, _ in
-            encode(image?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            guard let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                return self.reply(completion, nil, "no image")
+            }
+            self.reply(completion, Self.encodedScreenshot(cg, png: png, quality: quality), "encoding failed")
         }
+    }
+
+    private static func encodedScreenshot(_ image: CGImage, png: Bool, quality: Double) -> String? {
+        let rep = NSBitmapImageRep(cgImage: image)
+        let data = png ? rep.representation(using: .png, properties: [:])
+            : rep.representation(using: .jpeg, properties: [.compressionFactor: quality])
+        return data.map { #"{"data":""# + $0.base64EncodedString() + #""}"# }
     }
 
     /// The first page of a PDF at 2× (Capture's full page).

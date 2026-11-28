@@ -5932,7 +5932,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         case .switchSpace(let id):
             store.focusSpace(id, window: windowID)
         case .moveToSpace(let id):
-            if let t = selectedTabID { store.moveTabAndFollow(t, toSpace: id, window: windowID) }
+            guard let tab = selectedTabID else { return }
+            if isBlank, store.canMoveItem(tab, toSpace: id), !store.isStandalone(space: id) {
+                let existing = app.useNormalWindow(forSpace: id)
+                let destination = existing.isStandalone ? app.openNewWindow() : existing
+                destination.commandBar.close()
+                if store.moveTabAndFollow(tab, toSpace: id, window: destination.windowID) {
+                    destination.showWindow(nil)
+                }
+            } else {
+                store.moveTabAndFollow(tab, toSpace: id, window: windowID)
+            }
         case .revealFolder(let id):
             guard store.spaceID(ofItem: id) == focusedSpaceID else { return }
             store.revealInSidebar(id, window: windowID)

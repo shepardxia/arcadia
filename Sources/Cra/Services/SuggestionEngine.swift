@@ -666,9 +666,10 @@ final class SuggestionEngine {
         if let currentTabID, store.isFavorite(currentTabID) { movePrefix = "Move Tab to" }
         else if let currentTabID, store.isPinned(currentTabID) { movePrefix = "Move to Pinned in" }
         else { movePrefix = "Move to Today in" }
+        let canSwitchSpace = ownerWindowID.map { !store.isStandalone(window: $0) } ?? true
         for space in incognito ? [] : store.orderedSpaces {
             let s = nameScore("Switch to \(space.title)", triggers: [space.title.lowercased()])
-            if s > 0 && space.id != (spaceShown ?? searchSpace) {
+            if canSwitchSpace && s > 0 && space.id != (spaceShown ?? searchSpace) {
                 out.append((Suggestion(id: "space:\(space.id)", kind: .switchSpace(space.id), title: "Switch to \(space.title)",
                                        subtitle: "Space", url: nil, faviconKey: nil, symbol: nil, trailing: space.emoji, score: s), usage["space:\(space.id)"] ?? 0))
             }

@@ -2685,6 +2685,7 @@ final class SidebarStore {
         // ⌘Z now brings this tab back, not the tidy before it (Arc's undo stack).
         lastTidy = nil
         let sid = spaceID(ofItem: id, window: window)
+        let archivedProfileKey = CommandBarProfileScope.key(profileID(item: id))
         // A Space can keep a shared Favorite open after switching profiles, even though
         // its Favorites grid now shows a different list.
         let selectedIn = prefs.windows.flatMap { session in
@@ -2717,7 +2718,7 @@ final class SidebarStore {
             var entry = ArchivedItem(archivedAt: clock.now, reason: reason, sourceSpaceID: sid, wasPinned: pinned, item: it,
                                      sourceFolderID: folder, sourceIndex: index)
             entry.sourceSpaceTitle = sid.flatMap { spaces[$0]?.title }
-            entry.sourceProfileKey = sid.map { CommandBarProfileScope.key(profileID(space: $0)) }
+            entry.sourceProfileKey = archivedProfileKey
             archive.insert(entry, at: 0)
             if ArchiveLimit.overflow(archive.count) > 0 { archive.removeLast(ArchiveLimit.overflow(archive.count)) }
         }
@@ -2777,7 +2778,8 @@ final class SidebarStore {
         var it = entry.item
         let current = focusedSpaceID(window: targetWindow)
         let sid: UUID
-        if let source = entry.sourceSpaceID, spaces[source] != nil, source == current || !isStandalone(space: source) {
+        if let source = entry.sourceSpaceID, let space = spaces[source], source == current || !isStandalone(space: source),
+           entry.sourceProfileKey == nil || entry.sourceProfileKey == CommandBarProfileScope.key(space.profileID) {
             sid = source
         } else if let profileKey = entry.sourceProfileKey, profileKey != CommandBarProfileScope.key(profileID(space: current)),
                   let matching = orderedSpaces.first(where: { CommandBarProfileScope.key(profileID(space: $0.id)) == profileKey }) {

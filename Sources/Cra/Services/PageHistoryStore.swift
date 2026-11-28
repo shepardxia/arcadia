@@ -38,12 +38,18 @@ final class PageHistoryStore {
     func prune(keeping kept: Set<UUID>) {
         let dir = AppPaths.file(Self.folder)
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        var candidates = Set(files.keys)
         for name in names {
-            let base = name.replacingOccurrences(of: ".json.bak", with: "").replacingOccurrences(of: ".json", with: "")
-            guard let id = UUID(uuidString: base), !kept.contains(id) else { continue }
+            let file = dir.appendingPathComponent(name)
+            let json = file.pathExtension == "bak" ? file.deletingPathExtension() : file
+            guard json.pathExtension == "json",
+                  let id = UUID(uuidString: json.deletingPathExtension().lastPathComponent) else { continue }
+            candidates.insert(id)
+        }
+        for id in candidates.subtracting(kept) {
+            file(id).remove()
             files[id] = nil
             latest[id] = nil
-            try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
         }
     }
 }

@@ -1073,6 +1073,12 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         return id
     }
 
+    private func currentPageRuntime(_ browser: CraBrowser) -> TabRuntime? {
+        guard let id = tabID(of: browser), let runtime = runtimes[id],
+              store.item(id)?.isTab == true, inRightProfile(runtime) else { return nil }
+        return runtime
+    }
+
     /// The tab on screen whose page `view` (Chromium's page view or one inside it) belongs to:
     /// in its pane's card (EmbeddedPages), in its own Chrome window, or in its Alloy container.
     func visibleTabID(ofPageView view: NSView) -> UUID? {
@@ -1329,7 +1335,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     // MARK: CraBrowserDelegate
 
     func browser(_ browser: CraBrowser, didChangeTitle title: String) {
-        guard let id = tabID(of: browser) else { return }
+        guard let id = currentPageRuntime(browser)?.tabID else { return }
         store.updateTab(id, title: title)
         delegate?.browserManagerDidUpdate(id)
     }
@@ -1621,7 +1627,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     }
 
     func browser(_ browser: CraBrowser, didChangeURL url: String) {
-        guard let id = tabID(of: browser) else { return }
+        guard let id = currentPageRuntime(browser)?.tabID else { return }
         if findOwner?.tabID == id { stopFinding(false) }
         runtimes[id]?.navigationRevision &+= 1
         invalidateAskOnPageDocument(for: id)
@@ -1747,8 +1753,8 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
 
     func browser(_ browser: CraBrowser, didFinishLoadingURL url: String, title: String, statusCode: Int) {
         // CEF ends the load of the page a discard just closed: nothing loaded, and nothing was visited (#214).
-        guard let id = tabID(of: browser), let runtime = runtimes[id], !runtime.discarded,
-              store.item(id)?.isTab == true, inRightProfile(runtime) else { return }
+        guard let runtime = currentPageRuntime(browser), !runtime.discarded else { return }
+        let id = runtime.tabID
         log(id, "loaded \(site(url, id, browser)) (HTTP \(statusCode))")
         if statusCode != 0 { runtime.extensionPageRetries = 0 }
         watchProtectedVideo(id, browser)
@@ -1784,7 +1790,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     }
 
     func browser(_ browser: CraBrowser, didLoadFavicon image: NSImage, forURL iconURL: String) {
-        guard let id = tabID(of: browser), let tab = store.item(id)?.tab else { return }
+        guard let id = currentPageRuntime(browser)?.tabID, let tab = store.item(id)?.tab else { return }
         guard let site = FaviconKey.key(for: tab.url) ?? tab.faviconKey.map(FaviconKey.siteKey(of:)) else { return }
         let key = FaviconKey.key(site: site, tabID: id)
         let persist = !browser.isIncognito

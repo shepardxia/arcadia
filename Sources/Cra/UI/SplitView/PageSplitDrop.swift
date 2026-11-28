@@ -309,7 +309,15 @@ final class PageSplitDrop: PageDropTarget {
         case .tab(let id):
             let item = owner.store.item(id)
             title = item?.displayTitle ?? ""
-            icon = item?.tab.flatMap { owner.app.favicons.image(for: $0.url) }
+            if let tab = item?.tab {
+                if tab.customIconKey == nil, Easel.id(fromURL: tab.url) != nil {
+                    icon = NSImage(systemSymbolName: "pencil.and.scribble", accessibilityDescription: "Easel")
+                } else {
+                    icon = owner.app.favicons.image(forKey: tab.iconKey) ?? owner.app.favicons.image(for: tab.url)
+                }
+            } else {
+                icon = nil
+            }
         case .link(let link):
             title = link.title.isEmpty ? (URL(string: link.url)?.host ?? link.url) : link.title
             icon = owner.app.favicons.image(for: link.url)

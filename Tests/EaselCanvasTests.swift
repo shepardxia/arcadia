@@ -6,6 +6,8 @@ enum EaselCanvasTests {
     static func main() {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
+        liveViewport()
+        if CommandLine.arguments.contains("--live-viewport") { return }
         let item = Easel.Item(kind: .text("Move this text", size: 18), frame: .init(x: 150, y: 200, width: 240, height: 26))
         let sheet = EaselSheetView(document: Easel(items: [item]))
         let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 800, height: 600),
@@ -512,6 +514,31 @@ enum EaselCanvasTests {
         print("Easel canvas: Arc's drawing, picker, menus and link cards passed")
     }
 
+    @MainActor
+    static func liveViewport() {
+        var pages: [FakeLive] = []
+        EaselHooks.live = { _, _ in let page = FakeLive(); pages.append(page); return page }
+        defer { EaselHooks.live = nil }
+        let frame = Easel.Rect(x: 80, y: 1300, width: 120, height: 100)
+        let capture = Easel.Capture(url: "https://example.test", image: "capture.png", viewport: .init(800, 600),
+                                    area: .init(x: 0, y: 0, width: 100, height: 100), live: true)
+        let canvas = EaselCanvasView(document: Easel(items: [.init(kind: .capture(capture), frame: frame)]))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500),
+                              styleMask: .borderless, backing: .buffered, defer: true)
+        window.contentView = canvas
+        canvas.layoutSubtreeIfNeeded()
+        let sheet = canvas.sheetView
+        let region = NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
+        precondition(pages.isEmpty)
+        sheet.scrollToVisible(region)
+        precondition(pages.count == 1)
+        sheet.scrollToVisible(NSRect(x: 0, y: 0, width: 50, height: 50))
+        precondition(pages[0].closed)
+        sheet.scrollToVisible(region)
+        precondition(pages.count == 2)
+        print("Live capture viewport passed")
+    }
+
     final class FakeLive: EaselLive {
         var onFrame: (NSImage) -> Void = { _ in }
         var onFail: () -> Void = {}
@@ -619,17 +646,17 @@ enum EaselCanvasTests {
         EaselHooks.live = { _, _ in let l = FakeLive(); made.append(l); return l }
         let capture = Easel.Item(kind: .capture(.init(url: "https://example.com", image: "none.png", viewport: .init(1000, 800), scroll: .init(0, 0),
                                                        area: .init(x: 100, y: 100, width: 200, height: 100))),
-                                 frame: .init(x: 100, y: 1200, width: 400, height: 200))
+                                 frame: .init(x: 100, y: 200, width: 400, height: 200))
         let liveSheet = EaselSheetView(document: Easel(items: [capture]))
         window.contentView = liveSheet
         liveSheet.setLive(true, for: capture.id)
         precondition(made.count == 1, "showing the live website starts its page")
         made[0].onFrame(NSImage(size: NSSize(width: 200, height: 100)))
         precondition(liveSheet.liveImages[capture.id] != nil, "the page's pictures reach the card")
-        liveSheet.mouseDown(with: mouse(.leftMouseDown, NSPoint(x: 300, y: 1300), 1))
-        liveSheet.mouseUp(with: mouse(.leftMouseUp, NSPoint(x: 300, y: 1300), 1))
-        liveSheet.mouseDown(with: mouse(.leftMouseDown, NSPoint(x: 300, y: 1300), 1))
-        liveSheet.mouseUp(with: mouse(.leftMouseUp, NSPoint(x: 300, y: 1300), 1))
+        liveSheet.mouseDown(with: mouse(.leftMouseDown, NSPoint(x: 300, y: 300), 1))
+        liveSheet.mouseUp(with: mouse(.leftMouseUp, NSPoint(x: 300, y: 300), 1))
+        liveSheet.mouseDown(with: mouse(.leftMouseDown, NSPoint(x: 300, y: 300), 1))
+        liveSheet.mouseUp(with: mouse(.leftMouseUp, NSPoint(x: 300, y: 300), 1))
         precondition(made[0].clicks == [Easel.Point(100, 50)], "a click on the picked live card reaches the page at the same spot")
         liveSheet.setLive(false, for: capture.id)
         precondition(made[0].closed && liveSheet.liveImages.isEmpty, "back to the screenshot closes the page")

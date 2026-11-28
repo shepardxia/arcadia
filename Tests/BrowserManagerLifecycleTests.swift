@@ -2863,6 +2863,19 @@ enum BrowserManagerLifecycleTests {
         manager.show(id, focus: false)
         expect(manager.runtime(for: id)!.browser.restoredHistory == nil, "a tab that moved on since opens fresh at its address")
 
+        let recovered = store.createTab(url: "https://example.test/recovered")
+        let writer = PageHistoryStore()
+        let saved = PageHistory(engine: .chromium, url: "https://example.test/recovered",
+                                state: Data([9, 8, 7]), index: 1, savedAt: Date())
+        writer.save(saved, for: recovered.id, now: true)
+        writer.save(saved, for: recovered.id, now: true)
+        let primary = AppPaths.file(PageHistoryStore.folder).appendingPathComponent(recovered.id.uuidString + ".json")
+        try! Data("broken".utf8).write(to: primary)
+        manager.show(recovered.id, focus: false)
+        let restored = manager.runtime(for: recovered.id)?.browser.restoredHistory
+        expect(restored?["history"] as? String == list && restored?["index"] as? Int == 1,
+               "opening a tab passes its backup navigation list and active entry to the engine after disk corruption")
+
         let secret = store.createTab(url: "https://example.test/secret").id
         store.incognitoItems.insert(secret)
         manager.show(secret, focus: false)

@@ -310,16 +310,16 @@ final class CommandBarController {
 
     /// Shift-Return (Instant Links): on a search row, with the feature on and Apple Intelligence able,
     /// the bar closes and the model plans what was typed. Anything else is Return.
-    func commitInstantLinks() {
-        guard let (selected, typed) = committed() else { return }
+    func commitInstantLinks(prepareOrdinaryReturn: () -> Void = {}) {
+        guard let (selected, _) = committed() else { return }
         if let onInstantLinks, InstantLinksService.shared.isAvailable(store), let phrase = instantLinksPhrase(selected) {
             // Before close(): the row needs to know whether the New Tab row is the open one.
             onInstantLinks(phrase, engine.searchEngine)
             close()
             return
         }
-        close()
-        onCommit(selected, typed, mode)
+        prepareOrdinaryReturn()
+        commit()
     }
 
     /// What Shift-Return searches: what was typed (never the inline completion Return would take), or a

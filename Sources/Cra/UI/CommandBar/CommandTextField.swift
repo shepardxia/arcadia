@@ -203,11 +203,11 @@ final class CommandTextField {
             case #selector(NSResponder.moveUp(_:)):
                 controller.moveSelection(by: -1); return true
             case #selector(NSResponder.insertNewline(_:)):
-                acceptSelectedCompletion(textView)
                 // Shift-Return: Instant Links on a search row; Return everywhere else.
                 if NSApp.currentEvent.map({ $0.type == .keyDown && $0.modifierFlags.intersection([.shift, .control, .option, .command]) == .shift }) == true {
-                    controller.commitInstantLinks()
+                    controller.commitInstantLinks { self.acceptSelectedCompletion(textView) }
                 } else {
+                    acceptSelectedCompletion(textView)
                     controller.commit()
                 }
                 return true

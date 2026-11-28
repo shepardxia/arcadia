@@ -2776,22 +2776,25 @@ final class SidebarStore {
         return normal.first { $0.id == lastNormalWindowID }?.id ?? normal.first?.id
     }
 
+    func archiveRestoreSpace(for entry: ArchivedItem, window: UUID) -> UUID {
+        let current = focusedSpaceID(window: window)
+        if let source = archivedSourceSpace(for: entry), source.id == current || !isStandalone(space: source.id) {
+            return source.id
+        }
+        if let profileKey = entry.sourceProfileKey, profileKey != CommandBarProfileScope.key(profileID(space: current)),
+           let matching = orderedSpaces.first(where: { CommandBarProfileScope.key($0.profileID) == profileKey }) {
+            return matching.id
+        }
+        return current
+    }
+
     @discardableResult
     func restoreArchived(_ id: UUID, select: Bool = true, window: UUID? = nil) -> SidebarItem? {
         guard let idx = archive.firstIndex(where: { $0.id == id }),
               let targetWindow = archiveRestoreWindow(for: archive[idx], from: window) else { return nil }
         let entry = archive.remove(at: idx)
         var it = entry.item
-        let current = focusedSpaceID(window: targetWindow)
-        let sid: UUID
-        if let source = archivedSourceSpace(for: entry), source.id == current || !isStandalone(space: source.id) {
-            sid = source.id
-        } else if let profileKey = entry.sourceProfileKey, profileKey != CommandBarProfileScope.key(profileID(space: current)),
-                  let matching = orderedSpaces.first(where: { CommandBarProfileScope.key(profileID(space: $0.id)) == profileKey }) {
-            sid = matching.id
-        } else {
-            sid = current
-        }
+        let sid = archiveRestoreSpace(for: entry, window: targetWindow)
         let space = spaces[sid]!
         // Back into the folder it was closed from, if that's still in the space.
         let folder = entry.sourceFolderID.flatMap { items[$0]?.isFolder == true && isInSpace($0, sid) ? $0 : nil }

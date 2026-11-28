@@ -1011,7 +1011,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func restoreArchivedTab(_ id: UUID, from window: UUID?, bringForward: Bool = false) -> Bool {
         guard let entry = store.archive.first(where: { $0.id == id }) else { return false }
         let preferred: UUID?
-        if window == nil, let space = entry.sourceSpaceID, store.space(space) != nil, !store.isStandalone(space: space) {
+        if window == nil, let candidate = store.archiveRestoreWindow(for: entry, from: nil), !store.isStandalone(window: candidate) {
+            let space = store.archiveRestoreSpace(for: entry, window: candidate)
             preferred = useNormalWindow(forSpace: space).windowID
         } else {
             preferred = window

@@ -22,6 +22,7 @@ final class FloatingSidebarController {
     /// the real pointer is somewhere else and the poll would send the sidebar away.
     var mediaPreviewOpen: () -> Bool = { false }
     var heldOut = false
+    var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private let makeBackground: () -> NSView
     var palette: () -> SpacePalette
     /// Whether the browser window is in macOS full screen; the tests stand one in.
@@ -709,6 +710,10 @@ final class FloatingSidebarController {
     func show(why: String = "asked") {
         guard !isShown, sidebarHidden() else { return }
         CraLog.note("floating sidebar out: \(why)")
+        if reduceMotion() {
+            showInPlace()
+            return
+        }
         // Not staged by the pointer's wait (a scripted or remote reveal): stage now, a beat before the
         // spring, because the panel reaches the screen a few frames after it is ordered in.
         let fresh = !shell.sidebarDetached
@@ -817,7 +822,8 @@ final class FloatingSidebarController {
         reattach(floating: false)
     }
 
-    func hide(animated: Bool) {
+    func hide(animated requestedAnimation: Bool) {
+        let animated = requestedAnimation && !reduceMotion()
         // A synchronous hide also finishes a hide already in flight (for example,
         // before a traffic-light action). Repeated animated exits do not restart it.
         guard isShown || (!animated && shell.sidebarDetached), panel != nil else { return }

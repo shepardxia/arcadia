@@ -18,6 +18,7 @@ enum FloatingSidebarTests {
         var palette = SpacePalette()
         let sidebar = FloatingSidebarController(shell: shell, window: window, palette: { palette }, makeBackground: { NSView() })
         // No mouse button held, whatever the Mac's real mouse is doing: another test's drag made the hide checks fail.
+        sidebar.reduceMotion = { false }
         sidebar.pressedMouseButtons = { 0 }
         sidebar.sidebarHidden = { true }
         // Do not install the pointer timer or post input events. The real controller
@@ -129,6 +130,17 @@ enum FloatingSidebarTests {
         drainAnimations()
         expect(!sidebar.isShown && !shell.sidebarDetached && !shell.floatingSidebar,
                "an uninterrupted hide still reattaches the sidebar normally")
+
+        sidebar.show()
+        sidebar.hide(animated: true)
+        sidebar.reduceMotion = { true }
+        sidebar.show()
+        expect(sidebar.isShown && shell.sidebarDetached, "Reduce Motion can interrupt an animated exit")
+        sidebar.hide(animated: true)
+        expect(!sidebar.isShown && !shell.sidebarDetached, "Reduce Motion returns the sidebar immediately")
+        drainAnimations()
+        expect(!shell.sidebarDetached, "the interrupted exit cannot reclaim the sidebar")
+        sidebar.reduceMotion = { false }
 
         onlyTheKeyWindowReveals(window: window, sidebar: sidebar, panel: panel)
         pointerPastTheLeftEdge(window: window, sidebar: sidebar)

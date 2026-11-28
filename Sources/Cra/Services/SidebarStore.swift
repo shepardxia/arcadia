@@ -2709,10 +2709,17 @@ final class SidebarStore {
         var existing: [String: UUID] = [:]
         for c in children(of: folderID) { if let u = c.tab?.liveItemURL { existing[u] = c.id } }
         let firstFill = live.lastFetch == nil || (live.lastError != nil && existing.isEmpty)
+        var adoptable: [String: UUID] = [:]
+        if wanted.contains(where: { existing[$0.url] == nil }),
+           let sid = spaceID(ofItem: folderID), let space = spaces[sid] {
+            for tab in children(of: space.todayContainerID) {
+                if let url = tab.tab?.url, adoptable[url] == nil { adoptable[url] = tab.id }
+            }
+        }
         var order: [UUID] = []
         for pr in wanted {
             let subtitle = pr.subtitle
-            if let id = existing.removeValue(forKey: pr.url) ?? adoptablePluginTab(url: pr.url, folderID: folderID),
+            if let id = existing.removeValue(forKey: pr.url) ?? adoptable.removeValue(forKey: pr.url),
                var it = items[id], var t = it.tab {
                 if it.parentID != folderID {
                     detach(id)
@@ -2763,7 +2770,8 @@ final class SidebarStore {
             items[id] = it
         }
         folder = items[folderID] ?? folder
-        folder.children = order + folder.children.filter { !order.contains($0) && items[$0] != nil }
+        let orderedIDs = Set(order)
+        folder.children = order + folder.children.filter { !orderedIDs.contains($0) && items[$0] != nil }
         live.lastFetch = clock.now
         live.lastError = nil
         var cached = snapshot
@@ -2776,11 +2784,6 @@ final class SidebarStore {
         folder.liveFolder = live
         items[folderID] = folder
         touch()
-    }
-
-    private func adoptablePluginTab(url: String, folderID: UUID) -> UUID? {
-        guard let sid = spaceID(ofItem: folderID), let space = spaces[sid] else { return nil }
-        return children(of: space.todayContainerID).first { $0.tab?.url == url }?.id
     }
 
     /// Live tabs whose pull request left the results longer than `age` ago go; one open in a

@@ -130,7 +130,6 @@ enum EaselFiles {
         var easel = current(id)
         let bottom = easel.items.map { $0.frame.y + $0.frame.height }.max() ?? 160
         guard let item = captureItem(png, easel: id, source: source, at: .init(120, bottom + 40)) else { return false }
-        defer { listChanged() }
         // Open in a tab: onto its canvas, which shows it at once and saves it. Written to the file
         // behind the canvas's back, the picture was gone as soon as the canvas saved again.
         if let canvas = canvas(for: id) {
@@ -138,8 +137,7 @@ enum EaselFiles {
             return true
         }
         easel.items.append(item)
-        store(id).saveNow(easel)
-        return true
+        return saveCapture(item, in: easel)
     }
 
     /// Arc's capture menu ▸ New Easel: an easel with the capture on it, under the title.
@@ -147,15 +145,24 @@ enum EaselFiles {
         var easel = Easel()
         guard let item = captureItem(png, easel: easel.id, source: source, at: .init(120, 160)) else { return nil }
         easel.items = [item]
-        store(easel.id).saveNow(easel)
+        return saveCapture(item, in: easel) ? easel : nil
+    }
+
+    private static func saveCapture(_ item: Easel.Item, in easel: Easel) -> Bool {
+        guard store(easel.id).saveNow(easel) else {
+            for name in Easel.files(of: item) {
+                try? FileManager.default.removeItem(at: pictures(easel.id).appendingPathComponent(name))
+            }
+            return false
+        }
         listChanged()
-        return easel
+        return true
     }
 
     private static func captureItem(_ png: Data, easel id: UUID, source: Easel.Capture?, at p: Easel.Point) -> Easel.Item? {
         guard let image = NSImage(data: png) else { return nil }
         let name = UUID().uuidString + ".png"
-        guard (try? png.write(to: pictures(id).appendingPathComponent(name))) != nil else { return nil }
+        guard (try? png.write(to: pictures(id).appendingPathComponent(name), options: .atomic)) != nil else { return nil }
         // The capture's size on the page, at most 640 pt across.
         let size = source?.area.map { NSSize(width: $0.width, height: $0.height) } ?? image.size
         let scale = min(1, 640 / max(size.width, size.height, 1))

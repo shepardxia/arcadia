@@ -10,7 +10,8 @@ struct ImportedItem {
     var pageTitle: String = ""
     var url: String?
     var split: ImportedSplit?
-    var isContainer: Bool { isFolder || split != nil }
+    var isTabGroup = false
+    var isContainer: Bool { isFolder || isTabGroup || split != nil }
     var isFolder = false
     var children: [ImportedItem] = []
     var createdAt = Date()
@@ -317,9 +318,11 @@ enum ArcImporter {
                                           widths: panes.map { widths[$0.0] }, icon: icon(layout))
                 return ImportedItem(customTitle: custom, pageTitle: "Split", split: split, children: panes.map { $0.1 }, createdAt: created)
             }
-            if dataDict["tabGroup"] != nil {
-                let kids = childIDs.compactMap(convert)
-                return kids.count == 1 ? kids[0] : ImportedItem(customTitle: custom ?? "Split", pageTitle: "", url: nil, isFolder: true, children: kids, createdAt: created)
+            if let group = dataDict["tabGroup"] as? [String: Any] {
+                let children = childIDs.compactMap(convert)
+                guard !children.isEmpty else { return nil }
+                return ImportedItem(customTitle: custom, pageTitle: group["title"] as? String ?? "Untitled",
+                                    isTabGroup: true, children: children, createdAt: created)
             }
             return nil
         }
@@ -721,6 +724,11 @@ extension SidebarStore {
             for it in items {
                 if let live = it.liveFolder {
                     insertLiveFolder(it, live, into: parent, pinned: pinned)
+                } else if it.isTabGroup, case .today? = self.items[parent]?.container {
+                    var group = SidebarItem.tabGroup(it.customTitle ?? it.pageTitle, parent: parent)
+                    group.createdAt = it.createdAt
+                    insertItem(group, into: parent, at: nil)
+                    insert(it.children, into: group.id, skip: [], pinned: false)
                 } else if let layout = it.split {
                     let urls = it.children.compactMap(\.url)
                     if let index = priorSplits.firstIndex(where: { row in
@@ -743,7 +751,7 @@ extension SidebarStore {
                         if index == layout.focusIndex { data.focusTabID = id }
                     }
                     self.items[row.id]?.data = .split(data)
-                } else if it.isFolder {
+                } else if it.isFolder || it.isTabGroup {
                     let name = it.customTitle ?? it.pageTitle
                     // Re-importing must not duplicate folders: reuse one with the same name.
                     let folder: SidebarItem
@@ -757,7 +765,8 @@ extension SidebarStore {
                     }
                     insert(it.children, into: folder.id, skip: existingURLs(under: folder.id), pinned: pinned)
                 } else if let url = it.url, !skip.contains(url) {
-                    skip.insert(url)
+                    // Each member of a Today group is a distinct tab, including repeated URLs.
+                    if self.items[parent]?.isTabGroup != true { skip.insert(url) }
                     _ = insertTab(it, url: url, parent: parent, pinned: pinned)
                 }
             }

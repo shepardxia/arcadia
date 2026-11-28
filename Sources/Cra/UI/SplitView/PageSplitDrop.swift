@@ -61,7 +61,8 @@ final class PageSplitDrop: PageDropTarget {
         if case .tab(let id) = payload {
             guard store.item(id)?.isTab == true, let anchor = layout.ids.first, store.canShareSplit(id, with: anchor) else { return clear(info) }
             if swapped == nil, layout.ids.contains(id) {
-                guard let before = owner.sidebarUI.tabBeforePress, before != id, store.item(before)?.isTab == true, store.canShareSplit(id, with: before),
+                guard let before = owner.sidebarUI.tabBeforePress, before != id, store.item(before)?.isTab == true,
+                      store.isInSpace(before, owner.focusedSpaceID), store.canShareSplit(id, with: before),
                       !store.paneTabIDs(for: before).contains(id), layout.ids == [id] else { return clear(info) }
                 swapTo = (id, before, owner.focusedSpaceID)
             }

@@ -106,7 +106,7 @@ final class FolderPreviewController {
             let owner = host.parent ?? host
             returnKeyWindow = key === owner || key?.parent === owner ? key : owner
         }
-        panel.present()
+        panel.present(from: host.sidebarSide)
         // The field takes the keys at once, as in Arc (its caret blinks as the preview opens).
         panel.makeKey()
         panel.preview.focusSearch()
@@ -302,6 +302,7 @@ enum FolderPreviewMetrics {
 final class FolderPreviewPanel: NSPanel {
     let preview = FolderPreviewView()
     private let container = NSView()
+    private var transition = 0
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -325,15 +326,17 @@ final class FolderPreviewPanel: NSPanel {
 
     override func cancelOperation(_ sender: Any?) { FolderPreviewController.shared.close() }
 
-    func present() {
+    func present(from side: SidebarSide) {
+        transition &+= 1
         preview.frame = container.bounds
         let w = frame.width, s = FolderPreviewMetrics.startScale
-        // Scale about the middle of the left edge (sublayerTransform works from the layer's centre).
-        let start = CATransform3DConcat(CATransform3DMakeScale(s, s, 1), CATransform3DMakeTranslation(-w / 2 * (1 - s), 0, 0))
+        // Keep the edge beside the folder fixed as the card grows.
+        let start = CATransform3DConcat(CATransform3DMakeScale(s, s, 1), CATransform3DMakeTranslation(side.place(dx: -w / 2 * (1 - s)), 0, 0))
         alphaValue = 0
         orderFront(nil)
         invalidateShadow()
-        if let layer = container.layer {
+        container.layer?.removeAnimation(forKey: "present")
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = container.layer {
             let a = CABasicAnimation(keyPath: "sublayerTransform")
             a.fromValue = start
             a.toValue = CATransform3DIdentity
@@ -348,13 +351,15 @@ final class FolderPreviewPanel: NSPanel {
     }
 
     func dismiss() {
+        transition &+= 1
+        let closing = transition
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = FolderPreviewMetrics.fadeOut
             animator().alphaValue = 0
         }, completionHandler: { [weak self] in
             MainActor.assumeIsolated {
                 // Opened again while it faded: leave it up.
-                guard let self, FolderPreviewController.shared.folderID == nil else { return }
+                guard let self, self.transition == closing else { return }
                 self.parent?.removeChildWindow(self)
                 self.orderOut(nil)
             }

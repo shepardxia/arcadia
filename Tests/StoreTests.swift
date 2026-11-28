@@ -3237,9 +3237,12 @@ enum StoreTests {
         let b = tab("b", in: inner)
         let c = tab("c", in: inner)
         let d = tab("d", in: outer)
-        store.moveItem(outer, to: today, index: 1)
-        expect(store.item(today)?.children == [first, a, b, c, d, last], "nested tabs unpack in sidebar order")
+        let trailing = tab("trailing", in: space.pinnedContainerID)
+        store.moveItems([outer, trailing], to: today, index: 1)
+        expect(store.item(today)?.children == [first, a, b, c, d, trailing, last], "nested tabs unpack in sidebar order")
         expect(store.item(inner) == nil && store.item(outer) == nil, "unpacked folders are removed")
+        store.moveItem(first, to: today, index: nil)
+        expect(store.item(today)?.children.last == first, "appending a tab already in Today places it last")
     }
 
     // promise: #662

@@ -1342,7 +1342,7 @@ final class SidebarStore {
         it = items[id] ?? it
         var parent = items[newParent]!
         var at = index ?? parent.children.count
-        if fromParent == newParent, let old = oldIndex, old < at { at -= 1 }
+        if index != nil, fromParent == newParent, let old = oldIndex, old < at { at -= 1 }
         at = min(max(0, at), parent.children.count)
         parent.children.insert(id, at: at)
         items[newParent] = parent
@@ -1377,10 +1377,18 @@ final class SidebarStore {
     /// Moves several items so they end up next to each other, in the given
     /// order, starting at `index` (appended when nil).
     func moveItems(_ ids: [UUID], to newParent: UUID, index: Int?) {
-        var at = index
+        guard var at = index ?? items[newParent]?.children.count else { return }
         for id in ids {
+            let before = items[newParent]?.children.count ?? 0
             moveItem(id, to: newParent, index: at)
-            if at != nil, let i = items[newParent]?.children.firstIndex(of: id) { at = i + 1 }
+            if let children = items[newParent]?.children {
+                if let position = children.firstIndex(of: id) {
+                    at = position + 1
+                } else {
+                    // A folder dropped into Today contributes its children in place of its row.
+                    at += children.count - before
+                }
+            }
         }
     }
 

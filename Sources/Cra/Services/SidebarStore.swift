@@ -1397,7 +1397,11 @@ final class SidebarStore {
     /// it was (Arc 1.172, a real drag in an offline copy, 9 Nov 2026, #266). A closed folder keeps
     /// an open tab it took in sight under it, as when a folder closes around one.
     func dropIntoFolder(_ ids: [UUID], folder: UUID) {
-        moveItems(ids, to: folder, index: 0)
+        moveIntoFolder(ids, folder: folder, index: 0)
+    }
+
+    func moveIntoFolder(_ ids: [UUID], folder: UUID, index: Int?) {
+        moveItems(ids, to: folder, index: index)
         for session in _prefs.windows {
             for tab in Set(session.selectedTabPerSpace.values) where ids.contains(where: { $0 == tab || isDescendant(tab, of: $0) }) {
                 let ancestors = folderChain(of: tab)

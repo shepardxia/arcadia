@@ -22,6 +22,7 @@ enum EaselWebExport {
             let keys: Set<URLResourceKey> = [.creationDateKey, .contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]
             let files = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
             var entries: [Entry] = [], failures: [String] = []
+            let decoder = Easel.documentDecoder()
             var pending = open
             func append(_ doc: Easel, created: Date, edited: Date) {
                 entries.append(Entry(document: doc, pictures: directory.appendingPathComponent(doc.id.uuidString),
@@ -34,7 +35,7 @@ enum EaselWebExport {
                 do {
                     let values = try file.resourceValues(forKeys: keys)
                     guard values.isRegularFile == true, values.isSymbolicLink != true else { throw CocoaError(.fileReadInvalidFileName) }
-                    let doc = try pending.removeValue(forKey: id) ?? Easel.decodeDocument(Data(contentsOf: file))
+                    let doc = try pending.removeValue(forKey: id) ?? decoder.decode(Easel.self, from: Data(contentsOf: file))
                     guard doc.id == id else { throw CocoaError(.fileReadCorruptFile) }
                     append(doc, created: values.creationDate ?? Date(), edited: values.contentModificationDate ?? Date())
                 } catch {

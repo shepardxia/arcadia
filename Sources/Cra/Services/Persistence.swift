@@ -63,13 +63,16 @@ final class JSONStore<T: Codable> {
         e.dateEncodingStrategy = .iso8601
         return e
     }()
-    private let decoder: JSONDecoder = {
+    private let decoder: JSONDecoder
+
+    init(_ name: String, decoder: JSONDecoder = {
         let d = JSONDecoder()
         d.dateDecodingStrategy = .iso8601
         return d
-    }()
-
-    init(_ name: String) { url = AppPaths.file(name) }
+    }()) {
+        url = AppPaths.file(name)
+        self.decoder = decoder
+    }
 
     func load(or fallback: () -> T) -> T {
         guard let data = try? Data(contentsOf: url) else { return fallback() }

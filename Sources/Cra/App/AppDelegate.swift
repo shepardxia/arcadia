@@ -988,18 +988,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// `profile` is the Chromium profile folder whose extension asked, nil for the focused page's.
     /// `singleton`: an open tab with the page in that profile is selected instead of a new one.
     /// `select` false opens a new tab behind (tabs.create's active: false). Returns the new tab and
-    /// its window, nil when an open tab was selected.
+    /// its window, nil when the page already exists.
     @discardableResult
     func openExtensionPage(_ url: String, window: UUID, profile: String? = nil, singleton: Bool = false,
                            select: Bool = true) -> (tab: UUID, window: UUID)? {
         // Extensions run in the normal profile, so Chrome opens their pages in a normal window:
-        // in an incognito one the page can't load (#107). Incognito is Default's off the record.
+        // in an incognito one the page can't load (#107). Use that private Space's parent profile.
         var window = window, profile = profile
-        if mainWindows.first(where: { $0.windowID == window })?.isIncognito == true {
-            let normal = useNormalWindow()
-            if !normal.isIncognito {
-                window = normal.windowID
-                profile = profile ?? "Default"
+        if store.isIncognito(space: store.focusedSpaceID(window: window)) {
+            profile = profile ?? store.profileDirectoryName(space: store.focusedSpaceID(window: window))
+            window = store.lastNormalWindowID
+            if select, let normal = mainWindows.first(where: { $0.windowID == window }) {
+                store.activeWindowID = window
                 normal.showWindow(nil)
             }
         }
@@ -1016,7 +1016,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             profile: profile, openTabs: open, singleton: reuse)
         switch target {
         case .select(let tab):
-            store.selectTab(tab, window: window)
+            if select { store.selectTab(tab, window: window) }
             return nil
         case .create(let sid):
             return (store.createTab(url: url, in: sid, select: select, window: window).id, window)

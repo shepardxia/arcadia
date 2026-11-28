@@ -374,6 +374,8 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         invalidateAskOnPageDocument(for: tabID)
         if findOwner?.tabID == tabID { stopFinding(false) }
         guard let rt = runtimes.removeValue(forKey: tabID) else { return nil }
+        // This page can return to the same window before an earlier asynchronous reply arrives.
+        rt.navigationRevision &+= 1
         nowPlaying?.remove(tabID)
         nowPlaying?.pictureInPicture.remove(tabID)
         byBrowser[ObjectIdentifier(rt.browser)] = nil

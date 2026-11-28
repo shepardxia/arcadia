@@ -424,16 +424,16 @@ final class PaneToolbarView: NSView {
             switch item {
             case .toggleSidebar:
                 // At the bar's right end with the sidebar on the right, a right-hand box like its neighbours (#464).
-                return glyph("toggle", m.sidebarSide.toggleSymbol, help: m.sidebarVisible ? "Hide Sidebar (⌘S)" : "Show Sidebar (⌘S)",
+                return glyph("toggle", m.sidebarSide.toggleSymbol, help: KeyBindingRegistry.shared.tooltip(m.sidebarVisible ? "Hide Sidebar" : "Show Sidebar", for: "toggleSidebar"),
                              width: m.sidebarSide == .right ? rightBox : 37, iconSize: 15.5) { $0.actions.toggleSidebar() }
             case .back(let enabled):
-                return glyph("back", "arrow.left", help: wide ? "" : "Go Back (⌘[)", enabled: enabled, width: 37, iconSize: 15,
+                return glyph("back", "arrow.left", help: wide ? "" : KeyBindingRegistry.shared.tooltip("Go Back", for: "goBack"), enabled: enabled, width: 37, iconSize: 15,
                              history: wide ? nil : .back) { if !wide { $0.navigate("goBack") } }
             case .forward(let enabled):
-                return glyph("forward", "arrow.right", help: wide ? "" : "Go Forward (⌘])", enabled: enabled, width: 37, iconSize: 15,
+                return glyph("forward", "arrow.right", help: wide ? "" : KeyBindingRegistry.shared.tooltip("Go Forward", for: "goForward"), enabled: enabled, width: 37, iconSize: 15,
                              history: wide ? nil : .forward) { if !wide { $0.navigate("goForward") } }
             case .reload(let loading, let enabled):
-                let b = glyph("reload", loading ? "xmark" : "arrow.clockwise", help: enabled ? "Refresh (⌘R)" : "", enabled: enabled, width: 37,
+                let b = glyph("reload", loading ? "xmark" : "arrow.clockwise", help: enabled ? KeyBindingRegistry.shared.tooltip("Refresh", for: "reload") : "", enabled: enabled, width: 37,
                               iconSize: 15, animated: enabled) { if !wide { $0.navigate("reload") } }
                 b.menuProvider = bar.reloadMenu ? { [weak self] in
                     guard let self, let id = self.model.tabID else { return nil }

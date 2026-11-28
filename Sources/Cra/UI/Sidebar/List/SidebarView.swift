@@ -666,7 +666,7 @@ final class SidebarTopBarView: NSView {
         fullscreen = ui.windowFullscreen
         // Arc 1.171: the header always carries the sidebar toggle; the toolbar has one only while the
         // sidebar is hidden (PaneToolbarView), so a floating sidebar shows both.
-        let help = store.window(ui.windowID).sidebarVisible ? "Hide Sidebar (⌘S)" : "Lock Sidebar (⌘S)"
+        let help = KeyBindingRegistry.shared.tooltip(store.window(ui.windowID).sidebarVisible ? "Hide Sidebar" : "Lock Sidebar", for: "toggleSidebar")
         // Below 212 pt Arc's header goes narrow (#287): where it carries ← → ↻ (toolbar hidden, or
         // a Developer Mode page) the toggle goes and ← → ••• take its place, Reload and Toggle
         // Sidebar under the •••; with only the toggle, the toggle shrinks to 28 pt.
@@ -682,18 +682,18 @@ final class SidebarTopBarView: NSView {
             : button("toggle", symbol: store.settings.sidebarSide.toggleSymbol, help: help, size: 32, height: 32, iconSize: 16, weight: .medium, active: active) { [weak self] in self?.actions.toggleSidebar() }
         var shown = narrow ? [] : [toggle]
         if narrow {
-            shown.append(button("nback", symbol: "arrow.left", help: "Go Back (⌘[)", size: 28, height: 28, iconSize: 16, weight: .medium, active: active, enabled: canGoBack, history: .back) { [weak self] in self?.actions.goBack() })
-            shown.append(button("nforward", symbol: "arrow.right", help: "Go Forward (⌘])", size: 28, height: 28, iconSize: 16, weight: .medium, active: active, enabled: canGoForward, history: .forward) { [weak self] in self?.actions.goForward() })
+            shown.append(button("nback", symbol: "arrow.left", help: KeyBindingRegistry.shared.tooltip("Go Back", for: "goBack"), size: 28, height: 28, iconSize: 16, weight: .medium, active: active, enabled: canGoBack, history: .back) { [weak self] in self?.actions.goBack() })
+            shown.append(button("nforward", symbol: "arrow.right", help: KeyBindingRegistry.shared.tooltip("Go Forward", for: "goForward"), size: 28, height: 28, iconSize: 16, weight: .medium, active: active, enabled: canGoForward, history: .forward) { [weak self] in self?.actions.goForward() })
             shown.append(button("more", symbol: morePanel == nil ? "ellipsis" : "xmark", help: "More options", size: 28, height: 28, iconSize: 15,
                                 weight: .semibold, active: active) { [weak self] in self?.toggleMorePanel() })
         } else if compact && !devNav {
-            shown.append(button("back", symbol: "arrow.left", help: "Go Back (⌘[)", size: 32, height: 32, iconSize: 16, weight: .medium, active: active, enabled: canGoBack, history: .back) { [weak self] in self?.actions.goBack() })
-            shown.append(button("forward", symbol: "arrow.right", help: "Go Forward (⌘])", size: 32, height: 32, iconSize: 16, weight: .medium, active: active, enabled: canGoForward, history: .forward) { [weak self] in self?.actions.goForward() })
-            shown.append(button("reload", symbol: reloadSymbol, help: "Refresh (⌘R)", size: 32, height: 32, iconSize: 16, weight: .medium, active: active, animated: true) { [weak self] in self?.actions.reload() })
+            shown.append(button("back", symbol: "arrow.left", help: KeyBindingRegistry.shared.tooltip("Go Back", for: "goBack"), size: 32, height: 32, iconSize: 16, weight: .medium, active: active, enabled: canGoBack, history: .back) { [weak self] in self?.actions.goBack() })
+            shown.append(button("forward", symbol: "arrow.right", help: KeyBindingRegistry.shared.tooltip("Go Forward", for: "goForward"), size: 32, height: 32, iconSize: 16, weight: .medium, active: active, enabled: canGoForward, history: .forward) { [weak self] in self?.actions.goForward() })
+            shown.append(button("reload", symbol: reloadSymbol, help: KeyBindingRegistry.shared.tooltip("Refresh", for: "reload"), size: 32, height: 32, iconSize: 16, weight: .medium, active: active, animated: true) { [weak self] in self?.actions.reload() })
         } else if devNav {
-            shown.append(button("dback", symbol: "arrow.left", help: "Go Back (⌘[)", size: 34, height: 28, iconSize: 16, weight: .medium, active: active, enabled: canGoBack, history: .back) { [weak self] in self?.actions.goBack() })
-            shown.append(button("dforward", symbol: "arrow.right", help: "Go Forward (⌘])", size: 34, height: 28, iconSize: 16, weight: .medium, active: active, enabled: canGoForward, history: .forward) { [weak self] in self?.actions.goForward() })
-            shown.append(button("dreload", symbol: reloadSymbol, help: "Refresh (⌘R)", size: 22, height: 24, iconSize: 16, weight: .medium, active: active, animated: true) { [weak self] in self?.actions.reload() })
+            shown.append(button("dback", symbol: "arrow.left", help: KeyBindingRegistry.shared.tooltip("Go Back", for: "goBack"), size: 34, height: 28, iconSize: 16, weight: .medium, active: active, enabled: canGoBack, history: .back) { [weak self] in self?.actions.goBack() })
+            shown.append(button("dforward", symbol: "arrow.right", help: KeyBindingRegistry.shared.tooltip("Go Forward", for: "goForward"), size: 34, height: 28, iconSize: 16, weight: .medium, active: active, enabled: canGoForward, history: .forward) { [weak self] in self?.actions.goForward() })
+            shown.append(button("dreload", symbol: reloadSymbol, help: KeyBindingRegistry.shared.tooltip("Refresh", for: "reload"), size: 22, height: 24, iconSize: 16, weight: .medium, active: active, animated: true) { [weak self] in self?.actions.reload() })
         }
         for (k, b) in buttons where !shown.contains(where: { $0 === b }) {
             b.removeFromSuperview()

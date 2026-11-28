@@ -97,6 +97,11 @@ final class KeyBindingRegistry {
 
     func action(_ id: String) -> KeyAction? { actions.first { $0.id == id } }
 
+    func tooltip(_ title: String, for id: String) -> String {
+        guard let shortcut = action(id)?.primary else { return title }
+        return "\(title) (\(shortcut.display))"
+    }
+
     func setShortcuts(_ shortcuts: [Shortcut], for id: String) {
         overrides.shortcuts[id] = shortcuts
         overridesFile.save(overrides)

@@ -3480,14 +3480,25 @@ final class SidebarStore {
         // Incognito tabs never move into a saved space, nor out of their window (#413).
         guard id != target, !isIncognito(space: id), !isIncognito(space: target), let space = spaces[id], let dest = spaces[target],
               spaceOrder.count > 1 else { return nil }
+        let sourceSelections = prefs.windows.filter { $0.focusedSpaceID == id }
         let folder = createFolder(named: space.title, in: dest.pinnedContainerID, index: 0)
         let moving = ((isProfileList(space.favoritesContainerID) ? [] : [space.favoritesContainerID]) + [space.pinnedContainerID, space.todayContainerID])
             .flatMap { children(of: $0) }
             .filter { !$0.isLiveFolder }
-            .map(\.id)
-        moveItems(moving, to: folder.id, index: nil)
+        for item in moving {
+            // Today group headers cannot move into a folder. Keep their names and pages together.
+            let row = item.isTabGroup ? folderFromGroup(item.id) : item
+            if let row { moveItem(row.id, to: folder.id, index: nil) }
+        }
         var windows = prefs.windows
-        for i in windows.indices where windows[i].focusedSpaceID == id { windows[i].focusedSpaceID = target }
+        for session in sourceSelections {
+            guard let i = windows.firstIndex(where: { $0.id == session.id }) else { continue }
+            windows[i].focusedSpaceID = target
+            if let tab = session.selectedTabPerSpace[id], isInSpace(tab, target) {
+                windows[i].selectedTabPerSpace[target] = tab
+                windows[i].peek(tab: tab, in: folderChain(of: tab))
+            }
+        }
         prefs.windows = windows
         deleteSpace(id)
         return items[folder.id]

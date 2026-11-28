@@ -6712,6 +6712,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
     override func showWindow(_ sender: Any?) {
         app.browserWindowWillShow(self)
+        if window?.isMiniaturized == true { window?.deminiaturize(sender) }
         super.showWindow(sender)
         browsers.askNextPermission()
         // A window that opens with no tab and its sidebar hidden (a relaunch) holds it open now that

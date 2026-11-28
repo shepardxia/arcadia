@@ -774,9 +774,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func openExternalURL(_ url: String) {
-        // A link from another app soon after starting on a new tab: its tab is what the window
-        // shows, so the bar that was waiting for a new tab goes.
-        if store.settings.startOnNewTab, let m = main, m.commandBar.isOpen, m.selectedTab == nil { m.commandBar.close() }
         // The gallery's Open in Cra (crabrowser.app/boosts) from any browser: asked about first.
         if BoostInstall.isBoostLink(url) {
             main.showWindow(nil)
@@ -809,17 +806,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         useNormalWindow()
         // Arc's Air Traffic Control: the first matching route, else the default
         // ("Links from other apps open in Little Arc").
+        let target: MainWindowController
+        let destination: UUID
         switch store.settings.destination(forExternalURL: url) {
         case .littleWindow(let space):
             // #258: the route's space names the page's profile and where ⌘O sends it.
             openLittleWindow(url: url, space: openableSpace(space), fromOtherApp: true)
             return
         case .space(let id) where openableSpace(id) != nil:
-            store.createTab(url: url, in: id, select: true)
+            target = useNormalWindow(forSpace: id)
+            destination = id
         case .space, .mostRecentSpace:
-            store.createTab(url: url, select: true)
+            target = main
+            destination = target.focusedSpaceID
         }
-        main.showWindow(nil)
+        if store.settings.startOnNewTab, target.commandBar.isOpen, target.selectedTab == nil {
+            target.commandBar.close()
+        }
+        store.createTab(url: url, in: destination, select: true, window: target.windowID)
+        target.showWindow(nil)
         if !HitchMonitor.background { NSApp.activate(ignoringOtherApps: true) }
     }
 
@@ -1030,7 +1035,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let last = useNormalWindow()
         guard !last.isStandalone else { return last }
         var seen = Set<UUID>()
-        let normal = NSApp.orderedWindows.compactMap { w in mainWindows.first { $0.window === w } }
+        let ordered = NSApp.orderedWindows.compactMap { w in mainWindows.first { $0.window === w } }
+        let minimized = store.prefs.windows.compactMap { session in
+            mainWindows.first { $0.windowID == session.id && $0.window?.isMiniaturized == true }
+        }
+        let normal = (ordered + minimized)
             .filter { !$0.isStandalone && seen.insert($0.windowID).inserted }
             .map { (id: $0.windowID, space: store.focusedSpaceID(window: $0.windowID)) }
         store.activeWindowID = SpaceWindow.window(for: spaceID, windows: normal, lastUsed: last.windowID)

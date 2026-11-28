@@ -448,10 +448,14 @@ final class PagedGradientView: NSView {
         positionLayer.removeAnimation(forKey: Self.settleKey)
     }
 
+    private var displayedPosition: CGFloat {
+        guard positionLayer.animation(forKey: Self.settleKey) != nil else { return positionLayer.zPosition }
+        return positionLayer.presentation()?.zPosition ?? positionLayer.zPosition
+    }
+
     @objc private func drawBackdrop() {
         guard let backdrop, !shownPalettes.isEmpty else { return }
-        let position = positionLayer.animation(forKey: Self.settleKey) == nil ? positionLayer.zPosition :
-            positionLayer.presentation()?.zPosition ?? positionLayer.zPosition
+        let position = displayedPosition
         let p = min(max(position, 0), Double(shownPalettes.count - 1))
         let left = Int(p), right = min(left + 1, shownPalettes.count - 1)
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -504,7 +508,7 @@ final class PagedGradientView: NSView {
         }
         let moved = placed.map { $0.index != index || $0.swipe != 0 } ?? false
         let sameSpaces = placed?.ids == ids
-        let oldPosition = positionLayer.presentation()?.zPosition ?? positionLayer.zPosition
+        let oldPosition = displayedPosition
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         positionLayer.zPosition = position

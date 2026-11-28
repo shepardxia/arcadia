@@ -130,8 +130,9 @@ final class SidebarStore {
         profileFavorites = doc.profileFavorites ?? []
         spaceOrder = BlankWindow.spaceOrder(saved: doc.spaceOrder, spaces: doc.spaces)
         for it in doc.items { items[it.id] = it }
-        archive = archiveFile.load(or: { [] })
-        archiveChanged = false
+        let savedArchive = archiveFile.load(or: { [] })
+        archive = archiveWithKnownProfiles(savedArchive)
+        archiveChanged = archive != savedArchive
         prefs = prefsStore.load(or: { WindowPrefs() })
         var loaded = settingsStore.load(or: { AppSettings() })
         loaded.migrateToolbarDefault(arcShowsToolbar: ArcImporter.showsToolbar)
@@ -1141,7 +1142,19 @@ final class SidebarStore {
         touch()
     }
 
+    /// Older archive records name a Space but lack a profile. Preserve the association
+    /// while the Space still exists, before it can be reassigned or removed.
+    private func archiveWithKnownProfiles(_ entries: [ArchivedItem]) -> [ArchivedItem] {
+        var result = entries
+        for i in entries.indices where entries[i].sourceProfileKey == nil {
+            guard let id = entries[i].sourceSpaceID, let space = spaces[id] else { continue }
+            result[i].sourceProfileKey = CommandBarProfileScope.key(space.profileID)
+        }
+        return result
+    }
+
     func replaceImportedArchive(_ entries: [ArchivedItem]) {
+        let entries = archiveWithKnownProfiles(entries)
         guard entries != archive else { return }
         archive = entries.sorted { $0.archivedAt > $1.archivedAt }
     }

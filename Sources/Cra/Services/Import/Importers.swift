@@ -271,14 +271,19 @@ enum ArcImporter {
         return plan
     }
 
-    private static func sessionPages() -> [String: (url: String, title: String, history: PageHistory?)] {
+    private struct SessionItem: Hashable {
+        let folder: String
+        let id: String
+    }
+
+    private static func sessionPages() -> [SessionItem: (url: String, title: String, history: PageHistory?)] {
         let file = supportDir.appendingPathComponent("StorableSessionRestorationData.json")
         guard let data = try? Data(contentsOf: file),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let mapping = root["mapping"] as? [String: Any], let entries = mapping["keysToValues"] as? [Any] else { return [:] }
         var profiles: [String: [Int32: ImportedItem]] = [:]
-        var pages: [String: (url: String, title: String, history: PageHistory?)] = [:]
-        var ambiguous = Set<String>()
+        var pages: [SessionItem: (url: String, title: String, history: PageHistory?)] = [:]
+        var ambiguous = Set<SessionItem>()
         for index in stride(from: 0, to: entries.count - 1, by: 2) {
             guard let key = entries[index] as? [String: Any], let item = key["itemId"] as? String,
                   let number = entries[index + 1] as? Int32, let browser = key["browser"] as? [String: Any],
@@ -292,8 +297,9 @@ enum ArcImporter {
                 profiles[folder] = Dictionary(uniqueKeysWithValues: rows.compactMap { row in row.sessionTabID.map { ($0, row) } })
             }
             guard let row = profiles[folder]?[number], let url = row.url else { continue }
-            if let existing = pages[item], existing.url != url { ambiguous.insert(item) }
-            pages[item] = (url, row.pageTitle, row.sessionHistory)
+            let owner = SessionItem(folder: folder, id: item)
+            if let existing = pages[owner], existing.url != url { ambiguous.insert(owner) }
+            pages[owner] = (url, row.pageTitle, row.sessionHistory)
         }
         for id in ambiguous { pages[id] = nil }
         return pages
@@ -314,6 +320,7 @@ enum ArcImporter {
         // A damaged file can list an id twice: the later entry wins, as when Arc decodes it.
         let items = Dictionary(pairs(main["items"]), uniquingKeysWith: { _, later in later })
         let currentPages = sessionPages()
+        var sourceFolder = "Default"
         var spaceTitleByID: [String: String] = [:]
         // What `convert` leaves out, taken by the list being converted.
         var refused: [ImportSkip] = []
@@ -341,7 +348,7 @@ enum ArcImporter {
                                     faviconPath: faviconFile(forItemID: id), liveItemURL: tagged(tab["liveItemID"], "url"),
                                     arcItemID: id, referrerID: tab["referrerID"] as? String,
                                     activeBeforeCreationID: tab["activeTabBeforeCreationID"] as? String, unread: it["isUnread"] as? Bool ?? false,
-                                    muted: tab["savedMuteStatus"] as? String == "mute", currentPage: currentPages[id])
+                                    muted: tab["savedMuteStatus"] as? String == "mute", currentPage: currentPages[SessionItem(folder: sourceFolder, id: id)])
             }
             if let list = dataDict["list"] as? [String: Any] {
                 let symbol = icon(list).symbol.flatMap { name in FolderSymbol.allCases.first { $0.spaceSymbol == name } }
@@ -388,16 +395,22 @@ enum ArcImporter {
 
         // Favorites (topApps): one container per profile, shared by that profile's spaces.
         var favoritesByProfile: [(profile: NSDictionary, id: String, items: [ImportedItem])] = []
-        var allFavorites: [ImportedItem] = [], favoritesSkipped: [String: [ImportSkip]] = [:]
+        var unscopedFavorites: [ImportedItem] = [], unscopedSkipped: [ImportSkip] = []
+        var favoritesSkipped: [String: [ImportSkip]] = [:]
         for (id, it) in items {
             guard let d = it["data"] as? [String: Any], let c = d["itemContainer"] as? [String: Any],
                   let type = c["containerType"] as? [String: Any], let top = type["topApps"] as? [String: Any] else { continue }
+            sourceFolder = ImportProfileMap.arcProfileFolder(top["_0"]) ?? "Default"
             let favs = (it["childrenIds"] as? [String] ?? []).compactMap(convert).map { var f = $0; f.favoritesList = id; return f }
             // A favorite left out goes with every space that shows its list, and is listed once.
             favoritesSkipped[id] = refused.map { var s = $0; s.kind = .favorites; s.favoritesList = id; return s }
             refused = []
-            allFavorites += favs
-            if let profile = top["_0"] as? NSDictionary { favoritesByProfile.append((profile, id, favs)) }
+            if let profile = top["_0"] as? NSDictionary {
+                favoritesByProfile.append((profile, id, favs))
+            } else {
+                unscopedFavorites += favs
+                unscopedSkipped += favoritesSkipped[id] ?? []
+            }
         }
 
         for (sid, space) in pairs(main["spaces"]) {
@@ -420,9 +433,10 @@ enum ArcImporter {
             var sp = ImportedSpace(sourceID: sid, title: title, emoji: icon.emoji, symbol: icon.symbol, theme: ArcThemeImport.theme(from: space) ?? SpaceThemeVariants.defaultSpace)
             let profile = space["profile"] as? NSDictionary
             let own = favoritesByProfile.first { $0.profile.isEqual(profile) }
-            sp.favorites = own?.items ?? allFavorites
-            sp.skipped = own.map { favoritesSkipped[$0.id] ?? [] } ?? favoritesSkipped.keys.sorted().flatMap { favoritesSkipped[$0] ?? [] }
+            sp.favorites = own?.items ?? unscopedFavorites
+            sp.skipped = own.map { favoritesSkipped[$0.id] ?? [] } ?? unscopedSkipped
             sp.profile = ImportProfileMap.arcProfileFolder(space["profile"]).map { ImportedProfile(folder: $0, name: profileNames[$0] ?? $0) }
+            sourceFolder = sp.profile?.folder ?? "Default"
             if let p = pinnedID, let c = items[p] { sp.pinned = (c["childrenIds"] as? [String] ?? []).compactMap(convert) }
             if let t = todayID, let c = items[t] { sp.today = (c["childrenIds"] as? [String] ?? []).compactMap(convert) }
             sp.skipped += refused

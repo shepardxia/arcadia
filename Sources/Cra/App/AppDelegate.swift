@@ -1255,12 +1255,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @discardableResult
     func openLittleWindow(url: String, activate: Bool = true, opener: CraBrowser? = nil, space: UUID? = nil,
                           fromOtherApp: Bool = false) -> LittleWindowController {
-        // The browser windows stay where they were (#607): for a link, where they were before Cra came forward for it.
-        // They go back at once, before the Little Window is made, and again as it comes up.
+        // Arc lets macOS raise the browser window when another app opens a link.
         var behind = BrowserWindowsBehind.none
-        if activate {
-            let before = fromOtherApp ? beforeComingForward?.forLink(at: store.clock.now, craActive: NSApp.isActive)?.stack : nil
-            behind = BrowserWindowsBehind(mainWindows.compactMap(\.window), stack: before ?? StackedWindow.onScreen())
+        if activate && !fromOtherApp {
+            behind = BrowserWindowsBehind(mainWindows.compactMap(\.window), stack: StackedWindow.onScreen())
             behind.putBack(clickedIfKey: false)
         }
         let w = makeLittleWindow(url: url, opener: opener, space: space)

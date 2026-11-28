@@ -3075,9 +3075,7 @@ extension StackedWindow {
     }
 }
 
-/// Browser windows another app's window covered before a Little Window came up for a link from that app, each with the
-/// window just in front of it (#607): macOS raised the browser window over the app the link came from, on its own display.
-/// Arc's main window rises too; Cra's stays behind on purpose (docs/arc-parity.md).
+/// Preserves the order of covered browser windows during PiP and local Little Window activation.
 struct BrowserWindowsBehind {
     static let none = BrowserWindowsBehind(pairs: [])
     private let pairs: [(window: NSWindow, anchor: Int)]

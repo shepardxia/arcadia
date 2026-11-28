@@ -2002,7 +2002,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
 
     func browser(_ browser: CraBrowser, requestsWindowWithURL url: String, kind: CraLinkWindow) {
         guard let id = tabID(of: browser) else { return }
-        delegate?.browserManagerOpenLink(url, in: kind, space: store.spaceID(ofItem: id), fromIncognito: browser.isIncognito)
+        delegate?.browserManagerOpenLink(url, in: kind, space: store.spaceID(ofItem: id, window: windowID), fromIncognito: browser.isIncognito)
     }
 
     func browser(_ browser: CraBrowser, requestsSplitPaneWithURL url: String) {
@@ -2024,7 +2024,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     func openLinkTab(_ url: String, from source: UUID?, inBackground background: Bool) {
         // cra:// is Cra's scripting scheme (DevTools Protocol, key presses); a page must not drive it.
         if url.lowercased().hasPrefix("cra:") { return }
-        let sourceSpace = source.flatMap { store.spaceID(ofItem: $0) }
+        let sourceSpace = source.flatMap { store.spaceID(ofItem: $0, window: windowID) }
         // Links from a today tab open right below it (Arc), a split's below the split; otherwise at
         // the top. With "Open background tabs below the current tab" on, one behind the page goes
         // after the tabs `source` opened before (#532). Back on the new tab, with no page behind,
@@ -2055,7 +2055,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
             show(pane.id, focus: true)
             return host
         }
-        let sourceSpace = source.flatMap { store.spaceID(ofItem: $0) }
+        let sourceSpace = source.flatMap { store.spaceID(ofItem: $0, window: windowID) }
         // A ⌘-click or middle click goes where new tabs go, or with "Open background tabs below the
         // current tab" on right below `source`, after the tabs it opened before (#532).
         let slot = background && store.settings.backgroundTabsBelowCurrent

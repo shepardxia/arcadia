@@ -786,6 +786,7 @@ public:
         command_line->AppendSwitch("disable-session-crashed-bubble");
         command_line->AppendSwitch("hide-crash-restore-bubble");
         command_line->AppendSwitch("no-first-run");
+        command_line->AppendSwitch("disable-sync");
         // The global request context, which Default spaces, fetches and extension settings use
         // (ProfileContext(nil)), is the profile Chrome starts with. Without a profile directory
         // that is Local State's profile.last_used, which a focused page in another space's

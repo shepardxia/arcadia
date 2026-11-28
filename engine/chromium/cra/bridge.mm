@@ -4145,6 +4145,7 @@ class RendererReuseOnExit : public content::RenderProcessHostObserver {
   // The CEF bridge's switches (OnBeforeCommandLineProcessing), which say why each is there.
   args.push_back("--user-data-dir=" + UTF8(g_cache_path));
   args.push_back("--no-first-run");
+  args.push_back("--disable-sync");
   args.push_back("--no-default-browser-check");
   args.push_back("--no-startup-window");
   args.push_back("--disable-session-crashed-bubble");

@@ -18,7 +18,7 @@ final class PageSplitDrop: PageDropTarget {
     private var current: SplitDropProposal.Target?
     /// The dragged tab the press switched to, while the window shows the tab from before the
     /// press in its place (Arc does: the split is made with the page you were on).
-    private var swapped: (dragged: UUID, shown: UUID)?
+    private var swapped: (dragged: UUID, shown: UUID, space: UUID)?
     private var exitPending = 0
     /// The drag image before Cra's card replaced it, given back when the drag leaves.
     private var savedImages: [Int: [NSDraggingImageComponent]] = [:]
@@ -48,19 +48,19 @@ final class PageSplitDrop: PageDropTarget {
         exitPending += 1
         guard let owner, let shell = owner.shell, let payload = Self.payload(on: info.draggingPasteboard, source: info.draggingSource) else { return clear(info) }
         let store = owner.store
+        var layout = shell.dropLayout
         // The press switched to the dragged tab: where the drag offers a split, Arc shows the
         // tab from before the press again and splits with it.
-        var swapTo: (dragged: UUID, shown: UUID)?
+        var swapTo: (dragged: UUID, shown: UUID, space: UUID)?
         if case .tab(let id) = payload {
             guard store.item(id)?.isTab == true else { return clear(info) }
-            if swapped == nil, shell.dropLayout.ids.contains(id) {
+            if swapped == nil, layout.ids.contains(id) {
                 guard let before = owner.sidebarUI.tabBeforePress, before != id, store.item(before)?.isTab == true,
-                      !store.paneTabIDs(for: before).contains(id), shell.dropLayout.ids == [id] else { return clear(info) }
-                swapTo = (id, before)
+                      !store.paneTabIDs(for: before).contains(id), layout.ids == [id] else { return clear(info) }
+                swapTo = (id, before, owner.focusedSpaceID)
             }
         }
         let point = Self.location(of: info, in: shell.contentContainer)
-        var layout = shell.dropLayout
         func proposal() -> SplitDropProposal.Target? {
             return SplitDropProposal.propose(at: point, ids: layout.ids, frames: shell.dropBaseFrames, orientation: layout.orientation,
                                              area: layout.area, region: layout.frames[ShellView.dropRegionID], current: current,
@@ -108,7 +108,10 @@ final class PageSplitDrop: PageDropTarget {
     func pageDragPerform(_ info: NSDraggingInfo) -> Bool {
         CraLog.note("splitDrop: perform \(current.map(Self.describe) ?? "nothing")")
         defer { savedImages = [:]; savedFrames = [:]; cardDrag = nil }
-        guard let owner, let target = current, let payload = Self.payload(on: info.draggingPasteboard, source: info.draggingSource) else { return false }
+        guard let owner, let target = current, let payload = Self.payload(on: info.draggingPasteboard, source: info.draggingSource) else {
+            clear(info)
+            return false
+        }
         let layout = owner.shell.dropLayout
         guard layout.ids == previewPanes else {
             _ = clear(info)
@@ -269,7 +272,9 @@ final class PageSplitDrop: PageDropTarget {
         }
         if let s = swapped {
             swapped = nil
-            if owner.store.item(s.dragged) != nil {
+            // Only undo our own preview switch. A new selection or a move
+            // to another Space during the drag takes precedence.
+            if owner.focusedSpaceID == s.space, owner.selectedTabID == s.shown, owner.store.isInSpace(s.dragged, s.space) {
                 owner.store.selectTab(s.dragged, window: owner.windowID)
                 owner.refresh()
             }

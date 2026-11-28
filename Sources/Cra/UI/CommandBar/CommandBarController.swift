@@ -368,16 +368,21 @@ final class CommandBarController {
         let selected = result.items.indices.contains(selectedIndex) ? result.items[selectedIndex] : nil
         // No tab or action matched: Return has nowhere to go, and neither scope searches the web.
         if scope == .tabs || scope == .actions, selected == nil { return nil }
-        var typed = query
-        // Enter on the typed row with an inline completion goes to the completion.
-        if selectedIndex == 0, let c = result.inlineCompletion, selected?.id == "typed" { typed = c }
-        return (selected, typed)
+        return (selected, submittedText(for: selected))
+    }
+
+    private func submittedText(for suggestion: Suggestion?) -> String {
+        if suggestion?.id == "typed", result.items.first?.id == "typed", let completion = result.inlineCompletion {
+            return completion
+        }
+        return query
     }
 
     func commit(_ suggestion: Suggestion) {
         guard canSubmit() else { return }
+        let typed = submittedText(for: suggestion)
         close()
-        onCommit(suggestion, query, mode)
+        onCommit(suggestion, typed, mode)
     }
 
     private var suggestionsOn: Bool { engine.suggestionsEnabled }

@@ -375,6 +375,7 @@ final class PagedGradientView: NSView {
     private var displayLink: CADisplayLink?
     private var spaceIDs: [UUID] = []
     private var shownPalettes: [SpacePalette] = []
+    private var gradientSamples: [Int: [NSColor]] = [:]
 
     private static let samples = SpaceBackground.sampleCount
     private static let settleKey = "settle"
@@ -403,6 +404,8 @@ final class PagedGradientView: NSView {
             _ = store.pagedSpaces(window: ui.windowID).map(\.theme)
             _ = store.focusedSpaceID(window: ui.windowID)
             _ = CraTuning.shared.gradientAlphaScale
+            _ = CraTuning.shared.gradientAlphaTopScale
+            _ = CraTuning.shared.gradientAlphaBottomScale
             _ = SystemAppearance.shared.isDark
             _ = SystemAppearance.shared.forcedDark
             _ = SidebarGlassSetting.shared.isOn
@@ -479,6 +482,7 @@ final class PagedGradientView: NSView {
         let spaces = store.pagedSpaces(window: ui.windowID)
         spaceIDs = spaces.map(\.id)
         shownPalettes = spaces.map(\.theme.palette)
+        gradientSamples.removeAll(keepingCapacity: true)
         update()
     }
 
@@ -489,9 +493,11 @@ final class PagedGradientView: NSView {
         let index = ids.firstIndex(of: store.focusedSpaceID(window: ui.windowID)) ?? 0
         let swipe = ui.spaceSwipe
         let position = min(max(Double(index) + Double(swipe), 0), Double(palettes.count - 1))
-        let target = Self.colors(palettes, at: position)
         let left = Int(position), right = min(left + 1, palettes.count - 1)
         let fraction = position - Double(left)
+        let first = samples(for: left)
+        let target = fraction == 0 ? first.map(\.cgColor) :
+            zip(first, samples(for: right)).map { Self.mix($0, $1, fraction).cgColor }
         var textureAmounts: [SpaceThemeTexture: Double] = [:]
         for (palette, weight) in [(palettes[left], 1 - fraction), (palettes[right], fraction)] {
             textureAmounts[palette.texture, default: 0] += palette.noise * palette.texture.strength * weight
@@ -561,13 +567,11 @@ final class PagedGradientView: NSView {
         CATransaction.commit()
     }
 
-    static func colors(_ palettes: [SpacePalette], at position: Double) -> [CGColor] {
-        let last = max(0, palettes.count - 1)
-        let p = min(max(position, 0), Double(last))
-        let lo = Int(p.rounded(.down)), hi = min(last, lo + 1)
-        let f = p - Double(lo)
-        let a = SpaceBackground.samples(palettes[lo]), b = SpaceBackground.samples(palettes[hi])
-        return zip(a, b).map { mix($0, $1, f).cgColor }
+    private func samples(for index: Int) -> [NSColor] {
+        if let cached = gradientSamples[index] { return cached }
+        let colors = SpaceBackground.samples(shownPalettes[index])
+        gradientSamples[index] = colors
+        return colors
     }
 
     private static func mix(_ x: NSColor, _ y: NSColor, _ f: Double) -> NSColor {

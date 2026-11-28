@@ -152,6 +152,26 @@ enum ChromiumImporter {
                 tabs[le32s(body, 4), default: Tab()].window = le32s(body, 0)
             case 2 where body.count >= 8:   // SetTabIndexInWindow {tab, index}
                 tabs[le32s(body, 0), default: Tab()].index = le32s(body, 4)
+            case 5 where body.count == 8:   // Legacy prune from back.
+                let tab = le32s(body, 0), first = le32s(body, 4)
+                guard first >= 0, var state = tabs[tab] else { continue }
+                state.navs = state.navs.filter { $0.key < first }
+                tabs[tab] = state
+            case 11 where body.count == 8, 24 where body.count == 12:
+                // Older sessions prune from the front. Current sessions can remove any range.
+                let tab = le32s(body, 0), first: Int32 = id == 11 ? 0 : le32s(body, 4)
+                let count = le32s(body, id == 11 ? 4 : 8)
+                guard first >= 0, count > 0, var state = tabs[tab] else { continue }
+                let end = Int64(first) + Int64(count)
+                state.navs = Dictionary(uniqueKeysWithValues: state.navs.compactMap { index, page in
+                    if index < first { return (index, page) }
+                    if Int64(index) >= end { return (index - count, page) }
+                    return nil
+                })
+                if state.selected >= first {
+                    state.selected = Int64(state.selected) < end ? first - 1 : state.selected - count
+                }
+                tabs[tab] = state
             case 6:                         // UpdateTabNavigation (pickle)
                 var r = PickleReader(body)
                 guard let tab = r.int32(), let idx = r.int32(), let url = r.string() else { continue }

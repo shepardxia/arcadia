@@ -117,6 +117,7 @@ final class SpaceListView: NSView, SidebarDragSource {
     private let dropLine = CAShapeLayer()
     private let jumpPill = SidebarJumpPill()
     private var syncQueued = false
+    private var folderToReveal: UUID?
     private var synced = false
     private var laidOutWidth: CGFloat = -1
     private weak var hovered: SidebarRowView?
@@ -263,6 +264,12 @@ final class SpaceListView: NSView, SidebarDragSource {
         }
         let t1 = DispatchTime.now().uptimeNanoseconds
         if let built { apply(built) }
+        if let id = folderToReveal {
+            folderToReveal = nil
+            if ui.keyboardFocusID == id, let row = rows.first(where: { $0.key == .item(id) }) {
+                scrollTo(row)
+            }
+        }
         let t2 = DispatchTime.now().uptimeNanoseconds
         Self.stats.add(rows: built?.rows.count ?? 0, build: Double(t1 - t0) / 1e6, apply: Double(t2 - t1) / 1e6, models: Self.modelsBuilt)
         Self.modelsBuilt = 0
@@ -910,7 +917,8 @@ final class SpaceListView: NSView, SidebarDragSource {
 
     static func jumpToFolder(_ id: UUID, for ui: SidebarUIState, space: UUID) {
         for list in all.allObjects where list.ui === ui && list.spaceID == space {
-            if let row = list.rows.first(where: { $0.key == .item(id) }) { list.scrollTo(row) }
+            list.folderToReveal = id
+            list.scheduleSync()
         }
     }
 

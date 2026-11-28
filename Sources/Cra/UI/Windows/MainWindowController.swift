@@ -1221,14 +1221,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// on every assignment, equal or not, and every sidebar row reads some of these, so each
     /// one is assigned only when it changed.
     private func syncSidebarUI() {
-        let loaded = Set(app.mainWindows.flatMap { $0.browsers.runtimes.keys })
+        var loaded = Set<UUID>(), capturing = Set<UUID>()
+        var audible = Set<UUID>(), soundPlaying = Set<UUID>()
+        for controller in app.mainWindows {
+            for (id, runtime) in controller.browsers.runtimes {
+                loaded.insert(id)
+                if runtime.browser.isCapturingMedia { capturing.insert(id) }
+                if runtime.browser.isAudible { audible.insert(id) }
+                if runtime.soundPlaying { soundPlaying.insert(id) }
+            }
+        }
         if loaded != sidebarUI.loadedTabIDs { sidebarUI.loadedTabIDs = loaded }
-        let capturing = Set(app.mainWindows.flatMap { $0.browsers.runtimes.filter { $0.value.browser.isCapturingMedia }.keys })
         if capturing != sidebarUI.capturingTabIDs { sidebarUI.capturingTabIDs = capturing }
         syncTabSharing()
-        let audible = Set(app.mainWindows.flatMap { $0.browsers.runtimes.filter { $0.value.browser.isAudible }.keys })
         if audible != sidebarUI.audibleTabIDs { sidebarUI.audibleTabIDs = audible }
-        let soundPlaying = Set(app.mainWindows.flatMap { $0.browsers.runtimes.filter { $0.value.soundPlaying }.keys })
         if soundPlaying != sidebarUI.soundPlayingTabIDs { sidebarUI.soundPlayingTabIDs = soundPlaying }
         let b = browsers.visibleRuntime?.browser
         let canGoBack = canNavigateBack(browsers.visibleTabID, b)

@@ -238,6 +238,7 @@ final class ImportFlowModel {
 
     func startSetupImport(from choice: ImportSource?) {
         guard let choice else {
+            retryingCredentials = false
             clearExport()
             source = nil
             plan = nil
@@ -484,7 +485,7 @@ final class ImportFlowModel {
 
     func skipExport() {
         clearExport()
-        if source?.kind == .safari { afterImport() } else { goToSpaces() }
+        if source?.kind == .safari && !retryingCredentials { afterImport() } else { goToSpaces() }
     }
 
     /// Back to the step that produced the passwords, for "Try Again".

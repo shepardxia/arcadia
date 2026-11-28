@@ -291,7 +291,12 @@ final class FloatingSidebarController {
         let dockedInShell = shell.frames(sidebarVisible: true, floating: false, fullscreen: shell.contentFullscreen,
                                          width: shell.sidebarWidth).sidebar
         let docked = window.convertToScreen(shell.convert(dockedInShell, to: nil))
-        let current = p.convertToScreen(slider.frame)
+        var visibleFrame = slider.frame
+        if let layer = slider.layer, layer.animation(forKey: Self.slideKey) != nil,
+           let visible = layer.presentation() {
+            visibleFrame.origin.x += visible.position.x - layer.position.x
+        }
+        let current = p.convertToScreen(visibleFrame)
         // One panel holds both places, so each frame only moves the sidebar inside it.
         let room = current.union(docked).intersection(window.frame)
         let from = current.offsetBy(dx: -room.minX, dy: -room.minY)

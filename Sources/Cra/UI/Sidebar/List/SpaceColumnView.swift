@@ -671,6 +671,14 @@ enum MenuItems {
 /// every space has its own. While the toolbar is hidden the profile's pinned extensions sit
 /// over the tiles in a grid of their own (PinnedExtensionGrid), as in Arc.
 final class FavoritesGridView: NSView {
+    private static let calendarIcon = Bundle.main.url(forResource: "calendar.google.com", withExtension: "png",
+                                                      subdirectory: "brand/setup-apps").flatMap(NSImage.init(contentsOf:))
+
+    private static func calendarPlaceholder(for tab: TabData) -> NSImage? {
+        guard tab.customIconKey == nil, CalendarPreview.isCalendar(tab.savedURL.isEmpty ? tab.url : tab.savedURL) else { return nil }
+        return calendarIcon
+    }
+
     private let spaceID: UUID
     let store: SidebarStore
     let ui: SidebarUIState
@@ -779,8 +787,9 @@ final class FavoritesGridView: NSView {
                 let cells = panes.map { p in
                     let key = p.tab?.iconKey
                     let artwork = panes.count == 1 ? p.tab.flatMap(FavoriteTrayArtwork.image(for:)) : nil
-                    let icon = artwork ?? favicons.image(forKey: key)
-                    if icon == nil, let tab = p.tab {
+                    let cached = favicons.image(forKey: key)
+                    let icon = artwork ?? cached ?? p.tab.flatMap(Self.calendarPlaceholder(for:))
+                    if artwork == nil, cached == nil, let tab = p.tab {
                         // A favorite that never loaded here: its site's icon, after those of the space on screen
                         // when this space is paged out of view.
                         SiteIconLoader.shared.want(.init(

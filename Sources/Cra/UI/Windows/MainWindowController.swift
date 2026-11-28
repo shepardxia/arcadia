@@ -3285,11 +3285,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// front by default) opens in a new tab that comes to the front, where new tabs go, opened from
     /// `tab`; `tab` stays on its page, as in Arc. Logs "history new tab: <direction> <address>".
     func openHistoryInNewTab(_ direction: BackForwardMenu.Direction, from tab: UUID? = nil) {
-        guard let id = tab ?? browsers.visibleTabID, let b = browsers.runtime(for: id)?.browser else { return }
-        b.sendDevToolsMethod("Page.getNavigationHistory", params: "{}") { [weak self] result, _ in
+        guard let id = tab ?? browsers.visibleTabID, let b = browsers.runtime(for: id)?.browser,
+              let space = store.spaceID(ofItem: id, window: windowID) else { return }
+        let profile = store.profileID(space: space)
+        let navigation = b.navigationStarts
+        b.sendDevToolsMethod("Page.getNavigationHistory", params: "{}") { [weak self, weak b] result, _ in
             MainActor.assumeIsolated {
-                guard let self, let result, let page = BackForwardMenu.newTabPage(history: result, direction: direction) else { return }
-                self.store.createTab(url: page.url, title: page.title, in: self.store.spaceID(ofItem: id), select: true,
+                guard let self, !self.isTornDown, !self.isPutAway, let b, b.navigationStarts == navigation,
+                      self.browsers.runtime(for: id)?.browser === b, self.store.isInSpace(id, space),
+                      self.store.profileID(space: space) == profile, let result, let page = BackForwardMenu.newTabPage(history: result, direction: direction) else { return }
+                self.store.createTab(url: page.url, title: page.title, in: space,
+                                     select: self.focusedSpaceID == space && self.selectedTabID == id,
                                      window: self.windowID, referrer: id)
                 CraLog.note("history new tab: \(direction == .back ? "back" : "forward") \(page.url)")
             }

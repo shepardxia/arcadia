@@ -593,6 +593,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         }
         sidebarActions.closePane = { [weak self] id in self?.closeSplitPane(id) }
         sidebarActions.separatePane = { [weak self] id in self?.separatePane(id) }
+        sidebarActions.paneDevTools = { [weak self] id, command, actionID in
+            guard let self, self.store.visiblePaneTabIDs(in: self.focusedSpaceID, window: self.windowID).contains(id) else { return }
+            self.focusPaneNow(id)
+            guard self.browsers.visibleTabID == id else { return }
+            self.store.recordCommandUse(actionID, profile: self.store.profileID(space: self.focusedSpaceID), window: self.windowID)
+            self.browsers.runDevTools(command)
+        }
         sidebarActions.paneNavigate = { [weak self] id, what in
             guard let self else { return }
             if self.selectedTabID != id { self.store.selectTab(id, window: windowID) }

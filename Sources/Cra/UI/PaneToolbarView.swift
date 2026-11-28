@@ -465,11 +465,17 @@ final class PaneToolbarView: NSView {
             case .captureDivider:
                 return captureDivider
             case .console:
-                return glyph("console", "terminal", help: "Toggle Console (⌥⌘J)", width: 28, iconSize: 14) { $0.actions.performAction("jsConsole") }
+                return glyph("console", "terminal", help: "Toggle Console (⌥⌘J)", width: 28, iconSize: 14) { bar in
+                    if let id = bar.model.tabID { bar.actions.paneDevTools(id, .console, "jsConsole") }
+                }
             case .network:
-                return glyph("network", "network", help: "Toggle Network Panel", width: 28, iconSize: 14) { $0.actions.performAction("networkPanel") }
+                return glyph("network", "network", help: "Toggle Network Panel", width: 28, iconSize: 14) { bar in
+                    if let id = bar.model.tabID { bar.actions.paneDevTools(id, .network, "networkPanel") }
+                }
             case .inspect:
-                return glyph("inspect", "scope", help: "Inspect Element (⌥⌘C)", width: 28, iconSize: 14) { $0.actions.performAction("inspectElement") }
+                return glyph("inspect", "scope", help: "Inspect Element (⌥⌘C)", width: 28, iconSize: 14) { bar in
+                    if let id = bar.model.tabID { bar.actions.paneDevTools(id, .inspect, "inspectElement") }
+                }
             case .pinnedExtension(let id):
                 let e = m.pinned.first { $0.id == id }
                 let b = button("ext:" + id) { ToolbarGlyphButton() }

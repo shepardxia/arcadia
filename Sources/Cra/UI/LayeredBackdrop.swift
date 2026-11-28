@@ -160,7 +160,7 @@ final class LayeredBackdrop {
                                      constant float4 &underlays [[buffer(3)]]) {
       float2 uv = float2(mix(v.uv.y, v.uv.x, p.x), v.uv.y);
       float4 a = background(colors, counts.xy, uv, underlays.xy);
-      if (counts.z > 0) {
+      if (counts.z > 0 && p.y > 0) {
         float4 b = background(colors + counts.x + counts.y, counts.zw, uv, underlays.zw);
         a = mix(a, b, p.y);
       }

@@ -3523,7 +3523,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         guard EaselFiles.add(picture: png, to: id, source: source) else { return }
         CraLog.note("capture sent to an easel, which now holds \(EaselFiles.current(id).items.count) items")
         let url = Easel(id: id).url
-        if let tab = store.allTabs().first(where: { $0.tab?.url == url }) {
+        // Prefer the copy in this Space. Standalone windows can only select their
+        // own tabs, even if the same Easel is open elsewhere.
+        let local = store.visibleTabs(in: focusedSpaceID).first { $0.tab?.url == url }
+        let tab = local ?? store.profileTabs(window: windowID).first { $0.tab?.url == url }
+        if let tab {
             // An easel open in a tab took the capture on its canvas (EaselFiles.add): unloading it
             // would save what it showed before over the file. One asleep opens from the file.
             if EaselFiles.canvas(for: id) == nil { browsers.unload(tab.id) }

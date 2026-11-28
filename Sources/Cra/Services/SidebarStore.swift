@@ -1120,7 +1120,7 @@ final class SidebarStore {
 
     /// A Little Window closed: its page goes to the Library like a closed tab
     /// (Arc archives Little Arcs with source `littleArc`). It never had a
-    /// sidebar slot, so `sourceSpaceID` is nil and restore uses the focused space.
+    /// sidebar slot, so restoration prefers the focused Space on its profile.
     func archiveLittleWindowPage(url: String, title: String, reason: ArchiveReason = .manual, profile: UUID? = nil) {
         let it = SidebarItem.tab(url, title: title, parent: nil)
         var entry = ArchivedItem(archivedAt: clock.now, reason: reason, sourceSpaceID: nil, wasPinned: false, item: it, fromLittleWindow: true)
@@ -2752,7 +2752,15 @@ final class SidebarStore {
         let entry = archive.remove(at: idx)
         var it = entry.item
         let current = focusedSpaceID(window: targetWindow)
-        let sid = entry.sourceSpaceID.flatMap { spaces[$0] != nil && (!isStandalone(space: $0) || $0 == current) ? $0 : nil } ?? current
+        let sid: UUID
+        if let source = entry.sourceSpaceID, spaces[source] != nil, source == current || !isStandalone(space: source) {
+            sid = source
+        } else if let profileKey = entry.sourceProfileKey, profileKey != CommandBarProfileScope.key(profileID(space: current)),
+                  let matching = orderedSpaces.first(where: { CommandBarProfileScope.key(profileID(space: $0.id)) == profileKey }) {
+            sid = matching.id
+        } else {
+            sid = current
+        }
         let space = spaces[sid]!
         // Back into the folder it was closed from, if that's still in the space.
         let folder = entry.sourceFolderID.flatMap { items[$0]?.isFolder == true && isInSpace($0, sid) ? $0 : nil }

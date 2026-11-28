@@ -364,7 +364,7 @@ enum ArcImporter {
                 let split = ImportedSplit(orientation: (layout["layoutOrientation"] as? String).flatMap(SplitOrientation.init(rawValue:)) ?? .horizontal,
                                           focusIndex: panes.firstIndex { $0.0 == layout["focusItemID"] as? String },
                                           widths: panes.map { widths[$0.0] }, icon: icon(layout))
-                return ImportedItem(customTitle: custom, pageTitle: "Split", split: split, children: panes.map { $0.1 }, createdAt: created)
+                return ImportedItem(customTitle: custom, pageTitle: "Split", split: split, children: panes.map { $0.1 }, createdAt: created, arcItemID: id)
             }
             if let group = dataDict["tabGroup"] as? [String: Any] {
                 let children = childIDs.compactMap(convert)
@@ -852,6 +852,9 @@ extension SidebarStore {
                         row.title == it.customTitle && children(of: row.id).map { $0.tab?.savedURL ?? $0.tab?.url } == urls
                     }) {
                         let existing = priorSplits.remove(at: index)
+                        if let source = it.arcItemID, let focus = focusedPane(of: existing, selected: nil) {
+                            importedTabs[source, default: []].append(focus)
+                        }
                         for (pane, id) in zip(it.children.filter { $0.url != nil }, existing.children) {
                             if let source = pane.arcItemID { importedTabs[source, default: []].append(id) }
                         }
@@ -871,6 +874,9 @@ extension SidebarStore {
                         if index == layout.focusIndex { data.focusTabID = id }
                     }
                     self.items[row.id]?.data = .split(data)
+                    if let source = it.arcItemID, let split = self.items[row.id], let focus = focusedPane(of: split, selected: nil) {
+                        importedTabs[source, default: []].append(focus)
+                    }
                 } else if it.isFolder || it.isTabGroup {
                     let name = it.customTitle ?? it.pageTitle
                     // Re-importing must not duplicate folders: reuse one with the same name.

@@ -3649,7 +3649,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         switch action {
         case .copy?:
             guard let png else { return }
-            PageCommands.copyCapture(png)
+            PageCommands.copyCapture(png, from: little as PageCommandHost? ?? self)
             if let little { little.showToast("Screenshot Copied to Clipboard") } else { showToast("Screenshot Copied to Clipboard") }
         case .save?:
             guard let png else { return }
@@ -3676,7 +3676,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
     private func showEaselCaptureFailure(_ png: Data, in little: LittleWindowController?) {
         let message = "Couldn’t save the screenshot to the Easel"
-        let copy = ShinyToast.Action(title: "Copy Screenshot", run: { PageCommands.copyCapture(png) }, answers: true)
+        let copy = ShinyToast.Action(title: "Copy Screenshot", run: { [weak self, weak little] in
+            guard let host = little as PageCommandHost? ?? self else { return }
+            PageCommands.copyCapture(png, from: host)
+        }, answers: true)
         if let little { little.showToast(message, action: copy) }
         else { showToast(message, action: copy) }
     }
@@ -6870,6 +6873,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     func windowWillClose(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
         pageCapture.cancel()
+        pageCapture.clearPrivateCopy()
         quoteSelection.follow(nil, page: nil) { [weak self] _ in self?.sidebarUI.quoteSelectionPage = nil }
         // A page being made goes with its window: the space it was opened on gets its theme back.
         cancelSpaceCreation()

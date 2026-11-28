@@ -7,6 +7,13 @@ final class PageCaptureSession {
     private(set) var generation: UInt64 = 0
     var request: UUID?
     var overlay: CaptureOverlay?
+    var privateCopyChangeCount: Int?
+
+    func clearPrivateCopy() {
+        let board = AppDelegate.pasteboard
+        if let privateCopyChangeCount, board.changeCount == privateCopyChangeCount { board.clearContents() }
+        privateCopyChangeCount = nil
+    }
 
     func cancel() {
         generation &+= 1

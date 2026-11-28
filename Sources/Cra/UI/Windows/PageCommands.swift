@@ -188,7 +188,7 @@ enum PageCommands {
     }
 
     private static func deliverCapture(_ png: Data, to host: PageCommandHost) {
-        copyCapture(png)
+        copyCapture(png, from: host)
         CaptureSound.play()
         host.showCommandToast("Screenshot Copied to Clipboard", action: ShinyToast.Action(title: "Save") { [weak host] in
             guard let host, let window = host.commandWindow else { return }
@@ -206,12 +206,14 @@ enum PageCommands {
     }
     private static let captureTIFF = CaptureTIFF()
 
-    static func copyCapture(_ png: Data) {
+    static func copyCapture(_ png: Data, from host: PageCommandHost) {
         let item = NSPasteboardItem()
         item.setData(png, forType: .png)
         item.setDataProvider(captureTIFF, forTypes: [.tiff])
         AppDelegate.pasteboard.clearContents()
-        AppDelegate.pasteboard.writeObjects([item])
+        if AppDelegate.pasteboard.writeObjects([item]), host.commandBrowser?.isIncognito == true {
+            host.pageCapture.privateCopyChangeCount = AppDelegate.pasteboard.changeCount
+        }
     }
 
     /// The toast's Save: Arc's "Save Capture Image" panel, in Downloads.

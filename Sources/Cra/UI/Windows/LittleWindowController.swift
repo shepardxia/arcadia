@@ -2149,6 +2149,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     func windowWillClose(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
         clearPermissionRequests()
+        pageCapture.clearPrivateCopy()
         pageCapture.cancel()
         handBackFocus()  // closes that skip windowShouldClose: the page's own window.close()
         extensionsPopover?.performClose(nil)

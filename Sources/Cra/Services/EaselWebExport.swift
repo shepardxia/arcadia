@@ -221,7 +221,10 @@ enum EaselWebExport {
                 if let runs = item.emphasis, !runs.isEmpty {
                     content["type"] = "richText"
                     content["text"] = content.removeValue(forKey: "string")
+                    let textLength = string.utf16.count
                     content["formats"] = runs.flatMap { run -> [JSON] in
+                        guard run.start >= 0, run.start <= textLength, run.length > 0,
+                              run.length <= textLength - run.start else { return [] }
                         let marks = [("bold", run.bold), ("italic", run.italic), ("underline", run.underline),
                                      ("strikethrough", run.strikethrough == true)]
                         var formats: [JSON] = marks.compactMap { name, enabled in

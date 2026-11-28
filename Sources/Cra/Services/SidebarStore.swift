@@ -565,8 +565,10 @@ final class SidebarStore {
         switch command {
         case "editSpace", "deleteSpace", "nextSpace", "previousSpace", "manageSpaces", "changeProfile":
             return !isStandalone(window: window)
-        case "favoriteTab", "newFolder", "resetTab":
+        case "pinTab", "favoriteTab", "newFolder", "resetTab":
             return !isBlank(space: focusedSpaceID(window: window))
+        case "newProfile", "newEasel":
+            return !self.window(window).isIncognito
         default:
             return true
         }

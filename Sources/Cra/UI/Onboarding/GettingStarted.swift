@@ -63,8 +63,19 @@ final class GettingStartedBrowser: NativeBrowser {
 }
 
 private final class LessonHostingView: NSHostingView<ArcBasics> {
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if let window {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if let window {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowVisibilityChanged(_:)),
+                                                   name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        }
         updatePlayback()
     }
 
@@ -78,8 +89,10 @@ private final class LessonHostingView: NSHostingView<ArcBasics> {
         updatePlayback()
     }
 
+    @objc private func windowVisibilityChanged(_ notification: Notification) { updatePlayback() }
+
     private func updatePlayback() {
-        rootView.playlist.setVisible(window != nil && !isHiddenOrHasHiddenAncestor)
+        rootView.playlist.setVisible(window?.occlusionState.contains(.visible) == true && !isHiddenOrHasHiddenAncestor)
     }
 }
 
@@ -183,6 +196,7 @@ private final class LessonPlaylist: ObservableObject {
     }
 
     func setVisible(_ visible: Bool) {
+        guard self.visible != visible else { return }
         self.visible = visible
         updatePlayback()
     }

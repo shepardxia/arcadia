@@ -208,6 +208,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                                             },
                                             onClose: { [weak self] in self?.hideFindBar() }))
         // ⇧ over a link says "in Peek" only where a Shift-click peeks (browserManagerOpensPeek, #689).
+        statusBubble.littleWindowOnOptionCommandClick = { [weak self] in
+            guard let self else { return false }
+            return !self.isIncognito && self.app.store.settings.littleWindowOnOptionCommandClick
+        }
         statusBubble.peekOnShiftClick = { [weak self] in
             guard let self else { return false }
             return !self.isIncognito && self.app.store.settings.peekOnShiftClick

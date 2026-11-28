@@ -7,7 +7,7 @@ import Foundation
 /// (⌘), the address bright and the rest dim.
 public enum LinkPreview {
     public enum Click: Equatable, Sendable {
-        case peek, splitView, newTab
+        case peek, splitView, newTab, littleWindow
     }
 
     /// The preview's text: `emphasis` shows bright between the dim `lead` and `trail`.
@@ -30,11 +30,12 @@ public enum LinkPreview {
     /// `status`: what the page reports for the link (its address). `modifiers`: the keys held now
     /// (AppKit's flags). `peekOnShiftClick`: Settings ▸ Links' Shift-click Peek, false in incognito,
     /// which has no Peek.
-    public static func text(_ status: String, modifiers: UInt, peekOnShiftClick: Bool) -> Text {
-        guard let click = click(status, modifiers: modifiers, peekOnShiftClick: peekOnShiftClick) else {
+    public static func text(_ status: String, modifiers: UInt, peekOnShiftClick: Bool, littleWindowOnOptionCommandClick: Bool = false) -> Text {
+        guard let click = click(status, modifiers: modifiers, peekOnShiftClick: peekOnShiftClick, littleWindowOnOptionCommandClick: littleWindowOnOptionCommandClick) else {
             return Text(lead: "", emphasis: "", trail: shortAddress(status))
         }
         let trail = switch click {
+        case .littleWindow: " in Little Arc"
         case .peek: " in Peek"
         case .splitView: " in Split View"
         case .newTab: " in a new tab"
@@ -45,11 +46,12 @@ public enum LinkPreview {
     /// What a click on a link to `status` with these keys does in Cra, when it is one the preview
     /// names. ⇧ (also ⌥⇧) is a Peek (PeekTrigger), ⌥ and ⌘⌥ a split (LinkSplitClick), ⌘ and ⌘⇧ a
     /// tab. ⌃ makes any click a right-click. Web addresses only: a mail or script link opens in none.
-    public static func click(_ status: String, modifiers: UInt, peekOnShiftClick: Bool) -> Click? {
+    public static func click(_ status: String, modifiers: UInt, peekOnShiftClick: Bool, littleWindowOnOptionCommandClick: Bool = false) -> Click? {
         guard isWebAddress(status) else { return nil }
         let keys = KeyChord.Modifiers(rawValue: modifiers).intersection(relevant)
         if keys.contains(.control) { return nil }
-        if keys == .option || keys == [.option, .command] { return .splitView }
+        if keys == [.option, .command] { return littleWindowOnOptionCommandClick ? .littleWindow : .splitView }
+        if keys == .option { return .splitView }
         if keys.contains(.command) { return .newTab }
         if keys.contains(.shift) { return peekOnShiftClick ? .peek : nil }
         return nil

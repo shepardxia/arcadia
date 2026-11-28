@@ -41,6 +41,7 @@ final class StatusBubbleView: NSView {
     private let bubble = CALayer()
     private let label = NSTextField.sidebarLabel(size: 12, weight: .medium)
     /// Settings ▸ Links' Shift-click Peek for this window's pages; false in incognito (no Peek).
+    var littleWindowOnOptionCommandClick: () -> Bool = { false }
     var peekOnShiftClick: () -> Bool = { true }
     private var modifiers: NSEvent.ModifierFlags = []
     private var flagsMonitor: Any?
@@ -95,7 +96,8 @@ final class StatusBubbleView: NSView {
 
     private func render() {
         let status = overlay.status
-        text = LinkPreview.text(status, modifiers: modifiers.rawValue, peekOnShiftClick: peekOnShiftClick())
+        text = LinkPreview.text(status, modifiers: modifiers.rawValue, peekOnShiftClick: peekOnShiftClick(),
+                                littleWindowOnOptionCommandClick: littleWindowOnOptionCommandClick())
         setVisible(!status.isEmpty)
         guard !status.isEmpty else { return } // Keep the last label on screen during fade-out.
         let paragraph = NSMutableParagraphStyle()

@@ -638,12 +638,16 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         let display = rt.pageWindow?.screen?.colorSpace?.cgColorSpace
         rt.snapshotRequest &+= 1
         let request = rt.snapshotRequest
+        let revision = rt.navigationRevision
         rt.browser.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"jpeg","quality":80,"optimizeForSpeed":true}"#) { [weak self, weak rt] shot, _ in
             DispatchQueue.global(qos: .utility).async {
                 let image = shot.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
                     .flatMap { $0["data"] as? String }.flatMap { Data(base64Encoded: $0) }.flatMap { Self.thumbnail(fromViewport: $0, aspect: aspect, display: display) }
                 DispatchQueue.main.async {
-                    if let image, let rt, self?.runtimes[id] === rt, rt.snapshotRequest == request { rt.snapshot = image }
+                    if let image, let self, let rt, self.currentPageRuntime(rt.browser) === rt,
+                       rt.navigationRevision == revision, rt.snapshotRequest == request {
+                        rt.snapshot = image
+                    }
                     completion?()
                 }
             }

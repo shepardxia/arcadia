@@ -1304,6 +1304,7 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard !textView.hasMarkedText() else { return false }
         switch selector {
         case #selector(NSResponder.insertNewline(_:)): endEditing(commit: true)
         // A field editor reads Esc as complete: (word completion), ⌘. as cancelOperation:.

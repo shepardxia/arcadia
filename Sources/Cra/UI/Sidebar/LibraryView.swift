@@ -811,6 +811,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard !textView.hasMarkedText() else { return false }
         if selector == #selector(NSResponder.cancelOperation(_:)) {
             if !query.isEmpty {
                 field.stringValue = ""

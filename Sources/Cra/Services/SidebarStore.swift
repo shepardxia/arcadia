@@ -2399,6 +2399,10 @@ final class SidebarStore {
     func peekedTabs(in folder: UUID, window: UUID? = nil) -> [SidebarItem] {
         items.observe(folder)
         guard case .peeked(let ids) = untrackedWindow(window)[folder: folder] else { return [] }
+        if ids.count == 1, let id = ids.first {
+            guard let tab = items[id], tab.isTab, folderChain(of: id).contains(folder) else { return [] }
+            return [tab]
+        }
         let peeked = Set(ids)
         return tabs(under: folder).filter { peeked.contains($0.id) }
     }

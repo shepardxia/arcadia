@@ -1902,7 +1902,10 @@ final class FolderRowView: SidebarRowView, NSTextFieldDelegate {
     private func toggleFolder() -> Bool {
         guard let m = model, let list else { return false }
         if m.editing { commitRename() }
-        list.store.setExpanded(m.id, FolderPeek.clickOpens(expanded: m.expanded, peeked: m.peeked), window: list.ui.windowID)
+        let window = list.ui.windowID
+        let expanded = list.store.isExpanded(m.id, window: window)
+        let peeked = !expanded && !list.store.peekedTabs(in: m.id, window: window).isEmpty
+        list.store.setExpanded(m.id, FolderPeek.clickOpens(expanded: expanded, peeked: peeked), window: window)
         return true
     }
 

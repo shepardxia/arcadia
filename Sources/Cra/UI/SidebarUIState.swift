@@ -162,10 +162,7 @@ final class SidebarUIState {
     func beginSpaceSettle() -> Int {
         spaceSettling = true
         settleGeneration &+= 1
-        let generation = settleGeneration
-        // A spring cut short may never report back: don't leave the strip ignoring clicks.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.endSpaceSettle(generation) }
-        return generation
+        return settleGeneration
     }
 
     /// An earlier settle ending late leaves a newer one alone.

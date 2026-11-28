@@ -196,8 +196,17 @@ final class SpacePagerView: NSView {
         pendingVelocity = 0
         place(index: index, offset: x)
         awaitingFirstSettleFrame = true
-        ownSettle = ui.beginSpaceSettle()
+        let generation = ui.beginSpaceSettle()
+        ownSettle = generation
         guard window != nil else { finishSpring(); return }
+        // A hidden window may stop receiving display frames before the strip lands.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self, weak ui] in
+            if let self {
+                if self.ownSettle == generation { self.finishSpring() }
+            } else {
+                ui?.endSpaceSettle(generation)
+            }
+        }
         if link == nil {
             let l = displayLink(target: self, selector: #selector(step))
             l.add(to: .main, forMode: .common)

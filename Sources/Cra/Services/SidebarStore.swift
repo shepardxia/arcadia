@@ -1600,7 +1600,10 @@ final class SidebarStore {
         guard let anchorPane = paneID(for: tabID, in: items[split.id] ?? split),
               let idx = items[split.id]?.children.firstIndex(of: anchorPane) else { return nil }
         var tab = SidebarItem.tab(url, title: title, parent: split.id)
-        tab.data = .tab({ var t = TabData(url: url, title: title); t.activeTabBeforeCreationID = tabID; return t }())
+        var page = TabData(url: url, title: title)
+        page.activeTabBeforeCreationID = tabID
+        if !url.isEmpty, isPinned(split.id) { page.makeCurrentPageHome() }
+        tab.data = .tab(page)
         items[tab.id] = tab
         var sp = items[split.id]!
         if let orientation, sp.children.count == 1, var data = sp.split {

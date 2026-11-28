@@ -524,9 +524,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         }
         sidebarActions.closeCreationPanels = { [weak self] in self?.closeCreationPanels() }
         sidebarActions.newSpaceWith = { [weak self] ids in
-            self?.beginSpaceCreation { space in
+            guard let self else { return }
+            let source = focusedSpaceID
+            beginSpaceCreation { [weak self] space in
                 guard let self else { return }
-                for id in ids { self.store.moveTab(id, toSpace: space, window: self.windowID) }
+                self.store.movePickedTabs(ids, toSpace: space, window: self.windowID, from: source)
                 self.sidebarUI.clearPicks()
             }
         }

@@ -1442,6 +1442,7 @@ final class ShellView: NSView {
 
     @objc private func stepSidebarSlide(_ link: CADisplayLink) {
         guard let s = sidebarSlide else { return finishSidebarSlide() }
+        sampleSlidingPage()
         let t = link.targetTimestamp - s.start
         guard t < s.duration else { return finishSidebarSlide() }
         let p = SidebarMotion.progress(at: t, duration: s.duration)
@@ -1473,19 +1474,13 @@ final class ShellView: NSView {
 
     /// Logged as "sidebar slide: page moved N pt" for the sidebar-slide scenario.
     private var slidingPage: SidebarSlidePage?
-    private var slideSampler: Timer?
     /// The completed slide's page drift, so a transition-specific readout can identify its own slide.
     private(set) var lastSidebarSlidePageDrift: Int?
 
     private func startSlideReadout() {
-        slideSampler?.invalidate()
         slidingPage = SidebarSlidePage()
         lastSidebarSlidePageDrift = nil
-        let timer = Timer(timeInterval: 1.0 / 240, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.sampleSlidingPage() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        slideSampler = timer
+        sampleSlidingPage()
     }
 
     private func sampleSlidingPage() {
@@ -1496,8 +1491,6 @@ final class ShellView: NSView {
 
     private func endSlideReadout() {
         sampleSlidingPage()
-        slideSampler?.invalidate()
-        slideSampler = nil
         if let slide = slidingPage, !slide.isEmpty {
             let drift = Int(slide.drift.rounded())
             lastSidebarSlidePageDrift = drift

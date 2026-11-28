@@ -713,7 +713,8 @@ final class SidebarTopBarView: NSView {
             c.removeFromSuperview()
             chevron = nil
         }
-        (chevron as? DevMenuChevron)?.tint = colors.isDark && active ? .white.withAlphaComponent(0.59) : colors.glyph
+        let activeChevronInk: NSColor = colors.isDark ? .white.withAlphaComponent(0.59) : .black.withAlphaComponent(0.57)
+        (chevron as? DevMenuChevron)?.tint = active ? activeChevronInk : colors.glyph
         pill.isHidden = !compact
         if !compact { pill.endEditing(commit: false) }
         if compact, let peek {

@@ -1358,8 +1358,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         tooltipTimer?.invalidate(); hideTooltip()
         closePopup()
         let prefill = hasPage ? currentURL : nil
-        // Suggestions come from the normal profile even when an incognito window was in front.
-        app.useNormalWindow()
+        // A standalone Little Window uses a normal profile. A Peek belongs to its browser window.
+        if !isPeek { app.useNormalWindow() }
         commandBar.theme = store.space(state.targetSpaceID)?.theme.shown
         commandBar.focusedSpaceID = state.targetSpaceID
         commandBar.spaceShown = isPeek ? nil : state.targetSpaceID
@@ -1503,9 +1503,17 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         case .switchToTab(let id):
             guard store.item(id)?.isTab == true else { return }
             store.recordQuerySelection(query: query, target: s.url ?? "", profile: state.profileID, window: historyWindow)
-            app.useNormalWindow()
-            store.selectTab(id)
-            app.main.showWindow(nil)
+            let space = store.isInSpace(id, state.targetSpaceID) ? state.targetSpaceID : store.spaceID(ofItem: id)
+            guard let space else { return }
+            let destination: MainWindowController
+            if let parent = peekParent, parent.focusedSpaceID == space {
+                destination = parent
+            } else {
+                guard !store.isStandalone(space: space) else { return }
+                destination = app.useNormalWindow(forSpace: space)
+            }
+            store.selectTab(id, window: destination.windowID)
+            destination.showWindow(nil)
         case .archived(let id):
             app.restoreArchivedTab(id, from: nil)
         case .navigate:
@@ -1523,7 +1531,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             // A Peek's follows the window it covers, and an incognito space switches the window
             // as before.
             if isPeek || store.isIncognito(space: id) {
-                store.focusSpace(id)
+                store.focusSpace(id, window: peekParent?.windowID)
             } else {
                 target.pick(id)
             }

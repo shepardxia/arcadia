@@ -211,25 +211,23 @@
 
   function renderInlineRuns(block, paragraph, formats) {
     const inlineFormats = formats.filter((format) => !BLOCK_FORMATS.has(format.type) && overlaps(format, paragraph));
-    let runStart = 0;
-    while (runStart < paragraph.text.length) {
-      const active = inlineFormats.filter((format) => covers(format, paragraph.location + runStart));
-      let runEnd = runStart + 1;
-      while (runEnd < paragraph.text.length && sameFormats(active, inlineFormats.filter((format) => covers(format, paragraph.location + runEnd)))) {
-        runEnd += 1;
-      }
-      block.appendChild(renderRun(paragraph.text.slice(runStart, runEnd), active));
-      runStart = runEnd;
+    const boundaries = new Set([0, paragraph.text.length]);
+    for (const format of inlineFormats) {
+      const start = format.location - paragraph.location;
+      boundaries.add(Math.max(0, start));
+      boundaries.add(Math.min(paragraph.text.length, start + format.length));
+    }
+    const offsets = Array.from(boundaries).sort((a, b) => a - b);
+    for (let i = 1; i < offsets.length; i++) {
+      const start = offsets[i - 1];
+      const active = inlineFormats.filter((format) => covers(format, paragraph.location + start));
+      block.appendChild(renderRun(paragraph.text.slice(start, offsets[i]), active));
     }
     return block;
   }
 
   function covers(range, position) {
     return position >= range.location && position < range.location + range.length;
-  }
-
-  function sameFormats(a, b) {
-    return a.length === b.length && a.every((format, index) => format === b[index]);
   }
 
   function renderRun(text, formats) {

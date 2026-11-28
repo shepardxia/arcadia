@@ -110,11 +110,13 @@ body {
 }
 
 .richtext p,
+.richtext li,
 .richtext h1,
 .richtext h2,
 .richtext h3 {
   margin: 0;
   min-height: 1.4em;
+  white-space: pre-wrap;
   overflow-wrap: break-word;
 }
 

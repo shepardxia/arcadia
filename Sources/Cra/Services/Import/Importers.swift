@@ -24,6 +24,9 @@ struct ImportedItem {
     /// The source's list a favorite came from, when it isn't its space's (Arc: the Top Apps
     /// container a space shows or borrows). The favorites tile counts each list once.
     var favoritesList: String?
+    var arcItemID: String?
+    var referrerID: String?
+    var activeBeforeCreationID: String?
     var unread = false
     var folderSymbol: FolderSymbol?
 }
@@ -292,7 +295,8 @@ enum ArcImporter {
                 }
                 return ImportedItem(customTitle: custom, pageTitle: tab["savedTitle"] as? String ?? "", url: u, createdAt: created,
                                     faviconPath: faviconFile(forItemID: id), liveItemURL: tagged(tab["liveItemID"], "url"),
-                                    unread: it["isUnread"] as? Bool ?? false)
+                                    arcItemID: id, referrerID: tab["referrerID"] as? String,
+                                    activeBeforeCreationID: tab["activeTabBeforeCreationID"] as? String, unread: it["isUnread"] as? Bool ?? false)
             }
             if let list = dataDict["list"] as? [String: Any] {
                 let symbol = icon(list).symbol.flatMap { name in FolderSymbol.allCases.first { $0.spaceSymbol == name } }
@@ -699,6 +703,8 @@ extension SidebarStore {
             return (try? FileManager.default.copyItem(atPath: src, toPath: dst.path)) != nil ? key : nil
         }
 
+        var importedTabs: [String: [UUID]] = [:]
+        var relatedTabs: [(id: UUID, referrer: String?, previous: String?)] = []
         func insertTab(_ it: ImportedItem, url: String, parent: UUID, pinned: Bool) -> UUID {
             var tab = SidebarItem.tab(url, title: it.pageTitle, parent: parent)
             tab.title = it.customTitle
@@ -714,6 +720,10 @@ extension SidebarStore {
                 tab.data = .tab(t)
             }
             insertItem(tab, into: parent, at: nil)
+            if let source = it.arcItemID { importedTabs[source, default: []].append(tab.id) }
+            if it.referrerID != nil || it.activeBeforeCreationID != nil {
+                relatedTabs.append((tab.id, it.referrerID, it.activeBeforeCreationID))
+            }
             result.tabs += 1
             return tab.id
         }
@@ -765,8 +775,8 @@ extension SidebarStore {
                     }
                     insert(it.children, into: folder.id, skip: existingURLs(under: folder.id), pinned: pinned)
                 } else if let url = it.url, !skip.contains(url) {
-                    // Each member of a Today group is a distinct tab, including repeated URLs.
-                    if self.items[parent]?.isTabGroup != true { skip.insert(url) }
+                    // Arc rows have distinct IDs even when they share an address.
+                    if it.arcItemID == nil && self.items[parent]?.isTabGroup != true { skip.insert(url) }
                     _ = insertTab(it, url: url, parent: parent, pinned: pinned)
                 }
             }
@@ -832,6 +842,21 @@ extension SidebarStore {
             insert(sp.favorites, into: favorites, skip: existingURLs(under: favorites), pinned: true)
             insert(sp.pinned, into: space.pinnedContainerID, skip: existingURLs(under: space.pinnedContainerID), pinned: true)
             insert(sp.today, into: space.todayContainerID, skip: existingURLs(under: space.todayContainerID), pinned: false)
+        }
+        // Arc records opener relationships by item ID. A link can precede its opener
+        // in the sidebar, so resolve both only after every Space has been imported.
+        for relation in relatedTabs {
+            guard var tab = items[relation.id]?.tab else { continue }
+            let space = self.spaceID(ofItem: relation.id)
+            let profile = profileDirectoryName(item: relation.id)
+            func resolve(_ source: String?) -> UUID? {
+                guard let source, let choices = importedTabs[source] else { return nil }
+                if let space, let local = choices.first(where: { $0 != relation.id && isInSpace($0, space) }) { return local }
+                return choices.first { $0 != relation.id && profileDirectoryName(item: $0) == profile }
+            }
+            tab.referrerID = resolve(relation.referrer)
+            tab.activeTabBeforeCreationID = resolve(relation.previous)
+            items[relation.id]?.data = .tab(tab)
         }
         for id in replacing { deleteSpace(id) }
 

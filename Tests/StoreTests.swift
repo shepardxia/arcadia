@@ -183,6 +183,9 @@ enum StoreTests {
         expect(composition.store.integrityProblems().isEmpty, "the imported sidebar is sound")
         let importedWork = composition.store.orderedSpaces.first { $0.title == "Work" }!
         let importedHome = composition.store.orderedSpaces.first { $0.title == "Home" }!
+        let today = composition.store.children(of: importedHome.todayContainerID)
+        expect(today[0].tab?.referrerID == today[1].id && today[0].tab?.activeTabBeforeCreationID == today[2].id,
+               "an imported tab remembers its opener and its previously active tab even when listed first")
         let reading = composition.store.children(of: importedHome.pinnedContainerID).first { $0.isFolder }!
         let blog = composition.store.children(of: reading.id).first { $0.title == "My blog" }!
         expect(reading.folderSymbol == .star && blog.isUnread && blog.tab?.homeTitle == "Blog",

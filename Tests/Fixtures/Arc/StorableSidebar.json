@@ -215,6 +215,8 @@
       "data": {
        "tab": {
         "savedURL": "https://example.com/today/1",
+        "referrerID": "home-t2",
+        "activeTabBeforeCreationID": "home-t3",
         "savedTitle": "Today 1",
         "savedMuteStatus": "allowAudio",
         "timeLastActiveAt": 800000000.0

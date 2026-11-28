@@ -155,7 +155,7 @@ enum SidebarMenus {
     private static func moveToItems(_ menu: NSMenu, _ ids: [UUID], list: SpaceListView) {
         let store = list.store, ui = list.ui, actions = list.actions
         let sub = submenu(menu, "Move to")
-        let own = ids.first.flatMap { store.spaceID(ofItem: $0) }
+        let own = ids.first.flatMap { store.spaceID(ofItem: $0, window: ui.windowID) }
         for s in store.orderedSpaces {
             add(sub, SpaceMenuTitle.plain(s.labeled), on: s.id == own) {
                 guard s.id != own else { return }
@@ -218,7 +218,7 @@ enum SidebarMenus {
                 case "moveTo":
                     // Arc: the spaces, the picks' own checked, then New Space… (which takes them along).
                     let sub = submenu(menu, title)
-                    let own = store.spaceID(ofItem: ids[0])
+                    let own = store.spaceID(ofItem: ids[0], window: ui.windowID)
                     for s in store.orderedSpaces {
                         add(sub, SpaceMenuTitle.plain(s.labeled), on: s.id == own) {
                             guard s.id != own else { return }
@@ -286,7 +286,7 @@ enum SidebarMenus {
         menu.addItem(.separator())
         if let pasted = SpaceListView.link(on: .general) {
             add(menu, "Paste as New Tab") {
-                guard let sid = store.spaceID(ofItem: id), store.item(id)?.isFolder == true else { return }
+                guard let sid = store.spaceID(ofItem: id, window: ui.windowID), store.item(id)?.isFolder == true else { return }
                 store.createTab(url: pasted.url, title: pasted.title, in: sid, select: false, parent: id, index: 0, window: ui.windowID)
                 store.setExpanded(id, true, window: list.ui.windowID)
             }
@@ -297,7 +297,7 @@ enum SidebarMenus {
             store.setExpanded(id, true, window: list.ui.windowID)
             ui.renamingID = f.id
         }
-        if let sid = store.spaceID(ofItem: id), !store.isStandalone(space: sid) {
+        if let sid = store.spaceID(ofItem: id, window: ui.windowID), !store.isStandalone(space: sid) {
             add(menu, "Turn “\(item.displayTitle)” into Space") {
                 guard let owner = store.spaceOrder.firstIndex(of: sid) else { return }
                 store.turnFolderIntoSpace(id, at: owner + 1, window: ui.windowID)

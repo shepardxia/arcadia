@@ -5534,15 +5534,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         tabSwitcher.highlight = theme.switcherHighlight(dark: dark)
         tabSwitcher.palette = theme.palette
         tabSwitcher.cycle(delta, event: event) { tabSwitcherItems(allSpaces: allSpaces) }
-        // The pages on screen are the freshest thumbnails there are: retake them for their card
-        // (every pane of a split on screen).
-        guard tabSwitcher.isOpen else { return }
-        for current in browsers.visibleTabIDs {
-            browsers.captureSnapshot(current) { [weak self] in
-                guard let self else { return }
-                self.tabSwitcher.updateSnapshot(current, self.browsers.runtime(for: current)?.snapshot?.switcher)
-            }
-        }
     }
 
     private func tabSwitcherItems(allSpaces: Bool) -> [TabSwitcher.Item] {
@@ -5572,6 +5563,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         if tabSwitcherPanel.parent !== window { window.addChildWindow(tabSwitcherPanel, ordered: .above) }
         positionTabSwitcherPanel(in: window)
         tabSwitcherPanel.orderFront(nil)
+        // The pages on screen are the freshest thumbnails there are: retake them for their card
+        // (every pane of a split on screen).
+        for current in browsers.visibleTabIDs where tabSwitcher.items.contains(where: { card in
+            card.id == current || card.panes.contains { $0.id == current }
+        }) {
+            browsers.captureSnapshot(current) { [weak self] in
+                guard let self else { return }
+                self.tabSwitcher.updateSnapshot(current, self.browsers.runtime(for: current)?.snapshot?.switcher)
+            }
+        }
     }
 
     private func positionTabSwitcherPanel(in window: NSWindow) {

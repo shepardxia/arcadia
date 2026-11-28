@@ -2873,7 +2873,7 @@ final class DividerRowView: SidebarRowView {
         if show, clear == nil, let list {
             let b = ClearButton(colors: colors) { [weak list] in
                 guard let list else { return }
-                list.store.clearToday(list.spaceID, playing: list.ui.audibleTabIDs)
+                list.store.clearToday(list.spaceID, playing: list.ui.audibleTabIDs, window: list.ui.windowID)
             }
             b.alphaValue = 0
             addSubview(b)

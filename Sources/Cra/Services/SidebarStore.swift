@@ -3259,8 +3259,9 @@ final class SidebarStore {
 
     /// Arc's Clear on Today (`TodayClear`): the tab each window has on screen in this space and
     /// the tabs in `playing` (the speaker's audible set) stay, with the split or group they're in.
-    func clearToday(_ sid: UUID? = nil, playing: Set<UUID>) {
-        archiveTabs(todayClearing(sid, playing: playing), reason: .clear)
+    func clearToday(_ sid: UUID? = nil, playing: Set<UUID>, window: UUID? = nil) {
+        let space = sid ?? focusedSpaceID(window: window)
+        archiveTabs(todayClearing(space, playing: playing), reason: .clear, window: window)
     }
 
     /// Whether Clear on Today would archive anything now: the Tabs menu dims Clear Today when not

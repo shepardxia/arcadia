@@ -31,6 +31,10 @@ public enum LinkDestination: Codable, Hashable {
     /// A Little Window in the space in use.
     public static let littleWindowInUse = LinkDestination.littleWindow(space: nil)
 
+    public func targets(space id: UUID) -> Bool {
+        self == .space(id) || self == .littleWindow(space: id)
+    }
+
     public var isLittleWindow: Bool {
         if case .littleWindow = self { return true }
         return false

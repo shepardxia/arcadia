@@ -2118,6 +2118,8 @@ final class SidebarStore {
         var space: Space
         var spaceIndex: Int
         var expandedIn: Set<UUID>
+        var removedRoutes: [(offset: Int, element: LinkRoute)] = []
+        var removedDefault: LinkDestination? = nil
         var peekedByWindow: [UUID: [UUID]]
         var selected: [UUID: UUID]
         var date: Date
@@ -2243,6 +2245,8 @@ final class SidebarStore {
         let privateFavorites = edit.space.favoritesContainerID
         edit.space = space
         edit.space.favoritesContainerID = privateFavorites
+        edit.removedRoutes = settings.linkRoutes.enumerated().filter { $0.element.destination.targets(space: space.id) }
+        edit.removedDefault = settings.defaultLinkDestination.targets(space: space.id) ? settings.defaultLinkDestination : nil
         deleteSpace(space.id)
         restoredFolders.append(edit)
         folderRedoTreeVersion = items.treeChangeCount
@@ -2259,6 +2263,13 @@ final class SidebarStore {
     func redoFolderConversion(window: UUID) {
         guard canRedoFolderConversion(window: window), let edit = restoredFolders.popLast() else { return }
         applyFolderConversion(edit, window: window)
+        for (index, route) in edit.removedRoutes where !settings.linkRoutes.contains(where: { $0.id == route.id }) {
+            let insertion = min(index, settings.linkRoutes.count)
+            settings.linkRoutes.insert(route, at: insertion)
+        }
+        if let destination = edit.removedDefault, settings.defaultLinkDestination == .mostRecentSpace {
+            settings.defaultLinkDestination = destination
+        }
         folderRedoTreeVersion = items.treeChangeCount
     }
 
@@ -3446,6 +3457,10 @@ final class SidebarStore {
     func deleteSpace(_ id: UUID) {
         guard spaceOrder.count > 1, spaceOrder.contains(id), let space = spaces[id] else { return }
         invalidateTidySpace(id)
+        if settings.linkRoutes.contains(where: { $0.destination.targets(space: id) }) {
+            settings.linkRoutes.removeAll { $0.destination.targets(space: id) }
+        }
+        if settings.defaultLinkDestination.targets(space: id) { settings.defaultLinkDestination = .mostRecentSpace }
         // Keep the last visible name for older archive records and Spaces renamed since closure.
         for i in archive.indices where archive[i].sourceSpaceID == id && archive[i].sourceSpaceTitle != space.title {
             archive[i].sourceSpaceTitle = space.title

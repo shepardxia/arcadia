@@ -186,8 +186,8 @@ final class FavoritePreviewCard {
         }
         switch SidebarTabPreview.card(for: target.favorite) {
         case .calendar, .notionCalendar, .outlookCalendar:
-            // Arc's card shows its timeline whether or not the fetch worked; Cra waits for a first answer.
-            guard let state = calendarState(target) else { return nil }
+            // Show the timeline during the first fetch; contentChanged fills in the events.
+            let state = calendarState(target) ?? LiveCalendarClient.State()
             let service = SidebarTabPreview.card(for: target.favorite) == .outlookCalendar ? "Outlook" : "Google Calendar"
             return AnyView(CalendarPreviewView(state: state, now: Date(), service: service, actions: calendarActions(target)))
         case .outlookMail:

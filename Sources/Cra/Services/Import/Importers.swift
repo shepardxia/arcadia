@@ -781,6 +781,7 @@ extension SidebarStore {
 
         func insert(_ items: [ImportedItem], into parent: UUID, skip: Set<String>, pinned: Bool) {
             var skip = skip
+            var priorTabs = !skip.isEmpty && items.contains { $0.arcItemID != nil } ? children(of: parent).filter(\.isTab) : []
             var priorFolders = items.contains { $0.isFolder && $0.arcItemID != nil } ? children(of: parent).filter(\.isFolder) : []
             var priorSplits = items.contains { $0.split != nil } ? children(of: parent).filter(\.isSplit) : []
             for it in items {
@@ -796,7 +797,10 @@ extension SidebarStore {
                     if let index = priorSplits.firstIndex(where: { row in
                         row.title == it.customTitle && children(of: row.id).map { $0.tab?.savedURL ?? $0.tab?.url } == urls
                     }) {
-                        priorSplits.remove(at: index)
+                        let existing = priorSplits.remove(at: index)
+                        for (pane, id) in zip(it.children.filter { $0.url != nil }, existing.children) {
+                            if let source = pane.arcItemID { importedTabs[source, default: []].append(id) }
+                        }
                         continue
                     }
                     var row = SidebarItem.split(parent: parent)
@@ -829,9 +833,19 @@ extension SidebarStore {
                     }
                     insert(it.children, into: folder.id, skip: existingURLs(under: folder.id), pinned: pinned)
                     restoreFolder(it, folder: folder.id)
-                } else if let url = it.url, !skip.contains(url) {
-                    // Arc rows have distinct IDs even when they share an address.
-                    if it.arcItemID == nil && self.items[parent]?.isTabGroup != true { skip.insert(url) }
+                } else if let url = it.url {
+                    if let source = it.arcItemID {
+                        // Match each existing sibling once. Another row or nested pane can have the same URL.
+                        func matches(_ row: SidebarItem) -> Bool { row.tab?.savedURL == url || row.tab?.url == url }
+                        if let index = priorTabs.firstIndex(where: { matches($0) && $0.title == it.customTitle })
+                            ?? priorTabs.firstIndex(where: matches) {
+                            importedTabs[source, default: []].append(priorTabs.remove(at: index).id)
+                            continue
+                        }
+                    } else {
+                        guard !skip.contains(url) else { continue }
+                        if self.items[parent]?.isTabGroup != true { skip.insert(url) }
+                    }
                     _ = insertTab(it, url: url, parent: parent, pinned: pinned)
                 }
             }

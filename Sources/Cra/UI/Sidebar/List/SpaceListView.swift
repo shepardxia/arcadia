@@ -323,6 +323,7 @@ final class SpaceListView: NSView, SidebarDragSource {
         }
         let window = ui.windowID
         let drop = ui.listDrop
+        let movingRows = Set(drop.map(movingItems(for:)) ?? [])
         let picks = ui.multiSelection
         let renaming = ui.renamingID
         let focusID = ui.keyboardFocusID
@@ -350,7 +351,7 @@ final class SpaceListView: NSView, SidebarDragSource {
             guard let drop else { return DropDecor() }
             var d = DropDecor()
             d.nudge = drop.rowAbove == id ? -SidebarListMetrics.nudge : (drop.rowBelow == id ? SidebarListMetrics.nudge : 0)
-            d.dimmed = drop.draggedID == id || (picks.count > 1 && picks.contains(drop.draggedID) && picks.contains(id))
+            d.dimmed = movingRows.contains(id)
             switch drop.target {
             case .into(let t)? where t == id:
                 d.badge = store.item(id)?.isFolder == true ? .init(symbol: "folder", label: "Move to Folder") : .init(symbol: "rectangle.split.3x1", label: "Add to Split")
@@ -1378,6 +1379,18 @@ final class SpaceListView: NSView, SidebarDragSource {
         if ui.listDrop != nil { ui.listDrop = nil }
     }
 
+    private func movingItems(for drop: SidebarListDrop) -> [UUID] {
+        guard !drop.isLink else { return [] }
+        switch drop.target {
+        case .split?:
+            return [drop.draggedID]
+        case .into(let target)? where store.item(target)?.isSplit == true:
+            return [drop.draggedID]
+        default:
+            return ui.group(for: drop.draggedID, in: store)
+        }
+    }
+
     func performDrop(_ info: NSDraggingInfo) -> Bool {
         autoscroller.stop()
         if let link = draggedLink(info) {
@@ -1400,15 +1413,7 @@ final class SpaceListView: NSView, SidebarDragSource {
         // leaves the window that showed it and opens here; this window comes forward, so its page
         // moves in at once.
         let before = store.selectedTabID(window: ui.windowID)
-        let moved: [UUID]
-        switch drop.target {
-        case .split?:
-            moved = [id]
-        case .into(let target)? where store.item(target)?.isSplit == true:
-            moved = [id]
-        default:
-            moved = ui.group(for: id, in: store)
-        }
+        let moved = movingItems(for: drop)
         applyDrop(drop)
         // Another picked tab may be open in a third window. Transfer the grabbed tab last
         // so it remains selected when both pages arrive.

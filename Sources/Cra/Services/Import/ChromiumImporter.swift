@@ -200,9 +200,16 @@ enum ChromiumImporter {
                 var row = ImportedItem(pageTitle: nav.title, url: nav.url, sessionTabID: id)
                 let keys = t.navs.keys.sorted()
                 if let index, let current = keys.firstIndex(of: index) {
-                    let first = max(0, current - 6)
-                    let entries = keys[first...min(current + 6, keys.count - 1)].compactMap { t.navs[$0] }
-                    if entries.count > 1 && entries.allSatisfy({ !$0.entry.isEmpty && ImportedAddress.keeps($0.url) }) {
+                    func canRestore(_ position: Int) -> Bool {
+                        guard let page = t.navs[keys[position]] else { return false }
+                        return !page.entry.isEmpty && ImportedAddress.keeps(page.url)
+                    }
+                    // A new-tab or browser-only page bounds traversal on its side of the current page.
+                    var first = current, last = current
+                    while first > max(0, current - 6), canRestore(first - 1) { first -= 1 }
+                    while last < min(current + 6, keys.count - 1), canRestore(last + 1) { last += 1 }
+                    let entries = keys[first...last].compactMap { t.navs[$0] }
+                    if first < last && canRestore(current) {
                         func word(_ n: Int) -> Data { withUnsafeBytes(of: UInt32(n).littleEndian) { Data($0) } }
                         var payload = word(entries.count)
                         for entry in entries { payload.append(entry.entry) }

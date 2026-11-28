@@ -176,8 +176,14 @@ final class EaselTile: NSView {
     override func mouseDown(with event: NSEvent) { downAt = event.locationInWindow }
     override func mouseUp(with event: NSEvent) {
         defer { downAt = nil }
-        guard downAt != nil, let entry, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        guard downAt != nil, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        _ = accessibilityPerformPress()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let entry, !isHiddenOrHasHiddenAncestor else { return false }
         open(entry)
+        return true
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

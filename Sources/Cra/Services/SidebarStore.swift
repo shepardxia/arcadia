@@ -150,8 +150,12 @@ final class SidebarStore {
         }
         repair()
         if prefs.windows.isEmpty { prefs.windows = [WindowSession()] }
-        for i in prefs.windows.indices where prefs.windows[i].focusedSpaceID.flatMap({ spaces[$0] }) == nil {
-            prefs.windows[i].focusedSpaceID = spaceOrder.first
+        for i in prefs.windows.indices {
+            let window = prefs.windows[i]
+            let focused = window.focusedSpaceID.flatMap { spaces[$0] }
+            if focused == nil || focused?.standaloneWindowID.map({ $0 != window.id }) == true {
+                prefs.windows[i].focusedSpaceID = spaceOrder.first
+            }
         }
         activeWindowID = prefs.windows[0].id
         lastNormalWindowID = prefs.windows.first { !isStandalone(window: $0.id) }?.id ?? activeWindowID

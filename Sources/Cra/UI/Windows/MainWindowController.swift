@@ -6419,6 +6419,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         shell.needsLayout = true
         // Remembered for the next launch (#426), unless a page's video took the window there.
         if !pageFullscreenWindow.enteredForPage { store.updateWindow(windowID) { $0.fullScreen = true } }
+        if isPutAway {
+            afterFullScreen = nil
+            pendingNoticeToast = nil
+            finishPuttingAwayWindow()
+            return
+        }
         if let toast = pendingNoticeToast {
             pendingNoticeToast = nil
             showNoticeToast(toast)
@@ -6427,7 +6433,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     }
     func windowDidFailToEnterFullScreen(_ window: NSWindow) {
         restoreFullScreenChrome(window)
-        runAfterFullScreen()
+        if isPutAway {
+            afterFullScreen = nil
+            window.orderOut(nil)
+        } else {
+            runAfterFullScreen()
+        }
     }
 
     func windowDidFailToExitFullScreen(_ window: NSWindow) {
@@ -6458,10 +6469,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         floatingSidebar?.sidebarVisibilityChanged()
         pageFullscreenWindow.windowLeftFullScreen()
         shell.needsLayout = true
-        if menuBarExit {
-            if isPutAway { window?.orderOut(nil) }
-            else { DispatchQueue.main.async { [weak self] in self?.enterSavedFullScreen() } }
-        }
+        if isPutAway { window?.orderOut(nil) }
+        else if menuBarExit { DispatchQueue.main.async { [weak self] in self?.enterSavedFullScreen() } }
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
@@ -6715,6 +6724,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         sidePanel.hide()
         for p in peeks { p.closeWindow() }
         browsers.closeAll()
+        if !changingFullScreen { finishPuttingAwayWindow() }
+    }
+
+    private func finishPuttingAwayWindow() {
         guard let window else { return }
         // Out of full screen first: a full-screen window ordered out leaves its Space behind.
         if window.styleMask.contains(.fullScreen) {

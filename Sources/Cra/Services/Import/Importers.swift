@@ -859,8 +859,12 @@ extension SidebarStore {
             restoreFolder(it, folder: folder.id)
         }
 
-        let current = (space ?? focusedSpace).favoritesContainerID
-        insert(plan.favorites, into: current, skip: existingURLs(under: current), pinned: true)
+        let favoritesSpace = space ?? focusedSpace
+        let moveFavoritesToFirstImport = !plan.spaces.isEmpty && replacing.contains(favoritesSpace.id)
+        if !moveFavoritesToFirstImport {
+            let current = favoritesSpace.favoritesContainerID
+            insert(plan.favorites, into: current, skip: existingURLs(under: current), pinned: true)
+        }
 
         // Arc archive entries and routing destinations refer to the original Space ID.
         var importedIDs: [String: UUID] = [:]
@@ -895,6 +899,9 @@ extension SidebarStore {
             if imported[sp.title.lowercased()] == nil { imported[sp.title.lowercased()] = space.id }
             // With shared favorites (#154) the profile picks which list the space shows.
             let favorites = self.space(space.id)?.favoritesContainerID ?? space.favoritesContainerID
+            if moveFavoritesToFirstImport && result.spaces == 1 {
+                insert(plan.favorites, into: favorites, skip: existingURLs(under: favorites), pinned: true)
+            }
             insert(sp.favorites, into: favorites, skip: existingURLs(under: favorites), pinned: true)
             insert(sp.pinned, into: space.pinnedContainerID, skip: existingURLs(under: space.pinnedContainerID), pinned: true)
             insert(sp.today, into: space.todayContainerID, skip: existingURLs(under: space.todayContainerID), pinned: false)

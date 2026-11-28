@@ -59,6 +59,12 @@ final class CommandBarView: NSView {
     /// The rows' clip: five in view (four over the banner), the rest scroll behind them (#805).
     private let list = CommandBarList()
     /// The first row in view (CraCore CommandBarRowWindow), and the one the rows were last laid out for.
+    private var wheelFirstRow: Int?
+    private var wheelRemainder: CGFloat = 0
+    private var previousQuery = ""
+    private var previousSelection = 0
+    private var previousFieldVersion = 0
+    private var previousPreviewVersion = 0
     private var firstRow = 0
     private var laidOutFirstRow = 0
     private var shownRows = 0
@@ -351,7 +357,16 @@ final class CommandBarView: NSView {
         }
         // The rows in view: the selected one always is, the list moving a row at a time (#805).
         shownRows = CommandBarRowWindow.shown(count: items.count, banner: c.showsNoticeBanner)
-        let first = CommandBarRowWindow.first(selected: c.selectedIndex, count: items.count, shown: shownRows, previous: firstRow)
+        if previousQuery != c.query || previousSelection != c.selectedIndex ||
+            previousFieldVersion != c.fieldTextVersion || previousPreviewVersion != c.previewVersion {
+            wheelFirstRow = nil
+            wheelRemainder = 0
+        }
+        previousQuery = c.query
+        previousSelection = c.selectedIndex
+        previousFieldVersion = c.fieldTextVersion
+        previousPreviewVersion = c.previewVersion
+        let first = wheelFirstRow.map { min($0, max(0, items.count - shownRows)) } ?? CommandBarRowWindow.first(selected: c.selectedIndex, count: items.count, shown: shownRows, previous: firstRow)
         if first != firstRow { c.listScrolled() }
         firstRow = first
         for (i, r) in rows.enumerated() {
@@ -370,6 +385,30 @@ final class CommandBarView: NSView {
                    dark: dark, compact: compact, centeredBrowser: centeredBrowser, deletable: c.canDelete(row: i))
         }
         needsLayout = true
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let last = controller.result.items.count - shownRows
+        guard last > 0, list.frame.contains(convert(event.locationInWindow, from: nil)),
+              abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) else {
+            super.scrollWheel(with: event)
+            return
+        }
+        if event.phase == .began { wheelRemainder = 0 }
+        let delta = event.scrollingDeltaY
+        let steps: Int
+        if event.hasPreciseScrollingDeltas {
+            let pitch = Self.rowHeight + 4
+            wheelRemainder -= delta
+            steps = Int(wheelRemainder / pitch)
+            wheelRemainder -= CGFloat(steps) * pitch
+        } else {
+            steps = delta < 0 ? 1 : -1
+        }
+        let next = min(last, max(0, firstRow + steps))
+        guard next != firstRow else { return }
+        wheelFirstRow = next
+        apply()
     }
 
     override func viewDidChangeBackingProperties() {

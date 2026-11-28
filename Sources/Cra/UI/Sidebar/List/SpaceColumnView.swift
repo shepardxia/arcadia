@@ -706,7 +706,8 @@ final class FavoritesGridView: NSView {
     /// A sidebar item dragged over the tiles and the slot held open for it (#176).
     private var drop: Drop? { didSet { if drop != oldValue { dropChanged(from: oldValue) } } }
     private struct Drop: Equatable {
-        let id: UUID
+        let ids: [UUID]
+        let grabbed: UUID
         let slot: Int
     }
 
@@ -929,9 +930,9 @@ final class FavoritesGridView: NSView {
     private func grid(forWidth w: CGFloat) -> FavoritesLayout { FavoritesLayout(count: slotCount(drop), width: w) }
 
     /// The tiles that keep a place of their own: all but the one being dragged over the grid.
-    private func restingOrder(_ drop: Drop?) -> [UUID] { drop.map { d in order.filter { $0 != d.id } } ?? order }
+    private func restingOrder(_ drop: Drop?) -> [UUID] { drop.map { d in order.filter { !d.ids.contains($0) } } ?? order }
 
-    private func slotCount(_ drop: Drop?) -> Int { restingOrder(drop).count + (drop == nil ? 0 : 1) }
+    private func slotCount(_ drop: Drop?) -> Int { restingOrder(drop).count + (drop?.ids.count ?? 0) }
 
     func height(forWidth w: CGFloat) -> CGFloat {
         let top = extensionGrid(forWidth: w).favoritesOffset
@@ -980,7 +981,8 @@ final class FavoritesGridView: NSView {
         let open = drop?.slot
         for (i, id) in restingOrder(drop).enumerated() {
             guard let t = tiles[id] else { continue }
-            let f = grid.frame(at: FavoritesLayout.slot(ofTile: i, opening: open)).offsetBy(dx: 0, dy: top)
+            let slot = open.map { i >= $0 ? i + (drop?.ids.count ?? 0) : i } ?? i
+            let f = grid.frame(at: slot).offsetBy(dx: 0, dy: top)
             // A tile that just came in, or was hidden, has no place to move from.
             if animated && t.frame != .zero && t.alphaValue > 0 { t.animator().frame = f } else { t.frame = f }
             if let v = notes[id], let p = playing[id] {
@@ -991,7 +993,7 @@ final class FavoritesGridView: NSView {
             }
         }
         for (id, t) in tiles {
-            let dragged = drop?.id == id
+            let dragged = drop?.ids.contains(id) == true
             if dragged, let open { t.frame = grid.frame(at: open).offsetBy(dx: 0, dy: top) }
             t.alphaValue = dragged ? 0 : 1
             notes[id]?.isHidden = dragged
@@ -1026,8 +1028,14 @@ final class FavoritesGridView: NSView {
         let p = convert(info.draggingLocation, from: nil)
         // The pinned extensions over the tiles take nothing.
         guard p.y >= top - FavoritesLayout.gap / 2 else { return nil }
-        let grid = FavoritesLayout(count: order.filter { $0 != id }.count + 1, width: w)
-        return Drop(id: id, slot: grid.slot(at: CGPoint(x: p.x, y: p.y - top)))
+        let source = (info.draggingSource as? SidebarDragSource)?.dragUI
+        let group = source?.itemsBeingDragged(item.id) ?? [item.id]
+        var seen = Set<UUID>()
+        let ids = group.compactMap { store.favoriteItem($0, for: spaceID) }.filter { seen.insert($0).inserted }
+        guard seen.contains(id) else { return nil }
+        let remaining = order.filter { !seen.contains($0) }.count
+        let grid = FavoritesLayout(count: remaining + ids.count, width: w)
+        return Drop(ids: ids, grabbed: id, slot: min(remaining, grid.slot(at: CGPoint(x: p.x, y: p.y - top))))
     }
 
     private func dragOperation(_ info: NSDraggingInfo) -> NSDragOperation {
@@ -1042,7 +1050,7 @@ final class FavoritesGridView: NSView {
     /// 4 Nov); the slot closes when the drag ends or lands elsewhere. A tab from the list gives
     /// its slot back as it leaves.
     override func draggingExited(_ sender: NSDraggingInfo?) {
-        if let d = drop, !order.contains(d.id) { drop = nil }
+        if let d = drop, !order.contains(d.grabbed) { drop = nil }
     }
     override func draggingEnded(_ sender: NSDraggingInfo) { drop = nil }
 
@@ -1053,15 +1061,19 @@ final class FavoritesGridView: NSView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard let d = dropSlot(sender), let space = store.space(spaceID) else { drop = nil; return false }
         let container = space.favoritesContainerID
-        let children = store.item(container)?.children ?? []
-        let resting = order.filter { $0 != d.id }
-        let index = d.slot < resting.count ? (children.firstIndex(of: resting[d.slot]) ?? children.count) : children.count
-        if order.contains(d.id) {
-            store.moveItem(d.id, to: container, index: index)
-        } else if !store.addToFavorites(d.id, in: spaceID, at: index) {
-            drop = nil
-            return false
+        let resting = restingOrder(d)
+        let anchor = d.slot < resting.count ? resting[d.slot] : nil
+        var placed = false
+        for id in d.ids {
+            let index = anchor.flatMap { store.item(container)?.children.firstIndex(of: $0) }
+            if store.item(id)?.parentID == container {
+                store.moveItem(id, to: container, index: index)
+                placed = true
+            } else if store.addToFavorites(id, in: spaceID, at: index) {
+                placed = true
+            }
         }
+        guard placed else { drop = nil; return false }
         if store.settings.hapticFeedbackOnReorder {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .drawCompleted)
         }

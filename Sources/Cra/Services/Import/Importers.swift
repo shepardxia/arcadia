@@ -463,14 +463,14 @@ enum ArcImporter {
         if let wdata = try? Data(contentsOf: supportDir.appendingPathComponent("StorableWindows.json")),
            let wroot = try? JSONSerialization.jsonObject(with: wdata) as? [String: Any] {
             let prefs = wroot["sidebarViewPreferences"] as? [String: Any]
-            plan.settings.sidebarWidth = prefs?["sidebarWidth"] as? Double
-            switch prefs?["sidebarMode"] as? String {
-            case "anchored": plan.settings.sidebarVisible = true
-            case "noChrome": plan.settings.sidebarVisible = false
-            default: break
-            }
             let windows = wroot["windows"] as? [[String: Any]] ?? []
             plan.lastFocusedSpaceID = wroot["lastFocusedSpaceID"] as? String ?? windows.first?["focusedSpaceID"] as? String
+            let focusedWindow = plan.lastFocusedSpaceID.flatMap { id in windows.first { $0["focusedSpaceID"] as? String == id } }
+            plan.settings.sidebarWidth = focusedWindow?["sidebarWidth"] as? Double ?? prefs?["sidebarWidth"] as? Double
+            let modes = [focusedWindow, prefs].compactMap { $0?["sidebarMode"] as? String }
+            if let mode = modes.first(where: { $0 == "anchored" || $0 == "noChrome" }) {
+                plan.settings.sidebarVisible = mode == "anchored"
+            }
             for window in windows {
                 guard let space = window["focusedSpaceID"] as? String, plan.selectedItemBySpace[space] == nil,
                       let contents = window["contents"] as? [String: Any],
@@ -483,8 +483,7 @@ enum ArcImporter {
                     break
                 }
             }
-            if let focused = plan.lastFocusedSpaceID,
-               let window = windows.first(where: { $0["focusedSpaceID"] as? String == focused }) {
+            if let window = focusedWindow {
                 plan.collapsedPinnedSpaces = Set(window["spacesWithCollapsedPinnedSections"] as? [String] ?? [])
                 for (id, state) in pairs(window["expandedItems"]) {
                     if state["expanded"] != nil {

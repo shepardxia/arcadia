@@ -84,6 +84,9 @@ final class EaselCanvasView: NSView {
         scroll.minMagnification = Easel.zoomRange.lowerBound
         scroll.maxMagnification = Easel.zoomRange.upperBound
         scroll.documentView = sheet
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(sheet, selector: #selector(EaselSheetView.viewportChanged(_:)),
+                                               name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         addSubview(scroll)
         addSubview(toolbar)
         shareButton.isBordered = false
@@ -276,6 +279,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         set { UserDefaults.standard.set(newValue, forKey: guidesKey) }
     }
     /// Live captures: their pages, and the latest picture of each.
+    private var liveCaptures: [(id: UUID, frame: NSRect, capture: Easel.Capture)] = []
     private var lives: [UUID: EaselLive] = [:]
     private(set) var liveImages: [UUID: NSImage] = [:]
     private(set) var liveFrameCount = 0
@@ -1027,12 +1031,24 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
 
     // MARK: Live captures
 
-    /// Live pages for the captures that show one, while the easel is in a window.
+    @objc func viewportChanged(_ notification: Notification) { syncVisibleLives() }
+
     func syncLives() {
-        let wanted: [UUID: Easel.Capture] = window == nil || isHiddenOrHasHiddenAncestor ? [:] : Dictionary(uniqueKeysWithValues: document.items.compactMap { item in
-            if case .capture(let c) = item.kind, c.live == true, c.canGoLive { return (item.id, c) }
-            return nil
-        })
+        liveCaptures = document.items.compactMap { item in
+            guard case .capture(let capture) = item.kind, capture.live == true, capture.canGoLive else { return nil }
+            return (item.id, rect(item.frame), capture)
+        }
+        syncVisibleLives()
+    }
+
+    /// Scrolling checks only live captures, even on a board with many other objects.
+    private func syncVisibleLives() {
+        guard !liveCaptures.isEmpty || !lives.isEmpty else { return }
+        let viewport = visibleRect
+        let wanted: [UUID: Easel.Capture] = window == nil || isHiddenOrHasHiddenAncestor ? [:] :
+            Dictionary(uniqueKeysWithValues: liveCaptures.compactMap { item in
+                viewport.intersects(item.frame) ? (item.id, item.capture) : nil
+            })
         for (id, live) in lives where wanted[id] == nil {
             live.close()
             lives[id] = nil

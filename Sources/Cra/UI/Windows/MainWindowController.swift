@@ -3396,9 +3396,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// swipe asks Cra (ChromiumHistorySwipe, GitHub #370): what Back does there, a link's tab
     /// closing to the tab it came from. nil when the swipe shouldn't start.
     func swipeBackClose(_ id: UUID) -> (() -> Void)? {
-        guard case .close(let referrer) = store.backStep(id, canGoBack: false, swipe: true) else { return nil }
-        return { [weak self] in
-            guard let self else { return }
+        guard let browser = browsers.runtime(for: id)?.browser,
+              case .close(let referrer) = store.backStep(id, canGoBack: browser.canGoBack, swipe: true) else { return nil }
+        return { [weak self, weak browser] in
+            guard let self, let browser, selectedTabID == id, browsers.runtime(for: id)?.browser === browser,
+                  store.backStep(id, canGoBack: browser.canGoBack, swipe: true) == .close(returnTo: referrer) else { return }
             store.closeToReferrer(id, referrer: referrer, window: windowID)
         }
     }

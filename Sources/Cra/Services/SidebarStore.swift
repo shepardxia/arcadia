@@ -888,7 +888,7 @@ final class SidebarStore {
 
     /// Back's `.close`: the tab goes to the archive like ⌘W and `referrer` is shown in `window`.
     func closeToReferrer(_ id: UUID, referrer: UUID, window: UUID?) {
-        archiveTab(id, reason: .manual)
+        archiveTab(id, reason: .manual, window: window)
         selectTab(referrer, window: window)
     }
 

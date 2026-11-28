@@ -1342,7 +1342,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             partner = store.createTab(url: page.url, title: page.savedTitle, in: sid, select: false, window: parent.windowID).id
         }
         let tab = store.createTab(url: b.currentURL, title: b.currentTitle, in: sid, select: false, window: parent.windowID)
-        if let favicon, let key = FaviconKey.key(for: b.currentURL) { app.favicons.store(favicon, forKey: key) }
+        preserveFavicon(of: b, for: tab.id)
         promoted = true
         endDevTools(of: b)
         browser = nil
@@ -1779,7 +1779,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         let referrer = peekSourceTab.flatMap { store.isInSpace($0, sid) ? $0 : nil }
         let tab = store.createTab(url: b.currentURL, title: b.currentTitle, in: sid, select: true,
                                   window: target.windowID, referrer: referrer)
-        if let favicon, let key = FaviconKey.key(for: b.currentURL) { app.favicons.store(favicon, forKey: key) }
+        preserveFavicon(of: b, for: tab.id)
         promoted = true
         movedToTab = true
         endDevTools(of: b)
@@ -2403,9 +2403,16 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         store.recordVisit(url: url, title: title, profile: state.profileID)
     }
 
+    private func preserveFavicon(of browser: CraBrowser, for tabID: UUID) {
+        guard let favicon, let site = FaviconKey.key(for: browser.currentURL) else { return }
+        let key = FaviconKey.key(site: site, tabID: tabID)
+        app.favicons.store(favicon, forKey: key, persist: !browser.isIncognito)
+        store.setFaviconKey(tabID, key)
+    }
+
     func browser(_ browser: CraBrowser, didLoadFavicon image: NSImage, forURL iconURL: String) {
         favicon = image
-        if let key = FaviconKey.key(for: browser.currentURL) { app.favicons.store(image, forKey: key) }
+        if let key = FaviconKey.key(for: browser.currentURL) { app.favicons.store(image, forKey: key, persist: !browser.isIncognito) }
     }
 
     func browser(_ browser: CraBrowser, didReportThemeColor hex: String) {

@@ -22,7 +22,7 @@ final class PageHistoryStore {
         return f
     }
 
-    func load(_ id: UUID) -> PageHistory? {
+    private func load(_ id: UUID) -> PageHistory? {
         if let h = latest[id] { return h }
         let historyFile = file(id)
         let history = historyFile.load { PageHistory(engine: .chromium, url: "", state: Data(), savedAt: .distantPast) }

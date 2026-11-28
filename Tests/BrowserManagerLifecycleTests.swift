@@ -2705,6 +2705,11 @@ enum BrowserManagerLifecycleTests {
         manager.closeAll()
     }
 
+    private final class PermissionTestWindow: NSWindow {
+        var shown = true
+        override var isVisible: Bool { shown }
+    }
+
     // promise: #286
     /// A page behind the tab in front asks nothing until its tab is shown, as in Chrome, and
     /// sheets come one at a time (#286: a page reconnecting after the Mac woke put its
@@ -2714,7 +2719,7 @@ enum BrowserManagerLifecycleTests {
         AppDialog.presented = []
         let store = SidebarStore()
         let container = NSView()
-        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 20, height: 20),
+        let window = PermissionTestWindow(contentRect: NSRect(x: -10000, y: -10000, width: 20, height: 20),
                               styleMask: .borderless, backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -2728,7 +2733,11 @@ enum BrowserManagerLifecycleTests {
         var answers: [String] = []
         manager.browser(caller, requestsPermissionForOrigin: "https://meet.example", kinds: 2) { answers.append("mic \($0)") }
         expect(AppDialog.presented.isEmpty && answers.isEmpty, "a page behind the tab in front asks nothing while it is behind")
+        window.shown = false
         manager.show(behind, focus: false)
+        expect(AppDialog.presented.isEmpty && answers.isEmpty, "the selected tab waits while its window is hidden")
+        window.shown = true
+        manager.askNextPermission()
         expect(AppDialog.presented.map(\.title) == ["https://meet.example wants to use your microphone"],
                "its tab coming to the front puts its sheet up")
         manager.browser(caller, requestsPermissionForOrigin: "https://meet.example", kinds: 8) { answers.append("notifications \($0)") }
@@ -2756,7 +2765,7 @@ enum BrowserManagerLifecycleTests {
         manager.show(front, focus: false)
         manager.browser(moving, requestsPermissionForOrigin: "https://call.example", kinds: 1 | 2) { answers.append("call \($0)") }
         let otherContainer = NSView()
-        let otherWindow = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 20, height: 20),
+        let otherWindow = PermissionTestWindow(contentRect: NSRect(x: -10000, y: -10000, width: 20, height: 20),
                                    styleMask: .borderless, backing: .buffered, defer: true)
         otherWindow.isReleasedWhenClosed = false
         defer { otherWindow.close() }
@@ -2799,7 +2808,7 @@ enum BrowserManagerLifecycleTests {
         AppDialog.presented = []
         let store = SidebarStore()
         let container = NSView()
-        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 20, height: 20),
+        let window = PermissionTestWindow(contentRect: NSRect(x: -10000, y: -10000, width: 20, height: 20),
                               styleMask: .borderless, backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         defer { window.close() }

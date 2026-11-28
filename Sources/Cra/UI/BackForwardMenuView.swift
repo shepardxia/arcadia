@@ -14,8 +14,8 @@ struct BackForwardMenuItem {
 @MainActor
 final class BackForwardMenuView: NSView, ArcMenuContent {
     private typealias L = BackForwardMenu.Layout
-    private let items: [BackForwardMenuItem]
-    var rowCount: Int { items.count }
+    private let titles: [NSAttributedString]
+    var rowCount: Int { titles.count }
     private let colors: SidebarCreationMenuColors
     private let onPick: (Int?) -> Void
     /// Nothing is picked until the pointer or an arrow key picks a row.
@@ -26,7 +26,8 @@ final class BackForwardMenuView: NSView, ArcMenuContent {
     static let titleFont = NSFont.systemFont(ofSize: 13, weight: .medium)
 
     init(items: [BackForwardMenuItem], colors: SidebarCreationMenuColors = .init(), onPick: @escaping (Int?) -> Void) {
-        self.items = items
+        let attributes: [NSAttributedString.Key: Any] = [.font: Self.titleFont, .foregroundColor: colors.ink]
+        titles = items.map { NSAttributedString(string: Self.fitted($0.title), attributes: attributes) }
         self.colors = colors
         self.onPick = onPick
         super.init(frame: NSRect(origin: .zero, size: L.size(rows: items.count)))
@@ -94,7 +95,7 @@ final class BackForwardMenuView: NSView, ArcMenuContent {
 
     override func draw(_ dirtyRect: NSRect) {
         colors.fill.setFill()
-        NSBezierPath(roundedRect: L.fillRect(rows: items.count), xRadius: L.cornerRadius, yRadius: L.cornerRadius).fill()
+        NSBezierPath(roundedRect: L.fillRect(rows: titles.count), xRadius: L.cornerRadius, yRadius: L.cornerRadius).fill()
         let tail = NSBezierPath()
         tail.move(to: NSPoint(x: arrowX - L.tailHalfWidth, y: L.margin + L.tailHeight))
         tail.line(to: NSPoint(x: arrowX, y: L.margin))
@@ -105,12 +106,9 @@ final class BackForwardMenuView: NSView, ArcMenuContent {
             colors.hover.setFill()
             NSBezierPath(roundedRect: L.rowRect(selected), xRadius: L.rowCornerRadius, yRadius: L.rowCornerRadius).fill()
         }
-        let attributes: [NSAttributedString.Key: Any] = [.font: Self.titleFont, .foregroundColor: colors.ink]
-        for (index, item) in items.enumerated() {
+        for (index, title) in titles.enumerated() {
             let rect = L.rowRect(index)
-            let text = Self.fitted(item.title) as NSString
-            let height = text.size(withAttributes: attributes).height
-            text.draw(at: NSPoint(x: L.margin + L.titleX, y: rect.midY - height / 2), withAttributes: attributes)
+            title.draw(at: NSPoint(x: L.margin + L.titleX, y: rect.midY - title.size().height / 2))
         }
     }
 
@@ -141,7 +139,7 @@ final class BackForwardMenuView: NSView, ArcMenuContent {
 
     private func index(at event: NSEvent) -> Int? {
         let point = convert(event.locationInWindow, from: nil)
-        return items.indices.first { L.rowRect($0).contains(point) }
+        return titles.indices.first { L.rowRect($0).contains(point) }
     }
 
     override func mouseMoved(with event: NSEvent) { selected = index(at: event) }
@@ -158,10 +156,10 @@ final class BackForwardMenuView: NSView, ArcMenuContent {
         case 36, 76:
             if let selected { onPick(selected) }
         case 125, 126:
-            guard !items.isEmpty else { return true }
+            guard !titles.isEmpty else { return true }
             let step = event.keyCode == 125 ? 1 : -1
-            let current = selected ?? (step == 1 ? -1 : items.count)
-            selected = (current + step + items.count) % items.count
+            let current = selected ?? (step == 1 ? -1 : titles.count)
+            selected = (current + step + titles.count) % titles.count
         default: return false
         }
         return true

@@ -817,7 +817,7 @@ final class FavoritesGridView: NSView {
                 let title = item.isSplit && item.title == nil ? panes.map(\.displayTitle).joined(separator: " | ") : item.displayTitle
                 models.append((item.id, FavoriteTileModel(title: title, cells: cells, vertical: item.split?.orientation == .vertical,
                                                           tileColor: item.tab?.tileColor, selected: open != nil, openCell: open,
-                                                          unread: panes.contains(where: \.isUnread), focus: ui.keyboardFocusID == item.id,
+                                                          unread: panes.contains(where: \.isUnread), focus: ui.keyboardFocusID == item.id || cells.contains { $0.id == ui.keyboardFocusID },
                                                           logoOutline: logoOutline, peek: peek)))
             }
         } onChange: { [weak self] in

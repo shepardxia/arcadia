@@ -302,7 +302,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             self.store.selectTab(id, window: self.windowID)
             // Arc rings a tab chosen from the keyboard only when it had to change space to show
             // it; within a space the selection alone marks it (issue #12).
-            if self.focusedSpaceID != space { self.sidebarUI.keyboardFocusID = id }
+            self.sidebarUI.clearPicks(anchor: id)
+            self.sidebarUI.keyboardFocusID = self.focusedSpaceID != space ? id : nil
         }
         tabSwitcher.direction = { [weak app] event in
             switch app?.bindings.action(for: event)?.id {

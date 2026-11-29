@@ -460,6 +460,10 @@ final class SidebarStore {
         let own = isStandalone(window: id) ? gone.focusedSpaceID : nil
         prefs.windows.removeAll { $0.id == id }
         pinnedPeeks[id] = nil
+        previousTab[id] = nil
+        if lastNormalWindowID == id, let normal = prefs.windows.first(where: { !isStandalone(window: $0.id) }) {
+            lastNormalWindowID = normal.id
+        }
         if activeWindowID == id { activeWindowID = prefs.windows.first { !isStandalone(window: $0.id) }?.id ?? prefs.windows[0].id }
         if let sid = own, let space = spaces[sid] {
             invalidateTidySpace(sid)

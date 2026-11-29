@@ -637,7 +637,7 @@ final class FloatingSidebarController {
         slider.layer?.cornerCurve = .continuous
         slider.layer?.masksToBounds = true
         content.addSubview(slider)
-        blur.blendingMode = .behindWindow
+        blur.blendingMode = .withinWindow
         blur.state = .active
         blur.autoresizingMask = [.width, .height]
         slider.addSubview(blur)
@@ -685,6 +685,8 @@ final class FloatingSidebarController {
     func refreshBackdrop() {
         guard panel != nil else { return }
         let pal = palette()
+        // Composite the Space gradient over a solid surface inside the rounded panel.
+        slider.layer?.backgroundColor = NSColor(white: pal.isDark ? 0.12 : 0.94, alpha: 1).cgColor
         // Detached controls no longer inherit the Space appearance from ShellView.
         let appearance: NSAppearance.Name = pal.isDark ? .darkAqua : .aqua
         if slider.appearance?.name != appearance { slider.appearance = NSAppearance(named: appearance) }
@@ -704,12 +706,9 @@ final class FloatingSidebarController {
         blur.state = .active
         blur.isHidden = !pal.vibrant
         lift.isHidden = !pal.vibrant
-        // Translucent sidebar (#366): the HUD material, which lets the page under the panel through;
-        // underWindowBackground is close to opaque.
         blur.material = pal.glass ? .hudWindow : pal.isDark ? .underWindowBackground : t.material
         blur.appearance = NSAppearance(named: pal.glass ? (pal.isDark ? .darkAqua : .aqua) : t.darkBlur ? .darkAqua : .aqua)
         let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        // Translucent sidebar (#366): the page under the panel shows through, darkened rather than greyed.
         let amount = pal.glass ? SidebarGlass.floatingLift(dark: pal.isDark, reduceTransparency: reduce, lift: t.liftActive)
             : SidebarBackdrop.floatingLift(dark: pal.isDark, reduceTransparency: reduce, lift: t.liftActive)
         lift.layer?.backgroundColor = NSColor(white: 1, alpha: amount).cgColor

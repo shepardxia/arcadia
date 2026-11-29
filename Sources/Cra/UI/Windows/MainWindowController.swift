@@ -302,9 +302,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             // Another window can close a tab while the switcher is up.
             let id = self.store.item(card.id)?.isTab == true ? card.id
                 : card.panes.first(where: { self.store.item($0.id)?.isTab == true })?.id
-            guard let id, id != self.selectedTabID else { return }
+            guard let id else { return }
             let space = self.focusedSpaceID
-            self.store.selectTab(id, window: self.windowID)
+            let destination = card.space?.id.flatMap { self.store.isInSpace(id, $0) ? $0 : nil }
+            guard id != self.selectedTabID || (destination ?? space) != space else { return }
+            self.store.selectTab(id, window: self.windowID, in: destination)
+            guard self.selectedTabID == id else { return }
             // Arc rings a tab chosen from the keyboard only when it had to change space to show
             // it; within a space the selection alone marks it (issue #12).
             self.sidebarUI.clearPicks(anchor: id)
@@ -5704,7 +5707,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             guard let it = store.item(id), let tab = it.tab else { return nil }
             let space = allSpaces ? store.spaceID(ofItem: id, window: windowID).flatMap(store.space) : nil
             var item = TabSwitcher.Item(id: id, title: it.displayTitle, iconKey: tab.iconKey, snapshot: app.runtime(for: id)?.snapshot?.switcher,
-                                        space: space.map { TabSwitcher.SpaceLabel(title: $0.title, icon: SpaceMenuIcon.image(for: $0)) })
+                                        space: space.map { TabSwitcher.SpaceLabel(id: $0.id, title: $0.title, icon: SpaceMenuIcon.image(for: $0)) })
             if card.isSplit {
                 let split = store.item(card.id)?.split
                 item.orientation = split?.orientation ?? .horizontal

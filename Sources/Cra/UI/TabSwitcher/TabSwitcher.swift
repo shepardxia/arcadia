@@ -33,6 +33,7 @@ final class TabSwitcher {
     }
 
     struct SpaceLabel {
+        var id: UUID? = nil
         var title: String
         var icon: NSImage?
     }

@@ -1165,8 +1165,8 @@ extension SidebarStore {
     /// Spaces an import from before Cra kept Arc's profiles left on Default, that Arc has on a
     /// profile of their own (matched by name).
     func arcProfileMoves(_ plan: ImportPlan) -> [ArcProfileRebuild.Move] {
-        let cra = orderedSpaces.map { ArcProfileRebuild.CraSpace(id: $0.id, title: $0.title, movable: $0.profileID == nil && !isIncognito(space: $0.id)) }
-        let arc = plan.spaces.map { ArcProfileRebuild.ArcSpace(title: $0.title, folder: $0.profile?.folder, name: $0.profile?.name ?? "Default") }
+        let cra = orderedSpaces.map { ArcProfileRebuild.CraSpace(id: $0.id, title: $0.title, movable: $0.profileID == nil && !isIncognito(space: $0.id), sourceID: $0.importedArcSpaceID) }
+        let arc = plan.spaces.map { ArcProfileRebuild.ArcSpace(title: $0.title, folder: $0.profile?.folder, name: $0.profile?.name ?? "Default", sourceID: $0.sourceID) }
         return ArcProfileRebuild.moves(cra: cra, arc: arc)
     }
 

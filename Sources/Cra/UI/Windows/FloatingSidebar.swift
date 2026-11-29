@@ -397,19 +397,12 @@ final class FloatingSidebarController {
         offEdge.reset()
         transitionGeneration &+= 1
         panel?.ignoresMouseEvents = false
-        if dock != nil {
-            restoreFloatingAppearance()
-            reposition()
-        }
-        setRevealRoom(0)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        // Back out of a hide still sliding (a tab opened, then the window was empty again): its slide
-        // would keep drawing from where it was and snap back.
-        for l in [slider.layer, shadowView.layer] { l?.removeAnimation(forKey: Self.slideKey) }
-        slider.frame = slideFrame(shown: true)
-        CATransaction.commit()
-        placeShadow()
+        if dock != nil { restoreFloatingAppearance() }
+        // An interrupted hide can leave the panels at their spring widths even after
+        // revealRoom has been reset. Fit their actual hit areas to the resting sidebar.
+        for layer in [slider.layer, shadowView.layer] { layer?.removeAnimation(forKey: Self.slideKey) }
+        revealRoom = 0
+        reposition()
     }
 
     /// The pointer is at the edge (in the strip, or thrown past it) or not, and its wait is over or not.

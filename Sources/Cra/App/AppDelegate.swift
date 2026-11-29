@@ -263,7 +263,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 guard let self else { return }
                 // Each URL decides what to raise: a Little Window keeps the main
                 // window where it is (Arc), cra://action/… keeps the key window.
-                if urls.isEmpty { self.main.showWindow(nil); NSApp.activate(ignoringOtherApps: true) }
+                if urls.isEmpty, !HitchMonitor.background {
+                    self.main.showWindow(nil)
+                    NSApp.activate(ignoringOtherApps: true)
+                }
                 for u in urls { self.openExternalURL(u) }
             }
         }
@@ -299,8 +302,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         // Chromium reads --load-extension only at start-up, and imported passwords
         // and cookies go into its databases before it starts (CredentialImport).
         if outcome.needsRelaunch { relaunch(); return }
-        main.showWindow(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if HitchMonitor.background {
+            main.window?.orderBack(nil)
+        } else {
+            main.showWindow(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 
     /// Saves, quits and starts again once this process is gone (the CEF profile is

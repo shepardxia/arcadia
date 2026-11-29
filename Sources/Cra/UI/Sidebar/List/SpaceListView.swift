@@ -1291,7 +1291,7 @@ final class SpaceListView: NSView, SidebarDragSource {
         autoscroller.stop()
         edgePager.stop()
         // Let go outside every Cra window where nothing took it: Arc opens the tab in a Blank Window there.
-        if let id = dragged, TabTearOff.tearsOff(isTab: store.item(id)?.isTab == true, incognito: store.isIncognito(item: id),
+        if let id = dragged, store.isInSpace(id, spaceID), TabTearOff.tearsOff(isTab: store.item(id)?.isTab == true, incognito: store.isIncognito(item: id),
                                                        dropAccepted: !operation.isEmpty, overAppWindow: Self.isOverAppWindow(screenPoint)) {
             actions.tearOffTab(id, screenPoint)
         }

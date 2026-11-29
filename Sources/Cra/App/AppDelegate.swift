@@ -1162,8 +1162,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     @discardableResult
-    private func showNewWindow(_ session: WindowSession) -> MainWindowController {
-        let c = MainWindowController(app: self, session: session)
+    private func showNewWindow(_ session: WindowSession, adopting page: TabRuntime? = nil) -> MainWindowController {
+        let c = MainWindowController(app: self, session: session, adopting: page)
         mainWindows.append(c)
         store.activeWindowID = c.windowID
         c.showWindow(nil)
@@ -1216,9 +1216,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             return
         }
         store.moveToBlankWindow(id, window: session.id)
-        let c = showNewWindow(session)
-        // Handed over now, not left for whichever window is in use next to claim it.
-        if let rt = source.browsers.release(id) { c.takePage(rt) }
+        // Install the live document before the new controller first lays out its selected tab.
+        let page = source.browsers.runtime(for: id) == nil ? nil : source.browsers.release(id)
+        showNewWindow(session, adopting: page)
     }
 
     /// A page's context menu: Arc's Open Link in New Window, Little Arc (Little Window here)

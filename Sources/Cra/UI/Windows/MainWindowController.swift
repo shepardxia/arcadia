@@ -142,7 +142,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// A new window's size with nothing to go by.
     static let defaultSize = CGSize(width: 1400, height: 880)
 
-    init(app: AppDelegate, session: WindowSession) {
+    init(app: AppDelegate, session: WindowSession, adopting page: TabRuntime? = nil) {
         self.app = app
         windowID = session.id
         isIncognito = session.isIncognito
@@ -387,6 +387,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         installSwipeMonitor()
         installChildClickMonitor()
         installFloatingSidebar()
+        if let page { browsers.adopt(page) }
         observeStore()
         refresh()
         shell.onDevToolsFrame = { [weak self] rect in
@@ -6607,12 +6608,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// This window shows the tab's blurred stand-in while another window holds its page.
     func isShowingElsewhere(_ tabID: UUID) -> Bool {
         !isTornDown && shell.paneCards.contains { $0.tabID == tabID && $0.showsElsewhere }
-    }
-
-    /// A page handed over by a window that is closing.
-    func takePage(_ rt: TabRuntime) {
-        browsers.adopt(rt)
-        refresh()
     }
 
     private func reclaimPages() {

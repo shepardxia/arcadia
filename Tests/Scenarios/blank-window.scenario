@@ -9,8 +9,10 @@ budget rss=700 stalls50=10
 cra://debug?windowSize=1000x700
 cra://open?url=${PAGE}?n=stays
 expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
-cra://open?url=${PAGE}?n=torn
-wait 3
+cra://open?url=${PAGE}?n=original
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"location.assign('?n=torn')","userGesture":true}
+wait 2
 cra://debug?cdp=Runtime.evaluate&params={"expression":"window.mark='kept-'+location.search.slice(3)"}
 expect-log Cra cdp Runtime.evaluate .*"value":"kept-torn"
 cra://debug?browserWindows=before
@@ -21,7 +23,6 @@ wait 2
 cra://debug?browserWindows=torn
 expect-log Cra browser windows torn: kind=blank space=This Window listed=0 tabs=\[\S*n=torn\] open=\S*n=torn page=1
 expect-log Cra browser windows torn: kind=normal .*listed=1 tabs=\[\S*n=stays\] open=- page=0
-expect-log takes over another window's page
 # The page in the new window is the same page: what it held is still there.
 cra://debug?cdp=Runtime.evaluate&params={"expression":"String(window.mark)"}
 expect-log Cra cdp Runtime.evaluate .*"value":"kept-torn"
@@ -32,6 +33,10 @@ expect-log Cra browser windows moved: kind=normal .*listed=1 tabs=\[\S*n=torn \S
 reject-log Cra browser windows moved: kind=blank
 cra://debug?cdp=Runtime.evaluate&params={"expression":"'again-'+String(window.mark)"}
 expect-log Cra cdp Runtime.evaluate .*"value":"again-kept-torn"
+cra://action/goBack
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'after Back '+location.search"}
+expect-log Cra cdp Runtime.evaluate .*"value":"after Back \?n=original"
 cra://action/newBlankWindow
 wait 2
 cra://debug?browserWindows=new

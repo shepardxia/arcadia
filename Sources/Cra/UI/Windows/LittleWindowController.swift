@@ -1113,11 +1113,11 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
 
     /// Tab selection can change in a background window while a different window owns the keyboard.
-    private func peekParentOwnsKeyboard(_ parent: NSWindow?) -> Bool {
-        guard NSApp.isActive, let parent else { return false }
+    private func ownsKeyboard(_ owner: NSWindow?) -> Bool {
+        guard NSApp.isActive, let owner else { return false }
         var key = NSApp.keyWindow
         while let current = key {
-            if current === parent { return true }
+            if current === owner { return true }
             key = current.parent
         }
         return false
@@ -1128,7 +1128,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// back (PeekPresence). The page behind comes back at once, as the tab switch is.
     func parkPeek() {
         guard isPeek, !isParked, !closingPeek, let window, let parent = peekParent else { return }
-        let returnKeyboard = peekParentOwnsKeyboard(parent.window)
+        let returnKeyboard = ownsKeyboard(parent.window)
         isParked = true
         hidePermissionCard()
         pageCapture.cancel()
@@ -1164,7 +1164,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// Its tab is on screen again: the Peek is back where it was, over the page faded behind it.
     func unparkPeek() {
         guard isParked, let window, let parent = peekParent, let pw = parent.window else { return }
-        let takeKeyboard = peekParentOwnsKeyboard(pw)
+        let takeKeyboard = ownsKeyboard(pw)
         isParked = false
         // Parked while it was still opening: it lands now, without the motion.
         window.alphaValue = 1
@@ -1178,9 +1178,11 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         controls?.alphaValue = 1
         // The click catcher under the card, the buttons over it, all above the window's other children.
         window.parent?.removeChildWindow(window)
-        for w in [dim, window, controls].compactMap({ $0 }) {
-            pw.addChildWindow(w, ordered: .above)
-            w.orderFront(nil)
+        var below = pw
+        for child in [dim, window, controls].compactMap({ $0 }) {
+            pw.addChildWindow(child, ordered: .above)
+            child.order(.above, relativeTo: below.windowNumber)
+            below = child
         }
         parent.peekWindowsAttached()
         repositionPeek()
@@ -2853,8 +2855,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
 
     func browserDidReceiveFocus(_ browser: CraBrowser) {
-        guard self.browser === browser, !isParked, !isCard, window?.isVisible == true,
-              let host = browser.hostWindow else { return }
+        guard self.browser === browser, !isParked, !isCard, !closingPeek, window?.isVisible == true,
+              ownsKeyboard(window), let host = browser.hostWindow else { return }
         ChromiumPageFocus.focus(host)
     }
 

@@ -183,6 +183,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 }
             }
         }
+        if !needsOnboarding, SafeStorage.usesKeychain, SafeStorage.key != nil,
+           ProcessInfo.processInfo.arguments.contains("--import-arc-accounts") {
+            main.showImport()
+        }
         quickCaptureGesture.install(in: self)
         installKeyFallbackMonitor()
         installSideButtonKeyMonitor()

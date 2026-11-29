@@ -504,6 +504,17 @@ final class ImportFlowModel {
     }
 
     /// Back to the step that produced the passwords, for "Try Again".
+    func prepareArcAccountImport() {
+        guard SafeStorage.usesKeychain, SafeStorage.key != nil else { return }
+        load(.arc)
+        for profile in store.profiles {
+            if let folder = profile.importedFolders?[ImportSource.arc.name] {
+                importedProfiles.folders[folder] = profile.directoryName
+            }
+        }
+        retryCredentials()
+    }
+
     func retryCredentials() {
         guard let source else { return }
         credentialsStaged = false
@@ -787,6 +798,9 @@ final class ImportWindowController: NSWindowController, NSWindowDelegate {
         model = ImportFlowModel(store: store, favicons: favicons, firstRun: firstRun,
                                 onClose: { closeWindow() },
                                 onFinish: { outcome in closeWindow(); onFinish(outcome) })
+        if !firstRun, ProcessInfo.processInfo.arguments.contains("--import-arc-accounts") {
+            model.prepareArcAccountImport()
+        }
         super.init(window: window)
         closeWindow = { [weak window] in window?.close() }
         window.delegate = self

@@ -44,7 +44,9 @@ enum SafeStorage {
             return
         }
         key = mockKey
-        guard profileIsFree, isSignedByTeam, frameworkUsesCraItem, let secret = keychainSecret() else { return }
+        let requested = ProcessInfo.processInfo.environment["CRA_ENABLE_KEYCHAIN"] == "1"
+        guard profileIsFree, isSignedByTeam || requested, frameworkUsesCraItem,
+              let secret = keychainSecret() else { return }
         let newKey = ChromiumCrypto.key(fromSecret: secret)
         guard migrate(to: newKey) else { return }
         try? FileManager.default.createDirectory(at: AppPaths.chromiumCache, withIntermediateDirectories: true)

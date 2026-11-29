@@ -3674,9 +3674,15 @@ final class SidebarStore {
     }
 
     @discardableResult
+    func matchingImportedProfile(browser: String, folder: String, name: String, excluding claimed: Set<String> = []) -> BrowserProfile? {
+        profiles.first { $0.importedFolders?[browser] == folder }
+            ?? profiles.first { $0.name == name && $0.importedFolders?[browser] == nil && !claimed.contains($0.directoryName) }
+    }
+
     func importedProfile(browser: String, folder: String, name: String) -> BrowserProfile {
-        if let profile = profiles.first(where: { $0.importedFolders?[browser] == folder }) { return profile }
-        let existing = profiles.firstIndex { $0.name == name && $0.importedFolders?[browser] == nil }
+        let match = matchingImportedProfile(browser: browser, folder: folder, name: name)
+        if let match, match.importedFolders?[browser] == folder { return match }
+        let existing = match.flatMap { profile in profiles.firstIndex { $0.id == profile.id } }
         if existing == nil { _ = createProfile(name: name) }
         let index = existing ?? (profiles.count - 1)
         var folders = profiles[index].importedFolders ?? [:]

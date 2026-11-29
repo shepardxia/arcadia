@@ -364,12 +364,18 @@ final class ImportFlowModel {
         guard let plan else { return nil }
         var map = ImportProfileMap()
         var names = ["Default": store.profileName(nil)]
-        for sp in plan.selecting(spaces: selectedSpaces, favorites: false).spaces {
-            if let p = sp.profile { map.folders[p.folder] = p.folder; names[p.folder] = p.name } else { map.folders["Default"] = "Default" }
+        for profile in store.profiles { names[profile.directoryName] = profile.name }
+        var claimed = Set<String>()
+        for space in plan.selecting(spaces: selectedSpaces, favorites: false).spaces {
+            guard let source = space.profile else { map.folders["Default"] = "Default"; continue }
+            guard map.folders[source.folder] == nil else { continue }
+            let existing = store.matchingImportedProfile(browser: plan.source, folder: source.folder, name: source.name, excluding: claimed)
+            let destination = existing?.directoryName ?? "import:" + source.folder
+            claimed.insert(destination)
+            map.folders[source.folder] = destination
+            names[destination] = existing?.name ?? source.name
         }
-        // Cra profiles the import doesn't reuse keep counting as profiles the extension may miss.
-        let others = store.profiles.filter { p in !names.values.contains(p.name) }.map(\.directoryName)
-        guard let targets = map.extensionProfiles(sources: e.sourceProfiles, allFolders: Set(["Default"] + map.folders.values + others)) else { return nil }
+        guard let targets = map.extensionProfiles(sources: e.sourceProfiles, allFolders: Set(names.keys)) else { return nil }
         return targets.sorted { $0 == "Default" || ($1 != "Default" && (names[$0] ?? $0) < (names[$1] ?? $1)) }.map { names[$0] ?? $0 }
     }
 

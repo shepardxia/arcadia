@@ -2782,7 +2782,8 @@ final class NewTabRowView: SidebarRowView {
     override func layout() {
         super.layout()
         let h = bounds.height
-        plus.frame = NSRect(x: CraMetrics.rowLeading, y: 0, width: CraMetrics.favicon, height: h)
+        // The plus sits half a point below the title’s center in the Arc row.
+        plus.frame = NSRect(x: CraMetrics.rowLeading, y: paste == nil ? 0.5 : 0, width: CraMetrics.favicon, height: h)
         let th = label.intrinsicContentSize.height
         let x = CraMetrics.rowLeading + CraMetrics.favicon + 10
         let w = max(0, bounds.width - 10 - x) + 2 * SidebarText.inset

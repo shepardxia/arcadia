@@ -792,8 +792,13 @@ enum FloatingSidebarTests {
         sidebar.hide(animated: false)
         sidebar.show()
         drainAnimations()
+        let resting = panel.frame
         guard let generation = sidebar.beginDock() else { fatalError("hover-revealed sidebar failed to dock") }
-        sidebar.show()
+        sidebar.dockProgress(0.5, generation: generation)
+        sidebar.showInPlace()
+        expect(panel.frame == resting, "a held-open reveal during docking restores the floating panel frame")
+        expect(shell_slider(panel)?.layer?.cornerRadius == FloatingSidebarController.Metrics.cornerRadius,
+               "the floating corners return immediately when docking reverses")
         expect(!sidebar.finishDock(generation: generation), "a newer reveal supersedes the dock")
         drainAnimations()
         expect(sidebar.isShown && sidebar.shell.sidebarDetached && panel.parent === window && panel.isVisible,

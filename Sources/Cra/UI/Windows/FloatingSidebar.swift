@@ -347,17 +347,21 @@ final class FloatingSidebarController {
     @discardableResult
     func finishDock(generation: UInt64) -> Bool {
         guard let d = dock, d.generation == generation else { return false }
+        restoreFloatingAppearance()
+        // Hidden or shown again while it docked: that transition owns the sidebar now.
+        guard d.generation == transitionGeneration else { return false }
+        detachPanels()
+        reattach(floating: false)
+        return true
+    }
+
+    private func restoreFloatingAppearance() {
         dock = nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         slider.layer?.cornerRadius = Metrics.cornerRadius
         CATransaction.commit()
         shadowPanel?.alphaValue = 1
-        // Hidden or shown again while it docked: that transition owns the sidebar now.
-        guard d.generation == transitionGeneration else { return false }
-        detachPanels()
-        reattach(floating: false)
-        return true
     }
 
     /// A swipe is bringing the Library in under the sidebar: it goes back toward the window's edge by
@@ -393,6 +397,10 @@ final class FloatingSidebarController {
         offEdge.reset()
         transitionGeneration &+= 1
         panel?.ignoresMouseEvents = false
+        if dock != nil {
+            restoreFloatingAppearance()
+            reposition()
+        }
         setRevealRoom(0)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -737,6 +745,7 @@ final class FloatingSidebarController {
         } else {
             interruptedX = nil
         }
+        if dock != nil { restoreFloatingAppearance() }
         // Staged with it already; back from a hide in flight it is set here.
         setRevealRoom(ceil(FloatingSidebarGeometry.revealOvershoot(sidebarWidth: shell.sidebarWidth)) + 2)
         let generation = transitionGeneration

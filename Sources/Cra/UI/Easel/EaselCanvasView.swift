@@ -18,7 +18,7 @@ enum EaselHooks {
     /// The site's icon for a capture's hover bar.
     static var favicon: ((String) -> NSImage?)?
     /// The live page behind a capture (EaselLivePage).
-    static var live: ((Easel.Capture, String?) -> EaselLive?)?
+    static var live: ((Easel.Capture, String?, Bool) -> EaselLive?)?
 }
 
 /// A capture's live page, as the canvas sees it.
@@ -314,6 +314,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     private(set) var liveFrameCount = 0
     /// The profile the easel's tab is in, for live pages.
     var profilePath: String?
+    var incognito = false
     /// The capture under the pointer: its hover bar shows.
     private var hovered: UUID? { didSet { if hovered != oldValue { needsDisplay = true } } }
     /// The canvas is dark: Arc's palette swaps black and white.
@@ -1098,7 +1099,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             needsDisplay = true
         }
         for (id, capture) in wanted where lives[id] == nil {
-            guard let live = EaselHooks.live?(capture, profilePath) else { continue }
+            guard let live = EaselHooks.live?(capture, profilePath, incognito) else { continue }
             live.onFrame = { [weak self, weak live] image in
                 guard let self, let live, self.lives[id]?.page === live else { return }
                 self.liveImages[id] = image

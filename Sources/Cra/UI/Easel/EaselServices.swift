@@ -37,7 +37,7 @@ extension EaselBrowser {
             return (tab.url, app.store.item(drag.id)?.displayTitle ?? "")
         }
         EaselHooks.favicon = { [weak app] url in app?.favicons.image(for: url) }
-        EaselHooks.live = { capture, profile in EaselLivePage(capture: capture, profilePath: profile) }
+        EaselHooks.live = { capture, profile, incognito in EaselLivePage(capture: capture, profilePath: profile, incognito: incognito) }
     }
 }
 

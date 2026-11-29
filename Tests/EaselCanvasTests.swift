@@ -517,7 +517,7 @@ enum EaselCanvasTests {
     @MainActor
     static func liveViewport() {
         var pages: [FakeLive] = []
-        EaselHooks.live = { _, _ in let page = FakeLive(); pages.append(page); return page }
+        EaselHooks.live = { _, _, _ in let page = FakeLive(); pages.append(page); return page }
         defer { EaselHooks.live = nil }
         let frame = Easel.Rect(x: 80, y: 1300, width: 120, height: 100)
         let capture = Easel.Capture(url: "https://example.test", image: "capture.png", viewport: .init(800, 600),
@@ -643,7 +643,7 @@ enum EaselCanvasTests {
 
         // A live capture: its page while the easel is on screen, its pictures on the card, gone when it's a screenshot again.
         var made: [FakeLive] = []
-        EaselHooks.live = { _, _ in let l = FakeLive(); made.append(l); return l }
+        EaselHooks.live = { _, _, _ in let l = FakeLive(); made.append(l); return l }
         let capture = Easel.Item(kind: .capture(.init(url: "https://example.com", image: "none.png", viewport: .init(1000, 800), scroll: .init(0, 0),
                                                        area: .init(x: 100, y: 100, width: 200, height: 100))),
                                  frame: .init(x: 100, y: 200, width: 400, height: 200))

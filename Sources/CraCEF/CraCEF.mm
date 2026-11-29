@@ -2677,7 +2677,11 @@ class CraDevToolsObserver : public CefDevToolsMessageObserver {
 }
 
 - (instancetype)initAgentWithURL:(NSString*)url profilePath:(NSString*)profilePath {
-    return [self initWithFrame:NSMakeRect(0, 0, 1280, 800) url:url sidePanelURL:nil history:nil delegate:nil incognito:NO profilePath:profilePath agent:YES];
+    return [self initAgentWithURL:url profilePath:profilePath incognito:NO];
+}
+
+- (instancetype)initAgentWithURL:(NSString*)url profilePath:(NSString*)profilePath incognito:(BOOL)incognito {
+    return [self initWithFrame:NSMakeRect(0, 0, 1280, 800) url:url sidePanelURL:nil history:nil delegate:nil incognito:incognito profilePath:profilePath agent:YES];
 }
 
 - (instancetype)initWithFrame:(NSRect)frame url:(NSString*)url delegate:(id<CraBrowserDelegate>)delegate

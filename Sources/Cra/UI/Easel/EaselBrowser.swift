@@ -23,6 +23,7 @@ final class EaselBrowser: NativeBrowser {
         MainActor.assumeIsolated {
             container.wantsLayer = true
             container.autoresizesSubviews = true
+            canvas.sheetView.incognito = incognito
             canvas.profilePath = incognito ? nil : profilePath
             canvas.frame = container.bounds
             canvas.autoresizingMask = [.width, .height]

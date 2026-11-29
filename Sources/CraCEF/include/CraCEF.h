@@ -292,6 +292,7 @@ CRA_EXPORT @interface CraBrowser : NSObject
 /// Windowless agent page. Shares a normal profile, never creates an AppKit window.
 @property (nonatomic, readonly) BOOL isAgent;
 - (instancetype)initAgentWithURL:(NSString *)url profilePath:(nullable NSString *)profilePath NS_SWIFT_NAME(init(agentURL:profilePath:));
+- (instancetype)initAgentWithURL:(NSString *)url profilePath:(nullable NSString *)profilePath incognito:(BOOL)incognito NS_SWIFT_NAME(init(agentURL:profilePath:incognito:));
 /// Last native HTML drag payload from DevTools interception. Cleared by each MCP drag.
 @property (nonatomic, copy, nullable) NSString *interceptedDragData;
 /// DevTools protocol events of this browser's own session (method, params JSON), on the main

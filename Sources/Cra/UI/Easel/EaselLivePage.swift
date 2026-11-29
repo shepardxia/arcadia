@@ -25,10 +25,10 @@ final class EaselLivePage {
     static let interval: TimeInterval = 1
     static let giveUp: TimeInterval = 30
 
-    init?(capture: Easel.Capture, profilePath: String?) {
+    init?(capture: Easel.Capture, profilePath: String?, incognito: Bool) {
         guard capture.canGoLive, Easel.webAddress(capture.url) != nil else { return nil }
         self.capture = capture
-        browser = CraBrowser(agentURL: capture.url, profilePath: profilePath)
+        browser = CraBrowser(agentURL: capture.url, profilePath: profilePath, incognito: incognito)
         browser?.setAudioMuted(true)
         let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         RunLoop.main.add(t, forMode: .common)

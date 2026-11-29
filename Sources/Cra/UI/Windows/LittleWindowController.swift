@@ -1112,11 +1112,23 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         }
     }
 
+    /// Tab selection can change in a background window while a different window owns the keyboard.
+    private func peekParentOwnsKeyboard(_ parent: NSWindow?) -> Bool {
+        guard NSApp.isActive, let parent else { return false }
+        var key = NSApp.keyWindow
+        while let current = key {
+            if current === parent { return true }
+            key = current.parent
+        }
+        return false
+    }
+
     /// Another tab came on screen in the window (#242): Arc keeps a Peek per tab
     /// (`modalByWindowContent`), so it waits out of sight, its page as it was, until its tab is
     /// back (PeekPresence). The page behind comes back at once, as the tab switch is.
     func parkPeek() {
         guard isPeek, !isParked, !closingPeek, let window, let parent = peekParent else { return }
+        let returnKeyboard = peekParentOwnsKeyboard(parent.window)
         isParked = true
         hidePermissionCard()
         pageCapture.cancel()
@@ -1143,14 +1155,16 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             w.ignoresMouseEvents = true
         }
         parent.parkPeekVeil(for: peekID)
-        // The keyboard goes back to the window (also in the background, where actions follow the key window).
-        if let pw = parent.window { if NSApp.isActive { pw.makeKeyAndOrderFront(nil) } else { pw.makeKey() } }
-        parent.currentBrowser?.setFocused(true)
+        if returnKeyboard {
+            parent.window?.makeKey()
+            parent.currentBrowser?.setFocused(true)
+        }
     }
 
     /// Its tab is on screen again: the Peek is back where it was, over the page faded behind it.
     func unparkPeek() {
         guard isParked, let window, let parent = peekParent, let pw = parent.window else { return }
+        let takeKeyboard = peekParentOwnsKeyboard(pw)
         isParked = false
         // Parked while it was still opening: it lands now, without the motion.
         window.alphaValue = 1
@@ -1171,8 +1185,10 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         parent.peekWindowsAttached()
         repositionPeek()
         rejoinPage()
-        if NSApp.isActive { window.makeKeyAndOrderFront(nil) }
-        if hasPage || isPopupHost { focusPage() }
+        if takeKeyboard {
+            window.makeKeyAndOrderFront(nil)
+            if hasPage || isPopupHost { focusPage() }
+        }
         parent.showPeekVeil(for: peekID, animated: false)
         parent.syncPeekAddress()
         showNextPermission()

@@ -1329,26 +1329,20 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// pane, live as it is (Arc's openInSplit).
     func promoteToSplit() {
         guard !closingPeek, let b = browser, hasPage, let parent = peekParent,
-              let source = peekSourceTab ?? parent.selectedTabID,
-              let sid = store.spaceID(ofItem: source, window: parent.windowID) else { return }
+              let source = peekSourceTab ?? parent.selectedTabID else { return }
         guard parent.canAddPane(to: source) else {
             parent.showToast("Cannot Add New Pane")
             return
         }
+        guard let tab = store.addEmptyPane(nextTo: source, url: b.currentURL, title: b.currentTitle,
+                                          window: parent.windowID, select: false) else { return }
         closePopup()
         commandBar.close()
-        // Arc leaves a pinned tab where it is: the split is a new one at the top of Today, a copy
-        // of the pinned tab's page beside the peeked one.
-        var partner = source
-        if store.isPinned(source), store.splitContaining(source) == nil, let page = store.item(source)?.tab {
-            partner = store.createTab(url: page.url, title: page.savedTitle, in: sid, select: false, window: parent.windowID).id
-        }
-        let tab = store.createTab(url: b.currentURL, title: b.currentTitle, in: sid, select: false, window: parent.windowID)
         preserveFavicon(of: b, for: tab.id)
         promoted = true
         movePage(b, to: tab.id, in: parent)
         window?.close()
-        parent.joinSplit(tab.id, with: partner)
+        store.selectTab(tab.id, window: parent.windowID)
     }
 
     // MARK: Command bar (Arc: clicking the pill or ⌘L opens the command bar in the window)

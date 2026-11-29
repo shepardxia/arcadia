@@ -3182,12 +3182,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// openInSplit), or a toast when the split is full.
     func canAddPane(to source: UUID) -> Bool { store.paneTabIDs(for: source).count < store.splitPaneLimit }
 
-    func joinSplit(_ tabID: UUID, with source: UUID) {
-        if let pane = store.insertSplitPane(tabID, beside: source, window: windowID) {
-            store.selectTab(pane, window: windowID)
-        }
-    }
-
     private var peeks: [LittleWindowController] { app.littleWindows.filter { $0.peekParent === self } }
 
     /// The Peek on screen over this window: not waiting behind another tab, not on its way out.

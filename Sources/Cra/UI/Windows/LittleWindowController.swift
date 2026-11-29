@@ -2515,9 +2515,9 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         if url.lowercased().hasPrefix("cra:") { return }
         if isPeek { openTabFromPeek(url, inBackground: background); return }
         if background {
-            app.makeLittleWindow(url: url, opener: browser).orderFrontInBackground(behind: window)
+            app.makeLittleWindow(url: url, opener: browser, space: openInSpace.id).orderFrontInBackground(behind: window)
         } else {
-            app.openLittleWindow(url: url, opener: browser)
+            app.openLittleWindow(url: url, opener: browser, space: openInSpace.id)
         }
     }
 
@@ -2542,7 +2542,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             openTabFromPeek(url, inBackground: true)
             return nil
         }
-        let w = app.makeLittleWindow(url: nil, opener: browser)
+        let w = app.makeLittleWindow(url: nil, opener: browser, space: openInSpace.id)
         w.state.url = url
         if background { w.orderFrontInBackground(behind: window) }
         else { w.show() }

@@ -6052,10 +6052,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         backgroundTabToasts += 1
         CraLog.note("background tab toast \(backgroundTabToasts): \(text)")
         // Still up from the last one: it bumps and now holds this tab too; up with something else, or gone, it starts over.
-        announcedBackgroundTabs = toast.isTappable ? announcedBackgroundTabs + [id] : [id]
+        let announced = toast.isTappable ? announcedBackgroundTabs + [id] : [id]
         showToast(text) { [weak self] in
             // Arc's toast is a button (#543): it opens the tab it announced, in its space.
-            guard let self, let tab = BackgroundTabToast.clickOpens(announced: self.announcedBackgroundTabs,
+            guard let self, let tab = BackgroundTabToast.clickOpens(announced: announced,
                                                                    isOpen: { self.store.item($0)?.isTab == true }) else {
                 CraLog.note("background tab toast clicked: nothing to open")
                 return
@@ -6063,6 +6063,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             CraLog.note("background tab toast clicked: \(self.store.item(tab)?.tab?.url ?? "")")
             self.store.selectTab(tab, window: self.windowID)
         }
+        announcedBackgroundTabs = announced
     }
 
     /// The background-tab toasts this window showed, for cra.log (scenario background-tab-toast).
@@ -6164,6 +6165,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         let page = shell.webContainer.convert(shell.webContainer.bounds, to: nil)
         slowResponseToastTab = nil
         protectedVideoPromptUp = false
+        announcedBackgroundTabs.removeAll()
         toast.show(text, subtitle: subtitle, keyCap: keyCap, action: action, page: page, in: window, theme: focusedSpace.theme, onTap: onTap)
     }
 

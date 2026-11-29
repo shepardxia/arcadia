@@ -484,6 +484,14 @@ final class PagedGradientView: NSView {
         gradient.endPoint = axis.end
         CATransaction.commit()
         let spaces = store.pagedSpaces(window: ui.windowID)
+        let blank = spaces.count == 1 && spaces[0].standaloneWindowID != nil && spaces[0].theme == BlankWindow.theme
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        positionLayer.frame = bounds
+        // Default dark Blank Windows have a darker ground beneath the sidebar controls.
+        positionLayer.backgroundColor = blank && spaces[0].theme.palette.isDark
+            ? NSColor.black.withAlphaComponent(0.18).cgColor : nil
+        CATransaction.commit()
         spaceIDs = spaces.map(\.id)
         shownPalettes = spaces.map(\.theme.palette)
         gradientSamples.removeAll(keepingCapacity: true)

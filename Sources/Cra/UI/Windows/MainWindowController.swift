@@ -6086,8 +6086,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// tab to split, an empty one (the row fills it), a tab in another space, a row with no page.
     private func openInSplit(_ s: Suggestion?, typed: String) -> Bool {
         guard let current = selectedTabID, store.item(current)?.isEmptyTab == false else { return false }
-        if case .switchToTab(let id)? = s?.kind {
-            guard id != current, store.spaceID(ofItem: id, window: windowID) == store.spaceID(ofItem: current, window: windowID) else { return false }
+        let existing: UUID?
+        switch s?.kind {
+        case .switchToTab(let id)?: existing = id
+        case .archived(let id)? where store.item(id)?.isTab == true: existing = id
+        default: existing = nil
+        }
+        let url = pageURL(s, typed: typed)
+        guard existing != nil || url != nil else { return false }
+        if let id = existing {
+            guard id != current, store.isInSpace(id, focusedSpaceID) else { return false }
             if store.paneTabIDs(for: current).contains(id) {
                 store.selectTab(id, window: windowID)
                 return true
@@ -6097,16 +6105,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             showToast("Cannot Add New Pane")
             return true
         }
-        if case .switchToTab(let id)? = s?.kind {
-            if let pane = store.insertSplitPane(id, beside: current, window: windowID) {
-                store.selectTab(pane, window: windowID)
-                if let url = store.item(pane)?.tab?.url {
-                    store.recordQuerySelection(query: commandBar.query, target: url, profile: store.profileID(space: focusedSpaceID), window: windowID)
-                }
+        if let id = existing {
+            guard let pane = store.insertSplitPane(id, beside: current, window: windowID) else { return false }
+            store.selectTab(pane, window: windowID)
+            if let url = store.item(pane)?.tab?.url {
+                store.recordQuerySelection(query: commandBar.query, target: url, profile: store.profileID(space: focusedSpaceID), window: windowID)
             }
             return true
         }
-        guard let url = pageURL(s, typed: typed) else { return false }
+        guard let url else { return false }
         guard store.addEmptyPane(nextTo: current, url: url, window: windowID) != nil else { return false }
         store.recordQuerySelection(query: commandBar.query, target: url, profile: store.profileID(space: focusedSpaceID), window: windowID)
         refresh()

@@ -153,6 +153,14 @@ enum FloatingSidebarTests {
         heldOpenComesOutInPlace(window: window, sidebar: sidebar, panel: panel)
         dockingFromHeldOpenHasOneOwner(window: window, sidebar: sidebar, panel: panel)
         dockingARevealedSidebarCanBeSuperseded(window: window, sidebar: sidebar, panel: panel)
+        shell.sidebarSide = .right
+        sidebar.hide(animated: false)
+        sidebar.show()
+        sidebar.retreat(64)
+        drainAnimations()
+        expect(sidebar.retreatReadout == 64, "a Library swipe keeps its position after interrupting a right-side reveal")
+        sidebar.hide(animated: false)
+        shell.sidebarSide = .left
         comesOutOnTheRight(window: window, sidebar: sidebar, shell: shell)
         aStillPointerWaitsToMove(window: window, sidebar: sidebar)
         aPointerInsideTheSidebarBringsNothingOut(window: window, sidebar: sidebar)

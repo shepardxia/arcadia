@@ -369,6 +369,12 @@ final class FloatingSidebarController {
     /// turns back.
     func retreat(_ distance: CGFloat) {
         guard isShown, panel != nil, dock == nil else { return }
+        if revealRoom > 0 {
+            // The swipe owns the position now. A late spring completion would put a
+            // right-hand sidebar back at rest when it shrinks the panel.
+            transitionGeneration &+= 1
+            setRevealRoom(0)
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for l in [slider.layer, shadowView.layer] { l?.removeAnimation(forKey: Self.slideKey) }

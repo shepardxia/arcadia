@@ -2316,9 +2316,9 @@ bool HandleDebugMethod(content::WebContents* contents,
 }
 
 - (instancetype)initAgentWithURL:(NSString*)url profilePath:(NSString*)profilePath incognito:(BOOL)incognito {
-  self = [self initWithFrame:NSMakeRect(0, 0, 1280, 800) url:url delegate:nil incognito:incognito profilePath:profilePath history:nil];
+  // A loaded profile creates its WebContents inside the initializer.
   _isAgent = YES;
-  return self;
+  return [self initWithFrame:NSMakeRect(0, 0, 1280, 800) url:url delegate:nil incognito:incognito profilePath:profilePath history:nil];
 }
 
 - (instancetype)initWithFrame:(NSRect)frame

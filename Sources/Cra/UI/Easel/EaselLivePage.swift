@@ -31,7 +31,7 @@ final class EaselLivePage {
         if incognito {
             // Older bundled engines can only create a regular live page. Keep the saved image there.
             guard CraBrowser.instancesRespond(to: NSSelectorFromString("initAgentWithURL:profilePath:incognito:")) else { return nil }
-            browser = CraBrowser(agentURL: capture.url, profilePath: nil, incognito: true)
+            browser = CraBrowser(agentURL: capture.url, profilePath: profilePath, incognito: true)
         } else {
             browser = CraBrowser(agentURL: capture.url, profilePath: profilePath)
         }

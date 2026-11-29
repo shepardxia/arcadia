@@ -64,6 +64,7 @@ final class FloatingSidebarController {
     private let slider = NSView()
     private let blur = NSVisualEffectView()
     private let lift = NSView()
+    private let darkFinish = CAGradientLayer()
     private var gradientHost: NSView?
     private var trafficLights: FloatingTrafficLights?
     /// The floating sidebar's right edge drags its width, like the anchored sidebar's handle.
@@ -648,6 +649,16 @@ final class FloatingSidebarController {
         g.autoresizingMask = [.width, .height]
         slider.addSubview(g)
         gradientHost = g
+        g.wantsLayer = true
+        darkFinish.startPoint = CGPoint(x: 0.5, y: 1)
+        darkFinish.endPoint = CGPoint(x: 0.5, y: 0)
+        let slate = NSColor(srgbRed: 0.55, green: 0.57, blue: 0.67, alpha: 1)
+        darkFinish.colors = [0.015, 0.17, 0.18].map { slate.withAlphaComponent($0).cgColor }
+        darkFinish.locations = [0, 0.32, 1]
+        darkFinish.frame = g.bounds
+        darkFinish.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        darkFinish.zPosition = 1
+        g.layer?.addSublayer(darkFinish)
         let lights = FloatingTrafficLights(browserWindow: window)
         lights.willAct = { [weak self] in self?.hide(animated: false) }
         trafficLights = lights
@@ -692,6 +703,7 @@ final class FloatingSidebarController {
         if slider.appearance?.name != appearance { slider.appearance = NSAppearance(named: appearance) }
         let t = CraTuning.shared
         for v in [blur, lift, gradientHost].compactMap({ $0 }) { v.frame = slider.bounds }
+        darkFinish.isHidden = !pal.isDark
         gradientHost?.needsLayout = true
         if let material = pal.windowMaterial {
             blur.isHidden = false

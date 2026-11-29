@@ -27,13 +27,15 @@ public enum ReopenClosedTab {
         public var url: String?
         public var title: String?
         public var paneStates: [PaneState]
+        public var sourceSpaceID: UUID?
         public var closedAt: Date
 
-        public init(id: UUID, url: String? = nil, title: String? = nil, paneStates: [PaneState] = [], closedAt: Date) {
+        public init(id: UUID, url: String? = nil, title: String? = nil, paneStates: [PaneState] = [], sourceSpaceID: UUID? = nil, closedAt: Date) {
             self.id = id
             self.url = url
             self.title = title
             self.paneStates = paneStates
+            self.sourceSpaceID = sourceSpaceID
             self.closedAt = closedAt
         }
     }

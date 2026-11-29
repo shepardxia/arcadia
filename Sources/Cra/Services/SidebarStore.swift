@@ -3086,12 +3086,13 @@ final class SidebarStore {
         url: String? = nil,
         title: String? = nil,
         paneStates: [ReopenClosedTab.PaneState] = [],
+        sourceSpaceID: UUID? = nil,
         at date: Date? = nil
     ) {
         lastTidy = nil
         closedPinnedTabs.removeAll { $0.id == id }
         closedPinnedTabs.insert(
-            ReopenClosedTab.ClosedPinnedTab(id: id, url: url, title: title, paneStates: paneStates, closedAt: date ?? clock.now),
+            ReopenClosedTab.ClosedPinnedTab(id: id, url: url, title: title, paneStates: paneStates, sourceSpaceID: sourceSpaceID, closedAt: date ?? clock.now),
             at: 0
         )
         if closedPinnedTabs.count > 50 { closedPinnedTabs.removeLast(closedPinnedTabs.count - 50) }
@@ -3108,7 +3109,8 @@ final class SidebarStore {
         for p in panes { _ = resetPinnedTab(p, window: window) }
         if wasOpen {
             let page = pages.first { $0.id == id } ?? pages.first
-            recordClosedPinnedTab(id, url: page?.url, title: page?.title, paneStates: pages)
+            recordClosedPinnedTab(id, url: page?.url, title: page?.title, paneStates: pages,
+                                  sourceSpaceID: spaceID(ofItem: id, window: window))
         }
         return panes
     }
@@ -3225,6 +3227,7 @@ final class SidebarStore {
             isInCurrentSpace: isInCurrentSpace
         ) else { return nil }
 
+        let previousPinned = closedPinnedTabs
         closedPinnedTabs = decision.remainingPinned
 
         switch decision.restoration {
@@ -3239,7 +3242,8 @@ final class SidebarStore {
             if let url, !url.isEmpty, url != "about:blank" {
                 updateTab(id, url: url, title: title)
             }
-            selectTab(id, window: w)
+            let destination = settings.reopenClosedTabCurrentSpaceOnly ? focusedSpaceID(window: w) : previousPinned.first { $0.id == id }?.sourceSpaceID
+            selectTab(id, window: w, in: destination)
         case .archived(let id):
             guard restoreArchive?(id) ?? (restoreArchived(id, window: w) != nil) else { return nil }
         case .peek, .favorite:

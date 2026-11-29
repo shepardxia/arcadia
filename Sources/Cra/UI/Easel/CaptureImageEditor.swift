@@ -32,7 +32,10 @@ final class CaptureImageEditor {
                 }
                 guard result != nil else { NSSound.beep(); return }
                 self.document = sheet.document
-                self.pictures = sheet.transientPictures ?? [:]
+                // Undo can still restore removed pictures until Done closes this sheet.
+                // Only pictures used by the saved annotations are needed on the next edit.
+                let used = Set(sheet.document.items.flatMap(Easel.files(of:)))
+                self.pictures = sheet.transientPictures?.filter { used.contains($0.key) } ?? [:]
             }
             sheet.closeLives()
             modal.removeFromSuperview()

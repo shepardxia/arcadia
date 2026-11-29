@@ -1281,20 +1281,8 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     func duplicateSelected() {
         let items = document.items.filter { picked.contains($0.id) }
         guard !items.isEmpty else { return }
-        func clone(_ file: String) -> String {
-            let name = UUID().uuidString + "." + (file as NSString).pathExtension
-            if let data = readPicture(file) { _ = writePicture(data, as: name) }
-            return name
-        }
-        let copies = items.map { item in
-            var copy = Easel.copy(of: item)
-            switch item.kind {
-            case .image(let file): copy.kind = .image(file: clone(file))
-            case .capture(var c): c.image = clone(c.image); copy.kind = .capture(c)
-            default: break
-            }
-            return copy
-        }
+        // Pictures are immutable within an easel. Same-board paste shares them, too.
+        let copies = items.map { Easel.copy(of: $0) }
         commit("Duplicate") { $0.items.append(contentsOf: copies) }
         for copy in copies { if case .text = copy.kind { addTextField(for: copy) } }
         picked = copies.map(\.id)

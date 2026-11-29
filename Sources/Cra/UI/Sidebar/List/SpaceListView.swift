@@ -1405,7 +1405,7 @@ final class SpaceListView: NSView, SidebarDragSource {
         autoscroller.stop()
         if let link = draggedLink(info) {
             let point = document.convert(info.draggingLocation, from: nil)
-            return dropLink(link, drop: ui.listDrop.flatMap { $0.isLink ? $0 : nil } ?? resolve(dragged: SidebarListDrop.link, at: point)) != nil
+            return dropLink(link, drop: resolve(dragged: SidebarListDrop.link, at: point)) != nil
         }
         guard let id = ui.draggingID, store.item(id) != nil else { return false }
         let point = document.convert(info.draggingLocation, from: nil)
@@ -1450,6 +1450,8 @@ final class SpaceListView: NSView, SidebarDragSource {
         case .into(let folder)? where store.item(folder)?.isFolder == true: place = (folder, 0)
         default: return nil
         }
+        guard store.isInSpace(place.parent, spaceID),
+              store.liveFolder(containing: place.parent) == nil else { return nil }
         return store.createTab(url: link.url, title: link.title, in: spaceID, select: false, parent: place.parent, index: place.index, window: ui.windowID)
     }
 
@@ -1541,7 +1543,7 @@ final class SpaceListView: NSView, SidebarDragSource {
         var y: CGFloat?
         if index < kids.count, let f = items.first(where: { $0.itemID == kids[index] })?.frame {
             y = f.minY - half
-        } else if index > 0, let r = items.last(where: { $0.itemID == kids[index - 1] || ($0.itemID.map { isInside($0, kids[index - 1]) } ?? false) }) {
+        } else if kids.indices.contains(index - 1), let r = items.last(where: { $0.itemID == kids[index - 1] || ($0.itemID.map { isInside($0, kids[index - 1]) } ?? false) }) {
             y = r.frame.maxY + half
         } else if store.item(parent)?.isFolder == true, let f = items.first(where: { $0.itemID == parent })?.frame {
             y = f.maxY + half

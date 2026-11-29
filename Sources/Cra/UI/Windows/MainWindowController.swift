@@ -2078,6 +2078,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                     cv.layer?.masksToBounds = true
                 }
                 window.addChildWindow(w, ordered: .above)
+                // A Chromium page can already be key when it joins this window.
+                if w.isKeyWindow { floatingSidebar?.sidebarVisibilityChanged() }
             }
             // Hidden pages are not kept in step with the panes, so size this one before it shows.
             positionPageWindows(lastPaneFrames)

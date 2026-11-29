@@ -174,6 +174,12 @@ enum FloatingSidebarTests {
         hidden = true
         sidebar.sidebarVisibilityChanged()
         expect(sidebar.isPolling, "hiding the sidebar starts the pointer timer")
+        sidebar.keyWindow = { nil }
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: panel)
+        expect(!sidebar.isPolling, "a hidden sidebar stops polling when focus leaves its window")
+        sidebar.keyWindow = { window }
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        expect(sidebar.isPolling, "returning to the window restores edge tracking")
         hidden = false
         sidebar.sidebarVisibilityChanged()
         expect(!sidebar.isPolling, "showing it again stops it")

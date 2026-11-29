@@ -2442,8 +2442,11 @@ final class SidebarStore {
 
     /// A new folder at the top of the space's pinned list holding these tabs.
     @discardableResult
-    func createFolder(with tabIDs: [UUID], named name: String = "New Folder", window: UUID? = nil) -> SidebarItem {
-        let folder = createFolder(named: name, in: focusedSpace(window: window).pinnedContainerID, index: 0, window: window)
+    func createFolder(with tabIDs: [UUID], named name: String = "New Folder", window: UUID? = nil) -> SidebarItem? {
+        let space = focusedSpace(window: window)
+        guard !isBlank(space: space.id), !tabIDs.isEmpty,
+              tabIDs.allSatisfy({ items[$0]?.isTab == true && isInSpace($0, space.id) }) else { return nil }
+        let folder = createFolder(named: name, in: space.pinnedContainerID, index: 0, window: window)
         moveItems(tabIDs, to: folder.id, index: nil)
         return items[folder.id] ?? folder
     }

@@ -231,9 +231,10 @@ enum SidebarMenus {
                     sub.addItem(.separator())
                     add(sub, "New Space…") { actions.newSpaceWith(ids) }
                 case "newFolder":
-                    add(menu, title) {
+                    add(menu, title, enabled: !store.isBlank(space: list.spaceID)) {
+                        guard store.focusedSpaceID(window: ui.windowID) == list.spaceID else { return }
                         store.withPinningWindow(ui.windowID) {
-                            ui.renamingID = store.createFolder(with: ids, window: ui.windowID).id
+                            if let folder = store.createFolder(with: ids, window: ui.windowID) { ui.renamingID = folder.id }
                         }
                     }
                 case "archive":

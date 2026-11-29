@@ -153,7 +153,7 @@ final class LayeredBackdrop {
                                         c * 12.92f, c <= .0031308f);
       float rest = underlay.y * (1 - base.a);
       float alpha = base.a + rest;
-      return float4(alpha > 0 ? (base.rgb * base.a + underlay.x * rest) / alpha : float3(0), alpha);
+      return float4(base.rgb * base.a + underlay.x * rest, alpha);
     }
     fragment float4 backdropFragment(Vertex v [[stage_in]], const device float4 *colors [[buffer(0)]],
                                      constant uint4 &counts [[buffer(1)]], constant float2 &p [[buffer(2)]],
@@ -164,7 +164,7 @@ final class LayeredBackdrop {
         float4 b = background(colors + counts.x + counts.y, counts.zw, uv, underlays.zw);
         a = mix(a, b, p.y);
       }
-      return float4(a.rgb * a.a, a.a);
+      return a;
     }
     """
 }

@@ -130,7 +130,17 @@ final class CommandBarController {
         guard targetIsCurrent() else { close(); return }
         let profile = store.profileID(space: space)
         let changedProfile = window == .browser && engine.context?.profile != profile
-        guard focusedSpaceID != space || changedProfile else { return }
+        guard focusedSpaceID != space || changedProfile else {
+            // A different window can rename, move or close a listed tab while the query stays put.
+            let stale = result.items.contains { row in
+                guard case .switchToTab(let id) = row.kind else { return false }
+                guard let item = store.item(id), let tab = item.tab else { return true }
+                return item.displayTitle != row.title || tab.url != row.url ||
+                    row.spaceID.map { !store.isInSpace(id, $0) } == true
+            }
+            if stale { relist() }
+            return
+        }
         focusedSpaceID = space
         if window == .browser {
             engine.context = (space, profile, store.isIncognito(space: space))
@@ -212,9 +222,12 @@ final class CommandBarController {
 
     /// Search suggestions or engines changed: list again, keeping the selected row where it still is.
     private func relist() {
-        guard scope == nil else { return }
         let selectedID = selectedByUser && result.items.indices.contains(selectedIndex) ? result.items[selectedIndex].id : nil
-        result = unscopedRows()
+        switch scope {
+        case nil: result = unscopedRows()
+        case .tabs: result = listed(engine.suggestions(for: query, inTabsOf: engine.searchSpace, currentTabID: currentTabID))
+        default: return
+        }
         if !allowCompletion { result.inlineCompletion = nil }
         if let i = result.items.firstIndex(where: { $0.id == selectedID }) {
             selectedIndex = i

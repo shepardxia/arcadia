@@ -50,7 +50,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     private var librarySwipeFrom: CGFloat?
     /// Where the Library was sliding when the swipe caught it (LibrarySwipe.reveal's `toward`).
     private var librarySwipeToward: CGFloat?
-    private var librarySettleSpring: (clock: SettleClock, from: CGFloat, velocity: CGFloat, target: CGFloat)?
+    private var librarySettleSpring: (clock: SettleClock, displayedTime: CGFloat, from: CGFloat, velocity: CGFloat, target: CGFloat)?
     /// The frames a Library settle has drawn so far.
     private var librarySettleFrames = 0
     private var librarySettleLink: CADisplayLink?
@@ -4338,8 +4338,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// The Library button: the same spring from rest, or turned around from where a settle is.
     private func slideLibrary(to target: CGFloat) {
         if let s = librarySettleSpring {
-            let t = CGFloat(s.clock.elapsed(now: CACurrentMediaTime()))
-            let r = LibrarySwipe.settle(from: s.from, velocity: s.velocity, to: s.target, at: t)
+            // Reverse from the frame the window actually shows, including when a frame was delayed.
+            let t = s.displayedTime
+            let r = liveLibraryReveal ?? s.from
             settleLibrary(from: r, velocity: LibrarySwipe.settleVelocity(from: s.from, velocity: s.velocity, to: s.target, at: t), to: target)
             return
         }
@@ -4354,7 +4355,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         libraryMaskTrailFrames = 0
         librarySettleFrames = 0
         let clock = SettleClock(started: CACurrentMediaTime())
-        librarySettleSpring = (clock: clock, from: r, velocity: velocity, target: target)
+        librarySettleSpring = (clock: clock, displayedTime: 0, from: r, velocity: velocity, target: target)
         if librarySettleLink == nil {
             let link = shell.displayLink(target: self, selector: #selector(stepLibrarySettle))
             link.add(to: .main, forMode: .common)
@@ -4374,6 +4375,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         guard var s = librarySettleSpring else { return stopLibrarySettle() }
         // Timed from its first frame, as the space pager's (SettleClock, #613).
         let t = CGFloat(s.clock.elapsed(atFrame: link.targetTimestamp, interval: link.targetTimestamp - link.timestamp))
+        s.displayedTime = t
         librarySettleSpring = s
         if LibrarySwipe.isSettled(from: s.from, velocity: s.velocity, to: s.target, at: t, width: sidebarUI.libraryRevealWidth) {
             stopLibrarySettle()

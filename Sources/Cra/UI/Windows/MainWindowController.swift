@@ -6440,17 +6440,28 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         let engines = ChromiumSearchEngine.spaceChoices(among: SearchEngines.shared.keywords(profilePath: profilePath))
         let view = SpaceEditorView(existing: space, appearance: Bindable(store).settings.websiteAppearance, profiles: store.profiles, defaultProfileName: store.profileName(nil), initialProfile: initialProfile, searchEngines: engines,
                                    defaultEngineName: defaultEngine.name, onSave: { [weak panel] title, icon, theme, profile, newName, searchEngine in
-            let id: UUID
-            if let sid = space?.id, var s = store.space(sid) {
-                s.rename(to: title); s.icon = icon; s.theme = theme
-                store.updateSpace(s, committingTheme: true)
-                id = s.id
-            } else {
-                id = store.createSpace(title: title, emoji: icon.emoji, symbol: icon.symbol, iconImage: icon.image, theme: theme).id
+            let existing = space.flatMap { store.space($0.id) }
+            guard space == nil || existing != nil else {
+                if let panel { window.endSheet(panel) }
+                return
             }
+            let profileID: UUID?
             switch profile {
-            case .existing(let p): store.setProfile(p, forSpace: id)
-            case .new: store.setProfile(store.createProfile(name: newName).id, forSpace: id)
+            case .existing(let selected): profileID = store.profile(selected)?.id
+            case .new: profileID = store.createProfile(name: newName).id
+            }
+            let id: UUID
+            if var edited = existing {
+                edited.rename(to: title)
+                edited.icon = icon
+                edited.theme = theme
+                store.updateSpace(edited, committingTheme: true)
+                store.setProfile(profileID, forSpace: edited.id)
+                id = edited.id
+            } else {
+                id = store.createSpace(title: title, emoji: icon.emoji, symbol: icon.symbol, iconImage: icon.image,
+                                       theme: theme, profileID: profileID, focus: false).id
+                store.focusSpace(id, window: self.windowID)
             }
             store.setSearchEngine(searchEngine, forSpace: id)
             if let panel { window.endSheet(panel) }

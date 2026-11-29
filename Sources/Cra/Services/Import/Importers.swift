@@ -1076,8 +1076,12 @@ extension SidebarStore {
                         merged[index].importedArcItemID = id
                         merged[index].fromLittleWindow = little
                         merged[index].reason = e.reason
-                        if legacy || merged[index].sourceSpaceID.flatMap({ self.spaces[$0] }) == nil {
+                        if let sid, let destination = self.spaces[sid],
+                           legacy || merged[index].sourceSpaceID.flatMap({ self.spaces[$0] }) == nil {
                             merged[index].sourceSpaceID = sid
+                            merged[index].sourceProfileKey = CommandBarProfileScope.key(destination.profileID)
+                        } else if little == true {
+                            merged[index].sourceSpaceID = nil
                         }
                         arcIDs[id] = index
                         continue

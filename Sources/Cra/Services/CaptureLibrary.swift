@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Observation
 
@@ -28,8 +29,15 @@ final class CaptureLibrary {
         let result: URL? = try await Task.detached(priority: .userInitiated) {
             let fm = FileManager.default
             if let saved {
-                do { try fm.removeItem(at: saved) }
-                catch let error as CocoaError where error.code == .fileNoSuchFile { }
+                // Finder may have replaced the PNG with a folder while the menu was open.
+                // Disabling Save to Library removes a single file.
+                try saved.withUnsafeFileSystemRepresentation { path in
+                    guard let path else { throw CocoaError(.fileReadInvalidFileName) }
+                    if unlink(path) != 0 {
+                        let code = errno
+                        if code != ENOENT { throw NSError(domain: NSPOSIXErrorDomain, code: Int(code)) }
+                    }
+                }
                 return nil
             }
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)

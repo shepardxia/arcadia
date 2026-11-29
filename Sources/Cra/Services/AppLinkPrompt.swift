@@ -53,6 +53,7 @@ enum AppLinkPrompt {
     /// An address typed in a command bar and sent with Return (#604): another app's opens it here and
     /// needs no tab; the caller loads a page, searches an address no app opens, and drops a refused one.
     static func openTyped(_ url: String) -> AppLinks.Typed {
+        if AppLinks.kind(of: url) == .page { return .load }
         let target = URL(string: url)
         let app = target.flatMap { application(toOpen: $0) }
         let typed = AppLinks.typed(url, hasApp: app != nil, appIsCra: app.map(isCra) ?? false)

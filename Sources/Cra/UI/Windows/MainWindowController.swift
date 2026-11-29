@@ -6137,7 +6137,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         default:
             url = nil
         }
-        return url?.isEmpty == false ? url : nil
+        // Modified Return only creates browser pages. Other schemes go through
+        // the ordinary commit, which resolves the handler or searches the input.
+        guard let url, !url.isEmpty, AppLinks.kind(of: url) == .page else { return nil }
+        return url
     }
 
     /// The first time a service plays in a WebKit page (docs/protected-media.md): "Spotify plays

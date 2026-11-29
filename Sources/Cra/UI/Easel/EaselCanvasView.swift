@@ -420,7 +420,14 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
 
     private func show(_ easel: Easel, notify: Bool = true) {
-        stopVideo()
+        if let player = videoPlayer, let id = selected,
+           let previous = item(id), case .link(let oldLink) = previous.kind,
+           let current = easel.items.first(where: { $0.id == id }), case .link(let newLink) = current.kind,
+           oldLink.url == newLink.url {
+            player.frame = EaselCards.linkPictureRect(in: rect(current.frame))
+        } else {
+            stopVideo()
+        }
         document = easel
         let ids = Set(easel.items.map(\.id))
         for (id, f) in texts where !ids.contains(id) { f.removeFromSuperview(); texts[id] = nil }

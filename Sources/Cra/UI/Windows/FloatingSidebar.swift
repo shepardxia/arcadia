@@ -297,8 +297,8 @@ final class FloatingSidebarController {
     /// panel's body, corners and shadow went at once and the sidebar jumped by the floating margin.
     private var dock: (from: NSRect, to: NSRect, generation: UInt64)?
 
-    func beginDock() -> Bool {
-        guard isShown, let p = panel, p.parent === window else { return false }
+    func beginDock() -> UInt64? {
+        guard isShown, let p = panel, p.parent === window else { return nil }
         isShown = false
         staged = false
         revealRoom = 0
@@ -327,11 +327,11 @@ final class FloatingSidebarController {
         slider.frame = from
         placeShadow()
         CATransaction.commit()
-        return true
+        return transitionGeneration
     }
 
-    func dockProgress(_ progress: Double) {
-        guard let d = dock, d.generation == transitionGeneration else { return }
+    func dockProgress(_ progress: Double, generation: UInt64) {
+        guard let d = dock, d.generation == generation, generation == transitionGeneration else { return }
         let k = CGFloat(min(max(progress, 0), 1))
         func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * k }
         CATransaction.begin()
@@ -345,8 +345,8 @@ final class FloatingSidebarController {
 
     /// Whether it handed the sidebar back docked: false when another transition took it over meanwhile.
     @discardableResult
-    func finishDock() -> Bool {
-        guard let d = dock else { return false }
+    func finishDock(generation: UInt64) -> Bool {
+        guard let d = dock, d.generation == generation else { return false }
         dock = nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)

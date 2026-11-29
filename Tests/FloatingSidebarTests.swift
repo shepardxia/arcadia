@@ -764,22 +764,22 @@ enum FloatingSidebarTests {
     private static func dockingFromHeldOpenHasOneOwner(window: NSWindow, sidebar: FloatingSidebarController, panel: NSWindow) {
         let slider = shell_slider(panel)!
         sidebar.hide(animated: false)
-        expect(!sidebar.beginDock(), "a sidebar that isn't out has nothing to dock in place")
+        expect(sidebar.beginDock() == nil, "a sidebar that isn't out has nothing to dock in place")
         sidebar.showInPlace()
         let shadowPanel = window.childWindows!.first { $0 !== panel && $0.ignoresMouseEvents }!
-        expect(sidebar.beginDock(), "a held-open sidebar docks in place")
+        guard let generation = sidebar.beginDock() else { fatalError("held-open sidebar failed to dock") }
         expect(!sidebar.isShown && sidebar.shell.sidebarDetached && panel.parent === window,
                "while it docks the sidebar stays in its panel, no longer out")
-        sidebar.dockProgress(0.5)
+        sidebar.dockProgress(0.5, generation: generation)
         expect(slider.layer!.cornerRadius > 0 && slider.layer!.cornerRadius < 12 && abs(shadowPanel.alphaValue - 0.5) < 0.01,
                "halfway, its corners are half square and its shadow half gone")
-        sidebar.dockProgress(1)
-        expect(sidebar.finishDock(), "the dock hands the sidebar back once")
+        sidebar.dockProgress(1, generation: generation)
+        expect(sidebar.finishDock(generation: generation), "the dock hands the sidebar back once")
         expect(!sidebar.shell.sidebarDetached && !sidebar.shell.floatingSidebar && panel.parent == nil && !panel.isVisible,
                "at the end the window has the sidebar back, docked, and the panel is gone")
         expect(slider.layer!.cornerRadius == 12 && shadowPanel.alphaValue == 1,
                "the panel is ready for the next reveal: round corners, its shadow back")
-        expect(!sidebar.finishDock(), "finishing the same dock twice has no second owner")
+        expect(!sidebar.finishDock(generation: generation), "finishing the same dock twice has no second owner")
         expect(!sidebar.shell.sidebarDetached && sidebar.shell.sidebarHost.superview === sidebar.shell,
                "finishing twice changes nothing")
     }
@@ -792,12 +792,15 @@ enum FloatingSidebarTests {
         sidebar.hide(animated: false)
         sidebar.show()
         drainAnimations()
-        expect(sidebar.beginDock(), "a hover-revealed sidebar docks in place too")
+        guard let generation = sidebar.beginDock() else { fatalError("hover-revealed sidebar failed to dock") }
         sidebar.show()
-        expect(!sidebar.finishDock(), "a newer reveal supersedes the dock")
+        expect(!sidebar.finishDock(generation: generation), "a newer reveal supersedes the dock")
         drainAnimations()
         expect(sidebar.isShown && sidebar.shell.sidebarDetached && panel.parent === window && panel.isVisible,
                "the newer reveal keeps the sidebar in its panel")
+        guard let next = sidebar.beginDock() else { fatalError("the second dock failed to start") }
+        expect(!sidebar.finishDock(generation: generation), "a late completion cannot finish the next dock")
+        expect(sidebar.finishDock(generation: next), "the second dock keeps its own completion")
         sidebar.hide(animated: false)
     }
 

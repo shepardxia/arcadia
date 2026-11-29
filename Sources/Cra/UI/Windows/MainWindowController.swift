@@ -891,14 +891,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         if let origin = creationOrigin, sidebarUI.spaceCreation != nil, focusedSpaceID != origin { cancelSpaceCreation() }
         if sidebarVisible != lastSidebarVisible {
             lastSidebarVisible = sidebarVisible
-            if lastSidebarVisible, !shell.contentFullscreen, let floating = floatingSidebar, floating.beginDock() {
+            if lastSidebarVisible, !shell.contentFullscreen, let floating = floatingSidebar, let generation = floating.beginDock() {
                 // Docking the sidebar while it is out over the window: it grows into place on the
                 // window's own slide, and the window's buttons come back once it is docked, as the floating
                 // sidebar's stand-ins go. A page in full screen docks it out of sight, the old way.
                 shell.animateSidebar(visible: true, floating: false, fullscreen: shell.contentFullscreen, width: shell.sidebarWidth,
-                                     alongside: { floating.dockProgress($0) },
+                                     alongside: { floating.dockProgress($0, generation: generation) },
                                      completion: { [weak self] in
-                                         if floating.finishDock() {
+                                         if floating.finishDock(generation: generation) {
                                              let drift = self?.shell.lastSidebarSlidePageDrift.map { ": page moved \($0) pt" } ?? ""
                                              CraLog.note("sidebar docked in place\(drift)")
                                          }

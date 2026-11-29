@@ -1598,17 +1598,19 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
 
     func controlTextDidChange(_ obj: Notification) {
         guard let f = obj.object as? NSTextField else { return }
+        let value = (f.currentEditor() as? NSTextView)?.attributedString() ?? f.attributedStringValue
+        let string = value.string
         if f === title {
-            commit(record: false) { $0.title = f.stringValue.isEmpty ? "Untitled Easel" : f.stringValue }
+            commit(record: false) { $0.title = string.isEmpty ? "Untitled Easel" : string }
             return
         }
         guard let id = f.identifier.flatMap({ UUID(uuidString: $0.rawValue) }),
               let i = document.items.firstIndex(where: { $0.id == id }), case .text(_, let size) = document.items[i].kind else { return }
         // An editable field has no intrinsic width, so the box stayed 240 pt and cut the rest off (#580).
         var item = document.items[i]
-        item.emphasis = Self.emphasis((f.currentEditor() as? NSTextView)?.attributedString() ?? f.attributedStringValue)
-        item.kind = .text(f.stringValue, size: size)
-        item.frame = fittedTextFrame(item, string: f.stringValue, size: size)
+        item.emphasis = Self.emphasis(value)
+        item.kind = .text(string, size: size)
+        item.frame = fittedTextFrame(item, string: string, size: size)
         commit(record: false) { $0.items[i] = item }
         f.frame = rect(item.frame)
         placeSizePill()

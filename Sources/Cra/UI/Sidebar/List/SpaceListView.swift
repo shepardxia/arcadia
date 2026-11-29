@@ -329,7 +329,7 @@ final class SpaceListView: NSView, SidebarDragSource {
             if palette.isDark {
                 palette.textPrimary = Color(.sRGB, red: 222 / 255, green: 223 / 255, blue: 1, opacity: 1)
                 palette.textSecondary = .white.opacity(0.45)
-                palette.selectedFill = .white.opacity(0.19)
+                palette.selectedFill = .white.opacity(0.198)
             } else {
                 palette.textPrimary = Color(ArcThemeData.color(.title, theme: space.theme.shown, dark: false).rgb)
                 palette.selectedFill = .white.opacity(0.85)

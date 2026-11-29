@@ -3474,8 +3474,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                 }
                 for pane in panes {
                     dropPeeks(from: pane)
-                    if let runtime = browsers.release(pane) { other.takePage(runtime) }
+                    if let runtime = browsers.release(pane) { other.browsers.adopt(runtime) }
                 }
+                other.refresh()
                 return
             }
             if audible, store.isFavorite(id) { CraLog.note("close tab: favorite playing sound unloaded") }

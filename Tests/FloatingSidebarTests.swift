@@ -199,6 +199,10 @@ enum FloatingSidebarTests {
             clock = t
             sidebar.pointerSample(at: p)
         }
+        sample(edge, at: 899)
+        expect(sidebar.staged, "the first edge sample prepares the hidden panel")
+        sidebar.hide(animated: true)
+        expect(!sidebar.staged && !sidebar.shell.sidebarDetached, "dismissal during the wait returns the sidebar to the shell immediately")
         sidebar.waitForPointerToMove(from: edge)
         for t in [900.0, 900.2, 900.5, 901.5] { sample(edge, at: t) }
         expect(!sidebar.isShown && !sidebar.staged, "a pointer resting in the strip as the sidebar goes brings nothing out")

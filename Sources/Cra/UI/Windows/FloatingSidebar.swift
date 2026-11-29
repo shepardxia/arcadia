@@ -823,6 +823,11 @@ final class FloatingSidebarController {
     }
 
     func hide(animated requestedAnimation: Bool) {
+        if staged {
+            // Opening Library can dismiss the sidebar during the edge-hover delay.
+            cancelPendingReveal()
+            return
+        }
         let animated = requestedAnimation && !reduceMotion()
         // A synchronous hide also finishes a hide already in flight (for example,
         // before a traffic-light action). Repeated animated exits do not restart it.

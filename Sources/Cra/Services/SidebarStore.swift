@@ -1555,6 +1555,17 @@ final class SidebarStore {
             profileDirectoryName(item: item) == profileDirectoryName(item: anchor)
     }
 
+    /// Moving a live pane across Spaces also removes its selection from the old Space.
+    private func updateSelectionsAfterSplitMove(_ tab: UUID, oldPanes: [UUID]) {
+        for session in prefs.windows {
+            for (space, selected) in session.selectedTabPerSpace where selected == tab && !isInSpace(tab, space) {
+                let next = oldPanes.first { $0 != tab && isInSpace($0, space) }
+                    ?? previousTab[session.id].flatMap { isInSpace($0, space) ? $0 : nil }
+                updateWindow(session.id) { $0.selectedTabPerSpace[space] = next }
+            }
+        }
+    }
+
     /// Put tabs into a new split, panes in the given order, at the place of
     /// `anchorID` (default: the first tab) in the sidebar. `inPlace` keeps a pinned anchor's split
     /// where the anchor is, with the tabs themselves as panes (a sidebar drop, `combineIntoSplit`).
@@ -1602,6 +1613,7 @@ final class SidebarStore {
                 items[copy.id] = copy
                 paneID = copy.id
             } else {
+                let oldPanes = splitContaining(t.id)?.children ?? []
                 let enteringPinned = pinnedDestination && !isPinned(t.id)
                 detach(t.id)
                 if let previous = t.parentID { collapseSplitIfNeeded(previous) }
@@ -1612,6 +1624,7 @@ final class SidebarStore {
                     moved.data = .tab(page)
                 }
                 items[t.id] = moved
+                updateSelectionsAfterSplitMove(t.id, oldPanes: oldPanes)
                 paneID = t.id
             }
             items[split.id]!.children.append(paneID)
@@ -1730,6 +1743,7 @@ final class SidebarStore {
         let previousAskProfiles = askProfileOwnership(of: [tabID])
         defer { notifyAskProfileChanges(previousAskProfiles) }
         let from = tab.parentID
+        let oldPanes = splitContaining(tabID)?.children ?? []
         var paneID = tabID
         if isPinned(tabID), let data = tab.tab {
             var copy = SidebarItem.tab(data.url, title: data.savedTitle, parent: splitID)
@@ -1757,7 +1771,10 @@ final class SidebarStore {
             split.data = .split(layout)
         }
         items[splitID] = split
-        if paneID == tabID, let from, from != splitID { collapseSplitIfNeeded(from) }
+        if paneID == tabID, let from, from != splitID {
+            collapseSplitIfNeeded(from)
+            updateSelectionsAfterSplitMove(tabID, oldPanes: oldPanes)
+        }
         touch()
         return paneID
     }

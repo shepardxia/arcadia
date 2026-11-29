@@ -1517,7 +1517,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
                 destination = app.useNormalWindow(forSpace: space)
             }
             store.recordQuerySelection(query: query, target: liveTab.url, profile: state.profileID, window: historyWindow)
-            store.selectTab(id, window: destination.windowID)
+            store.selectTab(id, window: destination.windowID, in: space)
             destination.showWindow(nil)
         case .archived(let id):
             app.restoreArchivedTab(id, from: peekParent?.windowID, bringForward: true)

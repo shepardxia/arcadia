@@ -948,7 +948,7 @@ final class SidebarStore {
     /// as in Arc (RecentTabOrder.listsPane, #784). Not saved: a relaunch unloads them anyway.
     var favoritesClosedWithCmdW: Set<UUID> = []
 
-    func selectTab(_ id: UUID?, window: UUID? = nil) {
+    func selectTab(_ id: UUID?, window: UUID? = nil, in requestedSpace: UUID? = nil) {
         var w = self.window(window).id
         // A space's tab picked while an incognito or Blank Window is in front (a link from
         // another app, the Library) opens in the last normal window.
@@ -960,7 +960,9 @@ final class SidebarStore {
             return
         }
         guard items[id]?.isTab == true else { return }
-        let sid = spaceID(ofItem: id, window: w) ?? focused
+        // A shared Favorite can be selected in any Space that lists it. Little Arc
+        // supplies its Open In destination even when the receiving window shows another Space.
+        let sid = requestedSpace.flatMap { isInSpace(id, $0) ? $0 : nil } ?? spaceID(ofItem: id, window: w) ?? focused
         // Incognito and Blank Windows show only their own tabs, and only there.
         guard isStandalone(window: w) ? sid == focused : !isStandalone(space: sid) else { return }
         updateWindow(w) {

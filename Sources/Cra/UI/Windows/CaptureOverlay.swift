@@ -362,7 +362,7 @@ final class CaptureView: NSView {
             if let actionsMenu, actionsMenu.frame.contains(p) { return }
             // A press beside the capture starts over, from this press.
             dropMenu()
-            if lifted {
+            if !liftLayer.isHidden {
                 lifted = false
                 liftLayer.isHidden = true
                 snapLens(to: nil)
@@ -644,12 +644,13 @@ final class CaptureView: NSView {
         }
         menu.editor = CaptureOverlay.makeEditor?(png, size)
         menu.didEdit = { [weak self] data in
-            guard let self, let image = NSBitmapImageRep(data: data)?.cgImage, let r = self.lens else { return }
-            self.lifted = true
+            guard let self, let image = NSBitmapImageRep(data: data)?.cgImage,
+                  let frame = self.lifted ? self.lens : self.takenRect else { return }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             self.liftLayer.contents = image
-            self.liftLayer.frame = r
+            // An element’s lens includes a 2 pt border around the actual crop.
+            self.liftLayer.frame = frame
             self.liftLayer.isHidden = false
             CATransaction.commit()
         }

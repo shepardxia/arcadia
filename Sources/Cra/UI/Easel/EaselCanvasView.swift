@@ -1548,17 +1548,20 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         for run in item.emphasis ?? [] where run.start >= 0 && run.start <= text.length && run.length > 0 && run.length <= text.length - run.start {
             let range = NSRange(location: run.start, length: run.length)
             if run.bold || run.italic {
-                var face = font
-                if run.bold && !face.fontDescriptor.symbolicTraits.contains(.bold) {
-                    let bold = NSFont.systemFont(ofSize: size, weight: .bold)
-                    if item.style == .serif, let descriptor = bold.fontDescriptor.withDesign(.serif) {
-                        face = NSFont(descriptor: descriptor, size: size) ?? bold
-                    } else {
-                        face = bold
+                text.enumerateAttribute(.font, in: range) { value, subrange, _ in
+                    var face = value as? NSFont ?? font
+                    let italic = run.italic || face.fontDescriptor.symbolicTraits.contains(.italic)
+                    if run.bold && !face.fontDescriptor.symbolicTraits.contains(.bold) {
+                        let bold = NSFont.systemFont(ofSize: size, weight: .bold)
+                        if item.style == .serif, let descriptor = bold.fontDescriptor.withDesign(.serif) {
+                            face = NSFont(descriptor: descriptor, size: size) ?? bold
+                        } else {
+                            face = bold
+                        }
                     }
+                    if italic { face = NSFontManager.shared.convert(face, toHaveTrait: .italicFontMask) }
+                    text.addAttribute(.font, value: face, range: subrange)
                 }
-                if run.italic { face = NSFontManager.shared.convert(face, toHaveTrait: .italicFontMask) }
-                text.addAttribute(.font, value: face, range: range)
             }
             if let link = run.link.flatMap(Easel.webAddress) { text.addAttribute(.link, value: link, range: range) }
             if run.strikethrough == true { text.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range) }

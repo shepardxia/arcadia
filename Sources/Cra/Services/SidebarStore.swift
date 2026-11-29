@@ -1964,6 +1964,16 @@ final class SidebarStore {
         touch()
     }
 
+    private func remapTabLinks(_ item: SidebarItem, using replacements: [UUID: UUID]) {
+        guard var tab = item.tab else { return }
+        let opener = tab.referrerID.flatMap { replacements[$0] }
+        let previous = tab.activeTabBeforeCreationID.flatMap { replacements[$0] }
+        guard opener != nil || previous != nil else { return }
+        if let opener { tab.referrerID = opener }
+        if let previous { tab.activeTabBeforeCreationID = previous }
+        items[item.id]?.data = .tab(tab)
+    }
+
     /// Makes the sidebar match FavoritesSharing.share; nothing changes when it already does.
     private func shareFavorites() {
         let previousAskProfiles = askProfileOwnership(of: allTabs().filter { isFavorite($0.id) }.map(\.id))
@@ -1995,6 +2005,7 @@ final class SidebarStore {
             changed = true
         }
         if !replaced.isEmpty {
+            for tab in allTabs() { remapTabLinks(tab, using: replaced) }
             var windows = prefs.windows
             for i in windows.indices {
                 for (sid, tid) in windows[i].selectedTabPerSpace { if let r = replaced[tid] { windows[i].selectedTabPerSpace[sid] = r } }
@@ -2026,12 +2037,15 @@ final class SidebarStore {
             // Back and Forward should still work in the Space that receives copies.
             let profile = profileDirectoryName(space: s.spaceID)
             for (source, copy) in map {
-                guard var tab = items[copy]?.tab else { continue }
-                if let referrer = tab.referrerID { tab.referrerID = map[referrer] ?? referrer }
-                if let previous = tab.activeTabBeforeCreationID { tab.activeTabBeforeCreationID = map[previous] ?? previous }
-                items[copy]?.data = .tab(tab)
+                guard let item = items[copy], item.isTab else { continue }
+                remapTabLinks(item, using: map)
                 if let history = PageHistoryStore.shared.load(source, profileDirectory: profile) {
                     PageHistoryStore.shared.save(history, for: copy, profileDirectory: profile, now: true)
+                }
+            }
+            if !map.isEmpty, let space = spaces[s.spaceID] {
+                for root in [space.todayContainerID, space.pinnedContainerID] {
+                    for tab in tabs(under: root) { remapTabLinks(tab, using: map) }
                 }
             }
             // A favorite open in this space stays open: it is now this space's copy.

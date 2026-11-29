@@ -97,7 +97,7 @@ final class SidebarView: NSView {
         self.ui = ui
         self.actions = actions
         self.favicons = favicons
-        palette = store.focusedSpace(window: ui.windowID).theme.palette
+        palette = ui.displayedSpace(in: store).theme.palette
         topBar = SidebarTopBarView(store: store, ui: ui, actions: actions)
         pager = SpacePagerView(store: store, ui: ui, actions: actions, favicons: favicons)
         trayHost = DownloadsTrayView(ui: ui)
@@ -186,7 +186,7 @@ final class SidebarView: NSView {
     private func observe() {
         var bannerHeight: CGFloat = 0
         let (space, library, trayOpen, recentCount) = withObservationTracking {
-            let space = store.focusedSpace(window: ui.windowID)
+            let space = ui.displayedSpace(in: store)
             _ = SystemAppearance.shared.isDark
             _ = store.settings.nowPlayingTint
             _ = SidebarGlassSetting.shared.isOn
@@ -651,7 +651,7 @@ final class SidebarTopBarView: NSView {
         let wasCompact = compact
         let wasHeight = preferredHeight
         compact = !store.settings.showToolbar
-        let space = store.focusedSpace(window: ui.windowID)
+        let space = ui.displayedSpace(in: store)
         colors = SidebarColors(space.theme.palette)
         if space.standaloneWindowID != nil, space.theme == BlankWindow.theme {
             colors.textPrimary = (colors.isDark ? NSColor.white : .black).withAlphaComponent(0.85)
@@ -822,7 +822,7 @@ final class SidebarTopBarView: NSView {
         let panel = SidebarMorePanel(items: [
             .init(symbol: "arrow.clockwise", title: "Reload", keys: keys("reload"), enabled: hasTab) { [weak self] in self?.actions.reload() },
             .init(symbol: store.settings.sidebarSide.toggleSymbol, title: "Toggle Sidebar", keys: keys("toggleSidebar"), enabled: true) { [weak self] in self?.actions.toggleSidebar() },
-        ], ink: store.focusedSpace(window: ui.windowID).theme.shadedDark)
+        ], ink: ui.displayedSpace(in: store).theme.shadedDark)
         panel.onClose = { [weak self] in
             self?.morePanel = nil
             self?.apply()
@@ -1476,7 +1476,7 @@ final class SpaceDockView: NSView {
     /// The + menu's colours: Arc's menu takes the space's palette for the Mac's appearance, dark in Dark mode and light
     /// in Light (#822).
     private func creationMenuColors() -> SidebarCreationMenuColors {
-        .forSpace(store.focusedSpace(window: ui.windowID).theme)
+        .forSpace(ui.displayedSpace(in: store).theme)
     }
 
     /// For scenarios (#822): the colours the + menu opens with, as sRGB hex.
@@ -1519,7 +1519,7 @@ final class SpaceDockView: NSView {
         var spaces: [Space] = []
         var pending: SpaceCreationDraft?
         withObservationTracking {
-            colors = SidebarColors(store.focusedSpace(window: ui.windowID).theme.palette)
+            colors = SidebarColors(ui.displayedSpace(in: store).theme.palette)
             colors.lightBlankDock = !colors.isDark && store.isBlank(window: ui.windowID)
             incognito = store.window(ui.windowID).isIncognito
             let f = store.focusedSpaceID(window: ui.windowID)

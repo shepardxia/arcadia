@@ -782,7 +782,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         LinkSummaryPreviewController.shared.validate(windowID: windowID)
         guard !isTornDown, !isPutAway else { return }
         applyStayOnTop()
-        let space = focusedSpace
+        let space = sidebarUI.displayedSpace(in: store)
         // Every palette reads the setting; the store's change reaches the windows here (SidebarGlassSetting).
         if SidebarGlassSetting.shared.isOn != store.settings.translucentSidebar { SidebarGlassSetting.shared.isOn = store.settings.translucentSidebar }
         let palette = space.theme.palette
@@ -4603,10 +4603,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                                        profile: SpaceProfiles.forNewSpace(from: origin, profiles: store.profiles))
         creationOrigin = origin.id
         creationDone = created
-        store.previewTheme(draft.theme, forSpace: origin.id)
         // The page area shows the new space's empty page, as Arc's does.
         store.windowsMakingSpace.insert(windowID)
         sidebarUI.spaceCreation = draft
+        refresh()
         // With the sidebar hidden it comes out over the page and stays while the page is up.
         if !sidebarVisible, !shell.contentFullscreen { floatingSidebar?.show(why: "a new space's page") }
         CraLog.note("space creation opens")
@@ -4660,14 +4660,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// Choose a Theme: Arc's editor beside the sidebar, level with the row, on the draft. Every
     /// change shows at once; closing it keeps the theme.
     func showCreationThemeEditor(beside row: NSRect) {
-        guard let window, let draft = sidebarUI.spaceCreation, let origin = creationOrigin else { return }
+        guard let window, let draft = sidebarUI.spaceCreation else { return }
         closeCreationPanels()
         let store = self.store
         let editor = SpaceStyleEditor(theme: draft.theme, appearance: Bindable(store).settings.websiteAppearance) { [weak self] theme in
             guard let self, self.sidebarUI.spaceCreation?.id == draft.id else { return }
             self.sidebarUI.spaceCreation?.theme = theme
             self.sidebarUI.spaceCreation?.themeChosen = true
-            store.previewTheme(theme, forSpace: origin)
+            self.refresh()
         }
         let size = NSSize(width: 382, height: 534)
         // Arc's panel stands against the sidebar's edge with the row about half way down it.
@@ -4691,11 +4691,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     func cancelSpaceCreation() {
         guard sidebarUI.spaceCreation != nil else { return }
         closeCreationPanels()
-        if let origin = creationOrigin { store.endThemePreview(forSpace: origin, keep: false) }
         creationOrigin = nil
         creationDone = nil
         store.windowsMakingSpace.remove(windowID)
         sidebarUI.spaceCreation = nil
+        refresh()
         currentBrowser?.setFocused(true)
         CraLog.note("space creation cancelled")
     }
@@ -4710,9 +4710,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     }
 
     private func finishSpaceCreation(_ draft: SpaceCreationDraft) {
-        guard sidebarUI.spaceCreation?.id == draft.id, let origin = creationOrigin else { return }
+        guard sidebarUI.spaceCreation?.id == draft.id, creationOrigin != nil else { return }
         let done = creationDone
-        store.endThemePreview(forSpace: origin, keep: false)
         creationOrigin = nil
         creationDone = nil
         let id = store.createSpace(title: draft.createdTitle, emoji: draft.icon.emoji, symbol: draft.icon.symbol,
@@ -4736,11 +4735,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         case "icon": sidebarUI.spaceCreation?.icon = parts.count > 1 ? .emoji(parts[1]) : .none
         case "symbol": sidebarUI.spaceCreation?.icon = parts.count > 1 ? .symbol(parts[1]) : .none
         case "theme":
-            if let origin = creationOrigin, sidebarUI.spaceCreation != nil {
+            if sidebarUI.spaceCreation != nil {
                 let theme = SpaceColorPresets.newSpaceTheme(index: Int(parts.count > 1 ? parts[1] : "") ?? 0)
                 sidebarUI.spaceCreation?.theme = theme
                 sidebarUI.spaceCreation?.themeChosen = true
-                store.previewTheme(theme, forSpace: origin)
+                self.refresh()
             }
         case "profile":
             let n = Int(parts.count > 1 ? parts[1] : "") ?? -1

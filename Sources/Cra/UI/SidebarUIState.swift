@@ -146,6 +146,12 @@ final class SidebarUIState {
     func observeSpaceSwipe(_ f: @escaping () -> Void) { spaceSwipeObservers.append(f) }
     /// The space being made in Arc's Create a Space page, while that page is up (SpaceCreationDraft).
     var spaceCreation: SpaceCreationDraft?
+
+    func displayedSpace(in store: SidebarStore) -> Space {
+        var space = store.focusedSpace(window: windowID)
+        if let theme = spaceCreation?.theme { space.theme = theme }
+        return space
+    }
     /// How far the tab list is overscrolled past the last space, in points; 0 when it isn't.
     /// Arc's "+" comes in with it (NewSpaceSwipe).
     var newSpacePull: CGFloat = 0 { didSet { if newSpacePull != oldValue { for f in newSpacePullObservers { f() } } } }

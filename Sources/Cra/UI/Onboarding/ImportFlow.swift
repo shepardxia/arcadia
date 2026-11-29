@@ -360,13 +360,13 @@ final class ImportFlowModel {
 
     /// The profiles an extension will load in, by name, while the picked spaces bring Arc profiles
     /// along; nil when it loads in every profile (GitHub #131).
-    func profileNames(of e: ImportableExtension) -> [String]? {
-        guard let plan else { return nil }
+    func extensionProfileLabels() -> [String: [String]] {
+        guard let plan else { return [:] }
         var map = ImportProfileMap()
         var names = ["Default": store.profileName(nil)]
         for profile in store.profiles { names[profile.directoryName] = profile.name }
         var claimed = Set<String>()
-        for space in plan.selecting(spaces: selectedSpaces, favorites: false).spaces {
+        for (index, space) in plan.spaces.enumerated() where selectedSpaces.contains(index) {
             guard let source = space.profile else { map.folders["Default"] = "Default"; continue }
             guard map.folders[source.folder] == nil else { continue }
             let existing = store.matchingImportedProfile(browser: plan.source, folder: source.folder, name: source.name, excluding: claimed)
@@ -375,8 +375,15 @@ final class ImportFlowModel {
             map.folders[source.folder] = destination
             names[destination] = existing?.name ?? source.name
         }
-        guard let targets = map.extensionProfiles(sources: e.sourceProfiles, allFolders: Set(names.keys)) else { return nil }
-        return targets.sorted { $0 == "Default" || ($1 != "Default" && (names[$0] ?? $0) < (names[$1] ?? $1)) }.map { names[$0] ?? $0 }
+        let allFolders = Set(names.keys)
+        var labels: [String: [String]] = [:]
+        for ext in extensions {
+            guard let targets = map.extensionProfiles(sources: ext.sourceProfiles, allFolders: allFolders) else { continue }
+            var titles = targets.subtracting(["Default"]).compactMap { names[$0] }.sorted()
+            if targets.contains("Default") { titles.insert(store.profileName(nil), at: 0) }
+            labels[ext.id] = titles
+        }
+        return labels
     }
 
     // MARK: Passwords and cookies

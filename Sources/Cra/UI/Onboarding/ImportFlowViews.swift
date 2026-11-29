@@ -220,6 +220,7 @@ private struct ExtensionsStep: View {
     let model: ImportFlowModel
     let c: ImportColors
     var body: some View {
+        let profileLabels = model.extensionProfileLabels()
         ZStack(alignment: .topLeading) {
             BackLink(c: c) { model.go(.spaces) }
             StepHeader(title: "Import your extensions",
@@ -229,7 +230,7 @@ private struct ExtensionsStep: View {
                     ForEach(model.extensions) { e in
                         let installed = ExtensionStore.isInstalled(id: e.id)
                         // Arc keeps extensions per profile: say which profiles it goes to (#131).
-                        let profiles = model.profileNames(of: e).map { " · " + $0.joined(separator: ", ") } ?? ""
+                        let profiles = profileLabels[e.id].map { " · " + $0.joined(separator: ", ") } ?? ""
                         SelectableRow(c: c, checked: model.selectedExtensions.contains(e.id), toggle: { model.toggleExtension(e.id) }) {
                             ExtensionIcon(image: e.icon, size: 24, c: c)
                             RowTitle(title: e.name,

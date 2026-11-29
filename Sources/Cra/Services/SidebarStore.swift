@@ -1571,9 +1571,11 @@ final class SidebarStore {
     /// where the anchor is, with the tabs themselves as panes (a sidebar drop, `combineIntoSplit`).
     @discardableResult
     func createSplit(with tabIDs: [UUID], at anchorID: UUID? = nil, inPlace: Bool = false, window: UUID? = nil) -> SidebarItem? {
-        let tabs = tabIDs.compactMap { items[$0] }.filter { $0.isTab }
-        guard let first = anchorID.flatMap({ a in tabs.first { $0.id == a } }) ?? tabs.first else { return nil }
-        guard Set(tabs.map(\.id)).count == tabs.count, tabs.allSatisfy({ canShareSplit($0.id, with: first.id) }) else { return nil }
+        guard let anchor = anchorID ?? tabIDs.first, tabIDs.contains(anchor), let first = items[anchor],
+              Set(tabIDs).count == tabIDs.count else { return nil }
+        let tabs = tabIDs.compactMap { items[$0] }
+        // A menu can outlive a selected tab. Validate the entire selection before moving any pane.
+        guard tabs.count == tabIDs.count, tabs.allSatisfy({ $0.isTab && canShareSplit($0.id, with: anchor) }) else { return nil }
         if let existing = splitContaining(first.id) {
             let additions = tabs.filter { $0.parentID != existing.id }
             guard additions.isEmpty || existing.children.count + additions.count <= splitPaneLimit else { return nil }

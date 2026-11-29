@@ -58,8 +58,12 @@ final class TabSwitcherView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     private func observe() {
-        let (items, selected, dark, highlight) = withObservationTracking {
-            (switcher.items, switcher.selectedIndex, switcher.isDark, switcher.highlight)
+        let (items, selected, dark, highlight, showsIcons) = withObservationTracking {
+            let items = switcher.items
+            let showsIcons = switcher.palette != nil
+            // A restored tab can receive its favicon while the switcher is already on screen.
+            if switcher.isOpen && showsIcons { _ = favicons.images }
+            return (items, switcher.selectedIndex, switcher.isDark, switcher.highlight, showsIcons)
         } onChange: { [weak self] in
             Task { @MainActor in self?.observe() }
         }
@@ -85,7 +89,6 @@ final class TabSwitcherView: NSView {
         }
         while cards.count > items.count { cards.removeLast().removeFromSuperview() }
         let fill = NSColor(highlight)
-        let showsIcons = switcher.palette != nil
         let look: (String?) -> TabSwitcherCardView.Icon = { [favicons] key in
             let icon = key.flatMap { favicons.image(forKey: $0) }
             let flip = icon != nil && favicons.glyphIsDark(forKey: key) == dark

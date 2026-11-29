@@ -2539,8 +2539,11 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     func browser(_ browser: CraBrowser, popupHostForURL url: String, inBackground background: Bool) -> CraBrowser? {
         if url.lowercased().hasPrefix("cra:") { return nil }
         if isPeek, background {
-            openTabFromPeek(url, inBackground: true)
-            return nil
+            guard let parent = peekParent else { return nil }
+            let tab = store.createLinkTab(url, from: peekSourceTab, background: true, window: parent.windowID)
+            let host = parent.browsers.makePopupHost(for: tab.id, opener: browser)
+            parent.browserManagerOpenedInBackground(tab.id)
+            return host
         }
         let w = app.makeLittleWindow(url: nil, opener: browser, space: openInSpace.id)
         w.state.url = url

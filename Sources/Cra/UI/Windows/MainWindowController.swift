@@ -3338,10 +3338,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                       (fromPeek ? self.sidebarPeek?.browser === b : self.browsers.runtime(for: id)?.browser === b),
                       self.store.isInSpace(id, space),
                       self.store.profileID(space: space) == profile, let result, let page = BackForwardMenu.newTabPage(history: result, direction: direction) else { return }
-                self.store.createTab(url: page.url, title: page.title, in: space,
-                                     select: self.focusedSpaceID == space && self.selectedTabID == selectionAtClick &&
-                                         (fromPeek || self.browsers.visibleTabIDs.contains(id)),
-                                     window: self.windowID, referrer: id)
+                let select = self.focusedSpaceID == space && self.selectedTabID == selectionAtClick &&
+                    (fromPeek || self.browsers.visibleTabIDs.contains(id))
+                let tab = self.store.createTab(url: page.url, title: page.title, in: space,
+                                               select: select, window: self.windowID, referrer: id)
+                if !select { self.browsers.loadBehind(tab.id) }
                 guard !b.isIncognito else { return }
                 CraLog.note("history new tab: \(direction == .back ? "back" : "forward") \(page.url)")
             }

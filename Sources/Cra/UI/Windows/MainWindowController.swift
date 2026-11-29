@@ -260,7 +260,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         }
         browsers.takeRuntimeFromOtherWindow = { [weak self] id in
             guard let self else { return nil }
-            for other in self.app.mainWindows where other !== self {
+            for other in self.app.mainWindows where other !== self && other.browsers.runtime(for: id) != nil {
                 if let rt = other.browsers.release(id) {
                     // The window it came from keeps the tab selected behind a blurred stand-in.
                     DispatchQueue.main.async { [weak other] in other?.refresh() }
@@ -7029,10 +7029,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         for p in peeks { p.closeWindow() }
         // A page another window shows behind its blurred stand-in moves there with its history
         // and state; closed with this window, that window loaded it again from scratch.
+        var receivingWindows = Set<UUID>()
         for id in Array(browsers.runtimes.keys) {
             guard let other = app.mainWindows.first(where: { $0 !== self && $0.isShowingElsewhere(id) }),
                   let rt = browsers.release(id) else { continue }
-            other.takePage(rt)
+            other.browsers.adopt(rt)
+            receivingWindows.insert(other.windowID)
+        }
+        // Refreshing a split after only its first pane arrives can load its siblings again.
+        for other in app.mainWindows where receivingWindows.contains(other.windowID) {
+            other.refresh()
         }
         browsers.closeAll()
         for card in shell.paneCards { card.pageTopGrabber.removeFromSuperview() }

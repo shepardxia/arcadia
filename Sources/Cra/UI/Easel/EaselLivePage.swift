@@ -29,9 +29,13 @@ final class EaselLivePage {
         guard capture.canGoLive, Easel.webAddress(capture.url) != nil else { return nil }
         self.capture = capture
         if incognito {
-            // Older bundled engines can only create a regular live page. Keep the saved image there.
-            guard CraBrowser.instancesRespond(to: NSSelectorFromString("initAgentWithURL:profilePath:incognito:")) else { return nil }
-            browser = CraBrowser(agentURL: capture.url, profilePath: profilePath, incognito: true)
+            if CraBrowser.instancesRespond(to: NSSelectorFromString("initAgentWithURL:profilePath:incognito:")) {
+                browser = CraBrowser(agentURL: capture.url, profilePath: profilePath, incognito: true)
+            } else {
+                // The pinned engine supports off-the-record pages through its tab initializer.
+                browser = CraBrowser(frame: NSRect(x: 0, y: 0, width: 1280, height: 800),
+                                     url: capture.url, delegate: nil, incognito: true, profilePath: profilePath)
+            }
         } else {
             browser = CraBrowser(agentURL: capture.url, profilePath: profilePath)
         }

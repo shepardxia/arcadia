@@ -4354,6 +4354,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     private func settleLibrary(from r: CGFloat, velocity: CGFloat, to target: CGFloat) {
         libraryMaskTrailFrames = 0
         librarySettleFrames = 0
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            stopLibrarySettle()
+            finishLibrarySwipe(at: target)
+            return
+        }
         let clock = SettleClock(started: CACurrentMediaTime())
         librarySettleSpring = (clock: clock, displayedTime: 0, from: r, velocity: velocity, target: target)
         if librarySettleLink == nil {

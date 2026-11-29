@@ -3105,11 +3105,12 @@ final class SidebarStore {
     @discardableResult
     func closePinnedTab(_ id: UUID, wasOpen: Bool, window: UUID? = nil) -> [UUID] {
         let panes = paneTabIDs(for: id)
+        let focus = selectedTabID(window: window).flatMap { panes.contains($0) ? $0 : nil } ?? id
         let pages = panes.map { p in ReopenClosedTab.PaneState(id: p, url: items[p]?.tab?.url, title: items[p]?.tab?.savedTitle) }
         for p in panes { _ = resetPinnedTab(p, window: window) }
         if wasOpen {
-            let page = pages.first { $0.id == id } ?? pages.first
-            recordClosedPinnedTab(id, url: page?.url, title: page?.title, paneStates: pages,
+            let page = pages.first { $0.id == focus } ?? pages.first
+            recordClosedPinnedTab(focus, url: page?.url, title: page?.title, paneStates: pages,
                                   sourceSpaceID: spaceID(ofItem: id, window: window))
         }
         return panes

@@ -131,7 +131,7 @@ final class SidebarStore {
         spaceOrder = BlankWindow.spaceOrder(saved: doc.spaceOrder, spaces: doc.spaces)
         for it in doc.items { items[it.id] = it }
         let savedArchive = archiveFile.load(or: { [] })
-        archive = archiveWithKnownProfiles(savedArchive)
+        archive = normalizedArchive(savedArchive)
         archiveChanged = archive != savedArchive
         prefs = prefsStore.load(or: { WindowPrefs() })
         var loaded = settingsStore.load(or: { AppSettings() })
@@ -1224,17 +1224,25 @@ final class SidebarStore {
 
     /// Older archive records name a Space but lack a profile. Preserve the association
     /// while the Space still exists, before it can be reassigned or removed.
-    private func archiveWithKnownProfiles(_ entries: [ArchivedItem]) -> [ArchivedItem] {
+    private func normalizedArchive(_ entries: [ArchivedItem]) -> [ArchivedItem] {
         var result = entries
-        for i in entries.indices where entries[i].sourceProfileKey == nil {
-            guard let id = entries[i].sourceSpaceID, let space = spaces[id] else { continue }
-            result[i].sourceProfileKey = CommandBarProfileScope.key(space.profileID)
+        var seen = Set<UUID>()
+        for i in entries.indices {
+            let entry = entries[i]
+            // Sidebar and Archive save separately. Keep both pages if an interrupted
+            // restore left an archived snapshot with an ID the sidebar already uses.
+            if items[entry.id] != nil || !seen.insert(entry.id).inserted {
+                result[i].item.id = UUID()
+            }
+            if entry.sourceProfileKey == nil, let id = entry.sourceSpaceID, let space = spaces[id] {
+                result[i].sourceProfileKey = CommandBarProfileScope.key(space.profileID)
+            }
         }
         return result
     }
 
     func replaceImportedArchive(_ entries: [ArchivedItem]) {
-        let entries = archiveWithKnownProfiles(entries)
+        let entries = normalizedArchive(entries)
         guard entries != archive else { return }
         archive = entries.sorted { $0.archivedAt > $1.archivedAt }
     }

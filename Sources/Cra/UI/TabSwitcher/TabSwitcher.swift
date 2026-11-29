@@ -141,13 +141,29 @@ final class TabSwitcher {
     /// A closed card leaves the list without disturbing the current keyboard selection.
     func removeClosedCards(isTabOpen: (UUID) -> Bool) {
         guard isOpen else { return }
-        let remaining = items.filter { item in
-            isTabOpen(item.id) || item.panes.contains { isTabOpen($0.id) }
+        var remaining: [Item] = []
+        var selection: Int?
+        var changed = false
+        for (index, item) in items.enumerated() {
+            var card = item
+            if item.panes.isEmpty {
+                guard isTabOpen(item.id) else { changed = true; continue }
+            } else {
+                let panes = item.panes.filter { isTabOpen($0.id) }
+                guard let first = panes.first else { changed = true; continue }
+                if panes.count != item.panes.count {
+                    changed = true
+                    let active = panes.first { $0.id == item.id } ?? first
+                    card = Item(id: active.id, title: active.title, iconKey: active.iconKey, snapshot: active.snapshot,
+                                space: item.space, panes: panes.count == 1 ? [] : panes, orientation: item.orientation)
+                }
+            }
+            if index == selectedIndex { selection = remaining.count }
+            remaining.append(card)
         }
-        guard remaining.count != items.count else { return }
+        guard changed else { return }
         guard !remaining.isEmpty else { cancel(); return }
-        let selected = items[selectedIndex].id
-        selectedIndex = remaining.firstIndex { $0.id == selected } ?? min(selectedIndex, remaining.count - 1)
+        selectedIndex = selection ?? min(selectedIndex, remaining.count - 1)
         items = remaining
     }
 

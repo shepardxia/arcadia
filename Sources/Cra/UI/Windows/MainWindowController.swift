@@ -6443,7 +6443,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             let id: UUID
             if let sid = space?.id, var s = store.space(sid) {
                 s.rename(to: title); s.icon = icon; s.theme = theme
-                store.updateSpace(s)
+                store.updateSpace(s, committingTheme: true)
                 id = s.id
             } else {
                 id = store.createSpace(title: title, emoji: icon.emoji, symbol: icon.symbol, iconImage: icon.image, theme: theme).id

@@ -757,7 +757,7 @@ final class ImportFlowModel {
         if let pendingAppearance { store.settings.websiteAppearance = pendingAppearance }
         if var space = setupSpace, let chosenTheme {
             space.theme = chosenTheme
-            store.updateSpace(space)
+            store.updateSpace(space, committingTheme: true)
         }
         go(offersPinnedTabs ? .pinnedTabs : .privacy)
     }

@@ -2768,10 +2768,13 @@ enum StoreTests {
         }
         store.previewTheme(red, forSpace: id)
         expect(store.space(id)?.theme == red, "a previewed theme shows at once")
-        store.rename(store.createTab(url: "https://example.com/during").id, to: "During")
+        if var space = store.space(id) {
+            space.rename(to: "During")
+            store.updateSpace(space)
+        }
         expect(savedTheme() == stored, "a save while the editor is open writes the stored theme")
         store.endThemePreview(forSpace: id, keep: false)
-        expect(store.space(id)?.theme == stored, "Escape puts the stored theme back")
+        expect(store.space(id)?.theme == stored && store.space(id)?.title == "During", "Escape restores the theme and preserves a concurrent rename")
         let blue = SpaceThemeVariants.theme(key: ["#6CBAD9"], intensity: 0.8, noise: 0, appearance: "light")
         store.previewTheme(red, forSpace: id)
         store.previewTheme(blue, forSpace: id)
@@ -2781,7 +2784,7 @@ enum StoreTests {
         store.endThemePreview(forSpace: id, keep: true)
         expect(store.space(id)?.theme == blue && savedTheme() == blue, "a commit keeps the theme and writes it")
         store.previewTheme(red, forSpace: id)
-        if var s = store.space(id) { s.title = "Saved"; s.theme = red; store.updateSpace(s) }
+        if var s = store.space(id) { s.title = "Saved"; s.theme = red; store.updateSpace(s, committingTheme: true) }
         store.endThemePreview(forSpace: id, keep: false)
         expect(store.space(id)?.theme == red && savedTheme() == red, "Save in the sheet writes the theme and ends the preview")
     }

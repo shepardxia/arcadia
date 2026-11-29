@@ -3559,14 +3559,14 @@ final class SidebarStore {
         if settings.sharedFavorites { shareFavorites() }
     }
 
-    func updateSpace(_ space: Space) {
+    func updateSpace(_ space: Space, committingTheme: Bool = false) {
         guard let previous = spaces[space.id] else { return }
         defer {
             if previous.profileID != space.profileID {
                 NotificationCenter.default.post(name: AskOnPage.profileChangedNotification, object: self, userInfo: ["spaceID": space.id])
             }
         }
-        storedThemes[space.id] = nil
+        if committingTheme || previous.theme != space.theme { storedThemes[space.id] = nil }
         spaces[space.id] = space
         touch()
     }

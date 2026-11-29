@@ -1902,6 +1902,17 @@ final class SidebarStore {
         return item.id
     }
 
+    /// Resolve the whole drag before moving anything. Two selected panes can name the same tile.
+    func favoriteItems(_ ids: [UUID], for spaceID: UUID) -> [UUID]? {
+        var tiles: [UUID] = []
+        var seen = Set<UUID>()
+        for id in ids {
+            guard let tile = favoriteItem(id, for: spaceID) else { return nil }
+            if seen.insert(tile).inserted { tiles.append(tile) }
+        }
+        return tiles.isEmpty ? nil : tiles
+    }
+
     /// Insert in the destination Space's Favorites. With no index the item goes last.
     @discardableResult
     func addToFavorites(_ id: UUID, in spaceID: UUID? = nil, at index: Int? = nil) -> Bool {

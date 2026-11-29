@@ -710,18 +710,16 @@ final class FavoritesGridView: NSView {
         strip.onDrop = { [weak self] ids in
             guard let self else { return false }
             var added = false
-            for id in ids {
-                guard let tile = self.store.favoriteItem(id, for: self.spaceID),
-                      self.store.item(tile)?.parentID != self.store.space(self.spaceID)?.favoritesContainerID else { continue }
+            for tile in ids where !self.isFavorite(tile) {
                 if self.store.addToFavorites(tile, in: self.spaceID) { added = true }
             }
             return added
         }
         strip.onTargetChange = { [weak self] _ in self?.onHeightChange(true) }
-        // A Blank Window has no favorites (Arc, #220).
-        strip.accepts = { [weak self] id in
-            guard let self, let tile = self.store.favoriteItem(id, for: self.spaceID) else { return false }
-            return !self.isFavorite(tile)
+        strip.accepts = { [weak self] ids, grabbed in
+            guard let self, let tile = self.store.favoriteItem(grabbed, for: self.spaceID),
+                  !self.isFavorite(tile) else { return nil }
+            return self.store.favoriteItems(ids, for: self.spaceID)
         }
         card.accepts = strip.accepts
         card.onDrop = strip.onDrop
@@ -1019,10 +1017,10 @@ final class FavoritesGridView: NSView {
         guard p.y >= top - FavoritesLayout.gap / 2 else { return nil }
         let source = (info.draggingSource as? SidebarDragSource)?.dragUI
         let group = source?.itemsBeingDragged(item.id) ?? [item.id]
-        var seen = Set<UUID>()
-        let ids = group.compactMap { store.favoriteItem($0, for: spaceID) }.filter { seen.insert($0).inserted }
-        guard let grabbedOffset = ids.firstIndex(of: id) else { return nil }
-        let remaining = order.filter { !seen.contains($0) }.count
+        guard let ids = store.favoriteItems(group, for: spaceID),
+              let grabbedOffset = ids.firstIndex(of: id) else { return nil }
+        let draggedIDs = Set(ids)
+        let remaining = order.filter { !draggedIDs.contains($0) }.count
         let grid = FavoritesLayout(count: remaining + ids.count, width: w)
         let hoveredSlot = grid.slot(at: CGPoint(x: p.x, y: p.y - top))
         let firstSlot = min(remaining, max(0, hoveredSlot - grabbedOffset))
@@ -1047,7 +1045,10 @@ final class FavoritesGridView: NSView {
 
     /// The strip and the card only add: a favorite of this grid dragged over them is not offered
     /// "Add to Favorites" (Arc shows none under its tiles).
-    func isFavorite(_ id: UUID) -> Bool { order.contains(id) }
+    private func isFavorite(_ id: UUID) -> Bool {
+        guard let container = store.space(spaceID)?.favoritesContainerID else { return false }
+        return store.item(id)?.parentID == container
+    }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard let d = dropSlot(sender), let space = store.space(spaceID) else { drop = nil; return false }
@@ -1083,7 +1084,7 @@ final class FavoritesGridView: NSView {
 /// empty-state card in its place.
 class FavoritesDropTarget: NSView {
     var onDrop: ([UUID]) -> Bool = { _ in false }
-    var accepts: (UUID) -> Bool = { _ in true }
+    var accepts: ([UUID], UUID) -> [UUID]? = { ids, _ in ids }
     var onTargetChange: (Bool) -> Void = { _ in }
     var palette: SpacePalette? { didSet { refresh() } }
     private(set) var targeted = false { didSet { if targeted != oldValue { refresh(); onTargetChange(targeted) } } }
@@ -1098,17 +1099,18 @@ class FavoritesDropTarget: NSView {
 
     func refresh() {}
 
-    private func draggedID(_ info: NSDraggingInfo) -> UUID? {
+    private func draggedTiles(_ info: NSDraggingInfo) -> [UUID]? {
         guard let data = info.draggingPasteboard.data(forType: .craSidebarItem),
-              let d = try? JSONDecoder().decode(SidebarDragItem.self, from: data), accepts(d.id) else { return nil }
-        return d.id
+              let d = try? JSONDecoder().decode(SidebarDragItem.self, from: data) else { return nil }
+        let source = (info.draggingSource as? SidebarDragSource)?.dragUI
+        return accepts(source?.itemsBeingDragged(d.id) ?? [d.id], d.id)
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         draggingUpdated(sender)
     }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        targeted = draggedID(sender) != nil
+        targeted = draggedTiles(sender) != nil
         guard targeted else { return [] }
         return sender.draggingSourceOperationMask.contains(.move) ? .move : .copy
     }
@@ -1116,9 +1118,8 @@ class FavoritesDropTarget: NSView {
     override func draggingEnded(_ sender: NSDraggingInfo) { targeted = false }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         targeted = false
-        guard let id = draggedID(sender) else { return false }
-        let source = (sender.draggingSource as? SidebarDragSource)?.dragUI
-        return onDrop(source?.itemsBeingDragged(id) ?? [id])
+        guard let tiles = draggedTiles(sender) else { return false }
+        return onDrop(tiles)
     }
 }
 

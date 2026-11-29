@@ -1203,10 +1203,6 @@ final class SpaceListView: NSView, SidebarDragSource {
     }
 
     /// Close acts on every picked tab when this row is one of them.
-    func closeGroup(for id: UUID) -> [UUID] {
-        ui.multiSelection.contains(id) && ui.multiSelection.count > 1 ? Array(ui.multiSelection) : [id]
-    }
-
     func closeTabs(_ ids: [UUID]) {
         // The open tab goes last so closing it doesn't hop through tabs about to close.
         let open = store.selectedTabID(window: ui.windowID)

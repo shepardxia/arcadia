@@ -85,7 +85,8 @@ enum SidebarMenus {
         let store = list.store, ui = list.ui, actions = list.actions
         let id = m.id
         let menu = menu()
-        if list.closeGroup(for: id).count > 1 { return picked(ui.group(for: id, in: store), clicked: id, list: list) }
+        let picks = ui.group(for: id, in: store)
+        if picks.count > 1, picks.contains(id) { return picked(picks, clicked: id, list: list) }
         guard let item = store.item(id), let tab = item.tab else { return menu }
         let open = store.isSelected(id, window: ui.windowID)
         add(menu, action: "copyURL", "Copy Link") {
@@ -209,7 +210,8 @@ enum SidebarMenus {
                     }
                 case "openInSplitView":
                     add(menu, title, enabled: enabled) {
-                        guard let split = store.createSplit(with: ids, window: ui.windowID) else { return }
+                        guard ids.allSatisfy({ store.isInSpace($0, list.spaceID) && store.splitContaining($0) == nil }),
+                              let split = store.createSplit(with: ids, window: ui.windowID) else { return }
                         ui.clearPicks()
                         store.selectTab(store.paneID(for: ids[0], in: split) ?? ids[0], window: ui.windowID)
                     }

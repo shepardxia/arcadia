@@ -4716,8 +4716,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         creationOrigin = nil
         creationDone = nil
         let id = store.createSpace(title: draft.createdTitle, emoji: draft.icon.emoji, symbol: draft.icon.symbol,
-                                   iconImage: draft.icon.image, theme: draft.theme, focus: false).id
-        if let profile = draft.profile { store.setProfile(profile, forSpace: id) }
+                                   iconImage: draft.icon.image, theme: draft.theme,
+                                   profileID: store.profile(draft.profile)?.id, focus: false).id
         // In this window, whichever one is active.
         store.focusSpace(id, window: windowID)
         store.windowsMakingSpace.remove(windowID)

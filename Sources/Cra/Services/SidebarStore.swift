@@ -2184,7 +2184,10 @@ final class SidebarStore {
 
     /// A menu selection moves in sidebar order, following the open tab just once.
     func movePickedTabs(_ ids: [UUID], toSpace sid: UUID, window: UUID, from source: UUID? = nil) {
-        guard let open = selectedTabID(in: source ?? focusedSpaceID(window: window), window: window) else {
+        let origin = source ?? focusedSpaceID(window: window)
+        // The Space creation sheet can stay open while another window moves or closes a pick.
+        guard !ids.isEmpty, ids.allSatisfy({ isInSpace($0, origin) }) else { return }
+        guard let open = selectedTabID(in: origin, window: window) else {
             moveTabs(ids, toSpace: sid)
             return
         }

@@ -1519,18 +1519,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
                 app.restoreArchivedTab(id, from: peekParent?.windowID, bringForward: true)
                 return
             }
-            let space = store.isInSpace(id, state.targetSpaceID) ? state.targetSpaceID : store.spaceID(ofItem: id)
-            guard let space else { return }
-            let destination: MainWindowController
-            if let parent = peekParent, parent.focusedSpaceID == space {
-                destination = parent
-            } else {
-                guard !store.isStandalone(space: space) else { return }
-                destination = app.useNormalWindow(forSpace: space)
-            }
             store.recordQuerySelection(query: query, target: liveTab.url, profile: state.profileID, window: historyWindow)
-            store.selectTab(id, window: destination.windowID, in: space)
-            destination.showWindow(nil)
+            app.switchToTab(id, displayedSpace: s.spaceID ?? state.targetSpaceID, from: peekParent, fromLittleWindow: true)
         case .archived(let id):
             app.restoreArchivedTab(id, from: peekParent?.windowID, bringForward: true)
         case .navigate:

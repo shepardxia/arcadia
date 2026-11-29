@@ -1085,6 +1085,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         return main
     }
 
+    /// Resolve a command-bar result at commit time, since the tab can move while the bar is open.
+    func switchToTab(_ id: UUID, displayedSpace: UUID?, from source: MainWindowController?, fromLittleWindow: Bool = false) {
+        guard let space = displayedSpace.flatMap({ store.isInSpace(id, $0) ? $0 : nil })
+                ?? store.spaceID(ofItem: id, window: source?.windowID) else { return }
+        let destination: MainWindowController
+        if let source, source.focusedSpaceID == space || (!fromLittleWindow && !source.isStandalone && !store.isStandalone(space: space)) {
+            destination = source
+        } else if store.isBlank(space: space), source?.isIncognito != true,
+                  let blank = mainWindows.first(where: { $0.focusedSpaceID == space }) {
+            destination = blank
+        } else if !store.isStandalone(space: space), source?.isIncognito != true {
+            destination = useNormalWindow(forSpace: space)
+        } else {
+            return
+        }
+        store.selectTab(id, window: destination.windowID, in: space)
+        if fromLittleWindow || destination !== source { destination.showWindow(nil) }
+    }
+
     /// Arc's New Window (⌘N): another window on the space in use, cascaded from the
     /// current one, with the command bar up. With every window closed it brings the
     /// hidden one back instead. New Incognito Window (⇧⌘N) and Blank Window (⌃⌘N) always open

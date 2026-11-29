@@ -5996,21 +5996,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             let sameProfile = empty.map { store.profileDirectoryName(item: $0) == store.profileDirectoryName(item: id) } ?? false
             switch SplitPanePick.of(picked: id, emptyPane: empty, panes: empty.map { store.paneTabIDs(for: $0) } ?? [], sameProfile: sameProfile) {
             case .switchTo:
-                guard let space = s.spaceID.flatMap({ store.isInSpace(id, $0) ? $0 : nil })
-                        ?? store.spaceID(ofItem: id, window: windowID) else { return }
-                let destination: MainWindowController
-                if space == focusedSpaceID || (!isStandalone && !store.isStandalone(space: space)) {
-                    destination = self
-                } else if store.isBlank(space: space), !isIncognito,
-                          let blank = app.mainWindows.first(where: { $0.focusedSpaceID == space }) {
-                    destination = blank
-                } else if isBlank && !store.isStandalone(space: space) {
-                    destination = app.useNormalWindow(forSpace: space)
-                } else {
-                    return
-                }
-                store.selectTab(id, window: destination.windowID, in: space)
-                if destination !== self { destination.showWindow(nil) }
+                app.switchToTab(id, displayedSpace: s.spaceID, from: self)
             case .selectPane(let empty):
                 store.selectTab(id, window: windowID)
                 closeSplitPane(empty)

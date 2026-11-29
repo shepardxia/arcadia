@@ -2312,7 +2312,11 @@ bool HandleDebugMethod(content::WebContents* contents,
 }
 
 - (instancetype)initAgentWithURL:(NSString*)url profilePath:(NSString*)profilePath {
-  self = [self initWithFrame:NSMakeRect(0, 0, 1280, 800) url:url delegate:nil incognito:NO profilePath:profilePath history:nil];
+  return [self initAgentWithURL:url profilePath:profilePath incognito:NO];
+}
+
+- (instancetype)initAgentWithURL:(NSString*)url profilePath:(NSString*)profilePath incognito:(BOOL)incognito {
+  self = [self initWithFrame:NSMakeRect(0, 0, 1280, 800) url:url delegate:nil incognito:incognito profilePath:profilePath history:nil];
   _isAgent = YES;
   return self;
 }

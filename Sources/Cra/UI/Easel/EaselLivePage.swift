@@ -28,7 +28,13 @@ final class EaselLivePage {
     init?(capture: Easel.Capture, profilePath: String?, incognito: Bool) {
         guard capture.canGoLive, Easel.webAddress(capture.url) != nil else { return nil }
         self.capture = capture
-        browser = CraBrowser(agentURL: capture.url, profilePath: profilePath, incognito: incognito)
+        if incognito {
+            // Older bundled engines can only create a regular live page. Keep the saved image there.
+            guard CraBrowser.instancesRespond(to: NSSelectorFromString("initAgentWithURL:profilePath:incognito:")) else { return nil }
+            browser = CraBrowser(agentURL: capture.url, profilePath: nil, incognito: true)
+        } else {
+            browser = CraBrowser(agentURL: capture.url, profilePath: profilePath)
+        }
         browser?.setAudioMuted(true)
         let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         RunLoop.main.add(t, forMode: .common)

@@ -3462,6 +3462,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             case .unloadToPinnedPage:
                 break
             }
+            // A pinned page can be selected in two windows. Closing it here leaves the
+            // other window's live document, including form edits and navigation history, intact.
+            if let other = app.mainWindows.first(where: { candidate in
+                candidate !== self && !candidate.isTornDown &&
+                    candidate.selectedTabID.map(panes.contains) == true
+            }) {
+                if wasSelected, let selected = selectedTabID {
+                    store.recordClosedPinnedTab(selected, sourceSpaceID: focusedSpaceID)
+                    store.selectTab(store.closeSuccessor(ofPinned: id, window: windowID), window: windowID)
+                }
+                for pane in panes {
+                    dropPeeks(from: pane)
+                    if let runtime = browsers.release(pane) { other.takePage(runtime) }
+                }
+                return
+            }
             if audible, store.isFavorite(id) { CraLog.note("close tab: favorite playing sound unloaded") }
             // A pinned split closes as one: every pane unloads and goes back to its page.
             for p in store.closePinnedTab(id, wasOpen: wasSelected, window: windowID) {

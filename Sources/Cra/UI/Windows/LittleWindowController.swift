@@ -1753,7 +1753,9 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
 
     /// The space the "Open in" button names, and Tabs ▸ "Open in <space>" with it (TabsMenu).
-    var openInSpace: Space { store.space(state.targetSpaceID) ?? store.focusedSpace }
+    var openInSpace: Space {
+        store.space(state.targetSpaceID) ?? store.focusedSpace(window: peekParent?.windowID ?? store.lastNormalWindowID)
+    }
 
     /// Move the page into a space (nil = the window's target space) as a Today
     /// tab, in the window already showing that space if there is one (Arc). The
@@ -2522,7 +2524,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
 
     func browser(_ browser: CraBrowser, requestsWindowWithURL url: String, kind: CraLinkWindow) {
-        app.openLink(url, in: kind, space: state.targetSpaceID, opener: browser)
+        app.openLink(url, in: kind, space: openInSpace.id, opener: browser)
     }
 
     /// Arc 1.171 (#202): a link from a Peek that asks for a new tab is a Today tab in the space,

@@ -652,10 +652,20 @@ final class FloatingSidebarController {
         g.wantsLayer = true
         darkFinish.startPoint = CGPoint(x: 0.5, y: 1)
         darkFinish.endPoint = CGPoint(x: 0.5, y: 0)
-        let slate = NSColor(srgbRed: 0.55, green: 0.57, blue: 0.67, alpha: 1)
+        let slate = NSColor(srgbRed: 0.41, green: 0.63, blue: 0.69, alpha: 1)
         darkFinish.colors = [0.015, 0.17, 0.18].map { slate.withAlphaComponent($0).cgColor }
         darkFinish.locations = [0, 0.32, 1]
+        // The reference stays navy along the leading edge, even near the bottom.
+        let leadingShade = CAGradientLayer()
+        let navy = NSColor(srgbRed: 0.05, green: 0.055, blue: 0.13, alpha: 1)
+        leadingShade.colors = [0.96, 0.52, 0].map { navy.withAlphaComponent($0).cgColor }
+        leadingShade.locations = [0.05, 0.20, 0.42]
+        leadingShade.startPoint = CGPoint(x: 0, y: 0.5)
+        leadingShade.endPoint = CGPoint(x: 1, y: 0.5)
+        darkFinish.addSublayer(leadingShade)
         darkFinish.frame = g.bounds
+        leadingShade.frame = darkFinish.bounds
+        leadingShade.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
         darkFinish.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
         darkFinish.zPosition = 1
         g.layer?.addSublayer(darkFinish)

@@ -252,9 +252,14 @@ final class SidebarStore {
         // which updateTab used to write to disk. Its tabs never showed in a space again, but
         // the command bar offered them in normal windows. They go before the orphan pass below
         // would move them into a space.
-        func drop(_ id: UUID) {
-            for c in items[id]?.children ?? [] { drop(c) }
-            items[id] = nil
+        func drop(_ root: UUID) {
+            var pending = [root]
+            while let id = pending.popLast() {
+                guard let item = items[id] else { continue }
+                items[id] = nil
+                // A stale child list may still name a tab that moved to a surviving Space.
+                pending.append(contentsOf: item.children.filter { items[$0]?.parentID == id })
+            }
         }
         for (id, it) in items.all {
             guard let sid = it.container?.spaceID, spaces[sid] == nil, sid != ContainerKind.sharedFavoritesSpaceID else { continue }

@@ -1913,9 +1913,7 @@ final class SidebarStore {
         let id = splitContaining(id)?.id ?? id
         // Arc's Remove Favorite (1.171, shared favorites): the favorite is gone, not pinned or archived.
         if profileList(ofItem: id) != nil {
-            let tabs = items[id]?.isSplit == true ? children(of: id).filter(\.isTab).map(\.id) : [id]
-            for tab in tabs { _ = archiveOne(tab, reason: nil, window: nil) }
-            touch()
+            removeFavorite(id)
             return
         }
         guard let space = spaceID(ofItem: id).flatMap({ spaces[$0] }) else { return }
@@ -3079,7 +3077,12 @@ final class SidebarStore {
             let selections = w.selectedTabPerSpace.filter { removedTabs.contains($0.value) }
             if !selections.isEmpty { selected[w.id] = selections }
         }
-        if profileList(ofItem: id) != nil { removeFromFavorites(id) } else { archiveTabs(tabs, reason: .manual) }
+        if profileList(ofItem: id) != nil {
+            for tab in tabs { _ = archiveOne(tab, reason: nil, window: nil) }
+            touch()
+        } else {
+            archiveTabs(tabs, reason: .manual)
+        }
         lastRemovedFavorite = RemovedFavorite(id: id, items: subtree, container: container, index: index,
                                               removedAt: clock.now, selected: selected)
     }

@@ -70,14 +70,15 @@ public enum EaselShareLink {
     /// The link for `easel`, or nil when it has nothing on it. `picture` encodes a picture next to
     /// the easel's file at the size asked (JPEG, or PNG for an icon); nil leaves that picture out.
     public static func link(for easel: Easel, picture: (PictureRequest) -> Data?) -> (link: String, fit: PictureFit)? {
-        guard !easel.items.isEmpty else { return nil }
+        guard !easel.items.isEmpty, easel.items.count <= maxItems else { return nil }
         for (n, side) in pictureSteps.enumerated() {
             guard let payload = payload(for: easel, side: side, picture: picture) else { return nil }
             let link = prefix + payload.text
-            if link.count <= linkLimit { return (link, n == 0 || !payload.hadPictures ? .full : .shrunk) }
+            if payload.jsonBytes <= maxJSONBytes && link.count <= linkLimit { return (link, n == 0 || !payload.hadPictures ? .full : .shrunk) }
             if !payload.hadPictures { return nil }
         }
-        guard let payload = payload(for: easel, side: nil, picture: picture), prefix.count + payload.text.count <= linkLimit else { return nil }
+        guard let payload = payload(for: easel, side: nil, picture: picture),
+              payload.jsonBytes <= maxJSONBytes, prefix.count + payload.text.count <= linkLimit else { return nil }
         return (prefix + payload.text, .dropped)
     }
 
@@ -88,7 +89,7 @@ public enum EaselShareLink {
     }
 
     /// The payload for one step: `side` nil leaves every picture out.
-    private static func payload(for easel: Easel, side: Int?, picture: (PictureRequest) -> Data?) -> (text: String, hadPictures: Bool)? {
+    private static func payload(for easel: Easel, side: Int?, picture: (PictureRequest) -> Data?) -> (text: String, hadPictures: Bool, jsonBytes: Int)? {
         var pictures: [Data] = []
         var indexOf: [PictureRequest: Int] = [:]
         func add(_ file: String?, icon: Bool) -> Int? {
@@ -146,7 +147,7 @@ public enum EaselShareLink {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         guard let json = try? encoder.encode(wire), let deflated = try? (json as NSData).compressed(using: .zlib) as Data else { return nil }
-        return (FolderShareLink.base64URL(deflated), hadPictures)
+        return (FolderShareLink.base64URL(deflated), hadPictures, json.count)
     }
 
     // MARK: Receiving

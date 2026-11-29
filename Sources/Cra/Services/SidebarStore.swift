@@ -2023,6 +2023,17 @@ final class SidebarStore {
         for s in splits where !s.takes {
             var map: [UUID: UUID] = [:]
             for child in items[s.from]?.children ?? [] { copySubtree(child, into: own[s.spaceID]!, copies: &map) }
+            // Back and Forward should still work in the Space that receives copies.
+            let profile = profileDirectoryName(space: s.spaceID)
+            for (source, copy) in map {
+                guard var tab = items[copy]?.tab else { continue }
+                if let referrer = tab.referrerID { tab.referrerID = map[referrer] ?? referrer }
+                if let previous = tab.activeTabBeforeCreationID { tab.activeTabBeforeCreationID = map[previous] ?? previous }
+                items[copy]?.data = .tab(tab)
+                if let history = PageHistoryStore.shared.load(source, profileDirectory: profile) {
+                    PageHistoryStore.shared.save(history, for: copy, profileDirectory: profile, now: true)
+                }
+            }
             // A favorite open in this space stays open: it is now this space's copy.
             for i in windows.indices {
                 windows[i].copyFolderDisclosure(map)

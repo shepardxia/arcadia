@@ -3245,6 +3245,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// when nothing was archived after it.
     var closedPeek: (url: String, tabID: UUID?, spaceID: UUID, at: Date)?
 
+    var restorablePeek: ReopenClosedTab.ClosedPeek? {
+        guard let peek = closedPeek, !isIncognito else { return nil }
+        let source = peek.tabID.flatMap { store.item($0)?.isTab == true ? $0 : nil }
+        let destination: UUID?
+        if let source {
+            destination = store.isInSpace(source, peek.spaceID) ? peek.spaceID : store.spaceID(ofItem: source, window: windowID)
+        } else {
+            destination = peek.spaceID
+        }
+        guard let destination, store.space(destination) != nil,
+              destination == focusedSpaceID || (!isStandalone && !store.isStandalone(space: destination)) else { return nil }
+        if store.settings.reopenClosedTabCurrentSpaceOnly {
+            guard let source, store.isInSpace(source, focusedSpaceID) else { return nil }
+        }
+        return .init(url: peek.url, tabID: source, closedAt: peek.at)
+    }
+
     // MARK: Tabs
 
     /// cra://debug?devtoolsjs=…: run script in the current tab's DevTools frontend.

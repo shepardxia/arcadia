@@ -4330,13 +4330,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         guard let window = window ?? main?.window, let browser = folderHistoryWindow(window),
               !textFieldHasKey(in: window), !easelHasKey(in: window) else { return false }
         if redo { return store.canRedoFolderConversion(window: browser.windowID) }
-        return store.canUndoFolderConversion(window: browser.windowID, closedPeekAt: browser.closedPeek?.at)
+        return store.canUndoFolderConversion(window: browser.windowID, closedPeekAt: browser.restorablePeek?.closedAt)
     }
 
     private func applyFolderHistory(in window: NSWindow?, redo: Bool) {
         guard let window = window ?? main?.window, let browser = folderHistoryWindow(window) else { return }
         if redo { store.redoFolderConversion(window: browser.windowID) }
-        else { store.undoFolderConversion(window: browser.windowID, closedPeekAt: browser.closedPeek?.at) }
+        else { store.undoFolderConversion(window: browser.windowID, closedPeekAt: browser.restorablePeek?.closedAt) }
     }
 
     @objc private func undoFolderConversion(_ sender: Any?) { applyFolderHistory(in: NSApp.keyWindow, redo: false) }
@@ -4384,7 +4384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// ⌘Z's Remove Favorite undo in the front window, unless something closed since comes back first.
     private func undoRemoveFavorite() -> Bool {
         guard keyLittleWindow == nil, !main.isIncognito else { return false }
-        let peek = main.closedPeek.map { ReopenClosedTab.ClosedPeek(url: $0.url, tabID: $0.tabID, closedAt: $0.at) }
+        let peek = main.restorablePeek
         return store.undoRemoveFavorite(in: main.windowID, peek: peek)
     }
 
@@ -4515,7 +4515,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         case "reopenClosedTab":
             guard !main.isIncognito else { break }  // incognito tabs leave nothing to restore
             // Arc: ⇧⌘T brings back the tab closed last, whether pinned, archived or a closed Peek.
-            let peek = main.closedPeek.map { ReopenClosedTab.ClosedPeek(url: $0.url, tabID: $0.tabID, closedAt: $0.at) }
+            let peek = main.restorablePeek
             let source = main.windowID
             let outcome = store.reopenLastClosed(in: source, peek: peek) { id in
                 self.restoreArchivedTab(id, from: source)

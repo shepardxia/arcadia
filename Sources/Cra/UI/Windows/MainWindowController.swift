@@ -1259,7 +1259,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         if sidebarUI.isLoading != (b?.isLoading ?? false) { sidebarUI.isLoading = b?.isLoading ?? false }
         shell.setLoading(LoadingIndicator.Phase(isLoading: b?.isLoading ?? false, committed: b?.hasCommittedLoad ?? false),
                          tab: browsers.visibleTabID)
-        let themeColor = browsers.visibleRuntime?.themeColor ?? ""
+        let runtime = browsers.visibleRuntime
+        if let floatingSidebar {
+            let rgb = HexColor.components(runtime?.backgroundColor ?? "")
+            floatingSidebar.pageBrightness = rgb.map { Float(0.2126 * $0.r + 0.7152 * $0.g + 0.0722 * $0.b) } ?? 1
+        }
+        let themeColor = runtime?.themeColor ?? ""
         if sidebarUI.pageThemeColor != themeColor { sidebarUI.pageThemeColor = themeColor }
         for (id, rt) in browsers.runtimes where sidebarUI.progress[id] != rt.progress { sidebarUI.progress[id] = rt.progress }
         syncNavStates(browsers.visibleTabIDs)

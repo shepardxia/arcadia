@@ -65,6 +65,15 @@ final class FloatingSidebarController {
     private let blur = NSVisualEffectView()
     private let lift = NSView()
     private let darkFinish = CAGradientLayer()
+    var pageBrightness: Float = 1 {
+        didSet {
+            guard oldValue != pageBrightness else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            darkFinish.opacity = pageBrightness
+            CATransaction.commit()
+        }
+    }
     private var gradientHost: NSView?
     private var trafficLights: FloatingTrafficLights?
     /// The floating sidebar's right edge drags its width, like the anchored sidebar's handle.
@@ -72,6 +81,7 @@ final class FloatingSidebarController {
 
     enum Metrics {
         static let cornerRadius: CGFloat = 12
+        static let borderWidth: CGFloat = 1
         /// Arc's hide, fitted the same way: 0.1 s on (0.14, 0, 0.53, 1), a soft start.
         static let hideDuration: TimeInterval = 0.102
         static let hideCurve: (Float, Float, Float, Float) = (0.14, 0, 0.53, 1)
@@ -340,6 +350,7 @@ final class FloatingSidebarController {
         slider.frame = NSRect(x: mix(d.from.minX, d.to.minX), y: mix(d.from.minY, d.to.minY),
                               width: mix(d.from.width, d.to.width), height: mix(d.from.height, d.to.height))
         slider.layer?.cornerRadius = Metrics.cornerRadius * (1 - k)
+        slider.layer?.borderWidth = Metrics.borderWidth * (1 - k)
         CATransaction.commit()
         shadowPanel?.alphaValue = 1 - k
     }
@@ -361,6 +372,7 @@ final class FloatingSidebarController {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         slider.layer?.cornerRadius = Metrics.cornerRadius
+        slider.layer?.borderWidth = Metrics.borderWidth
         CATransaction.commit()
         shadowPanel?.alphaValue = 1
     }
@@ -635,6 +647,7 @@ final class FloatingSidebarController {
         p.contentView = content
         slider.wantsLayer = true
         slider.layer?.cornerRadius = Metrics.cornerRadius
+        slider.layer?.borderWidth = Metrics.borderWidth
         slider.layer?.cornerCurve = .continuous
         slider.layer?.masksToBounds = true
         content.addSubview(slider)
@@ -706,6 +719,9 @@ final class FloatingSidebarController {
     func refreshBackdrop() {
         guard panel != nil else { return }
         let pal = palette()
+        slider.layer?.borderColor = pal.isDark
+            ? NSColor(srgbRed: 0.33, green: 0.33, blue: 0.38, alpha: 1).cgColor
+            : NSColor(white: 0, alpha: 0.18).cgColor
         // Composite the Space gradient over a solid surface inside the rounded panel.
         slider.layer?.backgroundColor = NSColor(white: pal.isDark ? 0.12 : 0.94, alpha: 1).cgColor
         // Detached controls no longer inherit the Space appearance from ShellView.

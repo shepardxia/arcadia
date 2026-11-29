@@ -1183,18 +1183,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let open = store.moveBlankWindowTabs(c.windowID, toSpace: sid)
         let emptied = store.children(of: blank.todayContainerID).isEmpty
         guard emptied || tabs.contains(where: { store.isInSpace($0, sid) }) else { return }
-        let target = useNormalWindow(forSpace: sid)
+        let existing = useNormalWindow(forSpace: sid)
+        let target = existing.isStandalone ? showNewWindow(store.addWindow(spaceID: sid, frame: nil)) : existing
+        if store.profileDirectoryName(space: sourceID) == store.profileDirectoryName(space: sid) {
+            for id in loaded where store.isInSpace(id, sid) && target.browsers.runtime(for: id) == nil {
+                if let page = c.browsers.release(id) { target.browsers.adopt(page) }
+            }
+        }
         if let open {
-            store.selectTab(open, window: target.windowID)
+            store.selectTab(open, window: target.windowID, in: sid)
         } else {
             store.focusSpace(sid, window: target.windowID)
         }
-        if store.profileDirectoryName(space: sourceID) == store.profileDirectoryName(space: sid) {
-            for id in loaded where store.isInSpace(id, sid) {
-                target.browsers.ensureRuntime(for: id)
-            }
-            target.refresh()
-        }
+        target.refresh()
         if emptied { c.window?.close() }
         target.showWindow(nil)
     }

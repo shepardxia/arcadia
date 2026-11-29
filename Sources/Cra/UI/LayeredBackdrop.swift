@@ -79,7 +79,7 @@ final class LayeredBackdrop {
   }
 
   /// Keep the Core Animation backdrop visible until a drawable is available.
-  func draw(size: CGSize, scale: CGFloat) -> Bool {
+  func draw(size: CGSize, scale: CGFloat, verticalLimit: Float = 1) -> Bool {
     guard size.width > 0, size.height > 0, stops != nil, counts.x > 0 else { return false }
     let pixels = CGSize(width: ceil(size.width * scale), height: ceil(size.height * scale))
     if layer.drawableSize != pixels {
@@ -88,21 +88,21 @@ final class LayeredBackdrop {
     }
     guard needsRender else { return true }
     guard let drawable = layer.nextDrawable(), let buffer = queue.makeCommandBuffer(),
-          encode(to: drawable.texture, buffer: buffer, size: size) else { return false }
+          encode(to: drawable.texture, buffer: buffer, size: size, verticalLimit: verticalLimit) else { return false }
     buffer.present(drawable)
     buffer.commit()
     needsRender = false
     return true
   }
 
-  func encode(to texture: MTLTexture, buffer: MTLCommandBuffer, size: CGSize) -> Bool {
+  func encode(to texture: MTLTexture, buffer: MTLCommandBuffer, size: CGSize, verticalLimit: Float = 1) -> Bool {
     guard let stops, counts.x > 0, size.width > 0, size.height > 0 else { return false }
     let pass = MTLRenderPassDescriptor()
     pass.colorAttachments[0].texture = texture
     pass.colorAttachments[0].loadAction = .dontCare
     pass.colorAttachments[0].storeAction = .store
     guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return false }
-    var parameters = SIMD2(Float(Self.horizontalWeight(size)), fraction)
+    var parameters = SIMD4(Float(Self.horizontalWeight(size)), fraction, verticalLimit, 0)
     encoder.setRenderPipelineState(pipeline)
     encoder.setFragmentBuffer(stops, offset: 0, index: 0)
     encoder.setFragmentBytes(&counts, length: MemoryLayout.size(ofValue: counts), index: 1)
@@ -156,9 +156,10 @@ final class LayeredBackdrop {
       return float4(base.rgb * base.a + underlay.x * rest, alpha);
     }
     fragment float4 backdropFragment(Vertex v [[stage_in]], const device float4 *colors [[buffer(0)]],
-                                     constant uint4 &counts [[buffer(1)]], constant float2 &p [[buffer(2)]],
+                                     constant uint4 &counts [[buffer(1)]], constant float4 &p [[buffer(2)]],
                                      constant float4 &underlays [[buffer(3)]]) {
-      float2 uv = float2(mix(v.uv.y, v.uv.x, p.x), v.uv.y);
+      float y = min(v.uv.y, p.z);
+      float2 uv = float2(mix(y, v.uv.x, p.x), y);
       float4 a = background(colors, counts.xy, uv, underlays.xy);
       if (counts.z > 0 && p.y > 0) {
         float4 b = background(colors + counts.x + counts.y, counts.zw, uv, underlays.zw);

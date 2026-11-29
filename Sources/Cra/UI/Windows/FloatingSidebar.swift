@@ -653,7 +653,7 @@ final class FloatingSidebarController {
         darkFinish.startPoint = CGPoint(x: 0.5, y: 1)
         darkFinish.endPoint = CGPoint(x: 0.5, y: 0)
         let slate = NSColor(srgbRed: 0.41, green: 0.63, blue: 0.69, alpha: 1)
-        darkFinish.colors = [0.015, 0.17, 0.18].map { slate.withAlphaComponent($0).cgColor }
+        darkFinish.colors = [0.015, 0.17, 0.17].map { slate.withAlphaComponent($0).cgColor }
         darkFinish.locations = [0, 0.32, 1]
         // The reference stays navy along the leading edge, even near the bottom.
         let leadingShade = CAGradientLayer()

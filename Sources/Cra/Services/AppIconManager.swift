@@ -22,6 +22,7 @@ final class AppIconManager {
     static let defaultID = Bundle.main.object(forInfoDictionaryKey: "CraBundledIconID") as? String ?? "segments"
     static let customID = "custom"
     static let presets = [
+        Option(id: "arcadia", name: "Arcadia"),
         Option(id: "original", name: "The Original Arc"),
         Option(id: "candy", name: "Candy"),
         Option(id: "hologram", name: "Hologram"),

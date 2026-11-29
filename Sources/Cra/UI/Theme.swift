@@ -380,7 +380,10 @@ final class PagedGradientView: NSView {
     private static let samples = SpaceBackground.sampleCount
     private static let settleKey = "settle"
 
-    init(store: SidebarStore, ui: SidebarUIState) {
+    private let verticalLimit: CGFloat
+
+    init(store: SidebarStore, ui: SidebarUIState, verticalLimit: CGFloat = 1) {
+        self.verticalLimit = verticalLimit
         self.store = store
         self.ui = ui
         super.init(frame: .zero)
@@ -465,7 +468,7 @@ final class PagedGradientView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         backdrop.layer.frame = bounds
-        let rendered = window != nil && !from.glass && backdrop.draw(size: bounds.size, scale: window?.backingScaleFactor ?? 1)
+        let rendered = window != nil && !from.glass && backdrop.draw(size: bounds.size, scale: window?.backingScaleFactor ?? 1, verticalLimit: Float(verticalLimit))
         backdrop.layer.isHidden = !rendered
         gradient.isHidden = rendered
         CATransaction.commit()
@@ -480,8 +483,8 @@ final class PagedGradientView: NSView {
         noise.frame = bounds
         // Arc's axis across the whole window (#669).
         let axis = SpaceBackground.layerAxis(bounds.size)
-        gradient.startPoint = axis.start
-        gradient.endPoint = axis.end
+        gradient.startPoint = verticalLimit < 1 ? CGPoint(x: 0.5, y: 1) : axis.start
+        gradient.endPoint = verticalLimit < 1 ? CGPoint(x: 0.5, y: 0) : axis.end
         CATransaction.commit()
         let spaces = store.pagedSpaces(window: ui.windowID)
         let blank = spaces.count == 1 && spaces[0].standaloneWindowID != nil && spaces[0].theme == BlankWindow.theme
@@ -581,7 +584,11 @@ final class PagedGradientView: NSView {
 
     private func samples(for index: Int) -> [NSColor] {
         if let cached = gradientSamples[index] { return cached }
-        let colors = SpaceBackground.samples(shownPalettes[index])
+        var colors = SpaceBackground.samples(shownPalettes[index])
+        if verticalLimit < 1, !colors.isEmpty {
+            let last = Int((CGFloat(colors.count - 1) * verticalLimit).rounded())
+            for i in (last + 1)..<colors.count { colors[i] = colors[last] }
+        }
         gradientSamples[index] = colors
         return colors
     }

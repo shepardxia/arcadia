@@ -887,7 +887,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         menu.addItem(.separator())
         menu.addItem(item("settings"))
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Cra", action: #selector(quitFromMenuBar), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Quit Arcadia", action: #selector(quitFromMenuBar), keyEquivalent: "").target = self
     }
 
     /// The menu bar item's Quit, and `cra://debug?quit=1`: Cra quits for real.
@@ -4885,8 +4885,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         nativePageShortcuts.removeAll()
         let menubar = NSMenu()
 
-        let appMenu = NSMenu(title: "Cra")
-        appMenu.addItem(withTitle: "About Cra", action: #selector(showAbout), keyEquivalent: "").target = self
+        let appMenu = NSMenu(title: "Arcadia")
+        appMenu.addItem(withTitle: "About Arcadia", action: #selector(showAbout), keyEquivalent: "").target = self
         appMenu.addItem(.separator())
         appMenu.addItem(item("settings"))
         let setDefault = item("setDefaultBrowser")
@@ -4897,12 +4897,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         appMenu.addItem(item("importData"))
         appMenu.addItem(item("checkForUpdates"))
         appMenu.addItem(.separator())
-        appMenu.addItem(std("Hide Cra", #selector(NSApplication.hide(_:)), "h", beforePage: true))
+        appMenu.addItem(std("Hide Arcadia", #selector(NSApplication.hide(_:)), "h", beforePage: true))
         appMenu.addItem(std("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option], beforePage: true))
         appMenu.addItem(std("Show All", #selector(NSApplication.unhideAllApplications(_:))))
         appMenu.addItem(.separator())
-        appMenu.addItem(std("Quit Cra", #selector(NSApplication.terminate(_:)), "q", beforePage: true))
-        menubar.addItem(submenu: appMenu, title: "Cra")
+        appMenu.addItem(std("Quit Arcadia", #selector(NSApplication.terminate(_:)), "q", beforePage: true))
+        menubar.addItem(submenu: appMenu, title: "Arcadia")
 
         // Arc's File menu, its sections and rows (FileMenu, #279).
         let file = NSMenu(title: "File")
@@ -5059,7 +5059,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let version = info?["CFBundleShortVersionString"] as? String ?? ""
         let build = info?["CFBundleVersion"] as? String ?? ""
         NSApp.orderFrontStandardAboutPanel(options: [
-            .applicationName: "Cra",
+            .applicationName: "Arcadia",
             .applicationVersion: version,
             .version: "\(build) · Chromium \(CraCEFRuntime.chromiumVersion())",
         ])

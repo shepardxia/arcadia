@@ -40,11 +40,11 @@ case "$ARCH" in
 esac
 if [ "$ARCH" = "$(uname -m)" ]; then
   CEF_DIR=vendor/cef
-  FINAL_APP="$ROOT/build/Cra.app"
+  FINAL_APP="$ROOT/build/Arcadia.app"
   SWIFT_ARGS=(-c "$CONFIG")
 else
   CEF_DIR="vendor/cef-$ARCH"
-  FINAL_APP="$ROOT/build/$ARCH/Cra.app"
+  FINAL_APP="$ROOT/build/$ARCH/Arcadia.app"
   SWIFT_ARGS=(-c "$CONFIG" --arch "$ARCH" --scratch-path "$ROOT/build/swiftpm-$ARCH")
   export CRA_CEF_DIR="$ROOT/$CEF_DIR"  # read by Package.swift
 fi
@@ -155,11 +155,7 @@ if [ "${CRA_RELEASE:-}" != 1 ] && [ "${CRA_SIGN_IDENTITY:--}" = - ] && [ -d "$AR
     cp "$ARC_SMILE" "$APP/Contents/Resources/brand/settings/"
   fi
   swift scripts/stage-arc-icons.swift "$ARC_REFERENCE" "$APP/Contents/Resources" "$STAGE/Arc.iconset"
-  iconutil -c icns "$STAGE/Arc.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
-  # AppKit can use the 128pt Retina image for the 256pt standard image of an icns.
-  # Arc's catalog keeps both designs distinct at their native scale.
-  cp "$ARC_REFERENCE/Contents/Resources/Assets.car" "$APP/Contents/Resources/Assets.car"
-  /usr/libexec/PlistBuddy -c "Add :CraBundledIconID string original" -c "Add :CFBundleIconName string AppIcon" "$APP/Contents/Info.plist"
+
 fi
 [ -d resources/licenses ] && cp -R resources/licenses "$APP/Contents/Resources/licenses"
 cp -R resources/theme-textures "$APP/Contents/Resources/theme-textures"
@@ -251,10 +247,6 @@ fi
 # notification showed Chromium's icon (0.1.44, a user's screenshot).
 for plist in $(find "$APP" -path '*.app/Contents/Info.plist' | tr ' ' '\001'); do
   plist="$(tr '\001' ' ' <<<"$plist")"
-  if [ "$plist" = "$APP/Contents/Info.plist" ] &&
-     [ "$(/usr/libexec/PlistBuddy -c 'Print :CraBundledIconID' "$plist" 2>/dev/null || true)" = original ]; then
-    continue
-  fi
   if /usr/libexec/PlistBuddy -c "Print :CFBundleIconName" "$plist" >/dev/null 2>&1 ||
      [ -e "$(dirname "$plist")/Resources/Assets.car" ]; then
     echo "An app in the bundle takes its icon from an asset catalog, not Cra's .icns: ${plist#"$APP"/}" >&2
@@ -346,6 +338,13 @@ if [ "$IDENTITY" != "-" ]; then
 fi
 
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+if [[ "$FINAL_APP" == */Arcadia.app ]]; then
+  legacy="$(dirname "$FINAL_APP")/Cra.app"
+  if [ -d "$legacy" ] && [ ! -L "$legacy" ] && [ ! -e "$FINAL_APP" ]; then
+    mv "$legacy" "$FINAL_APP"
+  fi
+  if [ ! -e "$legacy" ] && [ ! -L "$legacy" ]; then ln -s Arcadia.app "$legacy"; fi
+fi
 mkdir -p "$FINAL_APP"
 rsync -a --delete "$APP/" "$FINAL_APP/"
 "$LSREGISTER" -u "$APP" >/dev/null 2>&1 || true
@@ -356,7 +355,7 @@ echo "Built $FINAL_APP"
 # Optional copy outside ~/Documents (an app that runs from Documents makes macOS ask
 # for folder access and blocks the main thread until answered).
 if [ -n "${CRA_INSTALL_DIR:-}" ]; then
-  INSTALL_APP="$CRA_INSTALL_DIR/Cra.app"
+  INSTALL_APP="$CRA_INSTALL_DIR/$(basename "$FINAL_APP")"
   mkdir -p "$CRA_INSTALL_DIR"
   rsync -a --delete "$FINAL_APP/" "$INSTALL_APP/"
   "$LSREGISTER" -u "$INSTALL_APP" >/dev/null 2>&1 || true

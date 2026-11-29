@@ -18,15 +18,17 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Cra</string>
+	<string>Arcadia</string>
 	<key>CFBundleDisplayName</key>
-	<string>Cra</string>
+	<string>Arcadia</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>__VERSION__</string>
 	<key>CFBundleVersion</key>
 	<string>__BUILD__</string>
+	<key>CraBundledIconID</key>
+	<string>arcadia</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<!-- Keeps the icon picked in Settings in the Dock while Cra is not running. -->

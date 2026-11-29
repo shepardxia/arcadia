@@ -2584,8 +2584,11 @@ enum PageMiddleClick {
 
     static func install() {
         guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .otherMouseUp) { event in
-            guard event.buttonNumber == 2, let window = event.window else { return event }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .otherMouseUp]) { event in
+            // A new press supersedes a middle click that never opened a link.
+            // Otherwise a quick Command-click in the same pane can reuse its disposition.
+            time = -1
+            guard event.type == .otherMouseUp, event.buttonNumber == 2, let window = event.window else { return event }
             let root = window.contentView?.superview ?? window.contentView
             view = root?.hitTest(event.locationInWindow)
             modifiers = event.modifierFlags.rawValue

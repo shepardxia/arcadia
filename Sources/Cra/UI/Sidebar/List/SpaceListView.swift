@@ -1374,7 +1374,7 @@ final class SpaceListView: NSView, SidebarDragSource {
     }
 
     private func isDropOnOwnTab(_ id: UUID, at point: CGPoint) -> Bool {
-        store.item(id)?.isTab == true && ui.multiSelection.count <= 1 &&
+        store.item(id)?.isTab == true && ui.group(for: id, in: store) == [id] &&
             rows.first(where: { $0.itemID == id })?.frame.contains(point) == true
     }
 
@@ -1535,6 +1535,25 @@ final class SpaceListView: NSView, SidebarDragSource {
         case .insert(let parent, _)? where store.liveFolder(containing: parent) != nil && store.item(id)?.parentID != parent: target = nil
         case .split(let tab, _)? where store.liveFolder(containing: tab) != nil: target = nil
         default: break
+        }
+
+        // A multi-window drag keeps its original selection. Check every row that would move
+        // against the current destination before showing the insertion line or applying the drop.
+        let parent: UUID?
+        switch target {
+        case .insert(let container, _)?: parent = container
+        case .into(let folder)? where store.item(folder)?.isFolder == true: parent = folder
+        default: parent = nil
+        }
+        if let parent {
+            guard store.isInSpace(parent, spaceID) else { return SidebarListDrop(draggedID: id) }
+            if combines {
+                let live = store.liveFolder(containing: parent)
+                guard group.contains(id), group.allSatisfy({ member in
+                    store.canMoveItem(member, toSpace: spaceID) && member != parent &&
+                        !isInside(parent, member) && (live == nil || store.item(member)?.parentID == parent)
+                }) else { return SidebarListDrop(draggedID: id) }
+            }
         }
 
         var drop = SidebarListDrop(draggedID: id, target: target)

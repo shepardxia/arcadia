@@ -23,6 +23,19 @@ wait 1.5
 cra://debug?split=two
 expect-log split two: panes=\S+n=source \| \S+n=p2 selected=\S+n=p2 downloads
 
+# A middle click on empty page space must not turn the next Command-click into a third pane.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(a=>(a.href='${PAGE}?n=background',a.textContent='link',a.style.cssText='position:fixed;inset:0 0 0 45%;z-index:9;background:pink',document.body.append(a),'placed background'))(document.createElement('a'))"}
+expect-log Cra cdp Runtime.evaluate .*"value":"placed background"
+pace 0
+cra://debug?clickAt=800,400&button=middle
+cra://debug?clickAt=1100,400&mods=1048576
+pace 0.5
+wait 1
+cra://debug?split=afterCommand
+expect-log split afterCommand: panes=\S+n=source \| \S+n=p2 selected=\S+n=p2 downloads
+cra://debug?todayOrder=afterCommand
+expect-log today order afterCommand: .*n=background
+
 # Middle clicks in the new pane, the rightmost each time, add a pane after it: three, four, then a fifth. They land
 # 100 pt in from the window's right edge: on a Mac without a trackpad (Nightly's runners) the page's scroll bar
 # always shows there, and a click 20 pt in hit the bar, not the link (the page saw no auxclick).

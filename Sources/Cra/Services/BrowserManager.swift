@@ -7,6 +7,8 @@ import CraCEF
 final class TabRuntime {
     let tabID: UUID
     let browser: CraBrowser
+    /// A background open can wait for Chromium to load its profile before creating the page.
+    var startsHiddenUntilShown = false
     var hasElementHidingStyle = false
     var progress: Double = 0
     /// The toolbar's colour as read off the page (ToolbarSampler), "" until read.
@@ -383,6 +385,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     private func register(browser: CraBrowser, tabID: UUID) -> TabRuntime {
         browser.userInfo = tabID.uuidString
         let rt = TabRuntime(tabID: tabID, browser: browser)
+        rt.startsHiddenUntilShown = makingBehind == tabID
         rt.hiddenAt = clock.now
         if let t = store.item(tabID)?.tab {
             if t.muted { browser.setAudioMuted(true) }
@@ -495,6 +498,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         for id in tabIDs {
             let made = runtimes[id] == nil ? Perf.now() : nil
             guard let rt = ensureRuntime(for: id) else { shown.append(id); continue }
+            rt.startsHiddenUntilShown = false
             if let made { creating += Perf.ms(since: made) }
             if !wasVisible.contains(id) {
                 wake(id, rt)
@@ -743,7 +747,10 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// Only a page `loadBehind` makes starts hidden. Every other page starts shown, as Chromium makes it:
     /// a tab in front or selected later, an agent's tab that is never shown, a spare (the tab that takes it
     /// asks again, as it takes it).
-    func browserStartsHidden(_ browser: CraBrowser) -> Bool { makingBehind != nil }
+    func browserStartsHidden(_ browser: CraBrowser) -> Bool {
+        if let id = tabID(of: browser), let rt = runtimes[id] { return rt.startsHiddenUntilShown }
+        return makingBehind != nil
+    }
 
     func unload(_ tabID: UUID) {
         // CEF closes asynchronously. Retire ownership first so reopening the tab

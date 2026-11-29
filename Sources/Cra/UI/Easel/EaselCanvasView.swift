@@ -144,8 +144,13 @@ final class EaselCanvasView: NSView {
         if renamed { onTitle(doc.title) }
     }
 
-    /// A deleted easel's tab, closing, writes nothing back.
-    func saveNow() { if !EaselFiles.deleted.contains(document.id) { store.saveNow(document) } }
+    func saveNow() {
+        guard !EaselFiles.deleted.contains(document.id) else { return }
+        // Library orders easels by file modification time. Viewing one is not an edit.
+        if editedAt != nil || !FileManager.default.fileExists(atPath: store.url.path) {
+            store.saveNow(document)
+        }
+    }
 
     func focus() { window?.makeFirstResponder(sheet) }
 

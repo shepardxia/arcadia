@@ -6068,7 +6068,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         // Creating the page takes key from the bar; it takes key back and stays open, as while
         // opening (windowDidResignKey).
         commandBarOpenedAt = Date()
-        browsers.ensureRuntime(for: tab.id)  // load it so the title and favicon fill in
+        browsers.loadBehind(tab.id)  // load its title and favicon with the page initially hidden
         toastBackgroundTab(tab.id)
         return true
     }
@@ -6158,9 +6158,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             url = TypedURL.navigation(typed: typed, rowURL: s?.url, rowIsForTyped: typed == commandBar.query) ?? commandBar.engine.searchURL(typed)
         case .search?, .askChatGPT?:
             url = s?.url ?? commandBar.engine.searchURL(typed)
-        case .switchToTab(let id)?:
-            url = store.item(id)?.tab?.url ?? s?.url
-        case .archived?, .history?, .topDomain?:
+        case .switchToTab(let id)?, .archived(let id)?:
+            url = store.item(id)?.tab?.url ?? store.archive.first { $0.id == id }?.item.tab?.url
+        case .history?, .topDomain?:
             url = s?.url
         default:
             url = nil

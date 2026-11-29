@@ -734,7 +734,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// Makes the page of `tabID`, a tab opened behind the page in front, hidden until its tab is shown, so a
     /// video on it waits (#552; Arc 1.173.1, and Chromium's own ⌘-click tabs).
     @discardableResult
-    private func loadBehind(_ tabID: UUID) -> TabRuntime? {
+    func loadBehind(_ tabID: UUID) -> TabRuntime? {
         makingBehind = tabID
         defer { makingBehind = nil }
         return ensureRuntime(for: tabID)

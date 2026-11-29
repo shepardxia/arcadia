@@ -225,11 +225,15 @@ enum PageCommands {
         panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
         panel.beginSheetModal(for: window) { [weak host] response in
             guard response == .OK, let url = panel.url else { return }
-            do {
-                try png.write(to: url)
-            } catch {
-                NSLog("Cra: saving a capture failed: %@", error.localizedDescription)
-                host?.showCommandToast("Failed to Save Capture", action: nil)
+            Task { @MainActor [weak host] in
+                do {
+                    try await Task.detached(priority: .userInitiated) {
+                        try png.write(to: url, options: .atomic)
+                    }.value
+                } catch {
+                    NSLog("Cra: saving a capture failed: %@", error.localizedDescription)
+                    host?.showCommandToast("Failed to Save Capture", action: nil)
+                }
             }
         }
     }

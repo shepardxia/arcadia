@@ -6116,8 +6116,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         guard let current = selectedTabID, store.item(current)?.isEmptyTab == false else { return false }
         let existing: UUID?
         switch s?.kind {
-        case .switchToTab(let id)?: existing = id
-        case .archived(let id)? where store.item(id)?.isTab == true: existing = id
+        case .switchToTab(let id)?, .archived(let id)?:
+            existing = store.item(id)?.isTab == true ? id : nil
         default: existing = nil
         }
         let url = pageURL(s, typed: typed)

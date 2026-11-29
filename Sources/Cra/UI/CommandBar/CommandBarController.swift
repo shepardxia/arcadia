@@ -147,7 +147,9 @@ final class CommandBarController {
             observeSearchProfile()
             if changedProfile, case .site = scope { cancelScope(); return }
         }
-        if scope != nil {
+        if case .tabs = scope {
+            relist()
+        } else if scope != nil {
             if previewText != nil { previewVersion += 1 }
             update(query: query, allowCompletion: allowCompletion)
         } else {

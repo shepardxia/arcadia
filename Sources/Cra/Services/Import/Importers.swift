@@ -988,7 +988,7 @@ extension SidebarStore {
         for sp in plan.spaces {
             let space = createSpace(title: freeTitle(sp.title), emoji: sp.emoji, symbol: sp.symbol, theme: sp.theme, focus: false, importedArcSpaceID: sp.sourceID)
             if let source = sp.profile {
-                let folder = result.profiles.folders[source.folder] ?? importedProfile(named: source.name).directoryName
+                let folder = result.profiles.folders[source.folder] ?? importedProfile(browser: plan.source, folder: source.folder, name: source.name).directoryName
                 result.profiles.folders[source.folder] = folder
                 if let p = profiles.first(where: { $0.directoryName == folder }) { setProfile(p.id, forSpace: space.id) }
             } else {
@@ -1160,12 +1160,6 @@ extension SidebarStore {
         return result
     }
 
-    /// The Cra profile a source profile becomes: one already there of the same name is reused, so
-    /// importing again (or rebuilding from Arc) doesn't add "Work" twice.
-    private func importedProfile(named name: String) -> BrowserProfile {
-        profiles.first { $0.name == name } ?? createProfile(name: name)
-    }
-
     // MARK: Rebuild from Arc (GitHub #131)
 
     /// Spaces an import from before Cra kept Arc's profiles left on Default, that Arc has on a
@@ -1181,7 +1175,7 @@ extension SidebarStore {
     func applyArcProfileMoves(_ moves: [ArcProfileRebuild.Move]) -> ImportProfileMap {
         var map = ImportProfileMap(folders: ["Default": "Default"])
         for m in moves where spaces[m.spaceID] != nil {
-            let profile = map.folders[m.folder].flatMap { f in profiles.first { $0.directoryName == f } } ?? importedProfile(named: m.profileName)
+            let profile = map.folders[m.folder].flatMap { f in profiles.first { $0.directoryName == f } } ?? importedProfile(browser: "Arc", folder: m.folder, name: m.profileName)
             map.folders[m.folder] = profile.directoryName
             setProfile(profile.id, forSpace: m.spaceID)
         }

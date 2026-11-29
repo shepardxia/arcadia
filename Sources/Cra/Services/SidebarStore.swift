@@ -3674,6 +3674,17 @@ final class SidebarStore {
     }
 
     @discardableResult
+    func importedProfile(browser: String, folder: String, name: String) -> BrowserProfile {
+        if let profile = profiles.first(where: { $0.importedFolders?[browser] == folder }) { return profile }
+        let existing = profiles.firstIndex { $0.name == name && $0.importedFolders?[browser] == nil }
+        if existing == nil { _ = createProfile(name: name) }
+        let index = existing ?? (profiles.count - 1)
+        var folders = profiles[index].importedFolders ?? [:]
+        folders[browser] = folder
+        profiles[index].importedFolders = folders
+        return profiles[index]
+    }
+
     func createProfile(name: String) -> BrowserProfile {
         let p = BrowserProfile(id: UUID(), name: name)
         profiles.append(p)

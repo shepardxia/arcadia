@@ -373,6 +373,8 @@ public struct Space: Identifiable, Codable, Equatable {
 /// Arc's Profiles: logins, cookies, site storage and Chromium's own data kept apart
 /// from the Default profile. Any number of spaces can use one.
 public struct BrowserProfile: Identifiable, Codable, Equatable {
+    /// Original profile directory by browser, retained across display-name changes.
+    public var importedFolders: [String: String]?
     public var id: UUID
     public var name: String
 

@@ -7,7 +7,14 @@ class NativeBrowser: CraBrowser, NativePage {
     private let address: String
     private var closed = false
 
-    init(content: NSView, address: String, delegate: CraBrowserDelegate?) {
+    private let privateSession: Bool
+    private let owningProfile: String?
+    override var isIncognito: Bool { privateSession }
+    override var profilePath: String? { owningProfile }
+
+    init(content: NSView, address: String, delegate: CraBrowserDelegate?, incognito: Bool, profilePath: String?) {
+        privateSession = incognito
+        owningProfile = profilePath
         self.content = content
         self.address = address
         super.init()

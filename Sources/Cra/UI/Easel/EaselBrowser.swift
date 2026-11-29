@@ -19,7 +19,7 @@ final class EaselBrowser: NativeBrowser {
         let container = NSView(frame: frame)
         let id = url.flatMap(Easel.id(fromURL:)) ?? UUID()
         canvas = MainActor.assumeIsolated { EaselCanvasView(document: EaselFiles.current(id)) }
-        super.init(content: container, address: url ?? "", delegate: delegate)
+        super.init(content: container, address: url ?? "", delegate: delegate, incognito: incognito, profilePath: profilePath)
         MainActor.assumeIsolated {
             container.wantsLayer = true
             container.autoresizesSubviews = true

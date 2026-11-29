@@ -16,12 +16,12 @@ final class GettingStartedBrowser: NativeBrowser {
     static let title = ArcBasicsPage.guide.title
 
     @MainActor
-    init(frame: NSRect, delegate: CraBrowserDelegate?, shortcuts: @escaping () -> Void, help: @escaping () -> Void) {
+    init(frame: NSRect, delegate: CraBrowserDelegate?, incognito: Bool, profilePath: String?, shortcuts: @escaping () -> Void, help: @escaping () -> Void) {
         let playlist = LessonPlaylist()
         let host = LessonHostingView(rootView: ArcBasics(playlist: playlist, shortcuts: shortcuts, help: help))
         host.safeAreaRegions = []
         host.frame = frame
-        super.init(content: host, address: Self.address, delegate: delegate)
+        super.init(content: host, address: Self.address, delegate: delegate, incognito: incognito, profilePath: profilePath)
     }
 
     override var currentTitle: String { Self.title }

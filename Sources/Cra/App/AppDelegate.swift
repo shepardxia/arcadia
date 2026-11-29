@@ -126,7 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         PageEngines.isNativePage = { GettingStartedBrowser.recognizes($0) || Easel.id(fromURL: $0) != nil }
         PageEngines.nativePage = { [weak self] frame, url, delegate, incognito, profilePath in
             if GettingStartedBrowser.recognizes(url) {
-                return GettingStartedBrowser(frame: frame, delegate: delegate, shortcuts: { [weak self] in
+                return GettingStartedBrowser(frame: frame, delegate: delegate, incognito: incognito, profilePath: profilePath, shortcuts: { [weak self] in
                     self?.perform("essentialShortcuts")
                 }, help: { [weak self] in self?.openHelpPage("https://resources.arc.net/") })
             }

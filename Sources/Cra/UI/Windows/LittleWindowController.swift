@@ -2117,7 +2117,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         if isPeek {
             guard !closingPeek else { return }
             if hasPage, !promoted, let parent = peekParent {
-                parent.closedPeek = (currentURL, peekSourceTab, store.clock.now)
+                parent.closedPeek = (currentURL, peekSourceTab, state.targetSpaceID, store.clock.now)
             }
             // Out of sight (its window closing, ⌘Q to the menu bar): nothing to animate.
             if isParked {

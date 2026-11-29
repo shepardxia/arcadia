@@ -4521,9 +4521,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 self.restoreArchivedTab(id, from: source)
             }
             if case .peek(let url, let tabID)? = outcome {
+                let destination = store.settings.reopenClosedTabCurrentSpaceOnly ? main.focusedSpaceID : main.closedPeek?.spaceID
                 main.closedPeek = nil
-                if let tabID, store.item(tabID) != nil { store.selectTab(tabID, window: main.windowID) }
-                openPeek(url: url, over: main, fromTab: tabID)
+                if let tabID, store.item(tabID)?.isTab == true {
+                    store.selectTab(tabID, window: source, in: destination)
+                    guard store.selectedTabID(window: source) == tabID else { break }
+                    openPeek(url: url, over: main, fromTab: tabID)
+                } else if let destination, store.space(destination) != nil {
+                    store.focusSpace(destination, window: source)
+                    guard main.focusedSpaceID == destination else { break }
+                    openPeek(url: url, over: main, fromTab: main.selectedTabID)
+                }
             }
         case "copyURL":
             // Arc: "Copy the current tab's URL without trackers"; with tabs picked in the sidebar,

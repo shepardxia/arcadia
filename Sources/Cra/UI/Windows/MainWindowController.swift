@@ -3243,7 +3243,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
     /// The Peek closed last over this window and the tab it came from: Arc's ⇧⌘T brings it back
     /// when nothing was archived after it.
-    var closedPeek: (url: String, tabID: UUID?, at: Date)?
+    var closedPeek: (url: String, tabID: UUID?, spaceID: UUID, at: Date)?
 
     // MARK: Tabs
 

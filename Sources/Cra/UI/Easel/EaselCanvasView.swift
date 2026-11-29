@@ -1164,7 +1164,10 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         let items = document.items.filter { picked.contains($0.id) }
         let files = Set(items.flatMap(Easel.files))
         var pictures: [String: Data] = [:]
-        for file in files where Easel.isPlainFileName(file) { pictures[file] = readPicture(file) }
+        for file in files {
+            guard Easel.isPlainFileName(file), let bytes = readPicture(file) else { return false }
+            pictures[file] = bytes
+        }
         guard let item = items.first, let data = try? JSONEncoder().encode(EaselClip(easel: document.id, items: items, pictures: pictures)) else { return false }
         pb.clearContents()
         // Cra's own type for pasting on an easel, and what other apps can take (for one item).

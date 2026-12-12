@@ -5,12 +5,12 @@ cd "$(dirname "$0")/.."
 TEST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cra-ask-lifecycle.XXXXXX")"
 trap 'rm -rf "$TEST_DIR"' EXIT
 xcrun swiftc -swift-version 5 -parse-as-library ${CRA_TEST_SWIFTC_FLAGS:-} \
-  Packages/CraCore/Sources/CraCore/*.swift Packages/CraCore/Sources/CraCore/Perf/*.swift Sources/Cra/Perf/Perf.swift \
+  "${CRACORE[@]}" Sources/Cra/Perf/Perf.swift \
   Sources/Cra/Services/Import/*.swift Sources/Cra/Services/SidebarStore.swift Sources/Cra/Services/SidebarIntegrity.swift \
   Sources/Cra/Services/Persistence.swift Sources/Cra/Services/PageHistoryStore.swift Tests/Support/LegacyLiveFolderResults.swift Sources/Cra/Services/EmojiImage.swift Sources/Cra/Services/FaviconCache.swift \
   Sources/Cra/Services/SafeStorage.swift Sources/Cra/App/EngineFramework.swift Sources/Cra/Services/CraLog.swift Sources/Cra/Services/Scheduler.swift \
   Sources/Cra/Services/TidyTabsService.swift Sources/Cra/Services/TidyTabsModel.swift Sources/Cra/Services/AskOnPageService.swift \
-  Tests/Support/ManualScheduler.swift Tests/AskOnPageSupport/BrowserServices.swift \
+  Tests/Support/ManualScheduler.swift Sources/Cra/Services/AskOnPagePageSource.swift Tests/AskOnPageSupport/BrowserServices.swift \
   Tests/AskOnPageSupport/RealStoreServices.swift Tests/AskOnPageLifecycleTests.swift -o "$TEST_DIR/ask-lifecycle-tests"
 "$TEST_DIR/ask-lifecycle-tests" "$@"
 [ -z "${CRA_TEST_KEEP:-}" ] || cp "$TEST_DIR/ask-lifecycle-tests" "$CRA_TEST_KEEP/"

@@ -1,8 +1,20 @@
 import CraCore
+import CoreGraphics
 import Foundation
 import Testing
 
 struct MCPProtocolTests {
+    /// A page_upload click that opened alert() still turns chooser interception off (#1058 review).
+    @Test func cleanupPassesAnOpenDialog() {
+        #expect(MCPProtocol.passesOpenDialog("Page.handleJavaScriptDialog", cleanup: false))
+        #expect(MCPProtocol.passesOpenDialog("Page.setInterceptFileChooserDialog", cleanup: true))
+        // Turning it on is input, which waits for the dialog like every other call.
+        #expect(!MCPProtocol.passesOpenDialog("Page.setInterceptFileChooserDialog", cleanup: false))
+        for method in ["Runtime.evaluate", "Input.dispatchMouseEvent", "DOM.setFileInputFiles"] {
+            #expect(!MCPProtocol.passesOpenDialog(method, cleanup: true))
+        }
+    }
+
     @Test func toolArguments() {
         #expect(MCPProtocol.validate(name: "tabs_list", arguments: [:]))
         #expect(!MCPProtocol.validate(name: "tabs_list", arguments: ["extra": "x"]))
@@ -10,6 +22,16 @@ struct MCPProtocolTests {
         #expect(MCPProtocol.validate(name: "tabs_search", arguments: ["query": "example", "space": "Personal", "folder": "Research", "section": "today", "limit": 10]))
         #expect(MCPProtocol.validate(name: "tabs_search", arguments: ["query": "example", "section": "TODAY"]))
         #expect(MCPProtocol.problem(name: "tabs_search", arguments: ["query": "   "]) == "query must not be empty.")
+        // A string that is too long says so, not that it isn't a string.
+        #expect(MCPProtocol.problem(name: "tab_update", arguments: ["tabId": "id", "title": String(repeating: "a", count: 200_000)]) == "title is over 100 KB, more than Cra takes in one argument.")
+        #expect(MCPProtocol.problem(name: "tab_update", arguments: ["tabId": "id", "title": 5]) == "title must be a string.")
+        // Names agents give the sidebar are one plain line.
+        #expect(MCPProtocol.label("\u{202E}\u{1B}[2Jevil\nname\u{2066}") == "[2Jevil name")
+        #expect(MCPProtocol.label("  Research  ") == "Research")
+        #expect(MCPProtocol.label("Café 日本 👩‍💻") == "Café 日本 👩‍💻")
+        #expect(MCPProtocol.label(String(repeating: "x", count: 500)).count == 200)
+        #expect(MCPProtocol.label("\t\r\n").isEmpty)
+        #expect(MCPProtocol.unknownTab.contains("tabs_list") && !MCPProtocol.unknownTab.contains("profile"))
         #expect(MCPProtocol.problem(name: "tabs_search", arguments: ["query": String(repeating: "a", count: 257)]) == "query must be at most 256 characters.")
         #expect(!MCPProtocol.validate(name: "tabs_search", arguments: ["query": "example", "section": "recent"]))
         #expect(MCPProtocol.problem(name: "tabs_search", arguments: ["query": "example", "section": "recent"]) == "section must be one of favorites, pinned or today.")
@@ -21,6 +43,47 @@ struct MCPProtocolTests {
         #expect(!MCPProtocol.validate(name: "page_navigate", arguments: ["tabId": "id"]))
         #expect(MCPProtocol.validate(name: "page_navigate", arguments: ["tabId": "id", "url": "https://example.com"]))
         #expect(MCPProtocol.validate(name: "page_evaluate", arguments: ["tabId": "id", "expression": "document.title"]))
+    }
+
+    @Test func fieldReadArguments() throws {
+        #expect(MCPProtocol.validate(name: "page_read", arguments: ["tabId": "id", "ref": "e-1"]))
+        #expect(MCPProtocol.problem(name: "page_read", arguments: ["tabId": "id", "ref": "e-1", "offset": 0]) == "offset doesn't go with ref.")
+        for ref in ["", String(repeating: "x", count: 101)] {
+            #expect(MCPProtocol.problem(name: "page_read", arguments: ["tabId": "id", "ref": ref]) == "ref is not one page_snapshot returned.")
+        }
+        let tool = try #require(MCPProtocol.tools.first { $0["name"] as? String == "page_read" })
+        let schema = try #require(tool["inputSchema"] as? [String: Any])
+        let properties = try #require(schema["properties"] as? [String: [String: Any]])
+        #expect(properties["ref"]?["maxLength"] as? Int == 100)
+        #expect(properties["ref"]?["description"] as? String != nil)
+        #expect(properties["offset"]?["type"] as? String == "integer")
+    }
+
+    /// Two agents, each with windowless pages: a page is its connection's alone (only it lists and closes it), so
+    /// one agent's eight refused the other's first, and the refusal's advice (tabs_list, tab_close) found nothing to free.
+    @Test func eachConnectionHasItsOwnEightWindowlessPages() {
+        let first = UUID(), second = UUID()
+        let eight = Array(repeating: first, count: MCPProtocol.windowlessLimit)
+        #expect(MCPProtocol.windowlessRefusal(owner: second, owners: eight) == nil, "one agent's pages must not refuse another's")
+        #expect(MCPProtocol.windowlessRefusal(owner: first, owners: eight)?.contains("tab_close") == true)
+        #expect(MCPProtocol.windowlessRefusal(owner: first, owners: eight.dropLast()) == nil)
+        // The second agent's pages count for it alone: seven of its own still leave it one.
+        let both = eight + Array(repeating: second, count: MCPProtocol.windowlessLimit - 1)
+        #expect(MCPProtocol.windowlessRefusal(owner: second, owners: both) == nil)
+        #expect(MCPProtocol.windowlessRefusal(owner: second, owners: both + [second]) != nil)
+        #expect(MCPProtocol.windowlessRefusal(owner: first, owners: []) == nil)
+    }
+
+    @Test func windowlessPagesStopAtTwentyFourAcrossConnections() {
+        // Three agents with eight each fill Cra's 24: a fourth is refused, and told the pages aren't its own.
+        let full = (0..<3).flatMap { _ in Array(repeating: UUID(), count: MCPProtocol.windowlessLimit) }
+        #expect(full.count == MCPProtocol.windowlessTotalLimit)
+        let refusal = MCPProtocol.windowlessRefusal(owner: UUID(), owners: full)
+        #expect(refusal?.contains("Other agents") == true, "the 25th page is refused")
+        #expect(MCPProtocol.windowlessRefusal(owner: UUID(), owners: full.dropLast()) == nil, "the 24th is not")
+        // Its own eighth page still gets the per-connection reason, which it can act on.
+        let mine = UUID()
+        #expect(MCPProtocol.windowlessRefusal(owner: mine, owners: Array(repeating: mine, count: 8))?.contains("tab_close") == true)
     }
 
     @Test func backgroundAndTransferArguments() {
@@ -38,6 +101,8 @@ struct MCPProtocolTests {
         #expect(MCPProtocol.validate(name: "page_drag", arguments: ["tabId": "id", "ref": "r1", "targetSelector": "#drop"]))
         #expect(!MCPProtocol.validate(name: "page_drag", arguments: ["tabId": "id", "selector": "#a", "targetSelector": ""]))
         #expect(!MCPProtocol.validate(name: "page_drag", arguments: ["tabId": "id", "selector": "#a", "targetSelector": String(repeating: "a", count: 2049)]))
+        #expect(MCPProtocol.problem(name: "page_drag", arguments: ["tabId": "id", "ref": "r1"]) == "page_drag needs targetSelector, or a path.")
+        #expect(MCPProtocol.problem(name: "page_drag", arguments: ["tabId": "id", "targetSelector": "#drop"]) == "page_drag needs a target: ref or selector.")
         #expect(MCPProtocol.validate(name: "download_status", arguments: ["tabId": "id", "downloadId": "d"]))
         #expect(!MCPProtocol.validate(name: "download_cancel", arguments: ["tabId": "id"]))
     }
@@ -74,11 +139,81 @@ struct MCPProtocolTests {
         #expect(MCPProtocol.problem(name: "page_history", arguments: ["tabId": "id", "action": "accept"]) == "action must be one of back, forward, reload.")
         #expect(MCPProtocol.validate(name: "page_console", arguments: ["tabId": "id", "level": "error", "clear": true]))
         #expect(!MCPProtocol.validate(name: "page_console", arguments: ["tabId": "id", "level": "debug"]))
+        #expect(MCPProtocol.validate(name: "page_console", arguments: ["tabId": "id", "id": 1]))
+        #expect(MCPProtocol.validate(name: "page_console", arguments: ["tabId": "id", "id": 1_000_000_000]))
+        #expect(MCPProtocol.problem(name: "page_console", arguments: ["tabId": "id", "id": 0]) == "id must be at least 1.")
+        #expect(MCPProtocol.problem(name: "page_console", arguments: ["tabId": "id", "id": -5]) == "id must be at least 1.")
+        #expect(MCPProtocol.problem(name: "page_console", arguments: ["tabId": "id", "id": 1_000_000_001]) == "id must be at most 1000000000.")
+        #expect(MCPProtocol.problem(name: "page_console", arguments: ["tabId": "id", "id": 1.5]) == "id must be a whole number.")
+        #expect(MCPProtocol.problem(name: "page_console", arguments: ["tabId": "id", "id": true]) == "id must be a whole number.")
+        #expect(MCPProtocol.problem(name: "page_console", arguments: ["tabId": "id", "id": "1"]) == "id must be a whole number.")
+        #expect(MCPProtocol.problem(name: "page_console", arguments: ["tabId": "id", "id": 1, "level": "error"]) == "id doesn't go with level or clear.")
+        #expect(MCPProtocol.problem(name: "page_console", arguments: ["tabId": "id", "id": 1, "level": "all"]) == "id doesn't go with level or clear.")
+        #expect(MCPProtocol.problem(name: "page_console", arguments: ["tabId": "id", "id": 1, "clear": true]) == "id doesn't go with level or clear.")
+        #expect(MCPProtocol.problem(name: "page_console", arguments: ["tabId": "id", "id": 1, "clear": false]) == "id doesn't go with level or clear.")
+        let consoleTool = try #require(MCPProtocol.tools.first { $0["name"] as? String == "page_console" })
+        let consoleSchema = try #require(consoleTool["inputSchema"] as? [String: Any])
+        let consoleProps = try #require(consoleSchema["properties"] as? [String: [String: Any]])
+        #expect(consoleProps["id"]?["type"] as? String == "integer")
+        #expect(consoleProps["id"]?["minimum"] as? Int == 1)
+        #expect(consoleProps["id"]?["maximum"] as? Int == 1_000_000_000)
+        #expect(MCPProtocol.validate(name: "page_network", arguments: ["tabId": "id"]))
+        #expect(MCPProtocol.validate(name: "page_network", arguments: ["tabId": "id", "writesOnly": true, "clear": false, "resourceTypes": ["fetch", "XHR"]]))
+        #expect(MCPProtocol.validate(name: "page_network", arguments: ["tabId": "id", "id": 1]))
+        #expect(MCPProtocol.validate(name: "page_network", arguments: ["tabId": "id", "id": 1_000_000_000, "body": true]))
+        #expect(MCPProtocol.validate(name: "page_network", arguments: ["tabId": "id", "id": 42, "body": false]))
+        #expect(MCPProtocol.problem(name: "page_network", arguments: ["tabId": "id", "id": 0]) == "id must be at least 1.")
+        #expect(MCPProtocol.problem(name: "page_network", arguments: ["tabId": "id", "id": 1_000_000_001]) == "id must be at most 1000000000.")
+        #expect(MCPProtocol.problem(name: "page_network", arguments: ["tabId": "id", "id": 1.5]) == "id must be a whole number.")
+        #expect(MCPProtocol.problem(name: "page_network", arguments: ["tabId": "id", "id": true]) == "id must be a whole number.")
+        #expect(MCPProtocol.problem(name: "page_network", arguments: ["tabId": "id", "body": true]) == "body needs id.")
+        #expect(MCPProtocol.problem(name: "page_network", arguments: ["tabId": "id", "body": false]) == "body needs id.")
+        #expect(MCPProtocol.problem(name: "page_network", arguments: ["tabId": "id", "body": "true"]) == "body must be true or false.")
+        #expect(MCPProtocol.problem(name: "page_network", arguments: ["tabId": "id", "id": 1, "writesOnly": true]) == "id doesn't go with writesOnly, clear or resourceTypes.")
+        #expect(MCPProtocol.problem(name: "page_network", arguments: ["tabId": "id", "id": 1, "writesOnly": false]) == "id doesn't go with writesOnly, clear or resourceTypes.")
+        #expect(MCPProtocol.problem(name: "page_network", arguments: ["tabId": "id", "id": 1, "clear": true]) == "id doesn't go with writesOnly, clear or resourceTypes.")
+        #expect(MCPProtocol.problem(name: "page_network", arguments: ["tabId": "id", "id": 1, "resourceTypes": ["XHR"]]) == "id doesn't go with writesOnly, clear or resourceTypes.")
+        for badTypes: Any in [[], ["   "], [""], [String(repeating: "a", count: 33)], Array(repeating: "XHR", count: 21), [42], "XHR"] {
+            let msg = MCPProtocol.problem(name: "page_network", arguments: ["tabId": "id", "resourceTypes": badTypes])
+            #expect(msg == "resourceTypes must be 1–20 non-empty resource type names.")
+        }
+        let networkTool = try #require(MCPProtocol.tools.first { $0["name"] as? String == "page_network" })
+        let networkSchema = try #require(networkTool["inputSchema"] as? [String: Any])
+        let networkProps = try #require(networkSchema["properties"] as? [String: [String: Any]])
+        #expect(networkProps["id"]?["type"] as? String == "integer")
+        #expect(networkProps["id"]?["minimum"] as? Int == 1)
+        #expect(networkProps["id"]?["maximum"] as? Int == 1_000_000_000)
+        #expect(networkProps["body"]?["type"] as? String == "boolean")
+        #expect(networkProps["resourceTypes"]?["minItems"] as? Int == 1)
+        #expect(networkProps["resourceTypes"]?["maxItems"] as? Int == 20)
+        #expect((networkProps["resourceTypes"]?["items"] as? [String: Any])?["maxLength"] as? Int == 32)
         #expect(MCPProtocol.validate(name: "page_snapshot", arguments: ["tabId": "id", "interactive": true, "query": "search"]))
         #expect(MCPProtocol.validate(name: "tab_open", arguments: ["url": "https://a.b", "space": "Work", "select": true, "activate": false]))
+        #expect(MCPProtocol.validate(name: "tab_open", arguments: ["url": "https://a.b", "captureNetwork": true]))
+        #expect(MCPProtocol.validate(name: "tab_open", arguments: ["url": "https://a.b", "windowless": true, "clean": true, "width": 390, "captureNetwork": true]))
+        let splitTarget = "00000000-0000-4000-8000-000000000001"
+        #expect(MCPProtocol.validate(name: "tab_open", arguments: ["url": "https://a.b", "splitWith": splitTarget, "select": true, "captureNetwork": true]))
+        #expect(MCPProtocol.validate(name: "tab_open", arguments: ["url": "https://a.b", "captureNetwork": false]))
+        #expect(MCPProtocol.problem(name: "tab_open", arguments: ["url": "https://a.b", "captureNetwork": "yes"]) == "captureNetwork must be true or false.")
+        #expect(MCPProtocol.problem(name: "tab_open", arguments: ["url": "https://a.b", "captureNetwork": 1]) == "captureNetwork must be true or false.")
+        #expect(MCPProtocol.validate(name: "page_navigate", arguments: ["tabId": "id", "url": "https://a.b", "captureNetwork": true]))
+        #expect(MCPProtocol.validate(name: "page_navigate", arguments: ["tabId": "id", "url": "https://a.b", "captureNetwork": false]))
+        #expect(MCPProtocol.problem(name: "page_navigate", arguments: ["tabId": "id", "url": "https://a.b", "captureNetwork": "true"]) == "captureNetwork must be true or false.")
+        #expect(MCPProtocol.problem(name: "page_navigate", arguments: ["tabId": "id", "url": "https://a.b", "captureNetwork": 1]) == "captureNetwork must be true or false.")
+        let openTool = try #require(MCPProtocol.tools.first { $0["name"] as? String == "tab_open" })
+        let openProps = try #require((openTool["inputSchema"] as? [String: Any])?["properties"] as? [String: [String: Any]])
+        #expect(openProps["captureNetwork"]?["type"] as? String == "boolean")
+        #expect((openProps["captureNetwork"]?["description"] as? String)?.isEmpty == false)
+        #expect((openTool["description"] as? String)?.contains("captureNetwork") == true)
+        let navTool = try #require(MCPProtocol.tools.first { $0["name"] as? String == "page_navigate" })
+        let navProps = try #require((navTool["inputSchema"] as? [String: Any])?["properties"] as? [String: [String: Any]])
+        #expect(navProps["captureNetwork"]?["type"] as? String == "boolean")
+        #expect((navProps["captureNetwork"]?["description"] as? String)?.isEmpty == false)
+        #expect((navTool["description"] as? String)?.contains("captureNetwork") == true)
+        #expect((networkTool["description"] as? String)?.contains("tab_open") == true && (networkTool["description"] as? String)?.contains("page_navigate") == true)
         #expect(MCPProtocol.validate(name: "tab_show", arguments: ["tabId": "id", "activate": true]))
-        #expect(MCPProtocol.readTools.contains("page_console") && MCPProtocol.readTools.contains("tabs_search") && !MCPProtocol.readTools.contains("page_dialog"))
-        #expect(MCPProtocol.tools.count == 34)
+        #expect(MCPProtocol.readTools.contains("page_console") && MCPProtocol.readTools.contains("page_styles") && MCPProtocol.readTools.contains("tabs_search") && !MCPProtocol.readTools.contains("page_dialog") && !MCPProtocol.readTools.contains("page_mock"))
+        #expect(MCPProtocol.tools.count == 37)
         let searchTool = try #require(MCPProtocol.tools.first { $0["name"] as? String == "tabs_search" })
         let annotations = try #require(searchTool["annotations"] as? [String: Bool])
         #expect(annotations["readOnlyHint"] == true && annotations["destructiveHint"] == false)
@@ -121,5 +256,125 @@ struct MCPProtocolTests {
         let result = MCPProtocol.result(id: 3, value: MCPProtocol.content("Failure", failed: true))
         #expect((result["result"] as? [String: Any])?["isError"] as? Bool == true)
         #expect(JSONSerialization.isValidJSONObject(MCPProtocol.tools))
+    }
+
+    @Test func dragPaths() {
+        let stroke: [[String: Any]] = [["x": 10, "y": 20], ["x": 30.5, "y": 40], ["x": 60, "y": 45]]
+        #expect(MCPProtocol.validate(name: "page_drag", arguments: ["tabId": "id", "path": stroke, "humanize": true]))
+        #expect(MCPProtocol.dragPath(stroke) == [CGPoint(x: 10, y: 20), CGPoint(x: 30.5, y: 40), CGPoint(x: 60, y: 45)])
+        let tooLong = Array(repeating: ["x": 1, "y": 1] as [String: Any], count: MCPProtocol.dragPathLimit + 1)
+        for bad: Any in [[["x": 1, "y": 1]], tooLong, [["x": 1, "y": 1], ["x": -1, "y": 2]], [["x": 1, "y": 1], ["x": 2]],
+                         [["x": 1, "y": 1], ["x": true, "y": 2]], [["x": 1, "y": 1], ["x": 2, "y": 2, "z": 3]], ["a", "b"]] {
+            #expect(MCPProtocol.dragPath(bad) == nil)
+            #expect(MCPProtocol.problem(name: "page_drag", arguments: ["tabId": "id", "path": bad])?.hasPrefix("path must be") == true)
+        }
+        #expect(MCPProtocol.problem(name: "page_drag", arguments: ["tabId": "id", "path": stroke, "ref": "r1"]) == "path replaces ref, selector and targetSelector: give one or the other.")
+        #expect(MCPProtocol.problem(name: "page_drag", arguments: ["tabId": "id", "path": stroke, "targetSelector": "#drop"]) == "path replaces ref, selector and targetSelector: give one or the other.")
+        let schema = MCPProtocol.tools.first { $0["name"] as? String == "page_drag" }?["inputSchema"] as? [String: Any]
+        #expect(schema?["required"] as? [String] == ["tabId"])
+    }
+
+    @Test func screenshotArgumentsAndSchema() throws {
+        #expect(MCPProtocol.readTools.contains("page_screenshot"))
+        let tool = try #require(MCPProtocol.tools.first { $0["name"] as? String == "page_screenshot" })
+        let annotations = try #require(tool["annotations"] as? [String: Bool])
+        #expect(annotations["readOnlyHint"] == true && annotations["destructiveHint"] == false)
+        let schema = try #require(tool["inputSchema"] as? [String: Any])
+        #expect(schema["required"] as? [String] == ["tabId"])
+        let properties = try #require(schema["properties"] as? [String: [String: Any]])
+        #expect(properties["fullPage"]?["type"] as? String == "boolean")
+        #expect(properties["nativeResolution"]?["type"] as? String == "boolean")
+        // Screenshots come back inline only: nothing an agent asks for is written to disk (Victor, 4 Dec 2026).
+        #expect(properties["export"] == nil)
+        #expect(properties["format"]?["enum"] as? [String] == ["jpeg", "png"])
+        #expect(properties["ref"]?["maxLength"] as? Int == 100)
+        #expect(properties["selector"]?["maxLength"] as? Int == 2048)
+        for key in ["fullPage", "ref", "selector", "format", "nativeResolution"] {
+            #expect(properties[key]?["description"] as? String != nil)
+        }
+        #expect((tool["description"] as? String)?.contains("nativeResolution") == true)
+
+        #expect(MCPProtocol.validate(name: "page_screenshot", arguments: ["tabId": "id"]))
+        #expect(MCPProtocol.validate(name: "page_screenshot", arguments: ["tabId": "id", "fullPage": true, "format": "png"]))
+        #expect(MCPProtocol.validate(name: "page_screenshot", arguments: ["tabId": "id", "ref": "e-1", "format": "png"]))
+        #expect(MCPProtocol.validate(name: "page_screenshot", arguments: ["tabId": "id", "fullPage": false, "selector": "#hero"]))
+        #expect(MCPProtocol.validate(name: "page_screenshot", arguments: ["tabId": "id", "nativeResolution": true]))
+        #expect(MCPProtocol.validate(name: "page_screenshot", arguments: ["tabId": "id", "nativeResolution": true, "format": "jpeg"]))
+        #expect(MCPProtocol.validate(name: "page_screenshot", arguments: ["tabId": "id", "nativeResolution": false, "fullPage": true]))
+
+        #expect(MCPProtocol.problem(name: "page_screenshot", arguments: ["tabId": "id", "ref": "e-1", "selector": "#hero"]) == "Give one target: ref or selector.")
+        #expect(MCPProtocol.problem(name: "page_screenshot", arguments: ["tabId": "id", "fullPage": true, "ref": "e-1"]) == "fullPage cannot be combined with ref or selector.")
+        #expect(MCPProtocol.problem(name: "page_screenshot", arguments: ["tabId": "id", "fullPage": true, "selector": "#hero"]) == "fullPage cannot be combined with ref or selector.")
+        #expect(MCPProtocol.problem(name: "page_screenshot", arguments: ["tabId": "id", "ref": ""]) == "ref is not one page_snapshot returned.")
+        #expect(MCPProtocol.problem(name: "page_screenshot", arguments: ["tabId": "id", "ref": String(repeating: "x", count: 101)]) == "ref is not one page_snapshot returned.")
+        #expect(MCPProtocol.problem(name: "page_screenshot", arguments: ["tabId": "id", "selector": ""]) == "selector must be 1–2048 bytes.")
+        #expect(MCPProtocol.problem(name: "page_screenshot", arguments: ["tabId": "id", "format": "webp"]) == "format must be one of jpeg, png.")
+        #expect(MCPProtocol.problem(name: "page_screenshot", arguments: ["tabId": "id", "fullPage": 1]) == "fullPage must be true or false.")
+        #expect(MCPProtocol.problem(name: "page_screenshot", arguments: ["tabId": "id", "nativeResolution": 1]) == "nativeResolution must be true or false.")
+        #expect(MCPProtocol.problem(name: "page_screenshot", arguments: ["tabId": "id", "nativeResolution": "true"]) == "nativeResolution must be true or false.")
+        #expect(MCPProtocol.problem(name: "page_screenshot", arguments: ["tabId": "id", "export": true]) == "page_screenshot has no argument export.")
+    }
+
+    @Test func stylesArgumentsAndSchema() throws {
+        #expect(MCPProtocol.readTools.contains("page_styles"))
+        let tool = try #require(MCPProtocol.tools.first { $0["name"] as? String == "page_styles" })
+        let annotations = try #require(tool["annotations"] as? [String: Bool])
+        #expect(annotations["readOnlyHint"] == true && annotations["destructiveHint"] == false)
+        let schema = try #require(tool["inputSchema"] as? [String: Any])
+        #expect(schema["required"] as? [String] == ["tabId"])
+        let properties = try #require(schema["properties"] as? [String: [String: Any]])
+        #expect(properties["properties"]?["type"] as? String == "array")
+        #expect(properties["properties"]?["maxItems"] as? Int == MCPStyles.maxProperties)
+        #expect(properties["limit"]?["maximum"] as? Int == MCPStyles.maxRuleLimit)
+        #expect(properties["box"]?["type"] as? String == "boolean")
+        #expect((properties["box"]?["description"] as? String)?.isEmpty == false)
+        #expect(properties["includeInherited"]?["type"] as? String == "boolean")
+        #expect(properties["includeUserAgent"]?["type"] as? String == "boolean")
+
+        #expect(MCPProtocol.validate(name: "page_styles", arguments: ["tabId": "id", "ref": "e-1"]))
+        #expect(MCPProtocol.validate(name: "page_styles", arguments: ["tabId": "id", "ref": "e-1", "box": true]))
+        #expect(MCPProtocol.validate(name: "page_styles", arguments: ["tabId": "id", "ref": "e-1", "box": false]))
+        #expect(MCPProtocol.validate(name: "page_styles", arguments: ["tabId": "id", "selector": "#hero", "properties": ["color", "--accent"], "box": true, "includeInherited": true, "includeUserAgent": false, "offset": 0, "limit": 20]))
+        #expect(MCPProtocol.problem(name: "page_styles", arguments: ["tabId": "id"]) == "page_styles needs a target: ref or selector.")
+        #expect(MCPProtocol.problem(name: "page_styles", arguments: ["tabId": "id", "ref": "e-1", "selector": "#hero"]) == "Give one target: ref or selector.")
+        #expect(MCPProtocol.problem(name: "page_styles", arguments: ["tabId": "id", "selector": "#hero", "properties": []]) == MCPStyles.propertiesError)
+        #expect(MCPProtocol.problem(name: "page_styles", arguments: ["tabId": "id", "selector": "#hero", "box": "yes"]) == "box must be true or false.")
+        #expect(MCPProtocol.problem(name: "page_styles", arguments: ["tabId": "id", "selector": "#hero", "box": 1]) == "box must be true or false.")
+        #expect(MCPProtocol.problem(name: "page_styles", arguments: ["tabId": "id", "selector": "#hero", "limit": 101]) == "limit must be at most 100.")
+    }
+
+    @Test func mockArgumentsAndSchema() throws {
+        #expect(!MCPProtocol.readTools.contains("page_mock"))
+        let tool = try #require(MCPProtocol.tools.first { $0["name"] as? String == "page_mock" })
+        let annotations = try #require(tool["annotations"] as? [String: Bool])
+        #expect(annotations["readOnlyHint"] == false && annotations["destructiveHint"] == true)
+        let schema = try #require(tool["inputSchema"] as? [String: Any])
+        #expect(schema["required"] as? [String] == ["tabId", "action"])
+        #expect(schema["additionalProperties"] as? Bool == false)
+        let props = try #require(schema["properties"] as? [String: [String: Any]])
+        #expect(props["action"]?["enum"] as? [String] == ["set", "list", "clear"])
+        #expect(props["method"]?["enum"] as? [String] == MCPMock.allowedMethods.sorted())
+        #expect(props["error"]?["enum"] as? [String] == MCPMock.allowedErrorReasons)
+        #expect(props["status"]?["minimum"] as? Int == 200)
+        #expect(props["status"]?["maximum"] as? Int == 599)
+        #expect(props["url"]?["maxLength"] as? Int == MCPMock.maxURLPatternBytes)
+        #expect(props["body"]?["maxLength"] as? Int == MCPMock.maxBodyBytes)
+        #expect(props["contentType"]?["maxLength"] as? Int == MCPMock.maxContentTypeBytes)
+        #expect(props["headers"]?["type"] as? String == "object")
+        #expect((props["headers"]?["additionalProperties"] as? [String: String])?["type"] == "string")
+
+        #expect(MCPProtocol.validate(name: "page_mock", arguments: ["tabId": "id", "action": "list"]))
+        #expect(MCPProtocol.validate(name: "page_mock", arguments: ["tabId": "id", "action": "clear"]))
+        #expect(MCPProtocol.validate(name: "page_mock", arguments: ["tabId": "id", "action": "clear", "url": "/api/*", "method": "GET"]))
+        #expect(MCPProtocol.validate(name: "page_mock", arguments: ["tabId": "id", "action": "set", "url": "/api/items", "method": "POST", "status": 201, "body": "{\"ok\":true}", "headers": ["X-Mock": "1"]]))
+        #expect(MCPProtocol.validate(name: "page_mock", arguments: ["tabId": "id", "action": "set", "url": "http://localhost:3000/api/*", "error": "TimedOut"]))
+
+        #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "set", "url": "/a", "headers": ["X-Num": 1]]) == MCPMock.headersTypeError)
+        #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "set", "url": "/a", "headers": "bad"]) == MCPMock.headersTypeError)
+        #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "nope"]) == "action must be one of set, list, clear.")
+        #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "set", "url": "/a", "method": "TRACE"]) != nil)
+        #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "set", "url": "/a", "status": 199]) == "status must be at least 200.")
+        #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "set", "url": "/a", "status": 600]) == "status must be at most 599.")
+        #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "set", "url": "/a", "status": true]) == "status must be a whole number.")
     }
 }

@@ -8,7 +8,8 @@ import Foundation
 /// decide: other windows that are drawn (alpha above 0) must cover all of it between them. The window's
 /// own parts never count: its child windows and Chrome's page host windows, which lay over all of it
 /// with alpha 0 in 0.1.48 and are a 1 pt strip along its top since #346. A window that isn't on screen (minimised, the app hidden, another desktop)
-/// is out of sight. Frames are in one coordinate space (CGWindowList's).
+/// is out of sight, and so is one that lies off every display but a sliver: AeroSpace's workspaces park the windows of
+/// the ones left in a corner of the display, 1 pt of them showing. Frames are in one coordinate space (CGWindowList's).
 public enum WindowCoverage {
     public struct Above: Sendable, Equatable {
         public var frame: CGRect
@@ -26,14 +27,23 @@ public enum WindowCoverage {
     /// something the user watches.
     static let sliver: CGFloat = 2
 
-    public static func isCovered(frame: CGRect, onScreen: Bool, above: [Above]) -> Bool {
+    /// `displays`: the displays' bounds; only the part of the window on them can be seen. None given, all of it counts.
+    public static func isCovered(frame: CGRect, onScreen: Bool, above: [Above], displays: [CGRect] = []) -> Bool {
         guard onScreen else { return true }
-        var left = [frame.standardized]
+        var left = shown(frame.standardized, on: displays)
         for w in above where !w.isOwnPart && w.alpha > 0 {
             left = left.flatMap { subtract(w.frame.standardized, from: $0) }
             if left.isEmpty { return true }
         }
         return left.isEmpty
+    }
+
+    /// The parts of `frame` on the displays, without slivers; all of it when no displays are given. Empty for a window
+    /// that AeroSpace parked in a corner of the display (1 pt of it showing) when its workspace was left.
+    static func shown(_ frame: CGRect, on displays: [CGRect]) -> [CGRect] {
+        guard !displays.isEmpty else { return [frame] }
+        return displays.map { frame.intersection($0.standardized) }
+            .filter { !$0.isNull && $0.width >= sliver && $0.height >= sliver }
     }
 
     /// What is left of `r` with `cut` taken out: up to four rectangles, without slivers.
@@ -103,20 +113,40 @@ public enum WindowCoverage {
         /// Other apps' windows in front that overlap it and can be seen, as "Owner@layer", for the readout:
         /// on Nightly's runners Cra's window was covered while a scenario expected nothing in front (#533).
         public var overlapping: [String]
+        /// Listed on screen, but nothing more than a sliver of it lies on a display (AeroSpace's parked windows).
+        public var offDisplays: Bool
 
-        public init(covered: Bool, onScreen: Bool, inFront: Int, ownParts: Int, seeThrough: Int, overlapping: [String] = []) {
+        public init(covered: Bool, onScreen: Bool, inFront: Int, ownParts: Int, seeThrough: Int, overlapping: [String] = [],
+                    offDisplays: Bool = false) {
             self.covered = covered
             self.onScreen = onScreen
             self.inFront = inFront
             self.ownParts = ownParts
             self.seeThrough = seeThrough
             self.overlapping = overlapping
+            self.offDisplays = offDisplays
         }
 
         public var summary: String {
             guard onScreen else { return "not on screen, covered" }
+            guard !offDisplays else { return "on screen but off the displays, covered" }
             let others = overlapping.isEmpty ? "" : ", over it: \(overlapping.joined(separator: " "))"
             return "on screen, \(inFront) in front (\(ownParts) own parts, \(seeThrough) see-through), \(covered ? "covered" : "not covered")\(others)"
+        }
+    }
+
+    /// How the window went out of sight, which decides what brings its video home. Covered by another app, or off screen
+    /// (another desktop, the Dock): Arc's way, once the window is key again (#117). Off the displays (AeroSpace parked it
+    /// when its workspace was left): also as soon as it is back in sight, key or not, because switching back to that
+    /// workspace can focus another app's window beside Cra's.
+    public enum Leaving: Sendable, Equatable {
+        case covered, offDisplays
+
+        public init(_ reading: Reading) { self = reading.offDisplays ? .offDisplays : .covered }
+
+        /// Whether the video comes home with the window not key, by what the window server shows now.
+        public func comesHomeWithoutKey(now: Reading) -> Bool {
+            self == .offDisplays && now.onScreen && !now.offDisplays && !now.covered
         }
     }
 
@@ -135,6 +165,15 @@ public enum WindowCoverage {
         }
     }
 
+    /// Windows from the Dock's layer (kCGDockWindowLevel) up: the Dock, Notification Centre (21), the menu bar and its
+    /// items (24, 25), pop-up menus and overlays (101, 102) and apps' full-display HUDs (1000). The list gives most of
+    /// them alpha 1 over a whole display although they draw almost nothing there, so they counted as covering Cra's
+    /// window: ⌘F, whose find bar takes the keys, sent a playing video to Picture in Picture (#1122). Apps' windows,
+    /// normal (0), floating (3) or modal (8), are on lower layers, and those still cover.
+    static let overlayLayer = 20
+
+    static func coversNothing(_ w: Listed) -> Bool { w.owner == dockOwner || w.layer >= overlayLayer }
+
     /// The layer of the Dock's window that spans a display while Mission Control or App Exposé is up.
     static let missionControlLayer = 18
 
@@ -143,6 +182,34 @@ public enum WindowCoverage {
     /// are listed (macOS 26, 23 Nov 2026). Asked every `interval`: the window is out of sight once it has stayed
     /// off screen for `settleTicks` asks with no Mission Control, which also covers Mission Control closing on
     /// another desktop or window. Back on screen or key, the wait just ends (the app stops asking).
+    /// Asking again after the window lost key (#1043). The app that takes over may order its window in front a moment
+    /// after Cra hears of it, and macOS 26 may keep calling Cra's window visible under it, so one look as the window
+    /// loses key, or as macOS reports its occlusion, often found nothing in front and nothing looked again: the video
+    /// kept playing behind. The windows in front are read again at these times after the window lost key, until it is
+    /// key again, out of sight, or the last one has passed.
+    public struct Recheck: Sendable, Equatable {
+        public static let delays: [TimeInterval] = [0.3, 0.8, 1.6, 3, 5]
+        public private(set) var attempt = 0
+
+        public init() {}
+
+        /// When to look next after a look that found the window still in sight; nil once every look has been made.
+        public mutating func next() -> TimeInterval? {
+            guard attempt < Self.delays.count else { return nil }
+            defer { attempt += 1 }
+            return Self.delays[attempt] - (attempt == 0 ? 0 : Self.delays[attempt - 1])
+        }
+
+        /// Whether a look decides the window is out of sight: not key, the screen not locked, Cra not hidden, and the
+        /// windows in front cover all of it, whatever macOS's occlusion state says (it can stay visible on macOS 26).
+        /// A hidden app's window isn't on screen, but ⌘H isn't leaving the tab: it sent a playing video to Picture in
+        /// Picture (#1126). Arc 1.171 opened nothing when hidden while another app was active (#117); ⌘H on an active
+        /// Arc wasn't measured.
+        public static func leaves(key: Bool, screenLocked: Bool, appHidden: Bool = false, covered: Bool) -> Bool {
+            !key && !screenLocked && !appHidden && covered
+        }
+    }
+
     public struct OffScreenWait: Sendable, Equatable {
         public static let interval: TimeInterval = 0.25
         public static let settleTicks = 2
@@ -175,8 +242,8 @@ public enum WindowCoverage {
 
     /// `window`: the window's own entry, nil when the window server has none (then it counts as out of
     /// sight, as macOS said). `inFront`: the on-screen windows above it. `isOwnPart` is asked only for
-    /// this process's windows, by window number.
-    public static func read(window: [String: Any]?, inFront: [[String: Any]], pid: Int32,
+    /// this process's windows, by window number. `displays`: the active displays' bounds (none: the whole frame counts).
+    public static func read(window: [String: Any]?, inFront: [[String: Any]], pid: Int32, displays: [CGRect] = [],
                             isOwnPart: (Int) -> Bool) -> Reading {
         guard let own = window.flatMap(Listed.init) else {
             return Reading(covered: true, onScreen: false, inFront: 0, ownParts: 0, seeThrough: 0)
@@ -184,13 +251,15 @@ public enum WindowCoverage {
         let listed = inFront.compactMap(Listed.init)
         let above = listed.map { w in
             // The Dock's window spans its whole display and is clear apart from the Dock itself: on Nightly's runners
-            // it was over Cra's window, which then counted as covered and sent its video away (#533). It covers nothing.
-            Above(frame: w.frame, alpha: w.owner == dockOwner ? 0 : w.alpha, isOwnPart: w.ownerPID == pid && isOwnPart(w.number))
+            // it was over Cra's window, which then counted as covered and sent its video away (#533). It covers nothing,
+            // and nor does any window from its layer up (#1122).
+            Above(frame: w.frame, alpha: coversNothing(w) ? 0 : w.alpha, isOwnPart: w.ownerPID == pid && isOwnPart(w.number))
         }
-        let overlapping = listed.filter { $0.ownerPID != pid && $0.alpha > 0 && $0.owner != dockOwner && $0.frame.intersects(own.frame) }
+        let overlapping = listed.filter { $0.ownerPID != pid && $0.alpha > 0 && !coversNothing($0) && $0.frame.intersects(own.frame) }
             .map { "\($0.owner.isEmpty ? "pid \($0.ownerPID)" : $0.owner)@\($0.layer)" }
-        return Reading(covered: isCovered(frame: own.frame, onScreen: own.onScreen, above: above), onScreen: own.onScreen,
+        return Reading(covered: isCovered(frame: own.frame, onScreen: own.onScreen, above: above, displays: displays), onScreen: own.onScreen,
                        inFront: above.count, ownParts: above.filter(\.isOwnPart).count,
-                       seeThrough: above.filter { $0.alpha <= 0 }.count, overlapping: overlapping)
+                       seeThrough: above.filter { $0.alpha <= 0 }.count, overlapping: overlapping,
+                       offDisplays: own.onScreen && !displays.isEmpty && shown(own.frame.standardized, on: displays).isEmpty)
     }
 }

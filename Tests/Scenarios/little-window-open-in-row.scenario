@@ -20,8 +20,8 @@ cra://debug?externalURL=${PAGE}?n=little
 wait 3
 cra://debug?littleShown=front
 expect-log little shown front: windows=1
-cra://debug?menuRows=Tabs&label=little-tabs
-expect-log menu rows little-tabs: New Tab…\|Pin Tab\|Open in Space 1\|New Folder…\|
+cra://debug?menuRows=Tabs&icons=visible&label=little-tabs
+expect-log menu rows little-tabs: New Tab…\|Pin Tab\|\[icon\]Open in Space 1\|New Folder…\|
 cra://debug?menuRows=Window&label=little-window
 reject-log menu rows little-window: .*Open in 
 reject-log menu rows little-window: .*Open Little Window

@@ -20,16 +20,22 @@ public enum DownloadList {
         /// The profile folder it was downloaded in ("Default", "Profile 2"; nil before 8 Nov 2026),
         /// for Arc's Filter ▸ Profiles on Library ▸ Downloads.
         public var profile: String?
+        /// Downloaded in an incognito window: listed only in incognito windows and never written to
+        /// downloads.json, as Chrome keeps incognito downloads out of its history (#899).
+        public var incognito = false
 
         public var sourceHost: String?
 
-        public init(id: UUID, path: String, date: Date, profile: String? = nil, sourceHost: String? = nil) {
+        public init(id: UUID, path: String, date: Date, profile: String? = nil, sourceHost: String? = nil, incognito: Bool = false) {
             self.id = id
             self.path = path
             self.date = date
             self.profile = profile
+            self.incognito = incognito
             self.sourceHost = sourceHost
         }
+
+        private enum CodingKeys: String, CodingKey { case id, path, date, profile, sourceHost }
 
         public var name: String { (path as NSString).lastPathComponent }
     }
@@ -57,6 +63,8 @@ public enum DownloadList {
         public var updated: Date
         /// When it last received bytes (Chromium reports a stalled one again and again, unchanged).
         public var moved: Date
+        /// From an incognito window: listed only in incognito windows (#899).
+        public var incognito = false
 
         public init(id: UInt32, name: String, path: String, started: Date, received: Int64, total: Int64, percent: Int, updated: Date) {
             self.id = id
@@ -102,6 +110,30 @@ public enum DownloadList {
         live.contains { $0.running && ($0.paused || now.timeIntervalSince($0.moved) < stuckAfter) }
     }
 
+    /// The live rows once Chrome has dropped download `id` from its own list: an extension erased it
+    /// (chrome.downloads.erase, as Free Download Manager's does to each download it takes over) or
+    /// chrome://downloads' Remove took it out. Its row leaves with it, as it leaves chrome://downloads; it had
+    /// stayed as "Cancelled" for the rest of the session (#1382). Finished files aren't Chrome's list but
+    /// Cra's own (downloads.json), as Arc's are: only Hide from Cra or Move to Trash takes them out.
+    public static func removedByChrome(_ id: UInt32, from live: [Live]) -> [Live] { live.filter { $0.id != id } }
+
+    /// How a download that Chromium has gone quiet about ended, by its file on disk.
+    public enum Ending: Equatable, Sendable { case complete, cancelled }
+
+    /// What the file says about a running download Chromium hasn't reported on for a while
+    /// (MainWindowController's watchdog): nil while it may still be running. `partialBesideIt` is
+    /// `<path>.crdownload`, `size` the file at `path` (nil when there is none).
+    ///
+    /// No file means cancelled only on CEF, which cancels a download without a word when its tab
+    /// closes and writes straight to the file. The engine reports every cancel itself, and while a
+    /// download Safe Browsing may check runs it writes to "Unconfirmed <n>.crdownload" instead, so
+    /// neither file is there: a download that got no bytes for a few seconds read as Cancelled (#895).
+    public static func quietEnding(total: Int64, partialBesideIt: Bool, size: Int64?, chromiumEngine: Bool) -> Ending? {
+        if partialBesideIt { return nil }
+        guard let size else { return chromiumEngine ? nil : .cancelled }
+        return total > 0 && size >= total ? .complete : nil
+    }
+
     /// A row in either list.
     public enum Listed: Identifiable, Equatable, Sendable {
         case finished(Entry)
@@ -133,13 +165,28 @@ public enum DownloadList {
         }
     }
 
+    /// One entry per file: where several name the same path, the newest, since the file there is that
+    /// download now. A file deleted and then downloaded again to the same name brought its old row back
+    /// beside the new one (#898). The history keeps both: Tidy Downloads may still move the older file
+    /// to its new name and its entry with it.
+    public static func newestPerPath(_ entries: [Entry]) -> [Entry] {
+        var newest: [String: Entry] = [:]
+        for e in entries where newest[e.path].map({ e.date.isAtOrAfter($0.date) }) ?? true { newest[e.path] = e }
+        return entries.filter { newest[$0.path]?.id == $0.id }
+    }
+
+    /// What downloads.json keeps: never an incognito download (#899).
+    public static func saved(_ entries: [Entry]) -> [Entry] { entries.filter { !$0.incognito } }
+
     /// The tray: the newest `limit` downloads, oldest first: files still on disk, and running,
     /// failed or cancelled ones. Screenshots taken lately (`ScreenshotFeed`) take their place among
     /// them by date, as finished files, as Arc's Library button listed them.
-    public static func tray(entries: [Entry], live: [Live], screenshots: [Entry] = [], limit: Int,
+    /// An incognito window lists only incognito downloads, and a normal one none of them (#899).
+    public static func tray(entries: [Entry], live: [Live], screenshots: [Entry] = [], limit: Int, incognito: Bool = false,
                             fileExists: (String) -> Bool) -> [Listed] {
         guard limit > 0 else { return [] }
-        let candidates = (entries + screenshots).map(Listed.finished) + live.map(Listed.live)
+        let files = newestPerPath(entries).filter { $0.incognito == incognito } + (incognito ? [] : screenshots)
+        let candidates = files.map(Listed.finished) + live.filter { $0.incognito == incognito }.map(Listed.live)
         var recent: [Listed] = []
         for row in candidates.sorted(by: { $0.date < $1.date }).reversed() {
             if case .finished(let entry) = row, !fileExists(entry.path) { continue }
@@ -153,11 +200,12 @@ public enum DownloadList {
     /// tray, without its limit. A running download is listed too, with its progress (#245); before,
     /// the page showed only finished files, so the one being downloaded was missing exactly where
     /// people go to look for it.
-    public static func library(entries: [Entry], live: [Live], query: String, fileExists: (String) -> Bool) -> [Listed] {
+    public static func library(entries: [Entry], live: [Live], query: String, incognito: Bool = false,
+                               fileExists: (String) -> Bool) -> [Listed] {
         let needle = query.lowercased().trimmingCharacters(in: .whitespaces)
         func matches(_ name: String) -> Bool { needle.isEmpty || name.lowercased().contains(needle) }
-        let finished = entries.filter { matches($0.name) && fileExists($0.path) }.map(Listed.finished)
-        let active = live.filter { matches($0.name) }.map(Listed.live)
+        let finished = newestPerPath(entries).filter { $0.incognito == incognito && matches($0.name) && fileExists($0.path) }.map(Listed.finished)
+        let active = live.filter { $0.incognito == incognito && matches($0.name) }.map(Listed.live)
         return (finished + active).sorted { $0.date > $1.date }
     }
 }

@@ -30,13 +30,21 @@ final class SpaceColumnView: NSView {
         wantsLayer = true
         favorites.onHeightChange = { [weak self] animated in self?.relayout(animated: animated) }
         header.onHiddenChange = { [weak self] in self?.relayout(animated: true) }
+        header.onDragOver = { [weak self] id in self?.favorites.dragOverName(id) }
         list.header = header
         addSubview(list)
-        addSubview(favorites)
         addSubview(header)
+        // Over the header: with no favorites the header is laid out at the column's top, over the 8 pt "Add to
+        // Favorites" strip, and as the frontmost view taking sidebar items it got every drag there, so a space whose
+        // empty-state card was closed took no first favorite (#1095). Clicks still reach the header: the grid lets
+        // them through where it has no tile.
+        addSubview(favorites)
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Scenarios (#1095): the row `id` dragged over the space's name, handed on as the header's draggingUpdated does.
+    func debugDragOverName(_ id: UUID) { header.onDragOver?(id) }
 
     override var isFlipped: Bool { true }
 
@@ -78,6 +86,24 @@ final class SpaceColumnView: NSView {
         CATransaction.commit()
     }
 
+    /// While the strip settles onto this page from one with the same favorites on the render server, the tiles
+    /// run the strip's spring the other way, from `x` back, so they stay still on screen (#154, #1069).
+    func holdFavoritesStill(against spring: CASpringAnimation, from x: CGFloat) {
+        guard let still = spring.copy() as? CASpringAnimation else { return }
+        still.fromValue = -x
+        favorites.layer?.add(still, forKey: Self.holdKey)
+    }
+
+    func endFavoritesHold() { favorites.layer?.removeAnimation(forKey: Self.holdKey) }
+
+    /// How far right of their place the favorites show now, mid-hold.
+    var favoritesHoldOffset: CGFloat {
+        guard let layer = favorites.layer, let shown = layer.presentation() else { return 0 }
+        return shown.position.x - layer.position.x
+    }
+
+    private static let holdKey = "settle hold"
+
     /// Arc 1.171 (one space, live, 31 Oct) places everything under the favorites from the tiles'
     /// bottom, or with no favorites from the URL field's (the column starts 8 pt under it, where
     /// the first tile's top goes): the header's hover fill 8–44 pt below, 8 pt in from both
@@ -110,7 +136,8 @@ final class SpaceColumnView: NSView {
 /// chevron in the icon's place when the pointer leaves.
 /// A Blank Window's header, Arc 1.172 2x captures (6 Nov): the name's glyphs 16.5 pt from the
 /// window's edge, "Move to…" (grey, 11 pt medium, 49 pt wide) ending 25.5 pt from the sidebar's
-/// edge. The offsets are fitted on Cra's own captures of the same points.
+/// edge. The offsets are fitted on Cra's own captures of the same points. Arc 1.176.0 puts a space's
+/// name there too while the space has no icon and no chevron shows (about 17 pt in, 30 Nov, 1 Dec).
 enum BlankHeader {
     static let titleX: CGFloat = 16.5 - 10 + 1.5
     static let moveToEnd: CGFloat = 25.5 - 10.5
@@ -133,7 +160,7 @@ private final class SpaceHeaderButton: NSButton {
 }
 
 final class SpaceHeaderView: NSView, NSTextFieldDelegate {
-    private let spaceID: UUID
+    let spaceID: UUID
     private let store: SidebarStore
     private let ui: SidebarUIState
     private let actions: SidebarActions
@@ -141,7 +168,7 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
     private let title = NSTextField.sidebarLabel(size: 13, weight: .semibold)
     /// An Icon-tab glyph in the emoji's place.
     private let symbol = NSImageView()
-    private let chevron = NSImageView()
+    private let chevron = ChevronTurnView()
     /// Holds the chevron at a fixed 20 pt frame, so it turns about its own centre while layout
     /// moves the box.
     private let chevronBox = NSView()
@@ -165,11 +192,21 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
     private var hovering = false { didSet { if hovering != oldValue { refresh() } } }
     /// Arc keeps the hover look while the space menu is open.
     private var menuOpen = false { didSet { if menuOpen != oldValue { refresh() } } }
+    /// A Today tab is dragged over the name of a collapsed pinned section, and the tab let go here is pinned (#1014,
+    /// CollapsedPinnedDrop). Arc 1.17x (offline copy, real drag, 30 Nov 2026) lights a band the header's height across
+    /// the whole sidebar, edge to edge with square corners, lighter than the sidebar (+24/+24/+20 on a light yellow
+    /// theme), the chevron showing and the ••• hidden, in place of the hover's rounded fill.
+    private var dropTargeted = false { didSet { if dropTargeted != oldValue { refresh() } } }
+    private let dropBand = CALayer()
     private var collapsed = false
+    /// The space has something pinned, which the header collapses; with nothing pinned it renames.
+    private var hasPinned = false
     private var colors = SidebarColors()
     private var syncQueued = false
     /// The column lays out again when Arc's single-space mode hides or shows the header.
     var onHiddenChange: (() -> Void)?
+    /// A sidebar row is dragged over the name: the closed Favorites card comes back for it (FavoritesEmptyCardDrop).
+    var onDragOver: ((UUID) -> Void)?
 
     init(spaceID: UUID, store: SidebarStore, ui: SidebarUIState, actions: SidebarActions) {
         self.spaceID = spaceID
@@ -181,8 +218,6 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
         layer?.cornerRadius = 12
         // Pixel-fitted to Arc's 2x capture (chevron.down 12.5 bold, ellipsis 13 semibold; #57).
         chevron.image = SidebarSymbols.image("chevron.down", size: 12.5, weight: .bold)
-        chevron.imageScaling = .scaleNone
-        chevron.wantsLayer = true
         chevron.frame = NSRect(x: 0, y: 0, width: 20, height: 20)
         chevronBox.addSubview(chevron)
         expansionButton.title = ""
@@ -257,8 +292,8 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
             colors = SidebarColors(palette)
             symbol.contentTintColor = symbol.image?.isTemplate == true ? NSColor(palette.folderTint) : nil
             collapsed = store.isPinnedCollapsed(spaceID, window: ui.windowID)
+            hasPinned = store.item(space.pinnedContainerID)?.children.isEmpty == false
             hide = store.hidesSpaceHeader(spaceID)
-            _ = ui.renamingSpaceID
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self, !self.syncQueued else { return }
@@ -272,24 +307,10 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
             isHidden = hide
             onHiddenChange?()
         }
-        takeRenameRequest()
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        takeRenameRequest()
-    }
-
-    /// Rename Space… from the dock's menu (#339) renames here, once this header is in the window:
-    /// a space that wasn't open gets its column only after the switch.
-    private func takeRenameRequest() {
-        guard ui.renamingSpaceID == spaceID, window != nil else { return }
-        ui.renamingSpaceID = nil
-        if !isHidden { beginRename() }
     }
 
     private func refresh() {
-        let lit = hovering || menuOpen || renameField != nil
+        let look = self.look, lit = look.lit
         title.textColor = colors.sectionTitle
         done.contentTintColor = colors.textTertiary
         chevron.contentTintColor = colors.textSecondary
@@ -318,28 +339,47 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
         }
         // Arc's dark header fill is white 0.10, a little lighter than its rows' (1 Nov).
         let fill = colors.isDark ? NSColor.white.withAlphaComponent(0.1) : colors.hoverFill
-        layer?.backgroundColor = (lit ? fill : .clear).cgColor
+        layer?.backgroundColor = (look.showsFill && !dropTargeted ? fill : .clear).cgColor
+        // The drop band: white 0.32 measured on a light theme; dark themes weren't measured (Cra's hover white 0.1 there).
+        dropBand.isHidden = !dropTargeted
+        if dropTargeted { placeDropBand() }
+        dropBand.backgroundColor = NSColor.white.withAlphaComponent(colors.isDark ? 0.1 : 0.32).cgColor
         needsLayout = true
     }
 
+    /// A drag over the collapsed name lights the header as the pointer does: the band shows the chevron (#1014).
+    private var look: SpaceHeaderLook {
+        SpaceHeaderLook(hasIcon: !(emoji.stringValue.isEmpty && symbol.image == nil), hasPinned: hasPinned,
+                        collapsed: collapsed, lit: hovering || menuOpen || renameField != nil || dropTargeted)
+    }
+
     /// Arc points the chevron down while the pinned tabs show and right while they are collapsed,
-    /// and turns it a quarter over about 0.12 s (a 60 fps capture, 1 Nov). The turn is AppKit's own
-    /// rotation: one set on the layer was reset by AppKit's layer geometry, so a space that opened
-    /// collapsed showed the chevron pointing down.
+    /// and turns it a quarter over about 0.12 s (a 60 fps capture, 1 Nov), about the chevron's own
+    /// centre (#944; ChevronTurnView).
     private func turnChevron() {
-        let degrees: CGFloat = collapsed ? 90 : 0
-        guard window != nil else { chevron.frameCenterRotation = degrees; return }
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.12
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            chevron.animator().frameCenterRotation = degrees
-        }
+        chevron.turn(to: collapsed ? .pi / 2 : 0, duration: window != nil ? 0.12 : nil)
+    }
+
+    /// For the harness: the chevron's resting angle in radians and where it turns about (its layer's centre).
+    var debugChevronTurn: CGFloat { chevron.angle }
+
+    /// `cra://debug?hover=SpaceHeaderView`: hovered as if the pointer were on it, until it moves.
+    func debugHover() { hovering = true }
+
+    /// `cra://debug?spaceHeaderLook=`: where the name's glyphs start, whether the icon's box, the chevron, a
+    /// row fill, the ••• and the name field show.
+    var debugLook: String {
+        let fill = (layer?.backgroundColor?.alpha ?? 0) > 0
+        return String(format: "name=%g box=%d chevron=%d fill=%d more=%d field=%d", title.frame.minX + SidebarText.inset,
+                      look.showsIconBox ? 1 : 0, chevron.alphaValue > 0 ? 1 : 0, fill ? 1 : 0, more.isHidden ? 0 : 1,
+                      renameField == nil ? 0 : 1)
     }
 
     /// Arc 1.171, 2x captures (1 Nov): a 14.5 pt emoji centred in the icon's 26 pt box 5 pt in (its
     /// line box sits 0.75 pt low), the chevron (13 pt semibold) in the icon's place, the name (13 pt
     /// semibold) 36 pt in, the ••• (24 pt fill in a 26 pt frame) centred 18.5 pt from the trailing edge.
-    /// The name stops 2 pt before that frame, or 8.5 pt from the edge while the button is hidden.
+    /// The name stops 2 pt before that frame, or 8.5 pt from the edge while the button is hidden. With
+    /// nothing in the icon's box (no icon and no chevron) the name starts where a Blank Window's does.
     override func layout() {
         super.layout()
         let h = bounds.height, w = bounds.width
@@ -361,13 +401,62 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
         moveTo.frame = NSRect(x: w - BlankHeader.moveToEnd - mw + SidebarText.inset, y: (h - mh) / 2, width: mw, height: mh)
         let glyphs = moveTo.frame.insetBy(dx: SidebarText.inset, dy: 0)
         moveToPill.frame = NSRect(x: glyphs.minX - 11, y: (h - 27.5) / 2, width: glyphs.width + 23.5, height: 27.5)
-        let x: CGFloat = blank ? BlankHeader.titleX : 36
+        let x: CGFloat = blank || !look.showsIconBox ? BlankHeader.titleX : 36
         let end = blank ? (moveTo.isHidden ? w - 8.5 : moveTo.frame.minX - 6)
             : renameField != nil ? done.frame.minX - 6 : (more.isHidden ? w - 8.5 : w - 18.5 - 13 - 2)
         let th = title.intrinsicContentSize.height
         let tw = min(ceil(title.attributedStringValue.size().width), max(0, end - x))
         title.frame = NSRect(x: x - SidebarText.inset, y: (h - th) / 2, width: tw + 2 * SidebarText.inset, height: th)
         renameField?.frame = NSRect(x: x - SidebarText.inset, y: (h - th) / 2, width: max(0, end - x) + 2 * SidebarText.inset, height: th)
+        placeDropBand()
+    }
+
+    // MARK: Drop on the name (#1014)
+
+    /// The rows a drag of `id` pins when let go on this name, or nil when the name doesn't take it: the pinned tabs
+    /// collapsed, and a Today tab (with the other picks) of this space dragged (CollapsedPinnedDrop).
+    func dropRows(for id: UUID) -> [UUID]? {
+        let section: CollapsedPinnedDrop.Section? = store.item(id) == nil ? nil
+            : store.isFavorite(id) ? .favorites : store.isPinned(id) ? .pinned : .today
+        guard CollapsedPinnedDrop.accepts(pinnedCollapsed: collapsed, blankWindow: blank, dragged: section,
+                                          sameSpace: store.spaceID(ofItem: id) == spaceID) else { return nil }
+        return ui.group(for: id, in: store)
+    }
+
+    /// Pins the dropped rows; the section stays collapsed.
+    func pinDropped(_ rows: [UUID]) {
+        store.pinDropped(rows, in: spaceID)
+        CraLog.note("space name drop: pinned \(rows.count), collapsed=\(store.isPinnedCollapsed(spaceID) ? 1 : 0)")
+    }
+
+    private func draggedID(_ info: NSDraggingInfo) -> UUID? {
+        guard let data = info.draggingPasteboard.data(forType: .craSidebarItem) else { return nil }
+        return (try? JSONDecoder().decode(SidebarDragItem.self, from: data))?.id
+    }
+
+    private func dropRows(_ info: NSDraggingInfo) -> [UUID]? { draggedID(info).flatMap(dropRows(for:)) }
+
+    private func dropOperation(_ info: NSDraggingInfo) -> NSDragOperation {
+        let id = draggedID(info)
+        if let id { onDragOver?(id) }
+        dropTargeted = id.flatMap(dropRows(for:)) != nil
+        return dropTargeted ? .move : []
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { dropOperation(sender) }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { dropOperation(sender) }
+    override func draggingExited(_ sender: NSDraggingInfo?) { dropTargeted = false }
+    override func draggingEnded(_ sender: NSDraggingInfo) { dropTargeted = false }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        dropTargeted = false
+        guard let rows = dropRows(sender) else { return false }
+        pinDropped(rows)
+        return true
+    }
+
+    /// The drop band spans the column, past the header's 8 pt insets.
+    private func placeDropBand() {
+        dropBand.frame = CGRect(x: -frame.minX, y: 0, width: superview?.bounds.width ?? bounds.width, height: bounds.height)
     }
 
     /// The icon's 26 pt box: Change Space Icon… points its popover at it.
@@ -396,6 +485,10 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
         }
         if renameField == nil { pressExpansion() }
     }
+
+    /// When this header's last click collapsed or expanded the pinned tabs, for a double-click's
+    /// second click to put them back.
+    private var toggledAt: TimeInterval?
 
     @objc private func pressExpansion() { _ = accessibilityPerformPress() }
 
@@ -437,22 +530,21 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
     private func moveToMenu() -> NSMenu {
         let m = NSMenu()
         for space in store.orderedSpaces {
-            let title = SpaceMenuTitle.plain(space.emoji.isEmpty ? space.title : "\(space.emoji)  \(space.title)")
-            let item = BlockMenuItem(title: title.title) { [store, actions, spaceID] in
+            MenuItems.add(m, space: space) { [store, actions, spaceID] in
                 guard store.isBlank(space: spaceID) else { return }
                 actions.moveBlankWindow(space.id)
             }
-            SpaceMenuTitle.apply(title, to: item)
-            item.image = SpaceIconImage.glyph(for: space, points: 13)
-            m.addItem(item)
         }
         return m
     }
 
-    /// The menu a right-click or the ••• opens; also `cra://debug?spaceMenu=` (#413).
-    func makeSpaceMenu() -> NSMenu? {
+    /// The menu a right-click or the ••• opens, whose Rename Space… turns the name into a field; also
+    /// `cra://debug?spaceMenu=` (#413). A right-click on the list's empty part opens the same menu with
+    /// `renamesInPlace` off, as Arc 1.176.0 does: Rename Space… there opens Arc's dialog.
+    func makeSpaceMenu(renamesInPlace: Bool = true) -> NSMenu? {
         if blank { return moveToMenu() }
-        return SpaceMenu.make(spaceID: spaceID, store: store, ui: ui, actions: actions, anchor: self) { [weak self] in self?.beginRename() }
+        return SpaceMenu.make(spaceID: spaceID, store: store, ui: ui, actions: actions, anchor: self,
+                              rename: renamesInPlace ? { [weak self] in self?.beginRename() } : nil)
     }
 
     // MARK: Rename (Arc: isEditingSpaceHeader, "Sidebar space header done button")
@@ -517,16 +609,20 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
 }
 
 /// Arc 1.171's space menu (SpaceMenu.swift), item for item (SpaceMenuLayout), for the space
-/// header's ••• and right-click, the Library's Spaces page and the dock's icons (#339).
+/// header's ••• and right-click, the list's empty part, the sidebar's top bar, the Library's Spaces
+/// page and the dock's icons (#339). `rename` renames in place, as the header's own menu does;
+/// without it Rename Space… opens Arc 1.176.0's dialog (SpaceRenameDialog).
 @MainActor
 enum SpaceMenu {
     static func make(spaceID id: UUID, store: SidebarStore, ui: SidebarUIState, actions: SidebarActions, anchor: NSView,
-                     from origin: SpaceMenuLayout.Origin = .header, rename: @escaping () -> Void) -> NSMenu? {
+                     from origin: SpaceMenuLayout.Origin = .header, rename: (() -> Void)? = nil) -> NSMenu? {
         guard let space = store.space(id) else { return nil }
         let isOpen = store.focusedSpaceID(window: ui.windowID) == id
         let m = NSMenu()
         m.autoenablesItems = false
-        for (i, section) in SpaceMenuLayout.sections(spaceCount: store.orderedSpaces.count, incognito: store.isIncognito(space: id)).enumerated() {
+        let sections = SpaceMenuLayout.sections(spaceCount: store.orderedSpaces.count, incognito: store.isIncognito(space: id),
+                                                headerHidden: store.hidesSpaceHeader(id), from: origin)
+        for (i, section) in sections.enumerated() {
             if i > 0 { m.addItem(.separator()) }
             for item in section {
                 // From the dock, a space that isn't open opens first for what shows in its sidebar.
@@ -539,7 +635,7 @@ enum SpaceMenu {
     }
 
     private static func add(_ item: SpaceMenuLayout.Item, to m: NSMenu, space: Space, store: SidebarStore, ui: SidebarUIState,
-                            actions: SidebarActions, anchor: NSView, origin: SpaceMenuLayout.Origin, open: @escaping () -> Void, rename: @escaping () -> Void) {
+                            actions: SidebarActions, anchor: NSView, origin: SpaceMenuLayout.Origin, open: @escaping () -> Void, rename: (() -> Void)?) {
         let id = space.id
         switch item {
         case .changeIcon:
@@ -547,12 +643,12 @@ enum SpaceMenu {
         case .rename:
             MenuItems.add(m, "Rename Space…") {
                 guard origin != .dock || store.focusedSpaceID(window: ui.windowID) == id else { return }
-                rename()
+                rename?()
             }
         case .editTheme:
             MenuItems.add(m, "Edit Theme Color…") { [weak anchor] in
                 open()
-                if origin == .library, let anchor { actions.editSpaceThemeBeside(space, anchor) }
+                if origin == .library, let anchor { actions.editSpaceThemeBeside(space, anchor, anchor) }
                 else { actions.editSpaceTheme(space) }
             }
         case .setProfile:
@@ -563,6 +659,8 @@ enum SpaceMenu {
             }
             profiles.addItem(.separator())
             MenuItems.add(profiles, "New Profile…") { actions.newProfile(id) }
+        case .searchEngine:
+            addSearchEngines(to: MenuItems.submenu(m, "Search Engine"), space: space, store: store)
         case .newFolder:
             MenuItems.add(m, action: "newFolder") {
                 open()
@@ -571,10 +669,11 @@ enum SpaceMenu {
         case .liveFolders:
             SidebarMenus.addLiveFolderPlugins(to: MenuItems.submenu(m, "Live Folders"), space: id, store: store, window: anchor.sidebarBrowserWindow ?? anchor.window)
         case .export:
-            let title = SpaceMenuTitle.named(space.title, prefix: "Export “", suffix: "” into Folder")
+            let into = TabGroupEdits.containerName(cards: store.settings.folderCards)
+            let title = SpaceMenuTitle.named(space.title, prefix: "Export “", suffix: "” into \(into)")
             let export = MenuItems.submenu(m, title)
             for s in store.orderedSpaces {
-                MenuItems.add(export, SpaceMenuTitle.plain(s.title), enabled: s.id != id) {
+                MenuItems.add(export, space: s, enabled: s.id != id) {
                     store.exportSpace(id, intoFolderIn: s.id)
                 }
             }
@@ -585,8 +684,25 @@ enum SpaceMenu {
             MenuItems.add(m, hidden ? "Show Space Header" : "Hide Space Header") {
                 store.settings.showSpaceHeaderOnSingleSpace = hidden
             }
+        case .showSpaceHeader:
+            // Turns back on whichever hid it: Settings ▸ Tabs ▸ Space header, or Arc's single-space mode.
+            MenuItems.add(m, "Show Space Header") { store.showSpaceHeader() }
         case .delete:
             MenuItems.add(m, action: "deleteSpace", title: "Delete Space") { actions.deleteSpace(space) }
+        }
+    }
+
+    /// GitHub #306, not in Arc: the engine the command bar searches in this space, in the Set Profile
+    /// submenu's form. "Default" follows Settings ▸ Advanced's engine (the profile's).
+    static func addSearchEngines(to menu: NSMenu, space: Space, store: SidebarStore) {
+        let profile = store.profilePath(space: space.id)
+        let fallback = SearchEngines.shared.defaultEngine(profilePath: profile, legacy: store.settings.searchEngine)
+        let choices = ChromiumSearchEngine.spaceChoices(among: SearchEngines.shared.keywords(profilePath: profile))
+        let current = space.searchEngine?.lowercased()
+        MenuItems.add(menu, "Default (\(fallback.name))", on: current == nil) { store.setSearchEngine(nil, forSpace: space.id) }
+        menu.addItem(.separator())
+        for e in choices {
+            MenuItems.add(menu, e.name, on: current == e.keyword.lowercased()) { store.setSearchEngine(e.keyword, forSpace: space.id) }
         }
     }
 }
@@ -614,9 +730,11 @@ enum MenuItems {
     }
 
     @discardableResult
-    static func add(_ menu: NSMenu, _ title: SpaceMenuTitle.Value, enabled: Bool = true, on: Bool? = nil,
-                    image: NSImage? = nil, _ run: @escaping () -> Void) -> NSMenuItem {
-        let item = add(menu, title.title, enabled: enabled, on: on, image: image, run)
+    static func add(_ menu: NSMenu, space: Space, enabled: Bool = true, on: Bool? = nil,
+                    _ run: @escaping () -> Void) -> NSMenuItem {
+        let title = SpaceMenuTitle.plain(space.title)
+        let item = add(menu, title.title, enabled: enabled, on: on, run)
+        item.setVisibleImage(SpaceMenuIcon.image(for: space))
         SpaceMenuTitle.apply(title, to: item)
         return item
     }
@@ -666,6 +784,194 @@ final class FavoritesGridView: NSView {
         guard tab.customIconKey == nil, CalendarPreview.isCalendar(tab.savedURL.isEmpty ? tab.url : tab.savedURL) else { return nil }
         return calendarIcon
     }
+    private static let all = NSHashTable<FavoritesGridView>.weakObjects()
+
+    /// `cra://debug?favoritesDropTarget=<label>` (#1095): what a tab dragged to the middle of the focused space's
+    /// "Add to Favorites" strip is offered to, as AppKit picks it: the frontmost view there that takes sidebar items.
+    static func debugDropTarget(space: UUID) -> String {
+        guard let grid = all.allObjects.first(where: { $0.spaceID == space && $0.window?.isVisible == true }),
+              let root = grid.window?.contentView, !grid.strip.isHidden else { return "no strip" }
+        let p = grid.convert(NSPoint(x: grid.strip.frame.midX, y: grid.strip.frame.midY), to: nil)
+        return debugDestination(at: p, in: root)
+    }
+
+    /// The frontmost view under `p` (window coordinates) that takes sidebar items, as AppKit picks a drag's destination.
+    private static func debugDestination(at p: NSPoint, in root: NSView) -> String {
+        func destination(_ v: NSView) -> NSView? {
+            guard !v.isHidden, v.bounds.contains(v.convert(p, from: nil)) else { return nil }
+            for child in v.subviews.reversed() { if let d = destination(child) { return d } }
+            return v.registeredDraggedTypes.contains(.craSidebarItem) ? v : nil
+        }
+        return destination(root).map { String(describing: type(of: $0)) } ?? "none"
+    }
+
+    /// `cra://debug?favoritesNameDrag=<label>&row=<id>|end` (#1095): the row `id` dragged over the focused space's name,
+    /// handed on as the header does, or `end` the drag ending. Reads whether the "Drag to add Favorites" card shows,
+    /// and what a drag at its middle is offered to.
+    static func debugNameDrag(space: UUID, row: String) -> String {
+        guard let grid = all.allObjects.first(where: { $0.spaceID == space && $0.window?.isVisible == true }),
+              let root = grid.window?.contentView else { return "no favorites" }
+        if row == "end" { sidebarDragEnded() } else if let id = UUID(uuidString: row) {
+            (grid.superview as? SpaceColumnView)?.debugDragOverName(id)
+        }
+        guard !grid.card.isHidden else { return "card=0" }
+        root.layoutSubtreeIfNeeded()
+        let p = grid.card.convert(NSPoint(x: grid.card.bounds.midX, y: grid.card.bounds.midY), to: nil)
+        return "card=1 target=\(debugDestination(at: p, in: root))"
+    }
+
+    /// The drag that `debugCardDrag` makes, from `start` until it is let go.
+    private static var debugDrag: PageFileDrop.Info?
+
+    /// `cra://debug?favoritesCardDrag=<label>&step=<step>` (#1095): the focused space's open tab dragged over its
+    /// Favorites through the views' own dragging methods, as AppKit calls them for a pointer drag, which a scenario
+    /// cannot make. `start` begins the drag as the tab's row does; `name` brings it over the space's name and `strip`
+    /// over the drop strip in front of the name's top; `card` onto the card and `list` off it again; `drop` lets go on
+    /// the card and `end` anywhere else, as the row's session ends. `through` is another window's drag crossing this
+    /// window's list, and `away` its end in that window; `look` changes nothing. Then the card as drawn, "hidden", or its look
+    /// (FavoritesEmptyCard.debugLook) and the size of the image the drag shows, "<w>x<h>".
+    static func debugCardDrag(space: UUID, tab: UUID?, step: String) -> String {
+        guard let grid = all.allObjects.first(where: { $0.spaceID == space && $0.window?.isVisible == true }),
+              let window = grid.window, let tab, let data = try? JSONEncoder().encode(SidebarDragItem(id: tab)) else { return "no grid" }
+        let card = grid.card
+        func centre(_ v: NSView) -> NSPoint { v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil) }
+        let info = debugDrag ?? {
+            let pb = NSPasteboard(name: .init("dk.kildahl.cra.test-sidebar-drag"))
+            pb.clearContents()
+            pb.setData(data, forType: .craSidebarItem)
+            let writer = NSPasteboardItem()
+            writer.setData(data, forType: .craSidebarItem)
+            let item = NSDraggingItem(pasteboardWriter: writer)
+            // The row at its own size, as SpaceListView.beginDrag gives it.
+            let row = NSSize(width: grid.bounds.width, height: 36)
+            item.setDraggingFrame(NSRect(origin: .zero, size: row), unscaled: NSImage(size: row))
+            return PageFileDrop.Info(pasteboard: pb, location: .zero, window: window, mask: [.move, .copy, .generic, .private], items: [item])
+        }()
+        debugDrag = info
+        func letGo() {
+            grid.ui.draggingID = nil
+            sidebarDragEnded()
+            debugDrag = nil
+        }
+        switch step {
+        case "look":
+            break
+        case "start":
+            grid.ui.draggingID = tab
+        case "name":
+            guard let header = grid.superview?.subviews.lazy.compactMap({ $0 as? SpaceHeaderView }).first else { return "no name" }
+            info.draggingLocation = centre(header)
+            _ = header.draggingEntered(info)
+        case "strip":
+            info.draggingLocation = centre(grid.strip)
+            _ = grid.strip.draggingEntered(info)
+        case "card":
+            info.draggingLocation = centre(card)
+            _ = card.draggingEntered(info)
+        case "list":
+            info.draggingLocation.y -= FavoritesEmptyCard.height
+            card.draggingExited(info)
+        case "drop":
+            _ = card.performDragOperation(info)
+            card.draggingEnded(info)
+            letGo()
+        case "end":
+            letGo()
+        case "through":
+            // A drag from another window crosses this window's list and goes back: the list keeps the dragged id
+            // (SpaceListView.dragUpdated), as it does for a drag that starts in it.
+            func listDocument(in v: NSView) -> SpaceListDocument? {
+                if let d = v as? SpaceListDocument, !d.isHiddenOrHasHiddenAncestor { return d }
+                return v.subviews.lazy.compactMap(listDocument).first
+            }
+            guard let document = window.contentView.flatMap(listDocument) else { return "no list" }
+            info.draggingLocation = centre(document)
+            _ = document.draggingEntered(info)
+            document.draggingExited(info)
+        case "away":
+            // That drag ends in its own window: its source clears its own window's drag and tells every grid.
+            sidebarDragEnded()
+            debugDrag = nil
+        default:
+            return "no step \(step)"
+        }
+        guard !card.isHidden else { return "hidden" }
+        let image = info.items.first.map { "\(Int($0.draggingFrame.width))x\(Int($0.draggingFrame.height))" } ?? "none"
+        return "\(card.debugLook) \(image)"
+    }
+
+    /// Settings ▸ Tabs ▸ Tab height or Text size changed (Discussions #637): the tiles take their new
+    /// height, and the column moves the list under them. "Fit more in a narrow sidebar" (#988) also sizes the
+    /// pinned extensions' icons again.
+    static func densityChanged() {
+        for g in all.allObjects {
+            if g.window != nil, g.window?.isVisible != true { g.stale = true } else if !g.syncQueued { g.syncQueued = true; g.sync() }
+            g.needsLayout = true
+            g.onHeightChange(false)
+        }
+    }
+
+    /// Scenarios (cra://debug?sidebarRowMetrics=<label>, Discussions #637): the shown grid's first tile, as
+    /// "tile=<width>x<height>", or nil without one.
+    static func debugTileMetrics(ui: SidebarUIState) -> String? {
+        for g in all.allObjects where g.ui === ui {
+            guard let w = g.window, w.isVisible, !g.isHiddenOrHasHiddenAncestor,
+                  let t = g.order.lazy.compactMap({ g.tiles[$0] }).first(where: { $0.frame.height > 0 }) else { continue }
+            return String(format: "tile=%.0fx%.0f", t.frame.width, t.frame.height)
+        }
+        return nil
+    }
+
+    /// Scenarios (cra://debug?rowPoint=<id>, #1124): the middle of the shown favorite's tile, top-left screen coordinates
+    /// as SpaceListView.debugRowPoint gives a row's, or nil when it isn't shown.
+    static func debugTilePoint(_ itemID: UUID, ui: SidebarUIState) -> NSPoint? {
+        for g in all.allObjects where g.ui === ui {
+            guard let t = g.tiles[itemID], let w = t.window, w.isVisible, !t.isHiddenOrHasHiddenAncestor,
+                  let top = NSScreen.screens.first?.frame.maxY else { continue }
+            let p = w.convertPoint(toScreen: t.convert(NSPoint(x: t.bounds.midX, y: t.bounds.midY), to: nil))
+            return NSPoint(x: p.x, y: top - p.y)
+        }
+        return nil
+    }
+
+    /// Scenarios (cra://debug?favoritesGrid=<label>, Discussions #988): the shown grid as drawn, "tiles=<n> perRow=<k>
+    /// tile=<w>x<h>", "tiles=0" when no space's grid has a tile. Every space's column has a grid, so it is the one with tiles.
+    /// ⌃Space's first stops (SidebarKeyRing, #1387): the space's favorites as the grid shows them.
+    static func keyRingFavorites(ui: SidebarUIState, space: UUID) -> [UUID] {
+        guard let g = all.allObjects.first(where: { $0.ui === ui && $0.spaceID == space && $0.window != nil }) else { return [] }
+        return g.order.filter { (g.tiles[$0]?.frame.height ?? 0) > 0 && g.tiles[$0]?.isHidden == false }
+    }
+
+    /// Scenarios (cra://debug?keyRing=, #1387): the favorites that draw ⌃Space's ring, by title.
+    static func debugKeyRing(ui: SidebarUIState, space: UUID) -> [String] {
+        guard let g = all.allObjects.first(where: { $0.ui === ui && $0.spaceID == space && $0.window != nil }) else { return [] }
+        return g.order.compactMap { id in g.tiles[id]?.keyRingLayer != nil ? g.store.item(id)?.displayTitle ?? "?" : nil }
+    }
+
+    static func debugGrid(ui: SidebarUIState) -> String? {
+        for g in all.allObjects where g.ui === ui {
+            guard let w = g.window, w.isVisible, !g.isHiddenOrHasHiddenAncestor else { continue }
+            let shown = g.order.compactMap { g.tiles[$0] }.filter { $0.frame.height > 0 }
+            guard let first = shown.first else { continue }
+            let perRow = shown.filter { abs($0.frame.minY - first.frame.minY) < 0.5 }.count
+            return String(format: "tiles=%d perRow=%d tile=%.0fx%.0f", shown.count, perRow, first.frame.width, first.frame.height)
+        }
+        return "tiles=0"
+    }
+
+    /// Scenarios (cra://debug?favoritesLastRow=, Discussions #1456): the shown favorites' last row as drawn,
+    /// "tiles=<n> tile=<w>x<h>" with its leftmost tile's size, or "tiles=0" when no shown grid has a tile.
+    static func debugLastRow(ui: SidebarUIState) -> String? {
+        for grid in all.allObjects where grid.ui === ui {
+            guard grid.window?.isVisible == true, !grid.isHiddenOrHasHiddenAncestor else { continue }
+            let shown = grid.order.compactMap { grid.tiles[$0] }.filter { $0.frame.height > 0 }
+            guard let last = shown.max(by: { $0.frame.minY < $1.frame.minY }) else { continue }
+            let row = shown.filter { abs($0.frame.minY - last.frame.minY) < 0.5 }
+            let first = row.min { $0.frame.minX < $1.frame.minX } ?? last
+            return String(format: "tiles=%d tile=%.0fx%.0f", row.count, first.frame.width, first.frame.height)
+        }
+        return "tiles=0"
+    }
 
     private let spaceID: UUID
     let store: SidebarStore
@@ -681,6 +987,9 @@ final class FavoritesGridView: NSView {
     private var extensionOrder: [String] = []
     private(set) var palette: SpacePalette?
     private var syncQueued = false
+    /// A change came while the grid's window wasn't on screen: it syncs when the window shows (#1077).
+    private var stale = false
+    private var windowObservers: [NSObjectProtocol] = []
     /// Keep notes above the tiles and pinned extensions so they can drift over the row above.
     private let notesHost = MusicNotesHost()
     private var notes: [UUID: MusicNotesView] = [:]
@@ -692,6 +1001,9 @@ final class FavoritesGridView: NSView {
         let arrangement: SplitArrangement?
         let vertical: Bool
     }
+    /// A drag that these favorites take came over the space's name: the card shows again, closed or not, until the drag
+    /// ends (FavoritesEmptyCardDrop).
+    private var nameDragged = false { didSet { if nameDragged != oldValue { sync() } } }
     /// A sidebar item dragged over the tiles and the slot held open for it (#176).
     private var drop: Drop? { didSet { if drop != oldValue { dropChanged(from: oldValue) } } }
     private struct Drop: Equatable {
@@ -722,11 +1034,19 @@ final class FavoritesGridView: NSView {
                   !self.isFavorite(tile) else { return nil }
             return self.store.favoriteItems(ids, for: self.spaceID)
         }
+        // With no favorites and the card closed, the strip in front of the name's top gives way to the card (#1095).
+        strip.givesWay = { [weak self] id in self?.dragOverName(id) ?? false }
         card.accepts = strip.accepts
         card.onDrop = strip.onDrop
         card.onDismiss = { [weak self] in
             guard let self else { return }
             self.store.dismissFavoritesEmptyState(in: self.spaceID, window: self.ui.windowID)
+        }
+        // Over the card the row becomes a tile with its site's icon; a split's tile, its first pane's.
+        card.tileIcon = { [weak self] id in
+            guard let self, let item = self.store.item(id) else { return nil }
+            let tab = item.isSplit ? self.store.children(of: id).first(where: \.isTab) : item
+            return self.favicons.image(forKey: tab?.tab?.iconKey)
         }
         card.isHidden = true
         addSubview(strip)
@@ -740,15 +1060,55 @@ final class FavoritesGridView: NSView {
 
     override var isFlipped: Bool { true }
 
+    /// A stale grid catches up as its window comes on screen (ordered in, out of the Dock), or moves to another window.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        windowObservers.forEach(NotificationCenter.default.removeObserver)
+        windowObservers = []
+        catchUp()
+        guard let window else { return }
+        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didDeminiaturizeNotification, NSWindow.didBecomeMainNotification] {
+            windowObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.catchUp() }
+            })
+        }
+    }
+
+    private func catchUp() {
+        guard stale, window?.isVisible == true, !syncQueued else { return }
+        stale = false
+        syncQueued = true
+        sync()
+    }
+
+    /// Every grid's syncs since launch, and those that ran while the grid's window wasn't on screen, for
+    /// cra://debug?favoritesGrids= (#1077).
+    nonisolated(unsafe) static var syncCount = 0
+    nonisolated(unsafe) static var hiddenSyncCount = 0
+
+    /// Scenarios (cra://debug?favoritesGrids=<label>, #1077): "grids=<n> inWindow=<m> shown=<k> syncs=<total since launch>
+    /// hiddenSyncs=<those while their window wasn't on screen>".
+    static var debugCounts: String {
+        let grids = all.allObjects
+        return "grids=\(grids.count) inWindow=\(grids.filter { $0.window != nil }.count) "
+            + "shown=\(grids.filter { $0.window?.isVisible == true }.count) syncs=\(syncCount) hiddenSyncs=\(hiddenSyncCount)"
+    }
+
     private func sync() {
+        Self.syncCount += 1
+        if window != nil, window?.isVisible != true { Self.hiddenSyncCount += 1 }
         syncQueued = false
         var models: [(UUID, FavoriteTileModel)] = []
         var palette: SpacePalette?
-        var dismissed = true
+        var standalone = true
+        var closed = true
         var pins: [Pin] = []
         var protectedMedia: String?
         var playing: [UUID: Playing] = [:]
+        var draggingID: UUID?
         withObservationTracking {
+            // A row's drag in this window starts or ends: the card takes or drops its drag look.
+            draggingID = ui.draggingID
             guard let space = store.space(spaceID) else { return }
             palette = space.theme.palette
             // Arc (4 Nov): with the URL field in the sidebar, the pins leave it for this grid.
@@ -765,10 +1125,13 @@ final class FavoritesGridView: NSView {
                     }
                 }
             }
-            dismissed = store.isStandalone(space: spaceID) || store.isFavoritesEmptyStateDismissed(in: spaceID, window: ui.windowID)
+            standalone = store.isStandalone(space: spaceID)
+            closed = store.isFavoritesEmptyStateDismissed(in: spaceID, window: ui.windowID)
             // A favorite split is one tile with a cell per pane (Arc: AppItem.childItems).
             let logoOutline = store.settings.favoriteLogoOutline
             let soundPlaying = ui.soundPlayingTabIDs
+            let agents = ui.agentTabIDs
+            let agentMark = MCPServer.shared.sidebarMark
             for item in store.children(of: space.favoritesContainerID) where item.isTab || item.isSplit {
                 let panes = item.isSplit ? store.children(of: item.id).filter(\.isTab) : [item]
                 guard !panes.isEmpty else { continue }
@@ -810,13 +1173,18 @@ final class FavoritesGridView: NSView {
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self, !self.syncQueued else { return }
+                // A grid whose window isn't on screen (closed, minimized) catches up when it shows: a closed window's
+                // grids synced on every change for as long as Cra ran, each tab switch slower the more windows had come
+                // and gone (#1077).
+                guard self.window?.isVisible == true else { self.stale = true; return }
                 self.syncQueued = true
                 self.sync()
             }
         }
         self.palette = palette
         let ids = models.map(\.0)
-        let showsCard = ids.isEmpty && !dismissed
+        let showsCard = FavoritesEmptyCardDrop.shows(hasFavorites: !ids.isEmpty, standalone: standalone, closed: closed,
+                                                     draggedOverName: nameDragged)
         // Arc drops the card and moves the list up in one frame, like a first tile coming in.
         let countChanged = ids.count != order.count || showsCard == card.isHidden || pins.count != extensionOrder.count
         showExtensions(pins, palette: palette, protectedMedia: protectedMedia)
@@ -840,6 +1208,8 @@ final class FavoritesGridView: NSView {
         // The card takes the strip's drops while it shows.
         strip.isHidden = showsCard
         card.isHidden = !showsCard
+        // Arc's card under a drag that the favorites take, wherever the pointer is: no ×, its edge in the space's colour.
+        card.dragging = nameDragged || draggingID.map(takes) == true
         needsLayout = true
         if countChanged { onHeightChange(false) }
     }
@@ -884,10 +1254,11 @@ final class FavoritesGridView: NSView {
                 addSubview(b, positioned: .below, relativeTo: notesHost)
                 return b
             }()
-            // On a WebKit page they dim and say why (docs/protected-media.md).
+            // On a WebKit page those without a popup dim and say why (docs/protected-media.md).
+            let state = ext.pinButton(p.id, protectedMedia: protectedMedia, help: p.name)
             b.configure(symbol: nil, image: ext.badged(p.icon, p.badge, tint: colors.textSecondary),
-                        help: protectedMedia.map(ExtensionStore.offOnProtectedMedia) ?? p.name, enabled: protectedMedia == nil,
-                        width: 28, iconSize: 18, tint: colors.textSecondary,
+                        help: state.help, enabled: state.enabled,
+                        width: 28, iconSize: PinnedExtensionGrid.iconSize(narrow: SidebarDensitySetting.current.narrow), tint: colors.textSecondary,
                         hover: dark ? NSColor.white.withAlphaComponent(0.15) : NSColor.black.withAlphaComponent(0.09))
             b.restFill = palette.map { NSColor($0.pillFill) } ?? .clear
             b.cornerRadius = 10
@@ -909,12 +1280,13 @@ final class FavoritesGridView: NSView {
     /// None while they all fit in the URL field (`w` is its width too).
     private func extensionGrid(forWidth w: CGFloat) -> PinnedExtensionGrid {
         let n = extensionOrder.count
-        return PinnedExtensionGrid(count: PinnedExtensionGrid.fitsInURLField(count: n, fieldWidth: w) ? 0 : n, width: w)
+        return PinnedExtensionGrid(count: PinnedExtensionGrid.fitsInURLField(count: n, fieldWidth: w) ? 0 : n, width: w,
+                                   narrow: SidebarDensitySetting.current.narrow)
     }
 
     /// Arc's columns and tile frames (FavoritesLayout, #29). A drag over the tiles counts the slot
     /// it holds open, so a tab brought in from the list can add a row.
-    private func grid(forWidth w: CGFloat) -> FavoritesLayout { FavoritesLayout(count: slotCount(drop), width: w) }
+    private func grid(forWidth w: CGFloat) -> FavoritesLayout { FavoritesLayout(count: slotCount(drop), width: w, size: SidebarDensitySetting.current) }
 
     /// The tiles that keep a place of their own: all but the one being dragged over the grid.
     private func restingOrder(_ drop: Drop?) -> [UUID] { drop.map { d in order.filter { !d.ids.contains($0) } } ?? order }
@@ -1000,7 +1372,7 @@ final class FavoritesGridView: NSView {
             placeTiles(grid, top: extensionGrid(forWidth: w).favoritesOffset, animated: true)
         }
         // A tab from the list can open a row, and leaving gives it back.
-        if grid.rows != FavoritesLayout(count: slotCount(old), width: w).rows { onHeightChange(true) }
+        if grid.rows != FavoritesLayout(count: slotCount(old), width: w, size: SidebarDensitySetting.current).rows { onHeightChange(true) }
     }
 
     // MARK: Drops (#176)
@@ -1080,11 +1452,45 @@ final class FavoritesGridView: NSView {
     /// The dragged favorite's session ended: dropped elsewhere, or let go outside the sidebar.
     func favoriteDragEnded() { drop = nil }
 
+    /// The space's name, or the strip in front of its top (#1095), has the row `id` dragged over it. Arc brings its
+    /// closed card back under the pointer then, and the first favorite lands on the card. Whether the card shows now.
+    @discardableResult func dragOverName(_ id: UUID) -> Bool {
+        if takes(id) { nameDragged = true }
+        return !card.isHidden
+    }
+
+    /// Whether these favorites take the row `id`: a tab, or a split as one tile. A folder or a group leaves the card
+    /// closed.
+    private func takes(_ id: UUID) -> Bool {
+        let item = store.items[store.splitContaining(id)?.id ?? id]
+        let row: FavoritesEmptyCardDrop.DraggedRow = item?.isTab == true ? .tab : item?.isSplit == true ? .split : .other
+        return FavoritesEmptyCardDrop.comesBack(for: row, accepted: strip.accepts([id], id) != nil)
+    }
+
+    /// A sidebar row's or a favorite's drag session ended, wherever it was let go: every card it brought back closes
+    /// again. The drag source says so for every drag; the name may not hear the end once the drag has left it.
+    static func sidebarDragEnded() {
+        for g in all.allObjects {
+            g.nameDragged = false
+            // A drag from another window that crossed this window's list left its id here (SpaceListView.dragUpdated),
+            // and the source clears only its own window's: the session is over in every window, so no card keeps its
+            // drag look (no ×) and no folder preview stays shut.
+            if g.ui.draggingID != nil { g.ui.draggingID = nil }
+        }
+    }
+
 }
 
 /// Takes a sidebar item dropped on it into the favorites: the strip under the grid, or the
 /// empty-state card in its place.
 class FavoritesDropTarget: NSView {
+
+
+    fileprivate func draggedID(_ info: NSDraggingInfo) -> UUID? {
+        guard let data = info.draggingPasteboard.data(forType: .craSidebarItem) else { return nil }
+        return (try? JSONDecoder().decode(SidebarDragItem.self, from: data))?.id
+    }
+
     var onDrop: ([UUID]) -> Bool = { _ in false }
     var accepts: ([UUID], UUID) -> [UUID]? = { ids, _ in ids }
     var onTargetChange: (Bool) -> Void = { _ in }
@@ -1131,6 +1537,11 @@ final class FavoritesDropStrip: FavoritesDropTarget {
     private let border = CAShapeLayer()
     private let label = NSTextField.sidebarLabel(size: 11, weight: .medium)
 
+    /// With no favorites and the card closed, a drag that reaches the strip before the space's name brings the card
+    /// back in its place, as the name does (FavoritesEmptyCardDrop): the strip stays shut, and the card under the
+    /// pointer takes the drag from the next move. Whether the card came back.
+    var givesWay: (UUID) -> Bool = { _ in false }
+
     var height: CGFloat { targeted ? 36 : (hasFavorites ? 6 : 8) }
 
     override init(frame: NSRect) {
@@ -1147,6 +1558,11 @@ final class FavoritesDropStrip: FavoritesDropTarget {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if let id = draggedID(sender), givesWay(id) { return sender.draggingSourceOperationMask.contains(.move) ? .move : .copy }
+        return super.draggingEntered(sender)
+    }
 
     override func refresh() {
         guard let p = palette else { return }
@@ -1168,18 +1584,31 @@ final class FavoritesDropStrip: FavoritesDropTarget {
 
 /// Arc's empty Favorites (Arc 1.171, live, 3 Nov, #157): a card where the tiles go, a star badge,
 /// "Drag to add Favorites" and a line on what they are, in the space's own ink. It takes a dragged
-/// tab, and its × (sidebarFavoritesEmptyStateDismissButton) closes it for good. Measured at 2x:
+/// tab, and its × (sidebarFavoritesEmptyStateDismissButton) closes it for good, but for a drag over the space's name
+/// (FavoritesEmptyCardDrop). Measured at 2x:
 /// the fill sits where the first tile would (8 pt in, 12 pt corners) and is 93.5 pt tall; a 1 pt
 /// dashed line (5.5 on, 4.5 off) runs just outside it; the header goes 4 pt further down than
 /// under a row of tiles. No hover state; a tab dragged over it makes the line solid, lightens the
-/// fill and dims the rest to half.
+/// fill and dims the rest to half. Under a drag Arc also hides the ×, tints the fill's edge and, over the card, shows
+/// the dragged row as a favorite tile (FavoritesEmptyCardDrop.Look, 2x captures, 2 Dec 2026).
 final class FavoritesEmptyCard: FavoritesDropTarget {
     static let fillHeight: CGFloat = 93.5
     /// Where the header is placed from, like the tiles' bottom.
     static let height: CGFloat = fillHeight + 4
     var onDismiss: () -> Void = {}
+    /// A sidebar drag that the favorites take goes on, wherever the pointer is.
+    var dragging = false { didSet { if dragging != oldValue { refresh() } } }
+    /// The site's icon of the dragged row `id`, for the tile it becomes over the card.
+    var tileIcon: (UUID) -> NSImage? = { _ in nil }
     private let fill = CAShapeLayer()
     private let border = CAShapeLayer()
+    /// Arc's fill edge in the space's colour under a drag, just inside the dashed line, faint at the top and near full
+    /// at the bottom (2x, dark theme: the star's colour at ~0.2 at the top, ~0.85 at the bottom, evenly between).
+    private let edge = CAGradientLayer()
+    private let edgeLine = CAShapeLayer()
+    /// The dragged row's image components, and its frame from the pointer, per item, while the tile stands in for
+    /// them; given back when the drag leaves the card. `drag` is the session's NSDraggingInfo.draggingSequenceNumber.
+    private var rows: (drag: Int, items: [Int: (components: [NSDraggingImageComponent], frame: NSRect)])?
     private let content = FlippedView()
     private let badge = NSImageView()
     private let title = NSTextField.sidebarLabel(size: 13, weight: .medium)
@@ -1197,6 +1626,13 @@ final class FavoritesEmptyCard: FavoritesDropTarget {
             l.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "lineDashPattern": NSNull()]
             layer?.addSublayer(l)
         }
+        edgeLine.fillColor = nil
+        edgeLine.strokeColor = NSColor.black.cgColor
+        edgeLine.lineWidth = 1
+        edgeLine.actions = ["path": NSNull()]
+        edge.mask = edgeLine
+        edge.actions = ["colors": NSNull(), "hidden": NSNull(), "startPoint": NSNull(), "endPoint": NSNull()]
+        layer?.addSublayer(edge)
         content.wantsLayer = true
         badge.imageScaling = .scaleNone
         badge.wantsLayer = true
@@ -1264,6 +1700,90 @@ final class FavoritesEmptyCard: FavoritesDropTarget {
         subtitle.frame = NSRect(x: (w - sw) / 2, y: 53.5, width: sw, height: 30)
         close.frame = NSRect(x: w - 15 - 7, y: 15 - 7, width: 14, height: 14)
     }
+
+    // MARK: The dragged row over the card
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let operation = super.draggingEntered(sender)
+        if targeted { showTile(sender) }
+        return operation
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        if let sender { showRow(sender) }
+        super.draggingExited(sender)
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        rows = nil
+        super.draggingEnded(sender)
+    }
+
+    /// Arc over the card: the row that follows the pointer becomes a favorite tile with its site's icon, centred
+    /// under the pointer. The row's own image is kept for when the drag leaves.
+    private func showTile(_ info: NSDraggingInfo) {
+        guard rows?.drag != info.draggingSequenceNumber, let id = draggedID(info) else { return }
+        let image = Self.tile(icon: tileIcon(id))
+        let p = convert(info.draggingLocation, from: nil), size = image.size
+        var items: [Int: (components: [NSDraggingImageComponent], frame: NSRect)] = [:]
+        info.enumerateDraggingItems(options: [], for: self, classes: [NSPasteboardItem.self], searchOptions: [:]) { item, index, _ in
+            items[index] = (item.imageComponents ?? [], item.draggingFrame.offsetBy(dx: -p.x, dy: -p.y))
+            item.setDraggingFrame(NSRect(x: p.x - size.width / 2, y: p.y - size.height / 2, width: size.width, height: size.height),
+                                  unscaled: image)
+        }
+        rows = (info.draggingSequenceNumber, items)
+    }
+
+    /// The drag left the card: the full row comes back, held where it was held from the pointer.
+    private func showRow(_ info: NSDraggingInfo) {
+        guard let saved = rows else { return }
+        rows = nil
+        guard saved.drag == info.draggingSequenceNumber else { return }
+        let p = convert(info.draggingLocation, from: nil)
+        info.enumerateDraggingItems(options: [], for: self, classes: [NSPasteboardItem.self], searchOptions: [:]) { item, index, _ in
+            guard let row = saved.items[index] else { return }
+            item.draggingFrame = row.frame.offsetBy(dx: p.x, dy: p.y)
+            item.imageComponentsProvider = { row.components }
+        }
+    }
+
+    /// Arc's dragged row over the card (2x capture, dark theme, 2 Dec 2026): a favorite tile as tall as the tiles
+    /// (47 pt at Arc's tab height) and as wide, their 13 pt corners, white at ~47 % so the card shows through, a
+    /// 2 pt rim of white at ~77 %, and the site's 16 pt icon in the middle, 10 % darker. No shadow.
+    static func tile(icon: NSImage?) -> NSImage {
+        let side = SidebarDensitySetting.current.tileHeight
+        return NSImage(size: NSSize(width: side, height: side), flipped: false) { r in
+            let corner = FavoriteTileMetrics.corner
+            NSColor.white.withAlphaComponent(0.47).setFill()
+            NSBezierPath(roundedRect: r.insetBy(dx: 2, dy: 2), xRadius: corner - 2, yRadius: corner - 2).fill()
+            let rim = NSBezierPath(roundedRect: r.insetBy(dx: 1, dy: 1), xRadius: corner - 1, yRadius: corner - 1)
+            rim.lineWidth = 2
+            NSColor.white.withAlphaComponent(0.77).setStroke()
+            rim.stroke()
+            let s = FavoriteTileMetrics.favicon
+            let at = NSRect(x: r.midX - s / 2, y: r.midY - s / 2, width: s, height: s)
+            guard let icon, let cg = NSGraphicsContext.current?.cgContext else {
+                NSColor.white.withAlphaComponent(0.25).setFill()
+                NSBezierPath(roundedRect: at, xRadius: 3, yRadius: 3).fill()
+                return true
+            }
+            // Darkened on its own pixels only: the layer starts clear, so the tile under it stays as it is.
+            cg.beginTransparencyLayer(in: at, auxiliaryInfo: nil)
+            icon.draw(in: at)
+            NSColor.black.withAlphaComponent(0.1).setFill()
+            at.fill(using: .sourceAtop)
+            cg.endTransparencyLayer()
+            return true
+        }
+    }
+
+    /// `cra://debug?favoritesCardDrag` (#1095): the card as drawn, "look=<rest|drag|over> line=<dashed|solid>
+    /// close=<0|1> edge=<0|1> image=<row|tile>", the image being what this card gave the drag.
+    var debugLook: String {
+        let look = FavoritesEmptyCardDrop.Look(dragging: dragging, over: targeted)
+        return "look=\(look.rawValue) line=\(border.lineDashPattern == nil ? "solid" : "dashed") close=\(close.isHidden ? 0 : 1) "
+            + "edge=\(edge.isHidden ? 0 : 1) image=\(rows == nil ? FavoritesEmptyCardDrop.DragImage.row : .tile)"
+    }
 }
 
 /// The card's ×: a plain glyph in the subtitle's tone, no hover fill (Arc).
@@ -1310,6 +1830,8 @@ struct FavoriteTileModel: Equatable {
         var icon: NSImage?
         var glyphDark: Bool?
         var selectionColors: [String]?
+        /// The icon's main colour, for Arc's rim on the open favorite (#1048) and its fill on a dark space (#1396).
+        var rimColor: String?
         var iconSide = FavoriteTileMetrics.favicon
     }
     var title: String
@@ -1322,11 +1844,21 @@ struct FavoriteTileModel: Equatable {
     var openCell: UUID?
     var unread: Bool
     var focus: Bool
-    /// Settings ▸ Tabs "Outline the open favorite in its logo’s colors" (off: Arc's neutral rim).
+    /// Settings ▸ Tabs "Outline the open favorite in its logo’s colors" (off: Arc's rim in the icon's main colour, #1048).
     var logoOutline = false
     /// A Peek open or waiting on one of the favorite's panes: the peeked page's favicon, worn as
     /// a badge on the tile's top right corner (Arc's AppItem.badgeIcon, GitHub #381).
     var peek: SidebarPeekIcon?
+    /// An MCP agent works in the favorite's tab or one of its panes: the tile wears the face a row would
+    /// (MCPAgentPresence.tileShowsFace).
+    var agent = false
+    /// Settings ▸ Agents ▸ Mark in the sidebar (Discussion #1123): with an agent at work, a glow round the tile (Glow
+    /// around the row, Discussion #1227) or a rim in Dia's gradient (Tinted row).
+    var agentMark: MCPAgentPresence.SidebarMark = .none
+    /// ⌃Space's ring stands on the tile (SidebarKeyRing, #1387).
+    var keyRing = false
+    /// Arc's Top App badging: Gmail, X, WhatsApp or Messenger counts something unread in its title (FavoriteBadge).
+    var badge: FavoriteBadge.App?
 }
 
 /// The Peek's favicon on a favorite's tile (GitHub #381), Arc 1.172.2's AppTrayItemBadgeView as its
@@ -1442,11 +1974,16 @@ enum FavoriteTileMetrics {
 
 /// A Favorite tile keeps its badge and shadow outside the clipped icon background.
 final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
+
     var dragUI: SidebarUIState? { grid?.ui }
     let itemID: UUID
     private let spaceID: UUID
     private weak var grid: FavoritesGridView?
     private let shade = CALayer()
+    /// The open tile's soft shadow (#1237), cast from the tile's shape on a layer of its own and masked to around the
+    /// tile (FavoriteTileShadow.area): the tile's fill is translucent, so a shadow under it greyed the fill.
+    private let shadowCaster = CALayer()
+    private let shadowArea = CAShapeLayer()
     /// The selected tile's colored rim stays under the keyboard focus ring.
     private let rim = CAGradientLayer()
     private let rimMask = CAShapeLayer()
@@ -1457,6 +1994,41 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
     private let cutMask = CAShapeLayer()
     private var peekBadge: FavoritePeekBadge?
     private let unreadDot = CALayer()
+    /// Arc's Top App badge in the bottom right corner (FavoriteBadge).
+    private let badgeDot = CALayer()
+    private var badgeHex = ""
+    /// Whether the dot is on (or fading in), and whether the tile has been drawn once: a tile that appears with the dot
+    /// just shows it, later changes fade (FavoriteBadge.fadeDuration).
+    private var badgeShown = false
+    private var badgeConfigured = false
+    /// Scenarios (cra://debug?favoriteBadgeHost=127.0.0.1:gmail): a test page's host counted as one of Arc's apps.
+    static var badgeHostsForScenarios: [String: FavoriteBadge.App] = [:]
+    /// The face of an agent at work in the favorite's tab, made the first time one is.
+    private var agentFace: AgentFaceView?
+    /// Mark in the sidebar ▸ Glow around the row: a glow round the tile while an agent works there (Discussion #1227).
+    private var agentGlow: AgentRowGlowLayer?
+
+    private func syncAgentGlow(_ on: Bool) {
+        if on, agentGlow == nil {
+            // Under the tile's own layers: its fill covers the glow's middle.
+            let glow = AgentRowGlowLayer()
+            glow.zPosition = -1
+            layer?.insertSublayer(glow, at: 0)
+            agentGlow = glow
+        }
+        if !on, let glow = agentGlow {
+            glow.removeFromSuperlayer()
+            agentGlow = nil
+        }
+        if on { needsLayout = true }
+    }
+
+    /// Scenarios (cra://debug?favoriteAgentFaces=): the tile's mark besides the face, " mark=glow", " mark=rim" or "".
+    var agentMarkReadout: String {
+        if agentGlow != nil { return " mark=glow" + (clipsToBounds ? " clipped" : "") }
+        if model?.agent == true, model?.agentMark == .tint, !rim.isHidden { return " mark=rim" }
+        return ""
+    }
     /// Live Calendar's Show Time to Next Meeting ("12m", "Now") at the tile's top right.
     private let countdown = CATextLayer()
     nonisolated(unsafe) private var calendarObserver: NSObjectProtocol?
@@ -1475,6 +2047,43 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
     }
     /// Scenarios (cra://debug?pointerOn=…&tile=1): whether the tile has the pointer (#527).
     var debugHovering: Bool { hovering }
+    /// Scenarios (cra://debug?favoriteRims=): the open tile's rim colours and opacity, nil while it shows none (#1048).
+    var rimReadout: String? {
+        guard !rim.isHidden, let colors = rim.colors as? [CGColor] else { return nil }
+        let hex = Set(colors.compactMap { NSColor(cgColor: $0)?.usingColorSpace(.sRGB) }.map {
+            String(format: "#%02X%02X%02X", Int(($0.redComponent * 255).rounded()), Int(($0.greenComponent * 255).rounded()), Int(($0.blueComponent * 255).rounded()))
+        }).sorted()
+        return String(format: "%@ %.2f", hex.joined(separator: ","), rim.opacity)
+    }
+    /// Scenarios (cra://debug?favoriteFills=): the open tile's fill as "#RRGGBB 0.56", nil for a tile that isn't open (#1396).
+    var fillReadout: String? {
+        guard model?.selected == true, let c = layer?.backgroundColor.flatMap({ NSColor(cgColor: $0)?.usingColorSpace(.sRGB) }) else { return nil }
+        return String(format: "#%02X%02X%02X %.2f", Int((c.redComponent * 255).rounded()), Int((c.greenComponent * 255).rounded()),
+                      Int((c.blueComponent * 255).rounded()), c.alphaComponent)
+    }
+    /// Scenarios (cra://debug?favoriteShadows=): the shadow the tile casts, "none" or "opacity=0.10 radius=2.0 down=1.0
+    /// clipped=0 under=0" (#1237). `down` is how far below the tile it falls on screen (the layer's flip resolved);
+    /// `clipped` says whether the tile or a view it sits in cuts it off within 4 pt of the tile's edge; `under` whether it
+    /// can show through the tile's own translucent fill (any shadow on the tile's layer, or one not masked to around it).
+    /// On screen a 2x capture checked these values against Arc's pixels (FavoriteTileShadow); a layer-tree render
+    /// draws shadows narrower than the screen does and ignores masks, so it can't read them.
+    var shadowReadout: String {
+        let tileCasts = (layer?.shadowOpacity ?? 0) > 0
+        guard tileCasts || (!shadowCaster.isHidden && shadowCaster.shadowOpacity > 0) else { return "none" }
+        let l = tileCasts ? layer! : shadowCaster
+        let down = l.contentsAreFlipped() ? l.shadowOffset.height : -l.shadowOffset.height
+        var clipped = clipsToBounds || layer?.masksToBounds == true
+        var v: NSView? = superview
+        let reach = bounds.insetBy(dx: -4, dy: -4)
+        while let cur = v, cur !== window?.contentView, !clipped {
+            if cur.clipsToBounds || cur.layer?.masksToBounds == true, !cur.bounds.contains(cur.convert(reach, from: self)) { clipped = true }
+            v = cur.superview
+        }
+        let centre = CGPoint(x: bounds.midX, y: bounds.midY)
+        let masked = !tileCasts && shadowCaster.mask === shadowArea && shadowArea.path?.contains(centre, using: shadowArea.fillRule == .evenOdd ? .evenOdd : .winding) == false
+        return String(format: "opacity=%.2f radius=%.1f down=%.1f clipped=%d under=%d", l.shadowOpacity, l.shadowRadius, down,
+                      clipped ? 1 : 0, masked ? 0 : 1)
+    }
     /// Scenarios (cra://debug?favoriteBadges=): the Peek badge's frame in the tile, nil without one (#381).
     var peekBadgeReadout: String? {
         guard let b = peekBadge else { return nil }
@@ -1484,6 +2093,67 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
             || b.clipsToBounds || b.layer?.masksToBounds == true
         return String(format: "frame=%.0f,%.0f,%.0fx%.0f inset=%.0f icon=%d clipped=%d", f.minX, f.minY, f.width, f.height,
                       f.maxX - bounds.maxX, b.hasIcon ? 1 : 0, clipped ? 1 : 0)
+    }
+    /// Scenarios (cra://debug?favoriteAgentFaces=): the agent's face in the tile, how far in from the bottom right, whether
+    /// it keeps clear of the icons, and what a click on it reaches; nil while the tile wears none.
+    var agentFaceReadout: String? {
+        guard let f = agentFace, !f.isHidden, let root = window?.contentView else { return nil }
+        let r = f.frame
+        let clear = favicons.allSatisfy { !$0.frame.intersects(r) }
+        let at = convert(NSPoint(x: r.midX, y: r.midY), to: nil)
+        let hit = root.hitTest(root.superview?.convert(at, from: nil) ?? at)
+        let reached = hit === self ? "tile" : hit === f ? "face" : hit.map { String(describing: type(of: $0)) } ?? "none"
+        return String(format: "frame=%.0f,%.0f,%.0fx%.0f inset=%.0f,%.0f clear=%d hit=%@", r.minX, r.minY, r.width, r.height,
+                      bounds.maxX - r.maxX, bounds.maxY - r.maxY, clear ? 1 : 0, reached) + agentMarkReadout
+    }
+
+    /// Arc fades the dot from where it is now to on or off: opacity, 0.3 s, ease-out (FavoriteBadge.fadeDuration).
+    private func showBadge(_ shown: Bool, animated: Bool) {
+        guard shown != badgeShown else { return }
+        badgeShown = shown
+        let to: Float = shown ? 1 : 0
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if animated {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = (badgeDot.presentation() ?? badgeDot).opacity
+            fade.toValue = to
+            fade.duration = FavoriteBadge.fadeDuration
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            badgeDot.add(fade, forKey: FavoriteBadge.fadeKey)
+        }
+        badgeDot.opacity = to
+        CATransaction.commit()
+    }
+
+    /// Scenarios (cra://debug?favoriteBadgeFade=): the dot's fade as it runs, sampled every 50 ms for a second: the
+    /// animation's key, duration and curve when one is seen, and the opacity on screen at each sample.
+    func sampleBadgeFade(_ done: @escaping (String) -> Void) {
+        var seen: String?
+        var samples: [String] = []
+        func sample(_ n: Int) {
+            if seen == nil, let a = badgeDot.animation(forKey: FavoriteBadge.fadeKey) as? CABasicAnimation {
+                // Ease-out is (0, 0) (0.58, 1).
+                var c1: [Float] = [0, 0], c2: [Float] = [0, 0]
+                a.timingFunction?.getControlPoint(at: 1, values: &c1)
+                a.timingFunction?.getControlPoint(at: 2, values: &c2)
+                let curve = String(format: "%.2f,%.2f,%.2f,%.2f", c1[0], c1[1], c2[0], c2[1])
+                seen = String(format: "key=%@ duration=%.2f timing=%@", FavoriteBadge.fadeKey, a.duration, curve)
+            }
+            samples.append(String(format: "%.2f", (badgeDot.presentation() ?? badgeDot).opacity))
+            if n == 0 { done("\(seen ?? "no fade") opacity \(samples.joined(separator: ","))"); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { sample(n - 1) }
+        }
+        sample(20)
+    }
+
+    /// Scenarios (cra://debug?favoriteBadgeDots=): the Top App badge on the tile, its frame, how far in from the bottom
+    /// right and its colour; nil while the tile wears none.
+    var badgeDotReadout: String? {
+        guard badgeShown, let app = model?.badge else { return nil }
+        let r = badgeDot.frame
+        return String(format: "app=%@ frame=%.1f,%.1f,%.0fx%.0f inset=%.1f,%.1f color=%@", app.rawValue, r.minX, r.minY, r.width, r.height,
+                      bounds.maxX - r.maxX, bounds.maxY - r.maxY, badgeHex)
     }
 
     init(itemID: UUID, spaceID: UUID, grid: FavoritesGridView) {
@@ -1513,6 +2183,9 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
         layer?.addSublayer(rim)
         unreadDot.cornerRadius = 3
         layer?.addSublayer(unreadDot)
+        badgeDot.cornerRadius = FavoriteBadge.side / 2
+        badgeDot.opacity = 0
+        layer?.addSublayer(badgeDot)
         countdown.fontSize = 9
         countdown.font = NSFont.systemFont(ofSize: 9, weight: .semibold)
         countdown.alignmentMode = .right
@@ -1617,11 +2290,32 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
                 .map { NSColor(hex: $0).cgColor }
             rim.opacity = 0.72
         } else {
-            let arcRim = (dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.17)).cgColor
-            rim.colors = [arcRim, arcRim]
-            rim.opacity = 1
+            // Arc 1.175: the icon's main colour at half strength, or the neutral rim for an icon without one (#1048).
+            let selectedCell = m.cells.first { $0.id == m.openCell } ?? m.cells.first
+            let arcRim = FavoriteRim.arc(mainColor: selectedCell?.rimColor, dark: dark)
+            rim.colors = arcRim.colors.map { NSColor(hex: $0).cgColor }
+            rim.opacity = Float(arcRim.opacity)
         }
-        rim.isHidden = !m.selected
+        // Mark in the sidebar ▸ Tinted row: an agent at work gives the tile a rim in Dia's gradient (Discussion #1123).
+        let agentRim = m.agent && m.agentMark == .tint
+        if agentRim {
+            let dia = AgentMarkColors.dia
+            rim.colors = dia + [dia[0]]
+            rim.opacity = 0.9
+        }
+        rim.isHidden = !m.selected && !agentRim
+        // Arc's soft shadow under the open tile (#1237), down whichever way the layer is flipped.
+        let shadow = FavoriteTileShadow.arc(selected: m.selected)
+        shadowCaster.isHidden = shadow == nil
+        shadowCaster.shadowOpacity = Float(shadow?.opacity ?? 0)
+        shadowCaster.shadowRadius = shadow?.radius ?? 0
+        shadowCaster.shadowOffset = CGSize(width: 0, height: (shadow?.offsetDown ?? 0) * (shadowCaster.contentsAreFlipped() ? 1 : -1))
+        // It falls past the tile's edges, so the open tile doesn't clip (its contents stay inside it); the others keep
+        // their clipping. While a Peek badge is on (or leaving), the badge puts this back when it goes.
+        // The glow falls past the tile's edges too (Discussion #1227).
+        let glows = m.agent && m.agentMark == .glow
+        if peekBadge != nil || clipsWithoutBadge != nil { clipsWithoutBadge = shadow == nil && !glows } else { clipsToBounds = shadow == nil && !glows }
+        syncAgentGlow(glows)
         var faviconColors = colors
         faviconColors.isDark = dark
         for (f, c) in zip(favicons, m.cells) {
@@ -1633,6 +2327,23 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
         countdown.string = countdownText.map { NSAttributedString(string: $0, attributes: [.font: NSFont.systemFont(ofSize: 9, weight: .semibold), .foregroundColor: ink]) }
         countdown.isHidden = countdownText == nil
         if countdownText != nil { unreadDot.isHidden = true }
+        // An agent at work in it: the face its row would wear, in the tile's ink. A row's face makes way for its × on
+        // hover; a tile has no ×, so its face stays.
+        if m.agent, agentFace == nil {
+            let face = AgentFaceView(side: MCPAgentPresence.tileFaceSide, ownsPointer: false)
+            addSubview(face)
+            agentFace = face
+        }
+        agentFace?.isHidden = !m.agent
+        // The agent's face takes the same corner while an agent works in the favorite.
+        // A dot fading out keeps its colour.
+        if let app = m.badge {
+            badgeHex = FavoriteBadge.color(app, dark: dark)
+            badgeDot.backgroundColor = NSColor(hex: badgeHex).cgColor
+        }
+        showBadge(m.badge != nil && !m.agent, animated: badgeConfigured)
+        badgeConfigured = true
+        if m.agent { agentFace?.show(fill: m.tileColor == nil ? colors.textPrimary : (dark ? NSColor.white : NSColor.black)) }
         showPeekBadge(m.peek, dark: palette.isDark, colors: colors)
         if m.focus != (focusRing != nil) {
             if m.focus {
@@ -1645,9 +2356,24 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
                 focusRing = nil
             }
         }
+        if m.keyRing != (keyRingLayer != nil) {
+            if m.keyRing {
+                let r = FocusRingLayer(ink: colors.textPrimary, radius: FavoriteTileMetrics.corner)
+                r.zPosition = 11
+                layer?.addSublayer(r)
+                keyRingLayer = r
+            } else {
+                keyRingLayer?.removeFromSuperlayer()
+                keyRingLayer = nil
+            }
+        }
+        keyRingLayer?.setInk(colors.textPrimary)
         CATransaction.commit()
         needsLayout = true
     }
+
+    /// ⌃Space's ring on the tile (SidebarKeyRing, #1387).
+    private(set) var keyRingLayer: FocusRingLayer?
 
     override func layout() {
         super.layout()
@@ -1682,6 +2408,10 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
         }
         peekBadge?.frame = FavoritePeekBadge.frame(inTile: bounds)
         unreadDot.frame = CGRect(x: bounds.width - 5 - 6, y: 5, width: 6, height: 6)
+        badgeDot.frame = FavoriteBadge.frame(tile: bounds.size)
+        // Clear of every pane's icon on a split favorite (MCPAgentPresence.tileFaceFrame).
+        agentFace?.frame = MCPAgentPresence.tileFaceFrame(tile: bounds.size, icons: favicons.map(\.frame))
+        agentGlow?.place(around: bounds, radius: FavoriteTileMetrics.corner)
         countdown.frame = CGRect(x: 4, y: 3, width: bounds.width - 9, height: 12)
         focusRing?.frame = bounds
         CATransaction.commit()
@@ -1768,7 +2498,7 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
         // Not while the Library covers the sidebar (the tile is still under the pointer's path there).
         guard let store = grid?.store, grid?.ui.libraryPage == nil, grid?.ui.libraryReveal == nil, !isHiddenOrHasHiddenAncestor,
               model?.selected != true, model?.cells.count == 1, let url = store.item(itemID)?.tab?.url,
-              SidebarTabPreview.kind(for: url, settings: store.settings) != nil else { return nil }
+              let kind = SidebarTabPreview.kind(for: url, settings: store.settings), kind != .pullRequest else { return nil }
         return url
     }
 
@@ -1817,6 +2547,10 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
         springPress(down, scale: SidebarRowPress.scale(.favorite))
     }
 
+    /// A click while a Peek or another of Cra's windows has the keys opens the favorite, as a row's does (#1124); the one
+    /// that brings Cra forward from behind another app only does that.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !PageFirstClickPatch.bringsCraForward(event) }
+
     override func mouseDown(with event: NSEvent) {
         FavoritePreviewCard.shared.cancel(self)
         press = event
@@ -1831,7 +2565,8 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
         let pb = NSPasteboardItem()
         if let data = try? JSONEncoder().encode(SidebarDragItem(id: itemID)) { pb.setData(data, forType: .craSidebarItem) }
         let item = NSDraggingItem(pasteboardWriter: pb)
-        item.setDraggingFrame(bounds.insetBy(dx: -Self.dragShadow, dy: -Self.dragShadow), contents: dragImage())
+        // At the tile's own size the whole way, as a tab's row (#942).
+        item.setDraggingFrame(bounds.insetBy(dx: -Self.dragShadow, dy: -Self.dragShadow), unscaled: dragImage())
         beginDraggingSession(with: [item], event: p, source: self)
     }
     override func mouseUp(with event: NSEvent) {
@@ -1843,12 +2578,14 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
         let cells = model?.cells ?? []
         let i = cellIndex(at: convert(p.locationInWindow, from: nil))
         let id = cells.indices.contains(i) ? cells[i].id : itemID
-        // A double-click on a favorite away from its pinned page goes back there (#264); a ⌘-click
+        // A double-click on a favorite away from its pinned page goes back there (#264) and closes its Peeks, a sign-in
+        // pop-up's (#1460); a ⌘-click
         // separates its page into a new Today tab and keeps the favorite open (#801, Arc 1.174.2). In a
         // split, both act on the pressed pane.
         let away = grid.store.item(id)?.tab.map { $0.url != $0.savedURL } ?? false
         grid.ui.clearPicks(anchor: id)
-        switch FavoriteClick.action(clickCount: event.clickCount, navigatedAway: away, modifiers: event.modifierFlags.rawValue) {
+        let action = FavoriteClick.action(clickCount: event.clickCount, navigatedAway: away, modifiers: event.modifierFlags.rawValue)
+        switch action {
         case .separateFromFavorite:
             grid.actions.separateFavorite(id)
         case .select:
@@ -1857,6 +2594,7 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
             grid.store.selectTab(id, window: grid.ui.windowID)
             CraLog.note("favorite double-click: back to pinned page")
             grid.actions.resetPinnedTab(id)
+            if action.closesPeeks { grid.actions.dropPeeks(id) }
         }
     }
 
@@ -1900,10 +2638,28 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
         }
     }
 
+    /// Outside every Cra window a favorite doesn't slide back to its tile: let go, it opens there (#1005).
+    func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
+        let back = SpaceListView.isOverAppWindow(screenPoint)
+        if session.animatesToStartingPositionsOnCancelOrFail != back { session.animatesToStartingPositionsOnCancelOrFail = back }
+    }
+
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        dragEnded(at: screenPoint, operation: operation)
+    }
+
+    /// The tile's drag is over (`cra://debug?dragEnd` ends one the same way). Let go outside every Cra window where
+    /// nothing took it, the favorite stays and a new Blank Window there opens its page, as Arc's does (#1005, TabTearOff).
+    func dragEnded(at screenPoint: NSPoint, operation: NSDragOperation) {
         grid?.ui.draggingID = nil
         if grid?.ui.listDrop != nil { grid?.ui.listDrop = nil }
         grid?.favoriteDragEnded()
+        FavoritesGridView.sidebarDragEnded()
+        guard let grid else { return }
+        if TabTearOff.tearsOff(isTab: grid.store.item(itemID)?.isTab == true, incognito: grid.store.isIncognito(item: itemID),
+                               dropAccepted: !operation.isEmpty, overAppWindow: SpaceListView.isOverAppWindow(screenPoint)) {
+            grid.actions.tearOffTab(itemID, screenPoint)
+        }
     }
 
     // MARK: Menu
@@ -1917,19 +2673,27 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
         let id = itemID
         if item.isSplit, let m = model {
             return SidebarMenus.split(id, panes: m.cells.map { ($0.id, $0.title) }, open: m.selected, store: store, ui: ui, actions: actions,
-                                      window: sidebarBrowserWindow ?? window) {
+                                      window: sidebarBrowserWindow ?? window, leading: {
                 MenuItems.add($0, action: "favoriteTab", title: Self.removeTitle(id, store)) {
                     // A shared split is deleted (⌘Z brings it back, #806); a space's own goes to Pinned.
                     store.withPinningWindow(ui.windowID) { store.removeFromFavorites(id) }
                 }
                 Self.moveToProfile($0, id, store)
                 $0.addItem(.separator())
-            }
+            })
         }
         let m = NSMenu()
         m.autoenablesItems = false
         if let url = item.tab?.url, CalendarPreview.isCalendar(url) {
             Self.liveCalendarMenu(m, url: url, profilePath: store.profilePath(item: id), store: store)
+            m.addItem(.separator())
+        }
+        // Arc's ✓Show Unread Badge on a Gmail, X, WhatsApp or Messenger favorite, kept per host (FavoriteBadge).
+        if let url = item.tab?.url, FavoriteBadge.app(for: url, alsoHosts: FavoriteTileView.badgeHostsForScenarios) != nil,
+           let host = FavoriteBadge.host(of: url) {
+            MenuItems.add(m, "Show Unread Badge", on: store.settings.showsFavoriteBadge(host: host)) {
+                store.settings.toggleFavoriteBadge(host: host)
+            }
             m.addItem(.separator())
         }
         // Arc 1.173.1's favorite menu, read live 19 Nov 2026 (#600): Copy Link, Share ▸ | Change Icon…,
@@ -2035,4 +2799,8 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
     var onShow: (() -> Void)? { nil }
     var screenFrame: NSRect { window?.convertToScreen(convert(bounds, to: nil)) ?? .zero }
     var hostWindow: NSWindow? { window }
+    /// The tile's own clipping while a badge sticks out past it (a layer corner radius turns
+    /// clipping on, macOS 26), put back once the badge has gone.
+    private var clipsWithoutBadge: Bool?
 }
+

@@ -7,6 +7,7 @@ struct MaxPane: View {
     @State private var enabledChat = false
     @State private var watcher: DispatchSourceFileSystemObject?
     private var service: TidyTabsService { TidyTabsService.shared }
+    private var notifier: PageWatchNotifier { PageWatchNotifier.shared }
     private var search: ChatGPTCommandSearch { .shared }
     static var glyph: String { SettingsTab.max.symbol }
 
@@ -84,6 +85,24 @@ struct MaxPane: View {
                             SettingsSwitchRow("Tidy Downloads",
                                               detail: "Keep your many files more organized with smartly renamed downloads — and make them a little easier to find later.",
                                               isOn: $store.settings.tidyDownloads, enabled: available) { MaxFeaturePreview.tidyDownloads }
+                            SettingsCardDivider()
+                            SettingsSwitchRow("Tidy Group Names",
+                                              detail: "Have the folders your ⌘-clicked links make named after their tabs, instead of Group 1, Group 2.",
+                                              isOn: $store.settings.tidyGroupNames, enabled: available) {
+                                TidyGroupNamesPicture()
+                            }
+                            SettingsCardDivider()
+                            SettingsSwitchRow("Add emoji to new tab groups",
+                                              detail: "When a tab group in Today first holds tabs from two or more sites, it gets an emoji picked from its tab titles. Works with Open folders on cards.",
+                                              isOn: $store.settings.groupEmoji, enabled: available) {
+                                GroupEmojiPicture()
+                            }
+                            SettingsCardDivider()
+                            SettingsSwitchRow("Add color to new tab groups",
+                                              detail: "When a tab group first holds tabs from two or more sites, it gets the group color that best fits its pages’ own colors and titles. Works with Open folders on cards.",
+                                              isOn: $store.settings.groupAutoColor, enabled: available) {
+                                GroupAutoColorPicture()
+                            }
                             SettingsCardDivider()
                             SettingsSwitchRow(ChatGPTCommandSearch.title,
                                               detail: "Add ChatGPT to your Search suggestions, or start typing “ChatGPT”, hit Tab, to ask any question instantly.",
@@ -167,6 +186,13 @@ private struct MaxFooter: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            // Arc says Max sends data to its AI partners; here only what you ask ChatGPT leaves, to its site.
+            if chatGPT {
+                Text("ChatGPT in the Command Bar sends what you ask to chatgpt.com, as opening the page would.")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if status.canOpenSettings {
                 Button(action: openSettings) {
                     Text("Turn on Apple Intelligence in System Settings").font(.system(size: 12)).underline()
@@ -175,6 +201,27 @@ private struct MaxFooter: View {
             }
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// ChatGPT in the Command Bar's picture: the bar scoped to ChatGPT, its pill in Arc's #75A99C and "Send a Message…".
+private struct ChatGPTPicture: View {
+    private let teal = Color(red: 0x75 / 255, green: 0xA9 / 255, blue: 0x9C / 255)
+    var body: some View {
+        ZStack {
+            teal.opacity(0.85)
+            HStack(spacing: 3) {
+                Image(systemName: "magnifyingglass").font(.system(size: 4.5, weight: .semibold)).foregroundStyle(Color(white: 0.75))
+                Text("ChatGPT").font(.system(size: 4.5, weight: .bold)).foregroundStyle(.white)
+                    .padding(.horizontal, 3).padding(.vertical, 1.5)
+                    .background(Capsule().fill(teal))
+                Text("Send a Message…").font(.system(size: 4.5, weight: .semibold)).foregroundStyle(Color(white: 0.6)).lineLimit(1).fixedSize()
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 5).padding(.vertical, 5)
+            .frame(width: 72)
+            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color(red: 0.18, green: 0.17, blue: 0.15)))
+        }
     }
 }
 
@@ -269,6 +316,87 @@ private struct TidyTabTitlesPicture: View {
                 Circle().fill(Color.white.opacity(i % 2 == 0 ? 0.9 : 0.6))
                     .frame(width: i % 3 == 0 ? 1.6 : 1.1, height: i % 3 == 0 ? 1.6 : 1.1)
                     .offset(x: [-33, -20, -6, 9, 22, 34, -26, 15, 30][i], y: [-12, 13, -14, 12, -13, 10, 9, -11, -6][i])
+            }
+        }
+    }
+}
+
+/// Add emoji to new tab groups' picture: a group's header on its card, with the emoji it got, on amber.
+private struct GroupEmojiPicture: View {
+    var body: some View {
+        ZStack {
+            Color(red: 0.96, green: 0.76, blue: 0.42)
+            HStack(spacing: 3) {
+                Text("✈️").font(.system(size: 7))
+                Text("Weekend in Rome").font(.system(size: 6, weight: .semibold)).foregroundStyle(Color.black.opacity(0.8))
+                    .lineLimit(1).fixedSize()
+                Image(systemName: "chevron.down").font(.system(size: 4, weight: .black)).foregroundStyle(Color.black.opacity(0.35))
+            }
+            .padding(.horizontal, 5).padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color.white))
+        }
+    }
+}
+
+/// Add color to new tab groups' picture: three pages' colors, two blue and one amber, and the group's header in Dia's blue
+/// on its card, on light blue.
+private struct GroupAutoColorPicture: View {
+    private let blue = Color(.displayP3, red: 0x32 / 255, green: 0x77 / 255, blue: 0xAC / 255)
+    var body: some View {
+        ZStack {
+            Color(red: 0.72, green: 0.84, blue: 0.95)
+            HStack(spacing: 4) {
+                HStack(spacing: 1.5) {
+                    ForEach(Array([blue, Color(red: 0.89, green: 0.67, blue: 0.22), blue].enumerated()), id: \.offset) { _, c in
+                        Circle().fill(c).frame(width: 4, height: 4)
+                    }
+                }
+                Text("Lisbon Trip").font(.system(size: 6, weight: .semibold)).foregroundStyle(blue).lineLimit(1).fixedSize()
+                Image(systemName: "chevron.down").font(.system(size: 4, weight: .black)).foregroundStyle(blue)
+            }
+            .padding(.horizontal, 5).padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Color.white))
+        }
+    }
+}
+
+/// Notify Me's picture: a notification banner with a bell, on amber.
+private struct NotifyMePicture: View {
+    private let ink = Color(red: 0.55, green: 0.36, blue: 0.10)
+    var body: some View {
+        ZStack {
+            Color(red: 0.99, green: 0.80, blue: 0.45)
+            HStack(spacing: 4) {
+                Image(systemName: "bell.badge.fill").font(.system(size: 8)).foregroundStyle(ink)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Price dropped").font(.system(size: 5.5, weight: .semibold)).foregroundStyle(.black).lineLimit(1).fixedSize()
+                    RoundedRectangle(cornerRadius: 1).fill(Color(white: 0.8)).frame(width: 30, height: 2)
+                }
+            }
+            .padding(.horizontal, 5).padding(.vertical, 4)
+            .frame(width: 70)
+            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.white))
+        }
+    }
+}
+
+/// Tidy Group Names' picture: a folder row, "Group 1" struck through and its new name, with sparkles, on green.
+private struct TidyGroupNamesPicture: View {
+    private let ink = Color(red: 0.20, green: 0.42, blue: 0.33)
+    var body: some View {
+        ZStack {
+            Color(red: 0.70, green: 0.86, blue: 0.78)
+            HStack(spacing: 4) {
+                Image(systemName: "folder.fill").font(.system(size: 6.5)).foregroundStyle(ink)
+                Text("Group 1").font(.system(size: 5.5)).strikethrough().foregroundStyle(ink.opacity(0.55)).fixedSize()
+                Text("Lisbon Trip").font(.system(size: 6, weight: .medium)).foregroundStyle(ink).fixedSize()
+            }
+            .padding(.horizontal, 5).padding(.vertical, 3)
+            .background(Capsule().fill(Color.white))
+            ForEach(0..<7, id: \.self) { i in
+                Circle().fill(Color.white.opacity(i % 2 == 0 ? 0.9 : 0.6))
+                    .frame(width: i % 3 == 0 ? 1.6 : 1.1, height: i % 3 == 0 ? 1.6 : 1.1)
+                    .offset(x: [-32, -18, -4, 11, 25, 34, -26][i], y: [-12, 13, -14, 12, -13, 9, 9][i])
             }
         }
     }

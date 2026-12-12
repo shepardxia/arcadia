@@ -19,6 +19,21 @@ public struct SplitPaneLayout {
         public var gapAxes: [SplitOrientation] = []
         /// Factors after clamping to the minimum size; sum to 1.
         public var factors: [UUID: CGFloat] = [:]
+        /// Panes kept out of sight while another is in full screen (`fullscreenPane`); their frames stay the split's.
+        public var hidden: Set<UUID> = []
+        /// What each gap divides, in `gaps` order: in one row or column every divider has the split's
+        /// orientation and its index; a grid (`SplitGridLayout`) has both kinds.
+        public var dividers: [Divider] = []
+    }
+
+    /// A divider between two panes: `axis` is the way the panes it divides sit (`.horizontal`, side by
+    /// side, is dragged left and right), `index` the divider's place among that axis's dividers. In a
+    /// stacked split (`SplitStackLayout`) `line` names the line whose panes it divides; nil between lines.
+    public struct Divider: Equatable, Sendable {
+        public var axis: SplitOrientation
+        public var index: Int
+        public var line: Int?
+        public init(axis: SplitOrientation, index: Int, line: Int? = nil) { self.axis = axis; self.index = index; self.line = line }
     }
 
     public enum Constants {
@@ -30,6 +45,9 @@ public struct SplitPaneLayout {
         public static let minimumPaneLength: CGFloat = 220
         /// The handle reacts a little outside the visible gap (Arc: draggerHandleHitTargetOutset).
         public static let handleHitOutset: CGFloat = 4
+        /// A divider let go this close to where its two panes are equal snaps them equal. It was 6 pt, too narrow to
+        /// notice with nothing to feel (Discord, nvestor 8 Dec 2026); 12 pt with a haptic tick (`SplitSnapTick`).
+        public static let snapDistance: CGFloat = 12
     }
 
     public var panes: [Pane]
@@ -37,7 +55,11 @@ public struct SplitPaneLayout {
     public var containerSize: CGSize
     public var backingScaleFactor: CGFloat = 2
     public var gap: CGFloat = Constants.gap
+    /// Legacy vertical splits stored the divider below each pane as part of its share.
+    var includesVerticalDividersInFactors = true
     public var minimumPaneLength: CGFloat = Constants.minimumPaneLength
+    /// The pane whose page is in full screen (a video's full-screen button), or nil (#1111).
+    public var fullscreenPane: UUID?
 
     public init(panes: [Pane], orientation: SplitOrientation, containerSize: CGSize) {
         self.panes = panes
@@ -89,7 +111,7 @@ public struct SplitPaneLayout {
     // In a column each slot owns the divider below it. In a row the dividers
     // come out before the panes share the width.
     private var availableLength: CGFloat {
-        orientation == .horizontal ? max(0, axisLength - dividerLength * CGFloat(max(0, panes.count - 1))) : axisLength
+        (orientation == .horizontal || !includesVerticalDividersInFactors) ? max(0, axisLength - dividerLength * CGFloat(max(0, panes.count - 1))) : axisLength
     }
 
     public func compute() -> Result {
@@ -126,8 +148,8 @@ public struct SplitPaneLayout {
         let gap = dividerLength
         var cursor: CGFloat = 0
         for (i, pane) in panes.enumerated() {
-            let divider = i + 1 < n ? (horizontal ? gap : min(gap, lengths[i])) : 0
-            let cardLength = horizontal ? lengths[i] : lengths[i] - divider
+            let divider = i + 1 < n ? (horizontal || !includesVerticalDividersInFactors ? gap : min(gap, lengths[i])) : 0
+            let cardLength = horizontal || !includesVerticalDividersInFactors ? lengths[i] : lengths[i] - divider
             let start = snap(cursor)
             let end = i == n - 1 ? (horizontal ? containerSize.width : containerSize.height) : snap(cursor + cardLength)
             let frame: CGRect
@@ -148,8 +170,17 @@ public struct SplitPaneLayout {
                 } else {
                     result.gaps.append(CGRect(x: 0, y: containerSize.height - gapEnd, width: cross, height: gapEnd - gapStart))
                 }
+                result.dividers.append(Divider(axis: orientation, index: i))
             }
             cursor += cardLength + divider
+        }
+        // A page in full screen takes the whole area, as Chrome and Arc show only the page that asked (#1111). The others
+        // keep their frames, out of sight, and the factors stay, so the split comes back as it was.
+        if let full = fullscreenPane, result.frames[full] != nil {
+            result.hidden = Set(panes.map(\.id)).subtracting([full])
+            result.frames[full] = CGRect(origin: .zero, size: containerSize)
+            result.gaps = []
+            result.dividers = []
         }
         return result
     }
@@ -162,7 +193,7 @@ public struct SplitPaneLayout {
     /// Move the divider after pane `index` by `delta` points along the main
     /// axis, respecting minimum sizes; returns the new factors. Snaps to the
     /// centre when two panes would end up within `snapDistance` of equal.
-    public func dragging(dividerAfter index: Int, by delta: CGFloat, snapDistance: CGFloat = 6) -> (factors: [UUID: CGFloat], snapped: Bool) {
+    public func dragging(dividerAfter index: Int, by delta: CGFloat, snapDistance: CGFloat = Constants.snapDistance) -> (factors: [UUID: CGFloat], snapped: Bool) {
         let n = panes.count
         guard index >= 0, index + 1 < n else { return (Dictionary(uniqueKeysWithValues: panes.map { ($0.id, $0.factor) }), false) }
         let total = availableLength

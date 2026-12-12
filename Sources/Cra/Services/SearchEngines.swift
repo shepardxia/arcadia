@@ -20,17 +20,133 @@ final class SearchEngines {
     private var migrated: Set<String> = []
 
     /// The engine typed searches go to. `legacy` is Cra's own setting: Chromium gets it once while
-    /// it has no default of its own, and it stands in until the profile has loaded.
+    /// it has no default of its own, and it stands in until the profile has loaded. A Kagi engine searches with the
+    /// profile's saved session link though its row has none (#1297).
     func defaultEngine(profilePath: String?, legacy: SearchEngine) -> ChromiumSearchEngine {
+        withKagiSession(profileDefault(profilePath: profilePath, legacy: legacy), profilePath: profilePath)
+    }
+
+    /// `engine` as the profile searches with it: a Kagi engine without a token takes the profile's saved one, so the
+    /// Kagi Search extension's own provider, or one rebuilt without it, still searches signed in (#1297).
+    func withKagiSession(_ engine: ChromiumSearchEngine, profilePath: String?) -> ChromiumSearchEngine {
+        guard KagiSessionLink.offers(engine) else { return engine }
+        return KagiSessionLink.searching(engine, saved: savedKagiToken(profilePath: profilePath))
+    }
+
+    private func profileDefault(profilePath: String?, legacy: SearchEngine) -> ChromiumSearchEngine {
+        // A pick on the profile's card that waits for the profile to load (#1057).
+        if let waiting = pending[profilePath ?? ""] { return waiting }
         if let chosen = engine(pref: Self.chosenPref, profilePath: profilePath) { return chosen }
+        // A profile that hasn't loaded: the default it had when it last ran, from its Preferences file.
+        if let profilePath, CraCEFRuntime.loadState(ofProfile: profilePath) != 2,
+           let data = try? Data(contentsOf: Self.preferencesFile(profilePath)),
+           let last = ProfileSearchEngine.engine(inPreferencesFile: data) { return last }
         let key = profilePath ?? ""
         // The pref reads as nil until the profile has loaded, as {} once it has and holds no engine.
         if legacy != .google, !migrated.contains(key), CraCEFRuntime.preference(Self.chosenPref, forProfile: profilePath) != nil {
             migrated.insert(key)
+            // Chromium keeps a pick as the engine's GUID and empties the pref above once it has taken it: a profile
+            // with a pick of its own keeps it, or Default's engine would take over every other profile at each launch (#1057).
+            if hasOwnPick(profilePath: profilePath) { return engine(pref: Self.currentPref, profilePath: profilePath) ?? ChromiumSearchEngine(legacy) }
             let engine = ChromiumSearchEngine.migrating(legacy, among: keywords(profilePath: profilePath))
             if setDefault(engine, profilePath: profilePath) { return engine }
         }
         return engine(pref: Self.currentPref, profilePath: profilePath) ?? ChromiumSearchEngine(legacy)
+    }
+
+    /// Settings ▸ Profiles' picker: `engine` becomes that profile's default only, as its own row for it where it has
+    /// one, as in Arc (#1057). A profile that hasn't loaded takes it once it has. Cra's setting follows Default's pick
+    /// only (ProfileSearchEngine.appSettingFollows), so profiles with no engine of their own take Default's.
+    func setDefault(_ engine: ChromiumSearchEngine, profileID: UUID?, store: SidebarStore) {
+        let path = store.profilePath(profile: profileID)
+        let own = keywords(profilePath: path).first { ($0.isBuiltIn && $0.prepopulateID == engine.prepopulateID) || $0.keyword == engine.keyword }
+        setProfileDefault(own ?? engine, profilePath: path)
+        if ProfileSearchEngine.appSettingFollows(profile: profileID),
+           let legacy = SearchEngine.allCases.first(where: { ChromiumSearchEngine($0).keyword == engine.keyword }) {
+            store.settings.searchEngine = legacy
+        }
+    }
+
+    /// Kagi's private session link on the profile's Kagi engine, or off it when `token` is nil (#1284). Chromium takes
+    /// the engine's own row back with the new address (same GUID), so the token stays with Kagi when another engine is
+    /// picked for a while, and lives only in the profile's Chromium files. False when the profile doesn't search Kagi.
+    @discardableResult
+    func setKagiToken(_ token: String?, profileID: UUID?, store: SidebarStore) -> Bool {
+        let path = store.profilePath(profile: profileID)
+        let current = defaultEngine(profilePath: path, legacy: store.settings.searchEngine)
+        guard KagiSessionLink.offers(current) else { return false }
+        saveKagiToken(token, profilePath: path)
+        setProfileDefault(KagiSessionLink.engine(current, token: token), profilePath: path)
+        CraLog.note("search engine: Kagi session link \(token == nil ? "cleared" : "set")")
+        return true
+    }
+
+    /// Saved session links by profile folder ("" is Default), read from their files once (#1297).
+    private var kagiTokens: [String: String?] = [:]
+
+    private func savedKagiToken(profilePath: String?) -> String? {
+        let key = profilePath ?? ""
+        if let known = kagiTokens[key] { return known }
+        let token = KagiSessionLink.saved(fromFile: try? Data(contentsOf: kagiTokenFile(profilePath: profilePath)))
+        kagiTokens[key] = token
+        return token
+    }
+
+    /// The token in a file of its own in the profile's folder, readable by this user only, or no file when it is nil.
+    private func saveKagiToken(_ token: String?, profilePath: String?) {
+        let file = kagiTokenFile(profilePath: profilePath)
+        kagiTokens[profilePath ?? ""] = token
+        guard let token else { try? FileManager.default.removeItem(at: file); return }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard FileManager.default.createFile(atPath: file.path, contents: KagiSessionLink.fileContents(token), attributes: [.posixPermissions: 0o600]) else {
+            return CraLog.note("search engine: the Kagi session link couldn't be saved")
+        }
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    }
+
+    private func kagiTokenFile(profilePath: String?) -> URL {
+        profileFolder(profilePath).appendingPathComponent(KagiSessionLink.fileName)
+    }
+
+    /// Picks on profiles' cards waiting for the profile to load, by profile folder ("" is Default).
+    private var pending: [String: ChromiumSearchEngine] = [:]
+
+    private func setProfileDefault(_ engine: ChromiumSearchEngine, profilePath: String?) {
+        let key = profilePath ?? ""
+        if CraCEFRuntime.loadState(ofProfile: profilePath) == 2 {
+            pending[key] = nil
+            if !setDefault(engine, profilePath: profilePath) { CraLog.note("search engine: the profile refused \(engine.keyword)") }
+            return
+        }
+        // Chromium takes a profile's prefs only once it has loaded it (a space's page loads it): until then the pick
+        // waits here, and searches and the card read it.
+        let waiting = pending[key] != nil
+        pending[key] = engine
+        CraLog.note("search engine: \(engine.keyword) waits for its profile to load")
+        if !waiting { applyWhenLoaded(profilePath) }
+    }
+
+    private func applyWhenLoaded(_ profilePath: String?) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, let engine = self.pending[profilePath ?? ""] else { return }
+            guard CraCEFRuntime.loadState(ofProfile: profilePath) == 2 else { return self.applyWhenLoaded(profilePath) }
+            self.pending[profilePath ?? ""] = nil
+            let ok = self.setDefault(engine, profilePath: profilePath)
+            CraLog.note("search engine: \(engine.keyword) \(ok ? "set" : "refused") once its profile loaded")
+        }
+    }
+
+    /// Chromium's record of an engine picked as the profile's default (DefaultSearchManager): empty until one is.
+    static let pickedGUIDPref = "default_search_provider.guid"
+
+    private func hasOwnPick(profilePath: String?) -> Bool {
+        guard let json = CraCEFRuntime.preference(Self.pickedGUIDPref, forProfile: profilePath),
+              let guid = try? JSONSerialization.jsonObject(with: Data(json.utf8), options: .fragmentsAllowed) as? String else { return false }
+        return !guid.isEmpty
+    }
+
+    private static func preferencesFile(_ profilePath: String) -> URL {
+        URL(fileURLWithPath: profilePath, isDirectory: true).appendingPathComponent("Preferences")
     }
 
     private static let suggestionsPref = "search.suggest_enabled"
@@ -81,6 +197,27 @@ final class SearchEngines {
         guard let json = CraCEFRuntime.preference(pref, forProfile: profilePath),
               let d = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return nil }
         return ChromiumSearchEngine(templateURLData: d)
+    }
+
+    /// Profiles whose space-trigger choice was looked at this run (#944).
+    private var spaceDefaultChecked: Set<String> = []
+
+    /// Whether Space after a keyword scopes the command bar in this profile, as "Activate keyword shortcuts with" on
+    /// the settings page says. A loaded profile that never picked takes Arc's Tab alone, once (SiteSearch.takesArcSpaceDefault).
+    func spaceTriggers(profilePath: String?) -> Bool {
+        let key = profilePath ?? ""
+        let live = CraCEFRuntime.preference(SiteSearch.spaceTriggersPref, forProfile: profilePath)
+        if live != nil, !spaceDefaultChecked.contains(key) {
+            spaceDefaultChecked.insert(key)
+            let dir = profilePath.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? AppPaths.chromiumCache.appendingPathComponent("Default", isDirectory: true)
+            let file = try? Data(contentsOf: dir.appendingPathComponent("Preferences"))
+            if SiteSearch.takesArcSpaceDefault(livePrefJSON: live, preferencesFile: file),
+               CraCEFRuntime.setPreference(SiteSearch.spaceTriggersPref, json: "false", forProfile: profilePath) {
+                CraLog.note("search engines: keyword shortcuts take Tab alone, as Arc's, in a profile that never picked")
+                return false
+            }
+        }
+        return SiteSearch.spaceTriggers(prefJSON: live)
     }
 
     /// WebUI changes take effect before Chromium's batched database write. Make its acknowledged
@@ -138,7 +275,7 @@ final class SearchEngines {
                 guard let self, source?.isCancelled == false else { return }
                 // Another bar may already have picked up a newer edit.
                 let cachedDate = self.keywordCache[file.path]?.modified ?? .distantPast
-                if cachedDate <= modified {
+                if cachedDate.isAtOrBefore(modified) {
                     self.keywordCache[file.path] = (modified, engines)
                 }
                 onChange()
@@ -150,8 +287,11 @@ final class SearchEngines {
     }
 
     private func keywordsFile(profilePath: String?) -> URL {
-        let dir = profilePath.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? AppPaths.chromiumCache.appendingPathComponent("Default", isDirectory: true)
-        return dir.appendingPathComponent("Web Data")
+        profileFolder(profilePath).appendingPathComponent("Web Data")
+    }
+
+    private func profileFolder(_ profilePath: String?) -> URL {
+        profilePath.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? AppPaths.chromiumCache.appendingPathComponent("Default", isDirectory: true)
     }
 
     private nonisolated static func modificationDate(_ file: URL) -> Date? {

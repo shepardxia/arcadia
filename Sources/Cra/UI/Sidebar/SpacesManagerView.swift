@@ -91,7 +91,7 @@ final class SpacesManagerView: NSView {
         needsLayout = true
     }
 
-    @objc private func newSpace() { actions.editSpace(nil) }
+    @objc private func newSpace() { actions.newSpace() }
 
     private var dragging: (id: UUID, dx: CGFloat)?
 
@@ -143,7 +143,9 @@ final class SpacesManagerView: NSView {
     }
 }
 
-/// One space's card: its theme behind its header row, tab list and footer.
+/// One space's card: its theme behind its header row, tab list and footer. Its icon and name edit in place, as
+/// Arc 1.176's do (SpaceCardClick): the icon's box shows a dashed square on hover, and one click on the name
+/// turns it into a field.
 @MainActor
 private final class SpaceManagerCard: NSView, NSTextFieldDelegate {
     private let spaceID: UUID
@@ -155,10 +157,10 @@ private final class SpaceManagerCard: NSView, NSTextFieldDelegate {
     private let symbol = NSImageView()
     private let title = NSTextField.sidebarLabel(size: 13, weight: .semibold)
     private let list: SpaceListView
-    private lazy var brush = SidebarGlyphButton(symbol: "paintbrush.pointed.fill", size: 26, iconSize: 13, help: "Edit Theme Color",
-                                                colors: colors) { [weak self] in
+    private lazy var brush: SidebarGlyphButton = SidebarGlyphButton(symbol: "paintbrush.pointed.fill", size: 26, iconSize: 13,
+                                                                    help: "Edit Theme Color", colors: colors) { [weak self] in
         guard let self, let s = self.store.space(self.spaceID) else { return }
-        self.actions.editSpaceThemeBeside(s, self)
+        self.actions.editSpaceThemeBeside(s, self, self.brush)
     }
     /// Dragging it carries the card along the row; where it is let go is the space's new place.
     private let move = SpaceMoveHandle()
@@ -168,6 +170,10 @@ private final class SpaceManagerCard: NSView, NSTextFieldDelegate {
         self?.showMenu()
     }
     private var colors = SidebarColors()
+    private let iconBox = SpaceCardIconBox()
+    private var renameField: NSTextField?
+    /// What the mouse-down was on, for its mouse-up to act only on the same target.
+    private var pressed: SpaceCardClick?
 
     init(spaceID: UUID, store: SidebarStore, ui: SidebarUIState, actions: SidebarActions, favicons: FaviconCache) {
         self.spaceID = spaceID
@@ -188,7 +194,7 @@ private final class SpaceManagerCard: NSView, NSTextFieldDelegate {
         symbol.imageScaling = .scaleNone
         title.delegate = self
         title.focusRingType = .none
-        for v in [background, emoji, symbol, title, list, brush, move, more] as [NSView] { addSubview(v) }
+        for v in [background, emoji, symbol, iconBox, title, list, brush, move, more] as [NSView] { addSubview(v) }
         sync()
     }
 
@@ -213,6 +219,7 @@ private final class SpaceManagerCard: NSView, NSTextFieldDelegate {
         title.textColor = title.isEditable ? colors.textPrimary : colors.textSecondary
         symbol.contentTintColor = symbol.image?.isTemplate == true ? colors.textSecondary : nil
         for b in [brush, more] { b.colors = colors }
+        iconBox.tint = colors.textSecondary
         move.tint = colors.isDark ? NSColor.white.withAlphaComponent(0.55) : colors.glyph
         needsLayout = true
     }
@@ -241,10 +248,30 @@ private final class SpaceManagerCard: NSView, NSTextFieldDelegate {
         title.selectText(nil)
     }
 
+
+    private func endRename() {
+        guard let f = renameField else { return }
+        renameField = nil
+        f.delegate = nil
+        if let w = window, let editor = f.currentEditor(), w.firstResponder === editor { w.makeFirstResponder(nil) }
+        f.removeFromSuperview()
+        title.isHidden = false
+    }
+
+    private func commitRename() {
+        guard let f = renameField, var space = store.space(spaceID) else { return }
+        let name = f.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        endRename()
+        guard !name.isEmpty, name != space.title else { return }
+        space.rename(to: name)
+        store.updateSpace(space)
+    }
+
     func control(_ control: NSControl, textView: NSTextView, shouldChangeCharactersIn range: NSRange,
                  replacementString string: String?) -> Bool {
         (textView.string as NSString).replacingCharacters(in: range, with: string ?? "").count <= Space.maximumTitleLength
     }
+
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
@@ -255,9 +282,19 @@ private final class SpaceManagerCard: NSView, NSTextFieldDelegate {
         return true
     }
 
+
     func controlTextDidEndEditing(_ notification: Notification) {
         finishRename(title.stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
     }
+
+
+    /// For `cra://debug?spacesCard=`: the centre of the name or the icon's box in window points, and what shows.
+    func debugPoint(_ part: String) -> NSPoint? {
+        let r = part == "icon" ? iconBox.frame : part == "name" ? title.frame : nil
+        return r.map { convert(NSPoint(x: $0.midX, y: $0.midY), to: nil) }
+    }
+    func debugHoverIcon() { iconBox.debugHover() }
+    var debugLook: String { "field=\(renameField == nil ? 0 : 1) dash=\(iconBox.debugDashShown ? 1 : 0)" }
 
     private func finishRename(_ name: String?) {
         guard title.isEditable else { return }
@@ -280,14 +317,94 @@ private final class SpaceManagerCard: NSView, NSTextFieldDelegate {
         let ew = ceil(emoji.attributedStringValue.size().width)
         emoji.frame = NSRect(x: 25.5 - ew / 2 - SidebarText.inset, y: 25 - es.height / 2, width: ew + 2 * SidebarText.inset, height: es.height)
         symbol.frame = NSRect(x: 12.5, y: 12, width: 26, height: 26)
+        iconBox.frame = symbol.frame
         let th = title.intrinsicContentSize.height
         title.frame = NSRect(x: 44 - SidebarText.inset, y: 25 - th / 2, width: max(0, 213 - 13 - 44) + 2 * SidebarText.inset, height: th)
+        renameField?.frame = title.frame
         brush.frame = NSRect(x: 213 - 13, y: 12, width: 26, height: 26)
         // The first pinned row is centred 64 pt down: rows are 41 pt, 3 pt into the list.
         list.frame = NSRect(x: 0, y: 40.5, width: w, height: max(0, h - 40.5 - 42))
         move.frame = NSRect(x: 22 - 13, y: h - 21 - 13, width: 26, height: 26)
         more.frame = NSRect(x: 217.5 - 13, y: h - 21 - 13, width: 26, height: 26)
     }
+
+    private func target(of event: NSEvent) -> SpaceCardClick? {
+        let p = convert(event.locationInWindow, from: nil)
+        return SpaceCardClick.action(inIconBox: iconBox.frame.contains(p), onName: renameField == nil && title.frame.contains(p))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        pressed = target(of: event)
+        if pressed == nil { super.mouseDown(with: event) }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let was = pressed else { return super.mouseUp(with: event) }
+        pressed = nil
+        guard target(of: event) == was, let s = store.space(spaceID) else { return }
+        switch was {
+        case .editIcon:
+            CraLog.note("spaces card click: edit icon")
+            actions.changeSpaceIcon(s, iconBox)
+        case .rename:
+            CraLog.note("spaces card click: rename")
+            beginRename()
+        }
+    }
+}
+
+extension SpacesManagerView {
+    /// `cra://debug?spacesCard=`: Library ▸ Spaces' first card, which takes a click on its name or icon box (`part`),
+    /// the pointer on its icon box, or tells what shows.
+    static func debugFirstCard(in window: NSWindow?) -> (point: (String) -> NSPoint?, hoverIcon: () -> Void, look: () -> String)? {
+        guard let card = ViewSnapshot.find("SpaceManagerCard", in: window) as? SpaceManagerCard else { return nil }
+        return ({ card.debugPoint($0) }, { card.debugHoverIcon() }, { card.debugLook })
+    }
+}
+
+/// A Spaces card's icon box: Arc 1.176 draws a dashed square around it while the pointer is on it, with the tip
+/// "Edit Space icon" (Toni's capture, 30 Nov 2026). The card takes the click (SpaceCardClick); Change Space Icon…
+/// points its popover here.
+private final class SpaceCardIconBox: NSView {
+    var tint: NSColor = .secondaryLabelColor { didSet { dash.strokeColor = tint.cgColor } }
+    private let dash = CAShapeLayer()
+    private var hovering = false { didSet { dash.isHidden = !hovering } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        dash.fillColor = nil
+        dash.lineWidth = 1
+        dash.lineDashPattern = [3, 2]
+        dash.isHidden = true
+        dash.actions = ["strokeColor": NSNull(), "hidden": NSNull(), "path": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        layer?.addSublayer(dash)
+        _ = ArcTooltipAnchorView.attach(to: self, help: "Edit Space icon")
+        setAccessibilityLabel("Edit Space icon")
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    // The card takes the click; the tip and the hover come from tracking areas.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        dash.frame = bounds
+        dash.path = CGPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 6, cornerHeight: 6, transform: nil)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for t in trackingAreas where t.owner === self { removeTrackingArea(t) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+
+    func debugHover() { hovering = true }
+    var debugDashShown: Bool { !dash.isHidden }
 }
 
 /// The card's move handle (Arc's four-way arrow): reports how far it has been dragged.

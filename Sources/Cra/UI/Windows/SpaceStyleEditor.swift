@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Arc 1.171's theme editor (SpaceStyleEditor), which Edit Theme Color… opens beside the
-/// sidebar and the Edit Space sheet shows inline. Measured from 2x captures of an offline Arc
+/// sidebar and the New Space sheet shows inline. Measured from 2x captures of an offline Arc
 /// (1 Nov): a 355 × 503 pt card, the window behind it darkened by ~58%; a 340 pt dotted colour pad
 /// with Auto / Light / Dark on top and − / + (none to three colours; none is Arc's colourless
 /// theme, SpaceThemeVariants.colourless) at the bottom; nine swatches
@@ -16,8 +16,16 @@ struct SpaceStyleEditor: View {
     @Binding var appearance: WebsiteAppearance
     let isSetup: Bool
     let onChange: (SpaceTheme) -> Void
+    /// In its own panel over the window the card is see-through, over a blur of the page behind it that the panel
+    /// puts under it (ThemeEditorCard, #942); inline in the New Space sheet or beside Create a Space it is the theme
+    /// alone.
+    let blursBehind: Bool
+    /// Told whether the card is light, as it opens and as the sun and moon change it, for the blur under it.
+    var onLightCard: (Bool) -> Void = { _ in }
+    /// The sun, the moon or Auto pressed ("light", "dark", "auto"): View ▸ Appearance follows, as in Arc (#1144).
+    var onAppearance: (String) -> Void = { _ in }
 
-    init(theme: SpaceTheme, appearance: Binding<WebsiteAppearance>, isSetup: Bool = false, onChange: @escaping (SpaceTheme) -> Void) {
+    init(theme: SpaceTheme, appearance: Binding<WebsiteAppearance>, isSetup: Bool = false, blursBehind: Bool = false, onLightCard: @escaping (Bool) -> Void = { _ in }, onChange: @escaping (SpaceTheme) -> Void) {
         _theme = State(initialValue: theme)
         _appearance = appearance
         let key = theme.editorColors
@@ -28,6 +36,8 @@ struct SpaceStyleEditor: View {
         _swatchPage = State(initialValue: SpaceColorPresets.page(of: key)
             ?? (SpaceColorPresets.pages.indices.contains(last) ? last : 0))
         self.isSetup = isSetup
+        self.blursBehind = blursBehind
+        self.onLightCard = onLightCard
         self.onChange = onChange
     }
 
@@ -41,6 +51,8 @@ struct SpaceStyleEditor: View {
         VStack(spacing: 0) {
             ColorPad(pad: $pad, appearance: $appearance, emptyPrompt: isSetup ? "Click to pick a color" : "Tap to pick a color for this space")
                 .frame(width: 340, height: 340)
+                // Over the pad, not in it: the pad's own drag would take a click meant for the field (#1454).
+                .overlay(alignment: .bottomLeading) { HexField(pad: $pad).padding(.leading, 16).padding(.bottom, 20) }
                 .padding(.top, 9)
             HStack(spacing: 0) {
                 pageArrow("chevron.left", to: swatchPage - 1, label: "Move to previous preset page.")
@@ -63,8 +75,11 @@ struct SpaceStyleEditor: View {
                 pageArrow("chevron.right", to: swatchPage + 1, label: "Move to next preset page.")
             }
             .padding(.top, 16.75)
+            // With no colour on the pad Arc disables both, and the colourless theme keeps one tint (#1214).
+            let controls = SpaceStyleControls.enabled(key: pad.key)
             HStack(spacing: 0) {
-                WaveSlider(value: $pad.intensity).frame(width: 224, height: 50)
+                WaveSlider(value: $pad.intensity, enabled: controls).frame(width: 224, height: 50)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { SpaceStyleTick.sliderFrame = $0 }
                 Spacer(minLength: 0)
                 GrainDial(value: $pad.noise, texture: $pad.texture).frame(width: 70, height: 70)
             }
@@ -81,6 +96,7 @@ struct SpaceStyleEditor: View {
         // near-white tint of it on Light, where Arc's controls turn black at the same opacities (offline
         // Arc 1.172, 17 Nov 2026: navy card 237/241/246, red 253/237/238; #455). Auto follows macOS.
         .background(
+            // Over the panel's blur, at the opacity that leaves as much of the page showing as Arc's (#942).
             ZStack {
                 if isSetup && pad.stops.isEmpty {
                     lightCard ? Color(white: 0.96) : Color(hex: "#202025")
@@ -89,8 +105,12 @@ struct SpaceStyleEditor: View {
                     lightCard ? Color.white.opacity(0.92) : Color.black.opacity(0.58)
                 }
             }
+            .opacity(blursBehind ? ThemeEditorCard.tint : 1)
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         )
+        .onAppear { onLightCard(lightCard); SpaceStyleTick.shown(theme, controls: SpaceStyleControls.enabled(key: pad.key)) }
+        .onChange(of: lightCard) { _, light in onLightCard(light) }
+        .onChange(of: appearance) { _, a in onAppearance(a == .automatic ? "auto" : a.rawValue) }
         .environment(\.colorScheme, lightCard ? .light : .dark)
         .environment(\.editorInk, lightCard ? .black : .white)
         .onChange(of: pad) { old, p in
@@ -124,8 +144,15 @@ struct SpaceStyleEditor: View {
         }
         // A scenario moves the slider or the dial as a drag would (cra://debug?themeEditor=intensity:0.5).
         .onReceive(NotificationCenter.default.publisher(for: SpaceStyleTick.debugSet)) { note in
-            if let v = note.userInfo?["intensity"] as? Double { pad.intensity = min(max(v, 0), 1) }
-            if let v = note.userInfo?["noise"] as? Double { pad.noise = min(max(v, 0), 1) }
+            // A disabled control takes no drag (#1214).
+            let controls = SpaceStyleControls.enabled(key: pad.key)
+            if controls, let v = note.userInfo?["intensity"] as? Double { pad.intensity = min(max(v, 0), 1) }
+            if controls, let v = note.userInfo?["noise"] as? Double { pad.noise = min(max(v, 0), 1) }
+            // …or clicks the dial's centre, which goes on to the next texture (#1293).
+            if note.userInfo?["texture"] != nil {
+                if controls { pad.texture = pad.texture.next }
+                CraLog.note("theme editor texture: \(pad.texture.rawValue) controls=\(controls ? "on" : "off")")
+            }
             // …or presses swatch <page><index> (swatch:13 is page 2's fourth), + or −, and reads the pad (#632).
             var pressed = false
             if let v = note.userInfo?["swatch"] as? Double, v >= 0, v < 100,
@@ -146,6 +173,9 @@ struct SpaceStyleEditor: View {
             if pressed {
                 SpaceStyleTick.padPresses += 1
                 CraLog.note("theme editor pad \(SpaceStyleTick.padPresses): wheel=\(pad.wheel.rawValue) key=\(pad.stops.map(\.hex).joined(separator: ","))")
+                // Where the knobs are drawn, in points from the pad's centre (#1196).
+                let knobs = SpaceColorWheel.knobs(pad.key, wheel: pad.wheel, held: pad.held)
+                CraLog.note("theme editor knobs \(SpaceStyleTick.padPresses): " + knobs.map { String(format: "%.0f pt at %.0f°", $0.distance, $0.hue) }.joined(separator: ", "))
             }
         }
     }
@@ -187,6 +217,48 @@ private struct PageArrow: View {
     }
 }
 
+/// The pad's first colour as a hex code, in the pad's bottom-left corner across from − and + (#1454, Discussion #1308,
+/// asked on Discord; not in Arc). A code typed there and Return is the space's colour, exactly; two or three codes are
+/// the gradient's colours (SpaceThemeHex). Anything else, or leaving the field without Return, puts the pad's colour back.
+/// The editor's ink at the opacities of its other controls, on a tile like the appearance toggles'.
+private struct HexField: View {
+    @Environment(\.editorInk) private var ink
+    @Binding var pad: PadState
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField("Hex", text: $text, prompt: Text("#Hex").foregroundStyle(ink.opacity(0.3)))
+            .textFieldStyle(.plain)
+            .font(.system(size: 12, weight: .medium, design: .monospaced))
+            .foregroundStyle(ink.opacity(focused ? 0.85 : 0.55))
+            .focused($focused)
+            .onSubmit(enter)
+            .frame(width: 66, height: 24)
+            .padding(.horizontal, 7)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ink.opacity(focused ? 0.12 : 0.06)))
+            .help("Type a hex code and press Return. Two or three codes make a gradient.")
+            .accessibilityLabel("Hex color")
+            .onAppear { show(pad.key) }
+            .onChange(of: pad.key) { _, key in if !focused { show(key) } }
+            .onChange(of: focused) { _, now in if !now { show(pad.key) } }
+            // themeEditor=hexField:<label>: what the field shows (#1454).
+            .onReceive(NotificationCenter.default.publisher(for: SpaceStyleTick.debugSet)) { note in
+                if let label = note.userInfo?["hexField"] as? String { CraLog.note("theme editor hex field \(label): \(text.isEmpty ? "empty" : text)") }
+            }
+    }
+
+    private func show(_ key: [String]) { text = SpaceThemeHex.shown(key) }
+
+    private func enter() {
+        if let key = SpaceThemeHex.entered(text, key: pad.key, wheel: pad.wheel) {
+            pad.stops = key.compactMap(SpaceThemeBackdrop.Stop.init(hex:))
+            pad.held = nil
+        }
+        show(pad.key)
+    }
+}
+
 /// What the editor's controls set (Arc: SpaceStyleEditor.State's colours, factors and darkModeBiasSetting).
 struct PadState: Equatable {
     var stops: [SpaceThemeBackdrop.Stop]
@@ -195,6 +267,11 @@ struct PadState: Equatable {
     var intensity: Double
     var noise: Double
     var texture: SpaceThemeTexture = .grain
+
+    /// Where the pointer last put the first colour (P3 hue, saturation, brightness). The knobs, + and −
+    /// go on from it while the first colour is still the one it gives: the saved hex comes back
+    /// clipped near the centre, and a knob drawn from it stopped short of the pointer (#1196).
+    var held: SpaceColorWheel.Place? = nil
 
     var canAdd: Bool {
         guard SpaceColorWheel.canAdd(stops.count), let first = stops.first else { return false }
@@ -210,6 +287,7 @@ struct PadState: Equatable {
     mutating func remove() {
         stops = SpaceColorWheel.resized(stops: stops, count: stops.count - 1, wheel: wheel)
     }
+    var key: [String] { stops.map(\.hex) }
 }
 
 /// The dotted pad, a colour wheel: a handle's angle (clockwise from three o'clock) is its Display P3
@@ -225,6 +303,8 @@ private struct ColorPad: View {
     let emptyPrompt: String
     @State private var hoveredKnob: Int?
     @State private var draggingKnob: Int?
+    /// The press began on a knob and the pointer hasn't moved off it yet: the colours stay (#1330).
+    @State private var pressedOnKnob = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -247,6 +327,7 @@ private struct ColorPad: View {
                         .foregroundStyle(ink.opacity(0.85))
                         .allowsHitTesting(false)
                 }
+                let knobs = Self.points(pad, centre: centre)
                 ForEach(Array(pad.stops.prefix(3).enumerated()), id: \.offset) { i, stop in
                     let main = i == 0
                     Circle()
@@ -254,10 +335,9 @@ private struct ColorPad: View {
                         .overlay(Circle().strokeBorder(.white, lineWidth: main ? 4.5 : 2.5))
                         .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
                         .frame(width: main ? 44 : 27, height: main ? 44 : 27)
-                        // Arc's PadWheel knob: grows under the pointer, shrinks while held (the
-                        // swatches' scales); an open hand over it, a closed one while dragging.
-                        .scaleEffect(draggingKnob == i ? ColorPillButtonStyle.pressed : hoveredKnob == i ? ColorPillButtonStyle.hovered : 1)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hoveredKnob == i)
+                        // Arc's PadWheel knobs: the pointer on any one grows them all, a held one shrinks (#1220).
+                        .scaleEffect(SpaceStyleControls.knobScale(i, hovered: hoveredKnob, dragging: draggingKnob))
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hoveredKnob != nil)
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: draggingKnob == i)
                         .onHover { inside in
                             if inside { hoveredKnob = i } else if hoveredKnob == i { hoveredKnob = nil }
@@ -266,6 +346,16 @@ private struct ColorPad: View {
                         .editorPointer(draggingKnob == i ? .grabbing : .grab)
                         .position(Self.point(for: stop, centre: centre))
                 }
+                // A scenario puts the pointer on a knob or takes it off (cra://debug?themeEditor=hoverKnob:<n>, -1 for none).
+                Color.clear.allowsHitTesting(false)
+                    .onReceive(NotificationCenter.default.publisher(for: SpaceStyleTick.debugSet)) { note in
+                        guard let k = note.userInfo?["hoverKnob"] as? Double else { return }
+                        hoveredKnob = k < 0 ? nil : Int(k)
+                        let scales = pad.key.prefix(3).indices.map {
+                            String(format: "%.2f", Double(SpaceStyleControls.knobScale($0, hovered: hoveredKnob, dragging: draggingKnob)))
+                        }
+                        CraLog.note("theme editor hover knob \(hoveredKnob.map(String.init) ?? "none"): scales=\(scales.joined(separator: ","))")
+                    }
                 VStack {
                     AppearanceToggles(appearance: $appearance).padding(.top, 24)
                     Spacer()
@@ -285,13 +375,32 @@ private struct ColorPad: View {
             // its own over the pad's, and a knob just placed often didn't move.
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { g in
+                    if draggingKnob == nil { pressedOnKnob = knob(at: g.startLocation, centre: centre) != nil }
                     let i = draggingKnob ?? grabbed(at: g.startLocation, centre: centre)
                     // SwiftUI re-reads pointer styles on moves, not drags: hold the closed hand.
                     if #available(macOS 15, *) { NSCursor.closedHand.set() }
                     draggingKnob = i
+                    // A press on a knob takes it; the colours move once the pointer does (#1330).
+                    guard SpaceColorWheel.pressMoves(onKnob: pressedOnKnob, from: g.startLocation, to: g.location) else { return }
+                    pressedOnKnob = false
                     place(handle: i, at: g.location, centre: centre)
                 }
-                .onEnded { _ in draggingKnob = nil })
+                .onEnded { g in
+                    // Where the dragged knob is drawn against where the pointer let go, for a scenario's
+                    // real drag (#1196): the knob was drawn from the saved hex and stopped short of the
+                    // pointer in the pad's middle.
+                    if let i = draggingKnob {
+                        let knobs = Self.points(pad, centre: centre)
+                        if knobs.indices.contains(i) {
+                            let off = hypot(knobs[i].x - g.location.x, knobs[i].y - g.location.y)
+                            let reach = hypot(g.location.x - centre.x, g.location.y - centre.y)
+                            CraLog.note(String(format: "theme editor drag: let go %.0f pt from the centre, knob %.0f pt from the pointer", reach, off))
+                        }
+                    }
+                    draggingKnob = nil
+                })
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { SpaceStyleTick.padFrame = $0 }
+            .onDisappear { SpaceStyleTick.padFrame = nil }
         }
     }
 
@@ -299,6 +408,15 @@ private struct ColorPad: View {
     private func grabbed(at p: CGPoint, centre: CGPoint) -> Int {
         let knobs = pad.stops.prefix(3).enumerated().map { i, stop in (centre: Self.point(for: stop, centre: centre), radius: CGFloat(i == 0 ? 22 : 13.5)) }
         return SpaceColorWheel.grabbedKnob(at: p, knobs: Array(knobs))
+    }
+
+    /// The knob under a press at `p`, nil on the empty pad.
+    private func knob(at p: CGPoint, centre: CGPoint) -> Int? {
+        SpaceColorWheel.knobUnder(p, knobs: drawnKnobs(centre: centre))
+    }
+
+    private func drawnKnobs(centre: CGPoint) -> [(centre: CGPoint, radius: CGFloat)] {
+        Self.points(pad, centre: centre).enumerated().map { i, point in (centre: point, radius: CGFloat(i == 0 ? 22 : 13.5)) }
     }
 
     private func padButton(_ symbol: String, label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
@@ -320,6 +438,15 @@ private struct ColorPad: View {
         pad.stops = SpaceColorWheel.placing(stops: pad.stops, handle: i, hue: angle, saturation: sat, wheel: pad.wheel)
     }
 
+    /// The knobs' centres: where the pointer left the colours, else where their hex puts them
+    /// (SpaceColorWheel.knobs, #1196).
+    static func points(_ pad: PadState, centre c: CGPoint) -> [CGPoint] {
+        SpaceColorWheel.knobs(pad.key, wheel: pad.wheel, held: pad.held).map { k in
+            let a = k.hue * .pi / 180, r = k.distance
+            return CGPoint(x: c.x + CGFloat(r * cos(a)), y: c.y + CGFloat(r * sin(a)))
+        }
+    }
+
     static func point(for stop: SpaceThemeBackdrop.Stop, centre c: CGPoint) -> CGPoint {
         let p = SpaceColorWheel.padHSB(stop)
         let a = p.hue * .pi / 180
@@ -329,9 +456,15 @@ private struct ColorPad: View {
 }
 
 /// Auto (sparkles), Light (sun) and Dark (moon) over the pad; the chosen one on a 32 pt tile.
+/// Under the pointer, as in Arc (#1220), a toggle gets the chosen one's tile and its glyph grows; its ink stays.
+/// The chosen glyph moves on its own as Arc's does (AppearanceGlyph).
 private struct AppearanceToggles: View {
     @Environment(\.editorInk) private var ink
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var appearance: WebsiteAppearance
+    @State private var hovered: WebsiteAppearance?
+
+    private static let toggles = [("auto", "sparkles"), ("light", "sun.max.fill"), ("dark", "moon.stars.fill")]
 
     var body: some View {
         HStack(spacing: 7.5) {
@@ -342,16 +475,83 @@ private struct AppearanceToggles: View {
     }
 
     private func toggle(_ value: WebsiteAppearance, symbol: String) -> some View {
-        Button { appearance = value } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 15, weight: .medium))
+        let chosen = appearance == value, hot = hovered == value
+        return Button { appearance = value } label: {
+            AppearanceGlyph(value: value == .automatic ? "auto" : value.rawValue, symbol: symbol, moving: chosen && !(ReduceMotion.forced ?? reduceMotion))
+                .scaleEffect(SpaceStyleControls.toggleGlyphScale(chosen: chosen, hovered: hot))
                 .frame(width: 32, height: 32)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ink.opacity(appearance == value ? 0.12 : 0)))
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(ink.opacity(SpaceStyleControls.toggleTileShown(chosen: chosen, hovered: hot) ? 0.12 : 0)))
                 .contentShape(Rectangle())
         }
+        .onHover { inside in hovered = inside ? value : nil }
         .accessibilityLabel(value.title)
         .accessibilityAddTraits(appearance == value ? .isSelected : [])
         .buttonStyle(SpaceStyleButtonStyle(opacity: appearance == value ? 0.8 : 0.55, enabled: appearance != value))
+    }
+}
+
+/// One appearance toggle's glyph. While it is the chosen one it moves as Arc's does (AppearanceGlyphMotion, #1220):
+/// Auto's sparkles and the moon's stars shrink and spring back in turn every 1.5 s, the sun turns. Each star is the
+/// symbol masked to the diamond through its four tips, scaled about its centre; the rest (the moon) is the symbol with
+/// those diamonds cut out. Auto's symbol is drawn flipped, as Arc's sparkles face.
+private struct AppearanceGlyph: View {
+    let value: String
+    let symbol: String
+    let moving: Bool
+    @State private var since = Date()
+
+    /// What a moving glyph does, for the readout.
+    static func motion(_ value: String) -> String {
+        value == "light" ? "turning" : AppearanceGlyphMotion.stars(value).isEmpty ? "still" : "twinkling"
+    }
+
+    var body: some View {
+        TimelineView(.animation(paused: !moving)) { context in
+            glyph(moving ? context.date.timeIntervalSince(since) : 0)
+        }
+        .onChange(of: moving) { _, now in if now { since = Date() } }
+    }
+
+    private var image: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 15, weight: .medium))
+            .scaleEffect(x: AppearanceGlyphMotion.mirrored(value) ? -1 : 1, y: 1)
+    }
+
+    @ViewBuilder private func glyph(_ t: Double) -> some View {
+        let stars = AppearanceGlyphMotion.stars(value)
+        if stars.isEmpty {
+            image.rotationEffect(.degrees(value == "light" ? AppearanceGlyphMotion.sunAngle(at: t) : 0))
+        } else {
+            ZStack {
+                image.mask(StarDiamonds(stars: stars, cutOut: true).fill(style: FillStyle(eoFill: true)))
+                ForEach(stars.indices, id: \.self) { i in
+                    image.mask(StarDiamonds(stars: [stars[i]], cutOut: false))
+                        .scaleEffect(AppearanceGlyphMotion.scale(stars[i], at: t),
+                                     anchor: UnitPoint(x: stars[i].centreX, y: stars[i].centreY))
+                }
+            }
+        }
+    }
+}
+
+/// The diamonds through stars' tips (a little larger, for their soft edges), or the whole rect with them cut out.
+private struct StarDiamonds: Shape {
+    let stars: [AppearanceGlyphMotion.Star]
+    let cutOut: Bool
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        if cutOut { path.addRect(rect) }
+        for s in stars {
+            let cx = rect.minX + s.centreX * rect.width, cy = rect.minY + s.centreY * rect.height
+            let hx = s.halfWidth * rect.width * 1.1, hy = s.halfHeight * rect.height * 1.1
+            path.addLines([CGPoint(x: cx, y: cy - hy), CGPoint(x: cx + hx, y: cy), CGPoint(x: cx, y: cy + hy),
+                           CGPoint(x: cx - hx, y: cy)])
+            path.closeSubpath()
+        }
+        return path
     }
 }
 
@@ -362,8 +562,18 @@ private struct AppearanceToggles: View {
 private struct WaveSlider: View {
     @Environment(\.editorInk) private var ink
     @Binding var value: Double
+    /// Off with no colour on the pad, as Arc has it: the whole wave one light tone, nothing lit, no thumb, no drag
+    /// (SpaceStyleControls.disabledLook, #1214).
+    var enabled = true
     @State private var hovered = false
     @State private var dragging = false
+
+    private var off: SpaceStyleControls.DisabledLook { SpaceStyleControls.disabledLook(lightCard: ink == .black) }
+
+    /// What `cra://debug?themeEditor=look` reads: the wave one tone or lit up to the thumb (#1214).
+    private var look: String {
+        enabled ? "wave lit to the thumb" : String(format: "wave one tone %.2f on track %.2f", off.wave, off.track)
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -380,25 +590,37 @@ private struct WaveSlider: View {
             let style = StrokeStyle(lineWidth: SpaceStyleControls.waveLine, lineCap: .round, lineJoin: .round)
             let thumb = SpaceStyleControls.thumbSize(value: value, held: hovered || dragging)
             ZStack(alignment: .leading) {
-                Capsule().fill(ink.opacity(0.1)).frame(height: 15)
-                wave.stroke(ink.opacity(ink == .black ? 0.12 : 0.25), style: style)
-                // Arc's light card draws the lit wave at about half black (130 on 237), its dark one brighter.
-                wave.stroke(ink.opacity(ink == .black ? 0.36 : 0.75), style: style).mask(Rectangle().frame(width: x).frame(maxWidth: .infinity, alignment: .leading))
-                Capsule().fill(.white).frame(width: thumb.width, height: thumb.height).position(x: x, y: h / 2)
-                    .animation(.spring(response: SpaceStyleControls.heldSpring.response, dampingFraction: SpaceStyleControls.heldSpring.damping),
-                               value: hovered || dragging)
+                Capsule().fill(ink.opacity(enabled ? 0.1 : off.track)).frame(height: 15)
+                if enabled {
+                    wave.stroke(ink.opacity(ink == .black ? 0.12 : 0.25), style: style)
+                    // Arc's light card draws the lit wave at about half black (130 on 237), its dark one brighter.
+                    wave.stroke(ink.opacity(ink == .black ? 0.36 : 0.75), style: style).mask(Rectangle().frame(width: x).frame(maxWidth: .infinity, alignment: .leading))
+                } else {
+                    wave.stroke(ink.opacity(off.wave), style: style)
+                }
+                if enabled {
+                    Capsule().fill(.white).frame(width: thumb.width, height: thumb.height).position(x: x, y: h / 2)
+                        .animation(.spring(response: SpaceStyleControls.heldSpring.response, dampingFraction: SpaceStyleControls.heldSpring.damping),
+                                   value: hovered || dragging)
+                }
             }
             .contentShape(Rectangle())
             .onHover { hovered = $0 }
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { g in
+                    guard enabled else { return }
                     dragging = true
                     value = min(max((g.location.x - inset) / (w - 2 * inset), 0), 1)
                 }
                 .onEnded { _ in dragging = false })
+            // Last, over the content shape and the drag: before them, the shape made the slider take a drag again (#1214).
+            .allowsHitTesting(enabled)
         }
         .onChange(of: value) { old, new in
             if SpaceStyleControls.ticks(from: old, to: new, step: SpaceStyleControls.intensityStep) { SpaceStyleTick.play() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: SpaceStyleTick.debugSet)) { note in
+            if note.userInfo?["look"] != nil { CraLog.note("theme editor slider: \(look)") }
         }
     }
 }
@@ -410,7 +632,24 @@ enum SpaceStyleTick {
     static var count = 0
     /// Swatches, + and − a scenario has pressed, numbering its "theme editor pad" lines.
     static var padPresses = 0
+    /// The open pad's frame in its window (SwiftUI's global space, top-left), where scenario.sh's
+    /// `drag theme-pad` aims a real drag (cra://debug?themePadPoint=<dx>,<dy>, #1196).
+    static var padFrame: CGRect?
+    /// The slider's and the dial's frames the same way, where `drag theme-slider` and `drag theme-dial` aim (#1214).
+    static var sliderFrame: CGRect?
+    static var dialFrame: CGRect?
     static let debugSet = Notification.Name("CraDebugThemeEditorSet")
+    /// Whether the slider and the dial are on and the intensity and grain of the theme the editor shows, for
+    /// "theme editor <control> <v>: … controls=on|off intensity=… noise=…" (#1214).
+    static var controlsOn = true
+    static var shownIntensity = 0.0
+    static var shownNoise = 0.0
+
+    static func shown(_ theme: SpaceTheme, controls: Bool) {
+        controlsOn = controls
+        shownIntensity = theme.intensity
+        shownNoise = theme.noise
+    }
 
     static func play() {
         count += 1
@@ -424,7 +663,31 @@ private struct GrainDial: View {
     @Environment(\.editorInk) private var ink
     @Binding var value: Double
     @Binding var texture: SpaceThemeTexture
+
+    /// Off with no colour on the pad, as Arc has it: an empty ring, every dot one light tone, no knob, no turn
+    /// (SpaceStyleControls.disabledLook, #1214).
+    var enabled = true
     private let count = 24
+
+    private var off: SpaceStyleControls.DisabledLook { SpaceStyleControls.disabledLook(lightCard: ink == .black) }
+
+    /// What `cra://debug?themeEditor=look` reads: an empty ring or the grain with its dots lit to the knob (#1214).
+    /// At no grain, Arc's own empty ring with every dot unlit, the knob still on it (#1304).
+    private var look: String {
+        guard enabled else { return String(format: "empty ring %.2f, dots one tone %.2f", off.ring, off.dots) }
+        return centre == .grain ? "grain disc, dots lit to the knob"
+            : String(format: "no grain: empty ring %.2f, dots one tone %.2f, knob", SpaceStyleControls.emptyRingTone, SpaceStyleControls.unlitDotTone)
+    }
+
+    private var centre: SpaceStyleControls.DialCentre { SpaceStyleControls.dialCentre(noise: value) }
+
+    private func dotTone(_ i: Int) -> Double {
+        guard enabled else { return off.dots }
+        return SpaceStyleControls.dotLit(i, of: count, noise: value) ? SpaceStyleControls.litDotTone : SpaceStyleControls.unlitDotTone
+    }
+
+    /// Inside the dial's 41 pt centre.
+    static func onCentre(_ p: CGPoint, _ c: CGPoint) -> Bool { hypot(p.x - c.x, p.y - c.y) <= 20.5 }
 
     var body: some View {
         GeometryReader { geo in
@@ -434,7 +697,7 @@ private struct GrainDial: View {
                 ForEach(0..<count, id: \.self) { i in
                     let a = Double(i) / Double(count) * 2 * .pi - .pi / 2
                     Circle()
-                        .fill(ink.opacity(Double(i) / Double(count) <= value ? 0.55 : 0.18))
+                        .fill(ink.opacity(dotTone(i)))
                         .frame(width: 3.5, height: 3.5)
                         .position(x: c.x + 34 * cos(a), y: c.y + 34 * sin(a))
                 }
@@ -457,20 +720,26 @@ private struct GrainDial: View {
                 let choices = SpaceThemeTexture.allCases
                 if let current = choices.firstIndex(of: texture) { texture = choices[(current + 1) % choices.count] }
             })
+            // Last, as on the slider: before the shape and the drag it let the dial turn (#1214).
+            .allowsHitTesting(enabled)
         }
         // Arc's dial ticks as the grain crosses each fifth.
         .onChange(of: value) { old, new in
             if SpaceStyleControls.ticks(from: old, to: new, step: SpaceStyleControls.grainStep) { SpaceStyleTick.play() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: SpaceStyleTick.debugSet)) { note in
+            if note.userInfo?["look"] != nil { CraLog.note("theme editor dial: \(look)") }
+        }
     }
 }
 
-/// The dial's face: the theme's grain texture at the chosen strength.
+/// The dial's face: the theme's texture at the chosen strength.
 private struct NoiseDisc: View {
     let amount: Double
     let texture: SpaceThemeTexture
+
     var body: some View {
-        Rectangle().fill(ImagePaint(image: Image(nsImage: NoiseTexture.image(for: texture)), scale: 0.5)).opacity(0.15 + 0.6 * amount)
+        Rectangle().fill(ImagePaint(image: Image(nsImage: NoiseTexture.knob(texture)), scale: NoiseTexture.knobScale(texture))).opacity(0.15 + 0.6 * amount)
     }
 }
 

@@ -48,7 +48,7 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
         let velocity = pan.velocity(in: view)
         switch pan.name {
         case Name.bar:
-            // Sideways for the neighbouring tab, upwards for the tab row (from the bar's left
+            // Sideways for the tab beside, upwards for the new tab drawer (from the bar's left
             // end, the previous tab: `MobileSwipe.barDrag`).
             return !isSearching && switcher == nil && shownPage != nil && (abs(velocity.x) > abs(velocity.y) || velocity.y < 0)
         case Name.page:
@@ -108,15 +108,6 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
         return rooms
     }
 
-    // MARK: Along the bar: the neighbouring tab
-
-    private func neighbour(_ step: Int) -> MobileTab? {
-        let tabs = store.rowTabs
-        guard let current = store.selected, let index = tabs.firstIndex(where: { $0.id == current.id }),
-              tabs.indices.contains(index + step) else { return nil }
-        return tabs[index + step]
-    }
-
     /// A drag up from the bar: the page shrinks towards its card under the finger, and letting
     /// go settles into the tab row or back into the page.
     private func barDraggedUp(_ pan: UIPanGestureRecognizer) {
@@ -147,13 +138,14 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
         }
     }
 
-    /// A drag up that starts on the tab button (#537), Arc Search's flick: the tab looked at
-    /// before this one comes out of the button's front card in the hand, while the page on screen
-    /// drops into a card and shrinks into the bottom-left; letting go puts that page into the
-    /// button and the new tab into the page's place. The next flick comes back.
+    /// A drag up that starts on the tab button (#537), Arc Search's flick: the tab in the button's
+    /// front card comes out of it in the hand, while the page on screen drops into a card and
+    /// shrinks into the bottom-left; letting go puts that page into the button's front card, just
+    /// before the new tab in the row (`MobileTabsDocument.flick(to:now:)`), and the new tab into
+    /// the page's place. The next flick comes back.
     private func barFlickedUp(_ pan: UIPanGestureRecognizer, to target: MobileTab) {
         let up = -pan.translation(in: view).y
-        let origin = bar.tabsButton.frontCard(in: view)
+        let origin = bar.tabsButton.card(.front, in: view)
         let full = view.bounds
         let area = tabArea
         let barTop = area.maxY
@@ -186,6 +178,14 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
             let scale = 1 + (fit - 1) * l
             oldShot.transform = CGAffineTransform(scaleX: scale, y: scale)
         }
+        // A private page blurs on its way to the button, its picture and its card's fill going as it does, so it
+        // lands as the button's blurred card is: blur over a clear card.
+        func frostOld(_ amount: CGFloat) {
+            guard let oldCard = flick.oldCard else { return }
+            oldCard.frostAmount = amount
+            flick.oldShot?.alpha = 1 - amount
+            oldCard.backgroundColor = UIColor.systemBackground.withAlphaComponent(1 - amount)
+        }
         func placeOld(_ progress: CGFloat, lift: CGFloat? = nil, intoButton: Bool = false) {
             guard let oldCard = flick.oldCard else { return }
             let p = max(0, min(1, progress))
@@ -193,14 +193,14 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
             // Size and center rather than frame: a frame set on a rotated view is measured as the
             // rotated bounding box, which would shrink it.
             if intoButton {
-                oldCard.bounds = CGRect(origin: .zero, size: origin.size)
-                oldCard.center = CGPoint(x: origin.midX, y: origin.midY)
-                oldCard.layer.cornerRadius = 5
+                let front = bar.tabsButton.pose(.front, in: view)
+                oldCard.setPose(front)
+                oldCard.layer.cornerRadius = front.cornerRadius
                 oldCard.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner,
                                                .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-                oldCard.transform = CGAffineTransform(rotationAngle: MobileMotion.frontCardTilt)
                 // The whole page, shrunk into the small card, as the button's picture will be.
                 fitOld(1)
+                frostOld(flick.leavingIncognito ? 1 : 0)
             } else {
                 // Ease out: the drop off the page is quick to start and settles softly.
                 let raised = MobileMotion.easeOut(l)
@@ -215,6 +215,8 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
                                                .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
                 oldCard.transform = .identity
                 fitOld(raised)
+                // A private page blurs on its way to the button.
+                frostOld(flick.leavingIncognito ? p : 0)
             }
         }
         func place(_ progress: CGFloat, at drag: CGPoint = .zero) {
@@ -246,21 +248,23 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
             flickCard?.bounds = CGRect(origin: .zero, size: size)
             flickCard?.center = center
             flickCard?.layer.cornerRadius = 5 + 17 * p
+            // A private tab comes into focus as it grows out of the button.
+            flickCard?.frostAmount = flick.arrivingIncognito ? 1 - p : 0
         }
         switch pan.state {
         case .began:
             // Anything left of an interrupted settle goes before this card does.
             flick.startGesture()
             dropFlickHandoff()
-            swipeNeighbourCard?.removeFromSuperview()
-            swipeNeighbourCard = nil
             // The tab on screen keeps its picture up to date, taken before the card covers it, and
             // the card shows that same picture. Right after a switch the page has not drawn: its
             // picture would be black, so the tab's stored one stands in.
             let drawn = CACurrentMediaTime() - pageShownAt > MobileMotion.pageDrawDelay
             if drawn { capturePageSnapshot() }
             // The front card hands its tab to the flick: the slot is left empty underneath it.
-            bar.tabsButton.setFrontEmpty(true)
+            if store.buttonPreview.first?.id == target.id { bar.tabsButton.setOut(.front) }
+            flick.leavingIncognito = shownPage.flatMap { page in store.tabs.first { $0.id == page.tabID } }?.isIncognito ?? false
+            flick.arrivingIncognito = target.isIncognito
             let card = UIView()
             // Purely a picture: it sits over the bar after the drop, and must not eat the next
             // swipe on the tab button while it settles.
@@ -384,23 +388,26 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
                 landing?.layer.removeAnimation(forKey: UIView.flickLandingKey)
                 self.flick.incoming = false
                 self.pageContainer.clipsToBounds = false
+                var left: UUID?
                 if switches, self.store.tabs.contains(where: { $0.id == target.id }) {
                     // The incoming card's last frame is the whole screen, edge to edge (its transform
                     // first: a frame set through a transform is not the frame it gets).
                     picture?.transform = .identity
                     picture?.frame = full
                     picture?.layer.cornerRadius = 0
-                    self.store.bringToFront(target.id)
+                    left = self.shownPage?.tabID
+                    self.store.flick(to: target.id)
                     self.show(target)
                     self.refreshTabStack()
                 }
                 // The front card is the page left behind now, or the same one again.
-                self.bar.tabsButton.setFrontEmpty(false)
+                self.bar.tabsButton.setOut(nil)
                 self.pageContainer.transform = .identity
                 self.pageContainer.isHidden = false
-                if switches, let card = self.flick.oldCard {
+                if switches, let card = self.flick.oldCard, left != nil, left == self.store.buttonPreview.first?.id {
                     // The card becomes the button's picture itself, so nothing is swapped under
-                    // it: no snapshot to render, nothing to go blank or black.
+                    // it: no snapshot to render, nothing to go blank or black. Only when the page
+                    // left behind is the tab to the new page's left, the one the button shows.
                     self.bar.tabsButton.keepFrontCard(card)
                     self.flick.oldCard = nil
                 } else {
@@ -447,7 +454,7 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
                     let corner = picture.layer.cornerRadius
                     let card: UIView
                     if liveIncoming {
-                        store.bringToFront(target.id)
+                        store.flick(to: target.id)
                         show(target)
                         pageContainer.isHidden = false
                         flick.incoming = true
@@ -464,6 +471,16 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
                         velocity: MobileMotion.flickLaunch(velocity: pan.velocity(in: view)),
                         angle: angle, spin: spin, scale: scale)
                     card.bounds = CGRect(origin: .zero, size: full.size)
+                    // A private tab's blur, where the hand left it, comes off as it lands.
+                    if flick.arrivingIncognito {
+                        let frost = picture.frostAmount
+                        UIView.performWithoutAnimation { card.frostAmount = frost }
+                        UIView.animate(withDuration: MobileMotion.flickButtonFlight, delay: 0, options: [.curveEaseOut]) {
+                            card.frostAmount = 0
+                        } completion: { _ in
+                            card.dropFrost()
+                        }
+                    }
                     // One smooth arc on the hand's own throw, its lean letting go and a small
                     // overshoot in size, worked out ahead and played by the render server: the
                     // page arriving meanwhile cannot make it stutter.
@@ -569,11 +586,16 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
             // is the one read and nothing of it is left frozen over the page.
             flick.end?()
             flick.end = nil
+            // And a page swipe's picture still over the page: the page is in hand again.
+            endPageSwipe()
             let at = pan.location(in: bar), moved = pan.translation(in: bar)
             let startedAt = barSwipeStart ?? CGPoint(x: at.x - moved.x, y: at.y - moved.y)
             barSwipeStart = nil
-            let zone = MobileBottomBar.previousTabZone(in: bar.bounds.size, safeBottom: bar.bounds.height - MobileBottomBar.height)
-            let pullZone = MobileBottomBar.searchPullZone(in: bar.bounds.size, safeBottom: bar.bounds.height - MobileBottomBar.height)
+            barSwipeStartedAt = startedAt
+            let zone = MobileBottomBar.previousTabZone(in: bar.bounds.size, safeBottom: bar.bounds.height - MobileBottomBar.height,
+                                                       sides: bar.sides)
+            let pullZone = MobileBottomBar.searchPullZone(in: bar.bounds.size, safeBottom: bar.bounds.height - MobileBottomBar.height,
+                                                          sides: bar.sides)
             let previous = store.previousTab
             let drag = MobileSwipe.barDrag(velocity: pan.velocity(in: view), startsInPreviousTabZone: zone.contains(startedAt),
                                            hasPreviousTab: previous != nil, startsInSearchPullZone: pullZone.contains(startedAt))
@@ -584,80 +606,7 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
         if barSwipePullsSearch { return barPulledUp(pan) }
         if let target = barSwipeTarget { return barFlickedUp(pan, to: target) }
         if barSwipeOpensRow { return barDraggedUp(pan) }
-        let width = view.bounds.width, gap: CGFloat = 20
-        var x = pan.translation(in: view).x
-        // Dragging right brings the older tab in from the left.
-        let step = x > 0 ? -1 : 1
-        let tab = neighbour(step)
-        if tab == nil { x /= 3 }
-        switch pan.state {
-        case .began:
-            captureSnapshot()
-            showSwapBackdrop(for: shownPage)
-            swipeNeighbourCard?.removeFromSuperview()
-            swipeNeighbourCard = nil
-        case .changed:
-            if swipeNeighbourStep != step || swipeNeighbourCard == nil {
-                swipeNeighbourCard?.removeFromSuperview()
-                swipeNeighbourCard = nil
-                swipeNeighbourStep = step
-                if let tab {
-                    let top = view.safeAreaInsets.top
-                    let background = pageBackground(for: tab.id)
-                    let card = UIView(frame: view.bounds)
-                    card.backgroundColor = background
-                    card.clipsToBounds = true
-                    let content = UIImageView(image: store.snapshot(tab.id))
-                    content.backgroundColor = background
-                    content.contentMode = .scaleAspectFill
-                    content.clipsToBounds = true
-                    // The page's content sits below its band and runs on under the bar, as the
-                    // page it becomes will.
-                    content.frame = restingPageViewFrame
-                    card.addSubview(content)
-                    // The incoming tab already has its band at full height: only the tab row
-                    // animates the band's size.
-                    if let colour = bandColour(for: tab) {
-                        let band = UIView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: top))
-                        band.backgroundColor = colour
-                        band.autoresizingMask = [.flexibleWidth]
-                        card.addSubview(band)
-                    }
-                    view.insertSubview(card, aboveSubview: pageContainer)
-                    swipeNeighbourCard = card
-                }
-            }
-            pageContainer.transform = CGAffineTransform(translationX: x, y: 0)
-            swipeNeighbourCard?.frame = view.bounds.offsetBy(dx: x + CGFloat(step) * (width + gap), dy: 0)
-        case .ended, .cancelled:
-            let chosen = pan.state == .ended
-                ? MobileSwipe.tabStep(translation: pan.translation(in: view).x, velocity: pan.velocity(in: view).x, width: width,
-                                      hasOlder: neighbour(-1) != nil, hasNewer: neighbour(1) != nil) : 0
-            let picture = swipeNeighbourCard
-            let target = chosen == 0 ? nil : neighbour(chosen)
-            UIView.animate(withDuration: 0.38, delay: 0, usingSpringWithDamping: 0.92, initialSpringVelocity: 0, options: [.allowUserInteraction]) {
-                if target != nil {
-                    self.pageContainer.transform = CGAffineTransform(translationX: -CGFloat(chosen) * (width + gap), y: 0)
-                    picture?.frame = self.view.bounds
-                } else {
-                    self.pageContainer.transform = .identity
-                    picture?.frame = self.view.bounds.offsetBy(dx: CGFloat(self.swipeNeighbourStep) * (width + gap), dy: 0)
-                }
-            } completion: { _ in
-                if let target {
-                    self.store.select(target.id)
-                    self.show(target)
-                    self.layoutChrome()
-                    self.refreshTabStack()
-                    UISelectionFeedbackGenerator().selectionChanged()
-                }
-                self.pageContainer.transform = .identity
-                picture?.removeFromSuperview()
-                if self.swipeNeighbourCard === picture { self.swipeNeighbourCard = nil }
-                self.hideSwapBackdrop()
-            }
-        default: break
-        }
+        barSwipedAlong(pan)
     }
 
     /// A drag up from the pill (#623), Arc Search's way to search: the sheet comes out of the
@@ -667,6 +616,11 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
         let up = max(0, -pan.translation(in: view).y)
         switch pan.state {
         case .began:
+            // The drawer belongs to the bar: its material takes the drawer's colour at once, and
+            // the plus waits in the bar's top edge until the finger lets go.
+            drawer.growsFromBar = true
+            drawer.fieldHold = .closed
+            setDrawerMaterial(true)
             prepareSearchSheet(incognito: store.selected?.isIncognito ?? false)
             searchPull = 0
             UIView.performWithoutAnimation {
@@ -678,95 +632,22 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
         case .changed:
             searchPull = up
             layoutChrome()
+            bar.layoutIfNeeded()
             sheet.layoutIfNeeded()
+            // The drag's last frame, for `-CraTraceNewTabDrawer`.
+            traceNewTabDrawerDrag()
         case .ended, .cancelled:
             barSwipePullsSearch = false
-            if pan.state == .ended, MobileSwipe.searchPullOpens(dragUp: up, velocityUp: -pan.velocity(in: view).y) {
-                setSearching(true)
+            let velocity = pan.velocity(in: view).y
+            if pan.state == .ended, MobileSwipe.searchPullOpens(dragUp: up, velocityUp: -velocity) {
+                setSearching(true, releaseVelocity: velocity)
             } else {
+                drawer.fieldHold = .none
+                setDrawerMaterial(false)
                 searchPull = nil
-                animateChrome(duration: 0.3, options: .curveEaseOut)
+                animateChrome(duration: MobileSearchMotion.settleDuration, options: .curveEaseInOut)
             }
         default: break
-        }
-    }
-
-    // MARK: Across the page: back, forward, and the tab itself
-
-    private var canReopenSwipedTab: Bool {
-        tabArchivedBySwipe.map { id in store.archived.contains { $0.id == id } } ?? false
-    }
-
-    @objc func pageSwiped(_ pan: UIPanGestureRecognizer) {
-        guard let page = shownPage else { return }
-        let width = view.bounds.width
-        let x = pan.translation(in: view).x
-        func outcome(_ translation: CGFloat, _ velocity: CGFloat) -> MobileSwipe.Navigation {
-            MobileSwipe.navigation(translation: translation, velocity: velocity, width: width, canGoBack: page.webView.canGoBack,
-                                   canGoForward: page.webView.canGoForward, hasOtherTab: store.tabs.count > 1,
-                                   canReopenTab: canReopenSwipedTab)
-        }
-        switch pan.state {
-        case .changed:
-            // Follows the finger where the swipe leads somewhere, and drags its feet where it doesn't.
-            let leads = outcome(x > 0 ? width : -width, 0) != .none
-            pageContainer.transform = CGAffineTransform(translationX: leads ? x : x / 4, y: 0)
-            if pageContainer.transform != .identity { showSwapBackdrop(for: page) }
-        case .ended, .cancelled:
-            let decided = pan.state == .ended ? outcome(x, pan.velocity(in: view).x) : .none
-            guard decided != .none else {
-                UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0, options: []) {
-                    self.pageContainer.transform = .identity
-                } completion: { _ in
-                    self.hideSwapBackdrop()
-                }
-                return
-            }
-            let away: CGFloat = x > 0 ? width : -width
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut]) {
-                self.pageContainer.transform = CGAffineTransform(translationX: away, y: 0)
-            } completion: { _ in
-                self.finishPageSwipe(decided, from: away)
-            }
-        default: break
-        }
-    }
-
-    private func finishPageSwipe(_ navigation: MobileSwipe.Navigation, from away: CGFloat) {
-        guard let page = shownPage else { return }
-        switch navigation {
-        case .back: page.webView.goBack()
-        case .forward: page.webView.goForward()
-        case .archiveTab:
-            let id = page.tabID
-            page.webView.removeFromSuperview()
-            page.delegate = nil
-            shownPage = nil
-            store.archive(id)
-            tabArchivedBySwipe = id
-            if let tab = store.selected { show(tab) }
-            refreshTabStack()
-        case .reopenTab:
-            if let id = tabArchivedBySwipe {
-                captureSnapshot()
-                store.restore(id)
-                tabArchivedBySwipe = nil
-                if let tab = store.selected { show(tab) }
-                refreshTabStack()
-            }
-        case .none: break
-        }
-        // What comes next arrives from the side the old page left to. The floor under it takes
-        // the arriving page's colour, if it is another tab.
-        showSwapBackdrop(for: shownPage)
-        pageContainer.transform = CGAffineTransform(translationX: -away * 0.3, y: 0)
-        pageContainer.alpha = 0
-        UIView.animate(withDuration: 0.28, delay: 0, options: [.curveEaseOut]) {
-            self.pageContainer.transform = .identity
-            self.pageContainer.alpha = 1
-        } completion: { _ in
-            self.hideSwapBackdrop()
         }
     }
 
@@ -782,22 +663,37 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
             sheetDragTrace = (0, 0)
             let start = max(0, bar.frame.minY - sheet.frame.minY)
             sheetDragStartPull = start
-            setSearching(false, keepingPull: MobileSwipe.sheetDragDownPull(startPull: start, dragDown: down))
+            // The field stays open, full size, while the drawer is dragged down; it only shrinks
+            // into the pill once the finger lets go and the close starts.
+            drawer.fieldHold = .open
+            setSearching(false, keepingPull: MobileSwipe.sheetDragDownPull(startPull: start, dragDown: down),
+                          deferDrawerMaterial: true)
         case .changed:
             guard let start = sheetDragStartPull else { return }
             searchPull = MobileSwipe.sheetDragDownPull(startPull: start, dragDown: down)
             layoutChrome()
+            bar.layoutIfNeeded()
             sheet.layoutIfNeeded()
+            traceNewTabDrawerDrag()
             traceSheetDrag()
         case .ended, .cancelled:
             sheetDragTraceView.accessibilityValue = "under the keyboard \(sheetDragTrace.hidden) of \(sheetDragTrace.frames)"
             guard sheetDragStartPull != nil else { return }
             sheetDragStartPull = nil
+            drawer.fieldHold = .none
             if pan.state == .ended, !MobileSwipe.sheetDragDownCloses(dragDown: down, velocityDown: pan.velocity(in: view).y) {
                 setSearching(true)
             } else {
+                // Let go: the word and the drawer's incognito fade together.
+                sheet.hideIncognitoLabel()
+                restoreBarIncognito()
+                // The colour only goes back to the bar's material once the finger is off and the
+                // drawer is closing.
+                if drawer.growsFromBar { setDrawerMaterial(false) }
                 searchPull = nil
-                animateChrome(duration: 0.3, options: .curveEaseOut)
+                // Let go of a drag down, the drawer falls the rest of the way on a short spring
+                // with a small overshoot as it settles into the bar.
+                animateChrome(spring: MobileNewTabDrawer.bounce)
             }
         default: break
         }
@@ -870,7 +766,7 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
     @objc func menuHeld(_ hold: UILongPressGestureRecognizer) {
         guard hold.state == .began, let address = shareableAddress, let url = URL(string: address) else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        let share = UIActivityViewController(activityItems: pageShareItems(url), applicationActivities: nil)
         share.popoverPresentationController?.sourceView = bar.menuButton
         present(share, animated: true)
     }

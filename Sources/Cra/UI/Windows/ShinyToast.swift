@@ -42,8 +42,6 @@ final class ShinyToast {
     static let glyphGap: CGFloat = 14.5
 
     static let height: CGFloat = 42
-    static let topInset: CGFloat = 8
-    static let trailingInset: CGFloat = 9
     static let padding: CGFloat = 12
     static let cornerRadius: CGFloat = 10
     /// Room around the pill in its panel, so the spring's overshoot isn't clipped.
@@ -99,6 +97,12 @@ final class ShinyToast {
     var isTappable: Bool { isShown && onTap != nil }
     /// The text colour: the button is a wash of it.
     private var buttonTint = NSColor.black
+    /// What show(…) was given besides the text, for follow(page:in:) to lay the toast out again in a window that
+    /// cuts it more or less, and the toast's width before the window cuts it.
+    /// The key cap the toast shows now, with the words after it (WindowFullscreenEscape's "again" hint, #1398).
+    private(set) var keyCap: (keys: String, after: String)?
+    private var colors: Colors?
+    private var wantedWidth: CGFloat = 0
 
     init() {
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 140, height: Self.height),
@@ -162,6 +166,10 @@ final class ShinyToast {
     }
 
     var isShown: Bool { panel.parent != nil }
+    /// What the toast says now (`cra://debug?toastShown`).
+    private(set) var text = ""
+    /// The pill on the screen, without the panel's margin (`cra://debug?toastFrame`).
+    var frame: NSRect { panel.frame.insetBy(dx: Self.margin, dy: Self.margin) }
 
     /// A click on the middle of the pill through the event queue, as the pointer's (cra://debug?clickToast=1,
     /// scenario background-tab-toast). False when no toast is up to take it.
@@ -175,14 +183,145 @@ final class ShinyToast {
     /// toggles included; one that goes on its time isn't moved.
     func follow(page: NSRect, in window: NSWindow) {
         guard isShown, persistent, panel.parent === window else { return }
-        let size = pill.bounds.size
-        let local = NSRect(x: page.maxX - Self.trailingInset - size.width, y: page.maxY - Self.topInset - size.height,
-                           width: size.width, height: size.height)
+        let local = ToastPlacement.frame(size: CGSize(width: wantedWidth, height: pill.bounds.height), page: page,
+                                         window: NSRect(origin: .zero, size: window.frame.size))
+        // The window cuts it more or less than before: laid out again, its text ending in "…" or whole again.
+        if local.width != pill.bounds.width, let colors { return layOut(page: page, in: window, colors: colors) }
         panel.setFrame(window.convertToScreen(local.insetBy(dx: -Self.margin, dy: -Self.margin)), display: false)
     }
 
     /// Shows `text` at the top right of `page` (window coordinates) over `window`'s pages.
     typealias Colors = (top: NSColor, bottom: NSColor, outline: NSColor, text: NSColor)
+
+    /// Lays out what show(…) was given at the top right of `page` in `window`, cut to the window when the toast is
+    /// wider (ToastPlacement), its text then ending in "…".
+    private func layOut(page: NSRect, in window: NSWindow, colors: Colors) {
+        let closeRoom = persistent ? Self.closeGap + Self.closeSize : 0
+        let glyph = action?.symbol
+        let measure = { (t: String, f: NSFont) in ceil((t as NSString).size(withAttributes: [.font: f]).width) }
+        let capWidth = keyCap.map { measure($0.keys, Self.capFont) + 2 * Self.capPadding }
+        let afterWidth = keyCap.map { measure($0.after, Self.font) } ?? 0
+        let lead = measure(text, Self.font)
+        // A cap that starts the toast (Arc's "[⎋] again to exit fullscreen") sits as far in from the pill's left edge as
+        // from its top and bottom, with no gap before it.
+        // capLead: from the text's start (`padding` in) to the cap.
+        let capLead = lead > 0 ? lead + Self.capGap : (Self.height - Self.capHeight) / 2 - Self.padding
+        let textWidth = capWidth.map { capLead + $0 + Self.capGap + afterWidth } ?? lead
+        let buttonWidth = glyph != nil ? Self.glyphButton.width
+            : action.map { ceil(($0.title as NSString).size(withAttributes: [.font: Self.buttonFont]).width) + 2 * Self.buttonPadding }
+        let secondWidth = self.second.map { ceil(($0.title as NSString).size(withAttributes: [.font: Self.buttonFont]).width) + 2 * Self.buttonPadding }
+        let secondRoom = secondWidth.map { $0 + Self.buttonSpacing } ?? 0
+        let height = glyph != nil ? Self.glyphHeight : Self.height
+        wantedWidth = glyph != nil ? Self.glyphPadding + textWidth + Self.glyphGap + Self.glyphButton.width + Self.glyphPadding
+            : textWidth + 2 * Self.padding + (buttonWidth.map { $0 + Self.buttonGap - Self.padding + (Self.height - Self.buttonHeight) / 2 } ?? 0)
+                + secondRoom + closeRoom
+        // At the top right of what the window shows of the page, which runs past its edge beside the Library, and cut to
+        // the window when it is wider: `cut` comes off the text, which then ends in "…".
+        let local = ToastPlacement.frame(size: CGSize(width: wantedWidth, height: height), page: page,
+                                         window: NSRect(origin: .zero, size: window.frame.size))
+        let width = local.width, cut = wantedWidth - local.width
+        panel.setFrame(window.convertToScreen(local.insetBy(dx: -Self.margin, dy: -Self.margin)), display: false)
+        let scale = window.backingScaleFactor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // Anchored at the top centre, where Arc's toast grows from.
+        pill.anchorPoint = CGPoint(x: 0.5, y: 1)
+        pill.bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        pill.position = CGPoint(x: Self.margin + width / 2, y: Self.margin + height)
+        // Top to bottom (a layer's y runs up).
+        pill.colors = [colors.bottom.cgColor, colors.top.cgColor]
+        pill.borderColor = colors.outline.cgColor
+        label.foregroundColor = colors.text.cgColor
+        label.contentsScale = scale
+        label.string = text
+        let lineHeight = ceil(Self.font.ascender - Self.font.descender)
+        let textX = glyph != nil ? Self.glyphPadding : Self.padding
+        label.frame = cut > 0 ? CGRect(x: textX, y: (height - lineHeight) / 2, width: ToastPlacement.texts([textWidth], cut: cut)[0], height: lineHeight)
+            : CGRect(x: buttonWidth == nil ? 0 : textX, y: (height - lineHeight) / 2, width: buttonWidth == nil ? width : textWidth, height: lineHeight)
+        // An uncut toast's text is drawn as before.
+        label.truncationMode = cut > 0 ? .end : .none
+        labelAfter.truncationMode = label.truncationMode
+        cap.isHidden = keyCap == nil
+        capLabel.isHidden = keyCap == nil
+        labelAfter.isHidden = keyCap == nil
+        if let keyCap, let capWidth {
+            // Cut, the words after the cap give up their width first, then the words before it.
+            let kept = ToastPlacement.texts([lead, afterWidth], cut: cut)
+            label.alignmentMode = .left
+            label.frame = CGRect(x: Self.padding, y: (height - lineHeight) / 2, width: kept[0], height: lineHeight)
+            cap.frame = CGRect(x: Self.padding + capLead - (lead - kept[0]), y: (height - Self.capHeight) / 2, width: capWidth, height: Self.capHeight)
+            cap.backgroundColor = colors.text.withAlphaComponent(0.1).cgColor
+            let capLine = ceil(Self.capFont.ascender - Self.capFont.descender)
+            capLabel.frame = CGRect(x: cap.frame.minX, y: (height - capLine) / 2, width: capWidth, height: capLine)
+            capLabel.string = keyCap.keys
+            capLabel.foregroundColor = colors.text.cgColor
+            capLabel.contentsScale = scale
+            labelAfter.frame = CGRect(x: cap.frame.maxX + Self.capGap, y: (height - lineHeight) / 2, width: kept[1], height: lineHeight)
+            labelAfter.string = keyCap.after
+            labelAfter.foregroundColor = colors.text.cgColor
+            labelAfter.contentsScale = scale
+        } else {
+            label.alignmentMode = .center
+        }
+        button.isHidden = buttonWidth == nil
+        buttonLabel.isHidden = glyph != nil
+        buttonGlyph.isHidden = glyph == nil
+        if let glyph {
+            // A wash of white over the pill (60 % on a light toast, 15 % on a dark one) with an
+            // outline of the text colour, the glyph in the text colour.
+            let dark = (colors.text.usingColorSpace(.sRGB)?.brightnessComponent ?? 0) > 0.5
+            let b = Self.glyphButton
+            button.frame = CGRect(x: width - Self.glyphPadding - b.width, y: (height - b.height) / 2, width: b.width, height: b.height)
+            button.cornerRadius = 7
+            button.borderWidth = 1
+            button.borderColor = colors.text.withAlphaComponent(dark ? 0.2 : 0.3).cgColor
+            button.backgroundColor = (colors.top.blended(withFraction: dark ? 0.15 : 0.6, of: .white) ?? colors.top).cgColor
+            let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium).applying(.init(paletteColors: [colors.text]))
+            buttonGlyph.contents = NSImage(systemSymbolName: glyph, accessibilityDescription: action?.title)?.withSymbolConfiguration(config)
+            buttonGlyph.contentsScale = scale
+            buttonGlyph.frame = CGRect(origin: .zero, size: b)
+        } else if let buttonWidth, let action {
+            button.cornerRadius = Self.buttonHeight / 2
+            button.borderWidth = 0
+            let inset = (Self.height - Self.buttonHeight) / 2
+            button.frame = CGRect(x: width - inset - closeRoom - secondRoom - buttonWidth, y: inset, width: buttonWidth, height: Self.buttonHeight)
+            buttonTint = colors.text
+            button.backgroundColor = colors.text.withAlphaComponent(0.1).cgColor
+            buttonLabel.foregroundColor = colors.text.cgColor
+            buttonLabel.contentsScale = scale
+            buttonLabel.string = action.title
+            let buttonLine = ceil(Self.buttonFont.ascender - Self.buttonFont.descender)
+            buttonLabel.frame = CGRect(x: 0, y: (Self.buttonHeight - buttonLine) / 2, width: buttonWidth, height: buttonLine)
+        }
+        secondButton.isHidden = secondWidth == nil
+        if let secondWidth, let second = self.second {
+            let inset = (Self.height - Self.buttonHeight) / 2
+            secondButton.frame = CGRect(x: width - inset - closeRoom - secondWidth, y: inset, width: secondWidth, height: Self.buttonHeight)
+            secondButton.backgroundColor = colors.text.withAlphaComponent(0.1).cgColor
+            secondLabel.foregroundColor = colors.text.cgColor
+            secondLabel.contentsScale = scale
+            secondLabel.string = second.title
+            let line = ceil(Self.buttonFont.ascender - Self.buttonFont.descender)
+            secondLabel.frame = CGRect(x: 0, y: (Self.buttonHeight - line) / 2, width: secondWidth, height: line)
+        }
+        closeButton.isHidden = !persistent
+        if persistent {
+            let s = Self.closeSize
+            closeButton.frame = CGRect(x: width - (height - s) / 2 - s, y: (height - s) / 2, width: s, height: s)
+            // Only the glyph at rest; the round fill shows under the pointer (moved(to:)).
+            closeButton.backgroundColor = NSColor.clear.cgColor
+            let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold).applying(.init(paletteColors: [colors.text]))
+            closeGlyph.contents = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")?.withSymbolConfiguration(config)
+            closeGlyph.contentsScale = scale
+            closeGlyph.frame = CGRect(x: 0, y: 0, width: s, height: s)
+            buttonTint = colors.text
+        }
+        CATransaction.commit()
+        let clickable = action != nil || persistent || onTap != nil
+        panel.ignoresMouseEvents = !clickable
+        view.handRect = onTap == nil ? .zero : NSRect(x: Self.margin, y: Self.margin, width: width, height: height)
+        view.hitRect = !clickable ? .zero : NSRect(x: Self.margin, y: Self.margin, width: width, height: height)
+    }
 
     /// `onClose`: the toast stays until its ✕ is pressed (or its action runs), and this is told
     /// then; something Cra has to be sure the user saw. Without it, the toast goes on its time.
@@ -341,6 +480,9 @@ final class ShinyToast {
         }
         scheduleHide()
     }
+
+    static let trailingInset: CGFloat = 9
+    static let topInset: CGFloat = 8
 
     private func scheduleHide() {
         hide?.cancel()
@@ -505,6 +647,20 @@ final class ShinyToast {
         pill.add(group, forKey: "fade")
         setOpacity(0)
         CATransaction.commit()
+    }
+
+    /// The window is about to leave full screen: a toast that goes on its time goes now, with no fade, and a toast
+    /// that stays (onClose) stays. macOS draws the window's way out with the child windows it still has, and a
+    /// toast in the middle of dismiss()'s fade showed as a small dark square where the hint was (#1398).
+    func windowWillLeaveFullScreen() {
+        guard isShown, !persistent else { return }
+        hide?.cancel()
+        hide = nil
+        onTap = nil
+        pill.removeAllAnimations()
+        setOpacity(0)
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
     }
 
     /// Arc builds it from the space's background (ShinyToastBackgroundBasedPalette): the theme's hue,

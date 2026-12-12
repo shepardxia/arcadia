@@ -9,7 +9,7 @@ import SwiftUI
 final class UpdateBannerView: NSView {
     private enum Kind: Equatable {
         case update(UpdateNotice)
-        case updated
+        case updated(rows: [UpdatedCardRow])
         case sharing
         case iconUnlocked
     }
@@ -21,7 +21,7 @@ final class UpdateBannerView: NSView {
     static var preferredHeight: CGFloat {
         switch kind {
         case .update?: return 8 + UpdateNoticePill.headerHeight + 8
-        case .updated?: return 8 + UpdatedCard.height
+        case .updated(let rows)?: return 8 + UpdatedCard.height(rows: rows.count)
         case .iconUnlocked?: return IconUnlockedNotice.height
         case .sharing?: return 8 + SharingCard.height
         case nil: return 0
@@ -31,7 +31,7 @@ final class UpdateBannerView: NSView {
     private static var kind: Kind? {
         let u = SoftwareUpdater.shared
         if let notice = u.notice { return .update(notice) }
-        if u.updatedTo != nil { return .updated }
+        if u.updatedTo != nil { return .updated(rows: u.updatedRows) }
         if let app = NSApp.delegate as? AppDelegate, app.store.settings.showUnlockedIconBanner { return .iconUnlocked }
         if let app = NSApp.delegate as? AppDelegate,
            SharingPrompt.shows(app.store.settings, mayReport: SharingService.shared.mayReport, onboarding: app.isOnboarding) {
@@ -94,7 +94,7 @@ final class UpdateBannerView: NSView {
             addSubview(host)
             needsLayout = true
             return
-        case .updated: c = UpdatedCard()
+        case .updated(let rows): c = UpdatedCard(rows: rows)
         case .sharing: c = SharingCard()
         }
         c.onClose = kind == .sharing ? { SharingCard.answer(share: false) } : { SoftwareUpdater.shared.dismissBanner() }
@@ -131,7 +131,7 @@ final class UpdateBannerView: NSView {
             pill.frame = NSRect(x: 8, y: 8, width: max(0, bounds.width - 16), height: UpdateNoticePill.expandedHeight)
         }
         guard let card else { return }
-        let h = card is UpdatedCard ? UpdatedCard.height : SharingCard.height
+        let h = (card as? UpdatedCard)?.height ?? (SharingCard.height)
         card.frame = NSRect(x: 8, y: 8, width: max(0, bounds.width - 16), height: h)
     }
 
@@ -362,14 +362,23 @@ class BannerCard: NSView {
 
 @MainActor
 final class UpdatedCard: BannerCard {
-    static let height: CGFloat = 102
+    static func height(rows: Int) -> CGFloat { CGFloat(UpdatedCardRow.cardHeight(rows: rows)) }
+    var height: CGFloat { Self.height(rows: rows.count) }
     private let title = NSTextField.sidebarLabel(size: 14, weight: .medium)
     private let sparkles = SparklesView()
     private let rows: [BannerRow]
 
-    init() {
-        rows = [BannerRow(symbol: "heart", text: "What’s new") { SoftwareUpdater.shared.openReleaseNotes() },
-                BannerRow(symbol: "gift", text: "Sponsor Cra") { SoftwareUpdater.shared.openSponsors() }]
+    init(rows kinds: [UpdatedCardRow]) {
+        rows = kinds.map { kind in
+            BannerRow(symbol: kind.symbol, text: kind.title) {
+                let u = SoftwareUpdater.shared
+                switch kind {
+                case .whatsNew: u.openReleaseNotes()
+                case .star: u.openRepository()
+                case .sponsor: u.openSponsors()
+                }
+            }
+        }
         super.init(frame: .zero)
         title.stringValue = "Cra updated!"
         // Arc's ✕ here is larger and lighter than the ready card's hover one.

@@ -6,7 +6,8 @@ import Foundation
 /// user's first name. Its raw value stays `sync`, the name `settingsPane=` and scenarios use. Privacy and Extensions open from Advanced. Tabs, Plugins and Performance are no tabs of their own:
 /// their rows sit in Additional Settings and Extensions.
 public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
-    case sync, general, profiles, max, links, shortcuts, icon, advanced, privacy, extensions, additional
+    case sync, general, profiles, max, agents, links, shortcuts, icon, advanced, privacy, extensions, additional
+
 
     public static let toolbar: [SettingsTab] = [.sync, .general, .profiles, .max, .links, .shortcuts, .icon, .advanced]
 
@@ -18,6 +19,10 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
     }
 
     public var id: String { rawValue }
+
+    /// The switch on the first tab that turns Sync on. The iPhone's "Turn on Sync on your Mac" names it
+    /// by this name, so the two can't drift apart (GitHub #897).
+    public static let syncSwitch = "Sync with iCloud"
 
     /// The tab Settings opens on, as Arc's always opens on its first.
     public static var first: SettingsTab { allCases[0] }
@@ -39,17 +44,19 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
         case .advanced: return "Advanced"
         case .privacy: return "Privacy"
         case .extensions: return "Extensions"
+        case .agents: return "Agents"
         case .additional: return "Additional Settings"
         }
     }
 
     /// The tab a pane name opens. Names are `cra://debug?settingsPane=` values and what "Search Settings…"
     /// asks for: the eleven panes of the sidebar window (general, tabs, links, max, privacy, profiles,
-    /// extensions, plugins, shortcuts, performance, advanced) and the tabs' own names.
+    /// extensions, plugins, shortcuts, performance, advanced) and the tabs' own names. "mcp" opens Agents.
     public init?(pane: String) {
         switch pane {
         case "plugins": self = .extensions
         case "tabs", "performance": self = .additional
+        case "mcp": self = .agents
         default:
             guard let tab = SettingsTab(rawValue: pane) else { return nil }
             self = tab

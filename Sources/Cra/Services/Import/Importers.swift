@@ -10,6 +10,7 @@ struct ImportedItem {
     var pageTitle: String = ""
     var url: String?
     var split: ImportedSplit?
+
     var isTabGroup = false
     var isContainer: Bool { isFolder || isTabGroup || split != nil }
     var isFolder = false
@@ -42,6 +43,7 @@ struct ImportedSplit {
     var icon: SpaceIcon
 }
 
+
 struct ImportedSpace {
     var sourceID: String? = nil
     var title: String
@@ -60,6 +62,18 @@ struct ImportedSpace {
     var favoritesList: String?
     /// What the importer left out of this space, listed after the import.
     var skipped: [ImportSkip] = []
+    /// The source profile folder the space's tabs come from, when `profile` doesn't say (Chrome's and
+    /// Dia's spaces land on Default whatever their profile): its History's typed addresses come along (#809).
+    var historyFolder: String? = nil
+
+    /// The source profile folder whose History holds what was typed in this space.
+    var historySource: String { historyFolder ?? profile?.folder ?? "Default" }
+}
+
+/// A source profile whose typed addresses an import brings (#809), and the Cra profile they go on (nil: Default).
+struct ImportHistorySource: Hashable {
+    var folder: String
+    var profile: UUID?
 }
 
 /// A Chromium profile of the source browser: its folder under `User Data` and the name it shows.
@@ -153,7 +167,7 @@ struct ImportPlan {
         return spaces.reduce(count(favorites)) { $0 + count($1.favorites) + count($1.pinned) + count($1.today) }
     }
     var folderCount: Int {
-        func count(_ items: [ImportedItem]) -> Int { items.reduce(0) { $0 + ($1.isFolder ? 1 + count($1.children) : 0) } }
+        func count(_ items: [ImportedItem]) -> Int { items.reduce(0) { $0 + ($1.isFolder ? ($1.split == nil ? 1 : 0) + count($1.children) : 0) } }
         return spaces.reduce(count(favorites)) { $0 + count($1.favorites) + count($1.pinned) + count($1.today) }
     }
 
@@ -252,6 +266,15 @@ enum ArcImporter {
     static var siteProfileFolders: [String: String] {
         let key = "domainToProfilePreferences"
         return preference(key) as? [String: String] ?? [:]
+    }
+
+    /// The editor's pad for a space imported from Arc (#1330): the dots Arc's own editor shows, from its file; nil for
+    /// a theme with its own pad, or when Arc isn't here or none of its spaces has these colours. Read when Edit Theme
+    /// Color… opens, so a launch never reads Arc's file for it.
+    static func pad(for theme: SpaceTheme) -> ThemePad? {
+        guard theme.key == nil, !theme.solid,
+              let data = try? Data(contentsOf: supportDir.appendingPathComponent("StorableSidebar.json")) else { return nil }
+        return ArcThemeImport.pad(for: theme, inSidebar: data)
     }
 
     private static func preference(_ key: String) -> Any? {
@@ -764,6 +787,8 @@ extension SidebarStore {
         var preferredSpaceID: UUID?
         /// The Cra profile each source profile of an imported space landed in.
         var profiles = ImportProfileMap()
+        /// The source profiles of the imported spaces, each with the Cra profile its typed addresses go on (#809).
+        var historySources: [ImportHistorySource] = []
         /// How much of the plan is in Cra, and what was left out, a tile each.
         var report = ImportReports(tabs: 0, favorites: [], archive: 0, skipped: [])
     }
@@ -938,6 +963,24 @@ extension SidebarStore {
             }
         }
 
+        @discardableResult
+        func insertTab(_ it: ImportedItem, into parent: UUID, pinned: Bool) -> UUID {
+            var tab = SidebarItem.tab(it.url ?? "", title: it.pageTitle, parent: parent)
+            tab.title = it.customTitle
+            tab.createdAt = it.createdAt
+            // An open tab was alive in the other browser: auto-archive counts from the import,
+            // not from when the tab was made (Dia keeps tabs for weeks with auto-clean off).
+            if var t = tab.tab {
+                t.timeLastActiveAt = pinned ? it.createdAt : clock.now
+                if self.items[parent]?.isLiveFolder == true { t.liveItemURL = it.liveItemURL }
+                if let key = ownIconKey(it.faviconPath, url: it.url, tabID: tab.id) { t.faviconKey = key }
+                tab.data = .tab(t)
+            }
+            insertItem(tab, into: parent, at: nil)
+            result.tabs += 1
+            return tab.id
+        }
+
         // A space has one GitHub live folder: importing again fills the one it has.
         func insertLiveFolder(_ it: ImportedItem, _ live: LiveFolderData, into parent: UUID, pinned: Bool) {
             guard let sid = self.spaceID(ofItem: parent), !isIncognito(space: sid) else { return }
@@ -994,6 +1037,8 @@ extension SidebarStore {
             } else {
                 result.profiles.folders["Default"] = "Default"
             }
+            let history = ImportHistorySource(folder: sp.historySource, profile: self.space(space.id)?.profileID)
+            if !result.historySources.contains(history) { result.historySources.append(history) }
             result.spaces += 1
             result.spaceIDs.append(space.id)
             if let id = sp.sourceID { importedIDs[id] = space.id }
@@ -1158,6 +1203,30 @@ extension SidebarStore {
         }
         touchAfterImport()
         return result
+    }
+
+    /// After an import (#809): what was typed in the source browser's profiles (Chromium History's typed
+    /// counts, Firefox's and Zen's typed visits, #1341) goes into history.json on the Cra profiles their
+    /// spaces landed on, so ⌘T completes a site's name as it did there. The Histories are read off the main thread; `done` hears how many entries changed.
+    func importTypedHistory(userData: URL, sources: [ImportHistorySource], kind: ImportSource.Kind = .chromium,
+                            done: (@MainActor (Int) -> Void)? = nil) {
+        // A folder name read from the other browser's files is only ever one folder under `userData`.
+        let sources = sources.filter { !$0.folder.isEmpty && !$0.folder.contains("/") && $0.folder != "." && $0.folder != ".." }
+        guard !sources.isEmpty else { done?(0); return }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let rows = sources.map { (source: $0, rows: kind.typedHistory(dataDir: userData, folder: $0.folder)) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                var changed = 0
+                for (source, rows) in rows {
+                    let entries = ImportedTypedHistory.merging(rows, into: self.history, profile: source.profile)
+                    self.adoptHistory(entries)
+                    changed += entries.count
+                }
+                if changed > 0 { CraLog.note("import: \(changed) typed addresses into history") }
+                done?(changed)
+            }
+        }
     }
 
     // MARK: Rebuild from Arc (GitHub #131)

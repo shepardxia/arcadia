@@ -1,29 +1,55 @@
 #!/bin/bash
 # Dev loop: debug build into build/CraDev.app, launch it, and rebuild + relaunch on
-# every save under Sources/ or resources/.
+# every save under Sources/, Packages/CraCore/Sources/ or resources/.
 #   scripts/dev.sh           watch and relaunch (Ctrl-C quits the app too)
 #   scripts/dev.sh --once    build and launch once, logs in this terminal
+#   scripts/dev.sh --bundle  build build/CraDev.app and stop, without launching it
 #   CRA_DATA_DIR=<dir> scripts/dev.sh    use another profile (default build/dev-data)
+#   CRA_ENGINE=cef scripts/dev.sh        on CEF (vendor/cef), as scripts/build.sh builds it
+#   CRA_DEV_BIN=<dir>        take Cra, CraPluginHost and libCraDockTile.dylib (and CraHelper on CEF)
+#                            from <dir> instead of compiling, and the engine from CRA_ENGINE_FRAMEWORKS
+#                            without fetching it (scripts/test-dev-app.sh)
 # CraDev is its own app (executable name, bundle id, profile), so it runs next to the
 # installed Cra, `killall Cra` elsewhere leaves it alone, and it never claims cra:// or
-# http links. CEF is copied and signed when its pinned source changes; ordinary rebuilds swap the Cra binaries,
-# in a separate SwiftPM scratch dir so parallel `scripts/build.sh` runs don't collide.
+# http links. The engine is Chrome's framework with Cra's layer (vendor/engine, scripts/fetch-engine.sh), whose helpers
+# come with it, as in scripts/build.sh; it is copied and signed when its pinned source changes, and ordinary rebuilds
+# swap the Cra binaries, in a separate SwiftPM scratch dir so parallel `scripts/build.sh` runs don't collide.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 NAME=CraDev
 APP="$ROOT/build/$NAME.app"
-SCRATCH="$ROOT/.build/dev"
-STAMP="$SCRATCH/.dev-stamp"
 export CRA_DATA_DIR="${CRA_DATA_DIR:-$ROOT/build/dev-data}"
 PB=/usr/libexec/PlistBuddy
 PID=""
+MODE="${1:-}"
 
-# "<name suffix>|<plist suffix>", as in scripts/build.sh.
+ENGINE="${CRA_ENGINE:-chromium}"
+if [ "$ENGINE" = cef ]; then
+  FW_NAME="Chromium Embedded Framework"
+  FW_SRC="$ROOT/vendor/cef/Release/$FW_NAME.framework"
+  ENGINE_SOURCE="$ROOT/vendor/cef/.cra-source"
+  SCRATCH="$ROOT/.build/dev"
+  FETCH=scripts/fetch-cef.sh
+else
+  # Package.swift reads both: Chrome's framework and no CraHelper (its helpers come inside it).
+  export CRA_ENGINE=chromium CRA_ENGINE_FRAMEWORKS="${CRA_ENGINE_FRAMEWORKS:-$ROOT/vendor/engine}"
+  FW_NAME="Cra Framework"
+  FW_SRC="$CRA_ENGINE_FRAMEWORKS/$FW_NAME.framework"
+  ENGINE_SOURCE="$CRA_ENGINE_FRAMEWORKS/.cra-source"
+  # Its own SwiftPM folder: Package.swift differs between the engines.
+  SCRATCH="$ROOT/.build/dev-engine"
+  FETCH=scripts/fetch-engine.sh
+fi
+STAMP="$SCRATCH/.dev-stamp"
+FW="$APP/Contents/Frameworks/$FW_NAME.framework"
+
+# CEF's helpers, which Cra builds (CraHelper): "<name suffix>|<plist suffix>", as in scripts/build.sh.
 HELPERS=("|" " (Alerts)|.alerts" " (GPU)|.gpu" " (Plugin)|.plugin" " (Renderer)|.renderer")
+[ "$ENGINE" = cef ] || HELPERS=()
 
 bootstrap() {
-  echo "Creating $APP with the current CEF and Sparkle builds..."
+  echo "Creating $APP with the current engine and Sparkle builds..."
   rm -rf "$APP" || return 1
   mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks" || return 1
   sed -e "s/__VERSION__/0.0.0-dev/" -e "s/__BUILD__/0/" resources/Info.plist > "$APP/Contents/Info.plist"
@@ -44,7 +70,7 @@ bootstrap() {
   codesign --force --sign - "$sparkle/Versions/B/Autoupdate" || return 1
   codesign --force --sign - "$sparkle/Versions/B/Updater.app" || return 1
   codesign --force --sign - "$sparkle" || return 1
-  for entry in "${HELPERS[@]}"; do
+  for entry in "${HELPERS[@]+"${HELPERS[@]}"}"; do
     local ns="${entry%%|*}" ps="${entry#*|}"
     local helper="$APP/Contents/Frameworks/$NAME Helper$ns.app"
     mkdir -p "$helper/Contents/MacOS"
@@ -53,7 +79,7 @@ bootstrap() {
         resources/Helper-Info.plist > "$helper/Contents/Info.plist"
     echo -n "APPL????" > "$helper/Contents/PkgInfo"
   done
-  cp "$ROOT/vendor/cef/.cra-source" "$APP/Contents/Resources/cef-source" || return 1
+  cp "$ENGINE_SOURCE" "$APP/Contents/Resources/engine-source" || return 1
   cp "$ROOT/vendor/sparkle/VERSION" "$APP/Contents/Resources/sparkle-version" || return 1
 }
 
@@ -64,29 +90,40 @@ dev_app_running() {
     '$NF == name || index($NF, name " Helper") == 1 { found = 1 } END { exit !found }'
 }
 
+# The engine and the bundle need rebuilding: a missing piece, or another engine or Sparkle than the bundle has.
+needs_bootstrap() {
+  [ -f "$FW/$FW_NAME" ] && [ -d "$APP/Contents/Frameworks/Sparkle.framework" ] || return 0
+  if [ "$ENGINE" = cef ]; then [ -d "$APP/Contents/Frameworks/$NAME Helper.app" ] || return 0; fi
+  cmp -s "$ENGINE_SOURCE" "$APP/Contents/Resources/engine-source" || return 0
+  cmp -s "$ROOT/vendor/sparkle/VERSION" "$APP/Contents/Resources/sparkle-version" || return 0
+  return 1
+}
+
 # Compile while the current app is usable, then stop it before changing its bundle.
 build() {
   mkdir -p "$SCRATCH"
   touch "$STAMP"
-  scripts/fetch-cef.sh >/dev/null || return 1
-  scripts/fetch-sparkle.sh >/dev/null || return 1
-  swift build -c debug --scratch-path "$SCRATCH" || return 1
   local bin
-  bin="$(swift build -c debug --scratch-path "$SCRATCH" --show-bin-path)" || return 1
+  if [ -n "${CRA_DEV_BIN:-}" ]; then
+    bin="$CRA_DEV_BIN"
+  else
+    "$FETCH" >/dev/null || return 1
+    scripts/fetch-sparkle.sh >/dev/null || return 1
+    # Linked like build.sh, so CraDev records this Mac's SDK and gets its windows (#876).
+    source scripts/swift-sdk-args.sh
+    source scripts/slim-app-module.sh; slim_app_module
+    swift build -c debug --disable-index-store --scratch-path "$SCRATCH" "${SWIFT_SDK_ARGS[@]}" || return 1
+    source scripts/swift-bin-path.sh
+    bin="$(swift_bin_path -c debug --disable-index-store --scratch-path "$SCRATCH" "${SWIFT_SDK_ARGS[@]}")" || return 1
+  fi
   stop
   for _ in $(seq 20); do dev_app_running || break; sleep 0.1; done
   if dev_app_running; then
     echo "Quit the separately running CraDev before rebuilding its app bundle." >&2
     return 1
   fi
-  if [ ! -d "$APP/Contents/Frameworks/$NAME Helper.app" ] || \
-     [ ! -f "$APP/Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework" ] || \
-     [ ! -d "$APP/Contents/Frameworks/Sparkle.framework" ] || \
-     ! cmp -s "$ROOT/vendor/cef/.cra-source" "$APP/Contents/Resources/cef-source" || \
-     ! cmp -s "$ROOT/vendor/sparkle/VERSION" "$APP/Contents/Resources/sparkle-version"; then
-    bootstrap || return 1
-  fi
-  for entry in "${HELPERS[@]}"; do
+  if needs_bootstrap; then bootstrap || return 1; fi
+  for entry in "${HELPERS[@]+"${HELPERS[@]}"}"; do
     local ns="${entry%%|*}"
     local helper="$APP/Contents/Frameworks/$NAME Helper$ns.app"
     if ! cmp -s "$bin/CraHelper" "$helper/Contents/MacOS/$NAME Helper$ns"; then
@@ -98,9 +135,37 @@ build() {
   cp resources/TopDomains.json resources/RegistrySuffixes.txt "$APP/Contents/Resources/" || return 1
   cp "$bin/CraPluginHost" "$APP/Contents/MacOS/CraPluginHost" || return 1
   codesign --force --sign - "$APP/Contents/MacOS/CraPluginHost" || return 1
+  # The Dock tile plug-in Info.plist names (NSDockTilePlugIn), as scripts/build.sh puts it together.
+  local dock="$APP/Contents/PlugIns/CraDockTile.docktileplugin"
+  mkdir -p "$dock/Contents/MacOS"
+  cp "$bin/libCraDockTile.dylib" "$dock/Contents/MacOS/CraDockTile" || return 1
+  sed -e "s/__VERSION__/0.0.0-dev/" -e "s/__BUILD__/0/" resources/DockTile-Info.plist > "$dock/Contents/Info.plist"
+  codesign --force --sign - "$dock" || return 1
+  [ -f resources/Cra.sdef ] && cp resources/Cra.sdef "$APP/Contents/Resources/Cra.sdef"
+  # The composed icons' bundles in app-icons, and the pictures of those without a committed one, are built by
+  # scripts/compile-layered-app-icons.sh, not kept in resources (#1399): the copy from resources leaves them be, and
+  # they are copied in after it, compiled the first time and when the icons change. Without them most of
+  # Settings ▸ Icon's pairs have no picture in CraDev. Skipped on made-up binaries (scripts/test-dev-app.sh), and a
+  # Mac that can't compile them still gets its CraDev.
+  local layered=""
+  if [ -z "${CRA_DEV_BIN:-}" ] && [ -d resources/app-icons ]; then
+    layered="$(scripts/layered-app-icons.sh)" ||
+      { echo "dev.sh: the composed icons weren't built; Settings ▸ Icon has the committed ones only" >&2; layered=""; }
+  fi
+  local built=(--exclude '*.prefPane') id
+  for id in $(python3 scripts/make-layered-app-icons.py --list); do
+    if [ -e "resources/app-icons/$id.png" ]; then built+=(--exclude "/$id-glass.png"); else built+=(--exclude "/$id.png"); fi
+  done
   for d in web brand blocklist browsers app-icons licenses fonts live-folder-plugins; do
     if [ -d "resources/$d" ]; then
-      rsync -a --delete "resources/$d/" "$APP/Contents/Resources/$d/" || return 1
+      if [ "$d" = app-icons ]; then
+        rsync -a --delete "${built[@]}" "resources/$d/" "$APP/Contents/Resources/$d/" || return 1
+        if [ -n "$layered" ]; then
+          rsync -a "$layered/" "$APP/Contents/Resources/$d/" || return 1
+        fi
+      else
+        rsync -a --delete "resources/$d/" "$APP/Contents/Resources/$d/" || return 1
+      fi
     fi
   done
   codesign --force --sign - --entitlements resources/Cra.entitlements "$APP"
@@ -124,8 +189,8 @@ launch() {
 }
 
 changed() {
-  [ scripts/fetch-cef.sh -nt "$STAMP" ] || [ scripts/fetch-sparkle.sh -nt "$STAMP" ] || \
-  [ -n "$(find Sources resources Package.swift -newer "$STAMP" -type f \
+  [ "$FETCH" -nt "$STAMP" ] || [ scripts/fetch-sparkle.sh -nt "$STAMP" ] || \
+  [ -n "$(find Sources Packages/CraCore/Sources resources Package.swift -newer "$STAMP" -type f \
           \( -name '*.swift' -o -name '*.m' -o -name '*.mm' -o -name '*.h' -o -path 'resources/*' \) \
           -print -quit 2>/dev/null)" ]
 }
@@ -137,15 +202,19 @@ if dev_app_running; then
   echo "Quit the separately running CraDev before rebuilding its app bundle." >&2
   exit 1
 fi
+if [ "$MODE" = --bundle ]; then
+  build && echo "Built $APP"
+  exit $?
+fi
 if build; then
   launch
 else
-  [ "${1:-}" = "--once" ] && exit 1
+  [ "$MODE" = --once ] && exit 1
   echo "✗ Build failed; fix it and save to retry."
 fi
-if [ "${1:-}" = "--once" ]; then wait "$PID"; exit 0; fi
+if [ "$MODE" = --once ]; then wait "$PID"; exit 0; fi
 
-echo "Watching Sources/ and resources/ (Ctrl-C to quit)"
+echo "Watching Sources/, Packages/CraCore/Sources/ and resources/ (Ctrl-C to quit)"
 while true; do
   sleep 0.4
   changed || continue

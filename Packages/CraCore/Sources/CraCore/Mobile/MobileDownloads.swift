@@ -10,14 +10,20 @@ public struct MobileDownloads: Codable, Equatable {
         public var source: String
         public var date: Date
         public var bytes: Int64
+        /// From an incognito tab: listed while the app runs, never written to downloads.json (`saved`), as on the
+        /// Mac (#899). Not encoded.
+        public var incognito = false
 
-        public init(id: UUID = UUID(), name: String, source: String, date: Date, bytes: Int64) {
+        public init(id: UUID = UUID(), name: String, source: String, date: Date, bytes: Int64, incognito: Bool = false) {
             self.id = id
             self.name = name
             self.source = source
             self.date = date
             self.bytes = bytes
+            self.incognito = incognito
         }
+
+        private enum CodingKeys: String, CodingKey { case id, name, source, date, bytes }
     }
 
     public var items: [Item] = []
@@ -37,6 +43,13 @@ public struct MobileDownloads: Codable, Equatable {
 
     public mutating func remove(_ ids: Set<UUID>) {
         items.removeAll { ids.contains($0.id) }
+    }
+
+    /// What downloads.json keeps: never an incognito tab's download.
+    public var saved: MobileDownloads {
+        var kept = self
+        kept.items.removeAll(where: \.incognito)
+        return kept
     }
 
     /// A name no file in the folder has yet. Arc Search numbers a repeated download instead of
@@ -96,6 +109,19 @@ public struct MobileCertificateExceptions: Equatable {
     public func allows(_ host: String) -> Bool {
         hosts.contains(host.lowercased())
     }
+
+    /// Whose list a tab's Continue Anyway goes in and its next load reads (#1210).
+    public enum Keeper: Equatable, Sendable {
+        /// The app's, for every normal tab until the app quits.
+        case app
+        /// The tab's own, gone with the tab.
+        case tab
+    }
+
+    /// A private tab keeps its own, as it keeps its own cookies (each has a data store of its own): going on past a
+    /// warning there trusted the host in every normal tab until the app quit. Chrome keeps an incognito window's
+    /// certificate decisions apart from normal tabs' too.
+    public static func keeper(incognito: Bool) -> Keeper { incognito ? .tab : .app }
 
     public static func warningTitle(host: String) -> String { "This connection is not private" }
 

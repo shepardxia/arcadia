@@ -35,6 +35,7 @@ final class BoostEditorController {
         m.devToolsOpen = page.devToolsOpen()
         m.onClose = { [weak self] in self?.close() }
         m.onWidth = { [weak self] w in self?.resize(width: w) }
+        m.onDragPanel = { [weak self] at in self?.dragPanel(at) }
         let p = BoostEditorPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isFloatingPanel = true
         p.level = .floating
@@ -54,6 +55,60 @@ final class BoostEditorController {
         growIn(p, host)
     }
 
+    /// Where the drag that moves the panel started: the pointer on screen and the panel's origin then (#1045).
+    private var panelDrag: (pointer: NSPoint, origin: NSPoint)?
+
+    private func dragPanel(_ drag: (from: CGPoint, to: CGPoint)?) {
+        guard let panel, let drag else { panelDrag = nil; return }
+        func onScreen(_ p: CGPoint) -> NSPoint { NSPoint(x: panel.frame.minX + p.x, y: panel.frame.maxY - p.y) }
+        // The gesture's places are in the panel, which the drag moves; with the panel's frame now they are the
+        // pointer's places on screen, so the panel follows the pointer without feeding back on itself, and from the
+        // press rather than from where the gesture began 2 pt later.
+        let pointer = onScreen(drag.to)
+        let start = panelDrag ?? (onScreen(drag.from), panel.frame.origin)
+        panelDrag = start
+        panel.setFrameOrigin(NSPoint(x: start.origin.x + pointer.x - start.pointer.x, y: start.origin.y + pointer.y - start.pointer.y))
+    }
+
+    /// cra://debug?boostDrag=x,y: a press at x,y in the panel (points from its top left), dragged 40 right and 30
+    /// down in steps, then released, as a real drag would be. Logs how far the panel moved, and where it sits from
+    /// the window's top right after the editor is closed and opened again (#1045).
+    func debugDrag(x: CGFloat, y: CGFloat) {
+        guard let panel, let parent = panel.parent else { return CraLog.note("boost drag: no editor") }
+        let before = panel.frame
+        let n = panel.windowNumber
+        func post(_ type: NSEvent.EventType, _ dx: CGFloat, _ dy: CGFloat) {
+            // The pointer's screen position, given in the panel's coordinates as they are now (it moves).
+            let screen = NSPoint(x: before.minX + x + dx, y: before.maxY - y - dy)
+            let local = NSPoint(x: screen.x - panel.frame.minX, y: screen.y - panel.frame.minY)
+            guard let e = NSEvent.mouseEvent(with: type, location: local, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: n, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
+            else { return }
+            panel.sendEvent(e)
+        }
+        // A step every 30 ms, as a hand's drag arrives: SwiftUI reads a gesture between turns of the run loop.
+        typealias Step = (NSEvent.EventType, CGFloat, CGFloat)
+        let down: Step = (.leftMouseDown, 0, 0)
+        let drags: [Step] = (1...8).map { (i: Int) -> Step in
+            let k = CGFloat(i)
+            return (NSEvent.EventType.leftMouseDragged, 5 * k, 3.75 * k)
+        }
+        let up: Step = (.leftMouseUp, 40, 30)
+        let steps = [down] + drags + [up]
+        for (i, step) in steps.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03 * Double(i)) { post(step.0, step.1, step.2) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03 * Double(steps.count) + 0.3) { [weak self] in
+            let moved = "\(Int((panel.frame.minX - before.minX).rounded())),\(Int((before.maxY - panel.frame.maxY).rounded()))"
+            guard let self, let boost = self.model?.boost, let page = self.model?.page else { return CraLog.note("boost drag \(Int(x)),\(Int(y)): moved \(moved)") }
+            self.open(boost, over: parent, page: page)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                let f = self?.panel?.frame ?? .zero, w = parent.frame
+                CraLog.note("boost drag \(Int(x)),\(Int(y)): moved \(moved) reopened at \(Int(w.maxX - f.maxX)),\(Int(w.maxY - f.maxY))")
+            }
+        }
+    }
+
     private static var easeOut: CAMediaTimingFunction {
         let (x1, y1, x2, y2) = BoostEditorMotion.easeOut
         return CAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2))
@@ -63,7 +118,7 @@ final class BoostEditorController {
     /// its right edge. The window's shadow can't scale, so the content carries one meanwhile.
     private func growIn(_ panel: NSPanel, _ view: NSView) {
         view.wantsLayer = true
-        guard let layer = view.layer, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        guard let layer = view.layer, !ReduceMotion.isOn else { return }
         let b = view.bounds
         let s = BoostEditorMotion.openScale
         // The layer scales about its anchor point; move the pivot to the right edge's middle.
@@ -101,6 +156,7 @@ final class BoostEditorController {
         if let panel { panel.parent?.removeChildWindow(panel); panel.orderOut(nil) }
         panel = nil
         model = nil
+        panelDrag = nil
     }
 
     /// Anchor the native menu at the bottom of the title ink. The editor's 40 pt header
@@ -219,7 +275,7 @@ final class BoostEditorController {
         f.origin.x = f.maxX - width
         f.size.width = width
         // Arc: Code widens the panel in 0.35 s, Back narrows it in 0.13 s, both easing out.
-        guard duration > 0, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { panel.setFrame(f, display: true); return }
+        guard duration > 0, !ReduceMotion.isOn else { panel.setFrame(f, display: true); return }
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = duration
             ctx.timingFunction = Self.easeOut
@@ -243,6 +299,9 @@ final class BoostEditorModel {
     var devToolsOpen = false
     /// The Advanced color controls popover.
     var showingColors = false
+    /// A drag on the panel's header or background (no control under it) moves the panel, as Arc's (#1045): the
+    /// press and the pointer now in the panel's top-left coordinates, `nil` when the drag ends.
+    @ObservationIgnored var onDragPanel: ((from: CGPoint, to: CGPoint)?) -> Void = { _ in }
     @ObservationIgnored var page = BoostEditorController.PageActions(zap: { _ in }, dim: { _ in }, pick: { _ in }, toggleDevTools: {}, devToolsOpen: { false }, reload: {}, showLibrary: {})
     @ObservationIgnored var onClose: () -> Void = {}
     @ObservationIgnored var onWidth: (CGFloat) -> Void = { _ in }
@@ -324,9 +383,14 @@ final class BoostEditorModel {
 
 private enum BoostStyle {
     static let artwork = Bundle.main.url(forResource: "BoostArtwork", withExtension: "bundle").flatMap(Bundle.init(url:))
+    /// Arc's measured editor colours (CraCore BoostEditorLook, #1045).
+    static func color(_ s: BoostEditorLook.Shade) -> Color { Color(.sRGB, red: Double(s.r) / 255, green: Double(s.g) / 255, blue: Double(s.b) / 255) }
     static let panel = Color(.displayP3, red: 253 / 255, green: 253 / 255, blue: 1)
+
     static let header = Color(.displayP3, red: 245 / 255, green: 245 / 255, blue: 247 / 255)
+
     static let button = Color(.displayP3, red: 235 / 255, green: 235 / 255, blue: 237 / 255)
+
     static let ink = Color(white: 0.227)
     static let secondary = Color(white: 0.60)
 }
@@ -345,9 +409,14 @@ private struct BoostEditorView: View {
         // widens or narrows, so both sides are clipped meanwhile.
         .frame(width: model.showingCode ? 480 : 183)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(BoostStyle.panel))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(BoostStyle.panel).gesture(movesPanel))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .environment(\.colorScheme, .light)
+    }
+
+    /// Where no control takes the press, on the header or the background, a drag moves the panel, as Arc's does (#1045).
+    private var movesPanel: some Gesture {
+        DragGesture(minimumDistance: 2, coordinateSpace: .global).onChanged { model.onDragPanel(($0.startLocation, $0.location)) }.onEnded { _ in model.onDragPanel(nil) }
     }
 
     /// The code panel's header is only Back and the CSS / JS switch, centred (Arc 1.172.1).
@@ -414,6 +483,8 @@ private struct BoostEditorView: View {
             .buttonStyle(.plain).foregroundStyle(model.history.isEmpty ? Color(white: 0.4) : BoostStyle.ink).disabled(model.history.isEmpty).help("Undo")
         }
         .frame(height: 40)
+        // Arc's header is a shade darker than the panel under it (#1045).
+        .background(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12, style: .continuous).fill(BoostStyle.header).gesture(movesPanel))
     }
 
     private var controls: some View {
@@ -434,7 +505,7 @@ private struct BoostEditorView: View {
                 square("slider.horizontal.3", on: model.showingColors, help: "Advanced color controls") { model.showingColors.toggle() }
                     .background(BoostColorsPopover(model: model))
                 square("nosign", on: false, help: "Reset to original colors", dim: model.boost.colorsUntouched) {
-                    model.change { $0.hue = 0; $0.strength = 0; $0.secondaryHueOffset = nil; $0.invert = false; $0.contrast = 50; $0.brightness = 50; $0.saturation = 50 }
+                    model.change { $0.hue = 0; $0.strength = 0; $0.secondaryHueOffset = nil; $0.darkHue = BoostWheel.accentOffset; $0.invert = false; $0.contrast = 50; $0.brightness = 50; $0.saturation = 50 }
                 }
                 .allowsHitTesting(!model.boost.colorsUntouched)
             }
@@ -469,9 +540,9 @@ private struct BoostEditorView: View {
         return LazyVGrid(columns: columns, spacing: 0) {
             ForEach(Boost.pickerIndices, id: \.self) { i in
                 Button { model.change { $0.font = $0.font == i ? nil : i } } label: {
-                    BoostFontCell(index: i, selected: model.boost.font == i)
+                    Hovering { hovered in BoostFontCell(index: i, selected: model.boost.font == i, hovered: hovered) }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).help(BoostFontCell.name(i))
             }
         }
         .padding(.vertical, 8).padding(.horizontal, 5)
@@ -502,6 +573,21 @@ private struct BoostEditorView: View {
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(on ? BoostStyle.ink : BoostStyle.button))
     }
 
+    private func wideLabel(_ title: String, trailing: String?, count: Int, on: Bool, hovered: Bool) -> some View {
+        HStack {
+            Text(title).font(.system(size: 14, weight: .semibold))
+            if count > 0 { Spacer(); Text("\(count)").font(.system(size: 13, weight: .semibold)).monospacedDigit() }
+            else if let trailing { Spacer(); Image(systemName: trailing).font(.system(size: 13, weight: .semibold)) }
+        }
+        .foregroundStyle(on ? .white : BoostStyle.ink)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: trailing == nil ? .infinity : 147, minHeight: 38)
+        .frame(width: trailing == nil ? nil : 147)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(on ? BoostStyle.ink : BoostStyle.color(BoostEditorLook.buttonFill(hovered: hovered))))
+        .contentShape(Rectangle())
+    }
+
     private var code: some View {
         VStack(spacing: 0) {
             CodeEditor(text: Binding(get: { model.codeIsJS ? model.boost.js : model.boost.css },
@@ -530,13 +616,28 @@ private struct BoostEditorView: View {
 struct BoostFontCell: View {
     let index: Int
     var selected = false
+    var hovered = false
 
     var body: some View {
         // The glyphs' own outline is centred, not the font's line box: Rockwell, Snell Roundhand
         // and the others with tall ascenders or deep descenders sat up to 2 pt off (#478).
+        // Arc marks the picked font, and the one under the pointer, with a grey disc; the glyph stays grey (#1045).
         Image(nsImage: Self.glyphs[index]).renderingMode(.template)
-            .foregroundStyle(selected ? Color.accentColor : BoostStyle.secondary)
+            .foregroundStyle(BoostStyle.secondary)
             .frame(width: 26, height: 26)
+            .background(Circle().fill(BoostEditorLook.fontDisc(picked: selected, hovered: hovered).map(BoostStyle.color) ?? .clear))
+            .contentShape(Rectangle())
+    }
+
+    /// The tooltip over a font (Arc's says "System" over the first).
+    static func name(_ index: Int) -> String {
+        switch Boost.fonts[index] {
+        case "-apple-system": return "System"
+        case "ui-rounded": return "Rounded"
+        case "ui-serif": return "Serif"
+        case "ui-monospace": return "Monospace"
+        case let family: return family
+        }
     }
 
     /// "Aa" in each of the editor's fonts, cropped to its ink.
@@ -600,15 +701,20 @@ struct BoostFontCell: View {
 }
 
 /// Arc's colour wheel (BoostWheel, measured 17 Nov 2026, #478): a rounded square in a frame, dotted
-/// inside. The big handle is the tint (hue clockwise from 3 o'clock, strength out from the middle);
-/// the small one trails it an eighth of a turn on the same circle, joined to it by a line. Untinted,
-/// the frame is brushed grey; tinted, it is a ring of every hue in the wheel's order.
+/// inside. Both handles can be dragged: the big one is the tint (hue clockwise from 3 o'clock,
+/// strength out from the middle) and the small one sets the hue dark pixels take, an eighth of a turn
+/// from it until moved. A line joins them on the same circle. Untinted, the frame is brushed grey;
+/// tinted, it is a ring of every hue in the wheel's order.
 private struct ColorWheel: View {
     let hue: Double
     let strength: Double
     let offset: Double
     let interacting: (Bool) -> Void
     let set: (Double, Double, Double) -> Void
+
+    @State private var dragging: BoostWheel.Handle?
+    @State private var hovered: BoostWheel.Handle?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drag: BoostWheel.Drag?
 
     // Grays sampled clockwise around the neutral frame in Arc's editor.
@@ -622,6 +728,20 @@ private struct ColorWheel: View {
 
     private func color(_ c: BoostWheel.HSB) -> Color { Color(hue: c.hue, saturation: c.saturation, brightness: c.brightness) }
 
+    /// Three sizes: at rest, under the pointer, and under the pointer while held.
+    private func scale(_ handle: BoostWheel.Handle) -> CGFloat {
+        if dragging == handle, hovered == handle { return Self.draggedScale }
+        if hovered == handle { return ColorPillButtonStyle.hovered }
+        return 1
+    }
+
+    private static let draggedScale: CGFloat = 1.16
+
+    /// Arc's hairline around each handle: the handle's own hue, washed almost to white.
+    private func rim(_ c: BoostWheel.HSB) -> Color {
+        color(BoostWheel.HSB(c.hue, c.saturation * 0.2, min(1, c.brightness + 0.65 * (1 - c.brightness))))
+    }
+
     var body: some View {
         GeometryReader { geo in
             let c = geo.size.width / 2
@@ -629,9 +749,35 @@ private struct ColorWheel: View {
             let big = CGPoint(x: c + h.big.x, y: c + h.big.y), small = CGPoint(x: c + h.small.x, y: c + h.small.y)
             let accent = color(BoostWheel.accent(hue: hue, strength: strength, offset: offset))
             ZStack {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 28, style: .continuous)
+                        .fill(Color.white)
+                        .overlay(AngularGradient(stops: BoostWheel.ringGradient.map { .init(color: Color(red: $0.1, green: $0.2, blue: $0.3), location: $0.0) }, center: .center).opacity(0.06))
+                    Canvas { ctx, s in
+                        for x in stride(from: 3.0, to: s.width - 3, by: 4) {
+                            for y in stride(from: 3.0, to: s.height - 3, by: 4) {
+                                ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 1, height: 1)), with: .color(.black.opacity(0.095)))
+                            }
+                        }
+                        // The orbit both handles are on, and the arc from the big one to the small one.
+                        let r = hypot(h.big.x, h.big.y)
+                        ctx.stroke(Path(ellipseIn: CGRect(x: c - r, y: c - r, width: 2 * r, height: 2 * r)), with: .color(Color(white: 0.92)), lineWidth: 1.5)
+                        let sweep = BoostWheel.connectorSweep(big: h.big, small: h.small)
+                        if sweep > 0 {
+                            var line = Path()
+                            let start = atan2(h.big.y, h.big.x)
+                            line.addArc(center: CGPoint(x: c, y: c), radius: r,
+                                        startAngle: Angle(radians: start), endAngle: Angle(radians: start + sweep),
+                                        clockwise: false)
+                            ctx.stroke(line, with: .color(accent), lineWidth: 2)
+                        }
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
                 if strength > 0 {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(AngularGradient(stops: BoostWheel.ringStops.map { .init(color: color(BoostWheel.ring($0.hue)), location: $0.hue) }, center: .center))
+                        .inset(by: 3.5)
+                        .stroke(AngularGradient(stops: BoostWheel.ringGradient.map { .init(color: Color(red: $0.1, green: $0.2, blue: $0.3), location: $0.0) }, center: .center), lineWidth: 7)
                 } else {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .fill(AngularGradient(colors: Self.metal, center: .center))
@@ -876,6 +1022,13 @@ private struct CodeEditor: NSViewRepresentable {
 /// its window key, so the code took a second click before it could be typed in (#478).
 private final class FirstClickTextView: NSTextView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// A control's look with the pointer on it or not (#1045: Arc's buttons react to the pointer).
+private struct Hovering<Content: View>: View {
+    @ViewBuilder let content: (Bool) -> Content
+    @State private var hovered = false
+    var body: some View { content(hovered).onHover { hovered = $0 } }
 }
 
 /// The editor beside the page. A borderless window can't become key on its own, so the code editor

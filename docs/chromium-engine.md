@@ -399,3 +399,113 @@ switch, idle CPU, idle wakeups: "Speed, 14 Nov" below) are fixed ("15 Nov, -7").
   screen and the ones that come up off every Cra window (`chrome=` `chrome-away=` `last-away=` in
   `cra://debug?pageWindows=`). Scenario `download-arrow-off-primary` (fails without the patch: `chrome-away=1
   last-away=NativeWidgetMacNSWindow@0,1439,1x1`).
+- 30 Nov 2026: **engine-159.0.8154.45-25**, an extension can't discard a page Cra shows (#811,
+  `cra-shown-pages-tabs-discard.patch`). Every page Cra shows is a tab of the profile's never-shown Browser, and only
+  the focused one is its active tab, so a tab manager's memory saver (VertiTab: `chrome.tabs.update(id,
+  {autoDiscardable: true})`, then `chrome.tabs.discard(id)` for tabs idle five minutes, the active one skipped)
+  discarded a Little Window's page while the main window had focus. Its renderer ended, nothing loaded it again, and
+  the window stayed white. `TabsDiscardFunction` now refuses a tab whose `WebContents` isn't `HIDDEN` (shown, or
+  in a covered window) with Chrome's own "Cannot discard tab" error; a hidden tab still discards and loads again
+  when shown. The bridge also names `TERMINATION_STATUS_NORMAL_TERMINATION` "normal exit" in `page process ended
+  (…)`, which had said "unknown" for every discard. Scenario `extension-discard-shown-page` (fails on -24:
+  `discard little: discarded`).
+- 30 Nov 2026: **engine-159.0.8154.45-26**, a site's service worker answering a page in the back/forward cache that
+  another of the site's workers controls no longer crashes Cra (crash-sw-postmessage-bfcache,
+  `cra-service-worker-bfcache-evict.patch`). `PostMessageToClient` evicts a cached client, and
+  `EvictBackForwardCachedControllee` took it out of the answering version's `bfcached_controllee_map_`, which only
+  the client's controller fills: `CHECK_GT(count, 0u)` in `RemoveControlleeFromBackForwardCacheMap` (crbug.com/341322515),
+  on the browser's main thread. The answering worker can be an update being installed or a worker with another scope
+  (`clients.matchAll({includeUncontrolled: true})`, or a message's `source` kept until the page has gone on). The
+  client's controller now evicts it, so its maps and `controllees_to_be_evicted_` stay right for `Uncontrol()`.
+  Scenario `sw-postmessage-bfcache` (crashed on -25 with the 0.1.60 report's frames; the page now comes back loaded
+  again).
+- 1 Dec 2026: **engine-159.0.8154.45-27**, userscripts run again (#908). Chromium's crrev.com/1750554, in 159's
+  branch, gave a `CustomEvent`'s `detail` object as `null` in every other world when the event was built with the
+  `CustomEvent` of an iframe that has since been removed. Tampermonkey 5.5 builds its bridge's events that way (from
+  a sandboxed iframe it removes after setup), so its `content.js` threw "String.prototype.indexOf called on null or
+  undefined" on every page and no userscript ran. `blink-detached-realm-serialization.patch` is Chromium's own fix,
+  crrev.com/c/8857303 (crbug.com/589373187, on main and 156's branch but not 159's): the detail is copied in the
+  removed iframe's realm while its V8 context lives, and SharedArrayBuffers still aren't shared from it. Scenario
+  `userscript-detached-event-detail` (on -26: `details live null`).
+- 2 Dec 2026: **engine-159.0.8154.45-28**, a call's automatic Picture in Picture stays up after a space switch (#1044).
+  With Settings ▸ Advanced ▸ "Also when you switch to another space" on, Google Meet's window opened and Chrome closed
+  it again 10–25 ms later: `AutoPictureInPictureTabHelper::MediaPictureInPictureChanged` shuts an automatic window
+  whose tab is still active and visible, and on a switch to an empty space or to another profile's space nothing else
+  became the active tab of the call's Chrome window. `auto-pip-tab-hidden.patch` now marks the tab hidden from
+  `CraOnTabHidden()` until `OnTabBecameActive()`, so `IsTabActiveAndVisible()` and the occlusion observer leave the
+  window alone until Cra shows the tab. Scenarios `meet-auto-pip-space-switch` (another profile) and
+  `meet-auto-pip-empty-space` (on -27: `closed after 20 ms` / `17 ms`).
+- 2 Dec 2026: **engine-159.0.8154.74-1**, Chrome 159.0.8154.74 for the security fixes of Chrome stable 158.0.8127.108
+  (1 Dec, 131 CVEs, 16 critical; #1086). The tag has all but three, which Chromium merged to its branches after it;
+  Cra carries those commits as patches, each with its CVE and Chromium's own `Bug:` line in its header:
+  `blink-webxr-swap-chain-uaf.patch` (CVE-2026-141808, ae0318515aca on branch-heads/8154),
+  `blink-xr-camera-update-uaf.patch` (CVE-2026-141848, M158's 9d087211a3ad) and
+  `blink-replaced-selection-resource-subtree.patch` (CVE-2026-141727, M158's bae452ef1dd1). `scripts/engine-security.py`
+  counts a fix a series patch names, so `scripts/check-engine-update.sh --check` (release.sh's gate) passes; drop
+  each patch once a tag has its fix. `blink-detached-realm-serialization.patch` (#908) is gone: 159.0.8154.74 has
+  Chromium's own merge of it (e924828a). `cra-links.patch` moved with 158's direct-launch change in
+  `HandleExternalProtocol`; nothing else moved, and .74's outputs built on .45's.
+- 2 Dec 2026: **engine-159.0.8154.74-3**, an extension's current window follows the page Cra focuses (#1066). Chrome
+  takes an extension's current window (chrome.tabs.create with no window, windows.getCurrent, windows.onFocusChanged)
+  to be the browser activated last, and Chrome's windows here are hidden page hosts that never activate, so Imagus
+  Reborn's tab next to an incognito page (`openerTabId`) failed and its retry opened in a normal window.
+  `makeChromeActiveTab` now makes the page's host the active browser (BrowserActiveStateManager), the host shown
+  before resigning first. Scenario `extension-tab-from-incognito` (both a tab by its opener and one in the page's
+  window land in the incognito window).
+- 2 Dec 2026: **engine-159.0.8154.74-2**, closing a tab with a page dialog still open or waiting no longer crashes
+  Cra (crash-page-dialog-pending-closed). WebContentsImpl clears its observers' `web_contents()` before it destroys
+  its user data, so `~TabModalDialogManager` closing Cra's native page sheet (#951) or a background tab's waiting
+  alert reached `LogDialogDismissalCause`'s UKM lookup on a null WebContents. Chrome's own dialogs are closed earlier
+  by WebContentsModalDialogManager. `cra-dialog-dismissal-detached-contents.patch` skips the UKM record once the
+  WebContents is gone (the dismissal callback still runs). Scenario `page-alert-pending-sleep` (a background tab's
+  alert waits, the tab sleeps and its page closes, then Cra quits): signal 11 on -1, passes on -2.
+- 30 Nov 2026, for the next engine release: **Cra's own sheet for Chromium's extension install prompt** (#998,
+  `cra-extension-install-prompt.patch`). `ShowExtensionInstallDialogImpl` asks `cra::g_extension_install_prompt`
+  (`hooks/cra_extension_install_hook.h`) before it makes its dialog, with the dialog's delay before Add takes a click.
+  For a page of Cra's whose delegate answers `browser:asksExtensionInstall:…`, `cra/extension_install_prompt.mm` hands
+  the prompt to the app as CraCore's `ExtensionInstallAsk` dictionary, and the app shows Arc's sheet with Dia's
+  "It can:" box when it takes the prompt (a plain install; every other prompt stays Chromium's). The layer then holds
+  what the dialog would have and runs `done` once, as the dialog does: Add Extension accepts; Cancel, Escape and the
+  window closing cancel, and so do the extension being uninstalled and its profile shutting down, which take the
+  sheet down on the next turn. An app without the method gets Chromium's dialog, and an app on an engine without the
+  patch is never asked. Scenarios `extension-install-engine-prompt` (Cancel and Add Extension) and
+  `extension-install-engine-prompt-escape-close` (Escape and the window closing), no line on an engine without the
+  patch. On an engine with it, `extension-crx-drop` (#593) and `extension-crx-drop-mv2` (#1065) answer Cra's sheet and
+  `extension-dialogs` (#349) reads it on the screen, where they met Chromium's dialog before.
+- 2 Dec 2026: **engine-159.0.8154.74-4** = -3 + Cra's extension install sheet (#998, PR #1101) + WebRTC as in Chrome
+  and Arc (#1046: mDNS-masked local address, Chrome's default IP policy) + a DevTools session that outlives its page
+  no longer crashes Cra (crash-page-enable-no-host). When Chrome shows a prerendered page in a tab it moves that page's
+  DevTools host onto the tab and disconnects the one there (`WillSwapFrameTreeNode` → `DisconnectWebContents`), whose
+  sessions stay attached to no page; `PageHandler::Enable` is the one Page method that read the page without checking
+  (`cra-page-enable-detached-host.patch`). Cra's own page session now follows the page to its host
+  (`PageSession::LostItsPage`), and after a prerendered page is shown it puts Cra's page scripts on again. Cra's session
+  keeps Chrome from prerendering in its tabs, so scenario `page-session-host-disconnected` disconnects the host
+  through `cra://debug?pageSession=disconnect` and enables Page from a new client there: signal 11 without the fix.
+- 3 Dec 2026: **engine-159.0.8154.74-8**, a page keeps taking keys, clicks and scrolling after an input event it can't
+  read (#1173). Blink refuses a DispatchEvent whose event has a position that is not a finite number (gfx::PointF's
+  reader) or a type that is no key, mouse, wheel, gesture or touch, and the renderer then drops the widget's
+  WidgetInputHandler pipe for good: the page paints, takes no input, and ⌘R, which goes to the page first, never
+  comes back to the menu. Reported coming back to a Google Doc with ⌘Tab ("Message 10 rejected by interface
+  blink.mojom.WidgetInputHandler" in chromium.log). `cra-input-unreadable-events.patch` drops such an event in
+  `InputRouterImpl::FilterAndSendWebInputEvent`, answered as if the page had no handler for it, and logs it; the Mac
+  event builder logs the NSEvent and the page view's ancestors when it makes a position that is not a number, so the
+  next report says where the event came from. Scenario `page-input-unreadable-event` hands the page view a mouse
+  exit at a NaN point through `cra://debug?pageUnreadableMouse`: typing stops reaching the page on -7, passes on -8.
+- 4 Dec 2026: **engine-159.0.8154.74-9**, no window of Chrome's find bar at the display's corner (#1108). Cra's Find
+  runs the find session of the page in front, a tab of the profile's never-shown Browser, and Chrome builds its own
+  find bar for a Browser when a tab comes in while the active tab's session runs (`Browser::OnTabStripModelChanged`):
+  Live Calendar's hidden page every five minutes, a link opened in a new tab. Its `FindBarHost` is a 1×1 window, a
+  child of the page host, that a resize left at the primary display's top-left corner, so Exposé and Mission Control
+  outlined the whole window group from there. `cra-find-bar-hosted-page.patch` skips it for a page that carries
+  `views::CraHostedPageKey`. Scenario `find-hidden-page-no-chrome-find-bar` (Find, a resize, `hiddenPageScript`):
+  Chrome's window is on screen at (0,1116) 1×1 on -8, none on -9.
+- 8 Dec 2026: **engine-159.0.8154.74-23**, answering an iframe's alert after its page removed the iframe no longer
+  crashes Cra (crash-dialog-closed-frame-gone). `WebContentsImpl::OnDialogClosed` tells every enabled DevTools
+  `PageHandler` the dialog closed with `rfh->devtools_frame_token()`, but `rfh` is looked up by id then and is null
+  once the frame that asked is gone. A navigation cancels a page's dialogs; a removed cross-site iframe doesn't, so its
+  sheet stays up until the user answers it. Cra enables DevTools' Page domain on its own for its document-start
+  scripts, so no DevTools window is needed. `cra-dialog-closed-frame-gone.patch` binds the frame's token when the
+  dialog opens and hands DevTools that. Scenario `dialog-closed-frame-gone` (a cross-site iframe's alert, the parent
+  removes the iframe, OK): signal 11 at 0x1450 on -21, passes on -23. -23 also carries
+  `cra-notifications-modern-client.patch` (#1310): page banners from the browser's process through
+  UNUserNotificationCenter, behind the CraModernNotifications feature, off unless Cra enables it.

@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 TEST_DIR="$(mktemp -d /tmp/cra-site-icon-tests.XXXXXX)"
 trap 'rm -rf "$TEST_DIR"' EXIT
-C=Packages/CraCore/Sources/CraCore
+source scripts/harness-cracore.sh
 xcrun swiftc -swift-version 5 -parse-as-library ${CRA_TEST_SWIFTC_FLAGS:-} \
   "$C/SiteIconQueue.swift" "$C/SiteIcon.swift" "$C/FaviconKey.swift" "$C/ArcBasicsPage.swift" "$C/FavoriteSelectionTint.swift" "$C/TabCustomIcon.swift" \
   Sources/Cra/Services/SiteIconLoader.swift Sources/Cra/Services/EmojiImage.swift Sources/Cra/Services/FaviconCache.swift \

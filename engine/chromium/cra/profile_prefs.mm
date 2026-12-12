@@ -112,9 +112,13 @@ void ApplyHttpsFirst(PrefService* prefs) {
 void ApplySettings(Profile* profile) {
   PrefService* prefs = profile->GetPrefs();
   ApplyWebsiteAppearance(profile);
-  // No local address offered to WebRTC at all, so nothing is announced over mDNS and macOS never asks for
-  // Local Network access for a page's peer connection.
-  prefs->SetString("webrtc.ip_handling_policy", "default_public_interface_only");
+  // WebRTC as in Chrome and Arc (GitHub #1046): a page's peer connection offers this Mac's local address masked
+  // as a random .local name (mDNS), so a call whose app gives no STUN or TURN server (Twilio's Voice SDK) still has
+  // an address to connect to. macOS asks for Local Network access the first time a page does that, as it does for
+  // Chrome and Arc. Cra used to offer no local address at all (default_public_interface_only, mDNS off), which
+  // kept that question away but left such calls nothing to offer. The pref it stored is cleared back to Chrome's
+  // default.
+  prefs->ClearPref("webrtc.ip_handling_policy");
   // Cra shows downloads in its own sidebar.
   prefs->SetBoolean("download_bubble.partial_view_enabled", false);
   // Every download asks where to go, and Cra's app answers (its save panel or its Downloads folder;
@@ -183,6 +187,21 @@ class Profiles : public ProfileManagerObserver, public ProfileObserver {
     prefs_.clear();
   }
 
+  // After a cancelled quit: what Stop let go of, for the profiles still loaded. The manager is still observed.
+  void Resume() {
+    if (!manager_) {
+      return;
+    }
+    for (Profile* profile : manager_->GetLoadedProfiles()) {
+      Added(profile, /*notify=*/false);
+    }
+    for (const char* name : {"dns_over_https.mode", "dns_over_https.templates"}) {
+      if (!local_state_.IsObserved(name)) {
+        local_state_.Add(name, base::BindRepeating(&NotifySecureDNS));
+      }
+    }
+  }
+
   // ProfileManagerObserver:
   void OnProfileAdded(Profile* profile) override { Added(profile, /*notify=*/true); }
   void OnProfileManagerDestroying() override {
@@ -246,6 +265,15 @@ void StartProfilePrefs() {
 void StopProfilePrefs() {
   g_stopped = true;
   TheProfiles().Stop();
+}
+
+void ResumeProfilePrefs() {
+  if (!g_stopped) {
+    return;
+  }
+  g_stopped = false;
+  TheProfiles().Resume();
+  NotifySecureDNS();
 }
 
 void SetHttpsOnly(bool enabled) {

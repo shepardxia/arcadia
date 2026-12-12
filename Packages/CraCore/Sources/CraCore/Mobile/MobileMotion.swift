@@ -13,6 +13,23 @@ public enum MobileMotion {
     /// How long the bottom bar takes to walk to an end once the finger lets go.
     public static let barSnap: Double = 0.25
 
+    /// Which of a view's overlapping moves is the latest. Each move takes a ticket, and a delayed
+    /// step of a move (its end, a staggered second half) only lands while its ticket is still the
+    /// current one: toggled back quickly, an older move's end must not cut the newer one short.
+    public struct Ticket: Equatable, Sendable {
+        public private(set) var current = 0
+
+        public init() {}
+
+        /// Starts a move, leaving every earlier ticket stale.
+        public mutating func next() -> Int {
+            current += 1
+            return current
+        }
+
+        public func isCurrent(_ ticket: Int) -> Bool { ticket == current }
+    }
+
     /// A spring by how long one period would take and how damped it is; 1 is critically damped
     /// (no overshoot).
     public struct Spring: Equatable, Sendable {
@@ -28,11 +45,46 @@ public enum MobileMotion {
         public var stiffness: Double { pow(2 * .pi / response, 2) }
         public var damping: Double { 4 * .pi * dampingRatio / response }
 
+        /// How far past its rest the spring goes before it settles, as a share of the move: 0 when
+        /// critically damped or more.
+        public var overshoot: Double {
+            guard dampingRatio < 1 else { return 0 }
+            return exp(-.pi * dampingRatio / (1 - dampingRatio * dampingRatio).squareRoot())
+        }
+
         /// How far from rest the spring still is after `time`, as a share of where it began
         /// (released at rest). Only for a critically damped spring.
         public func remaining(after time: Double) -> Double {
             let omega = 2 * .pi / response
             return (1 + omega * time) * exp(-omega * time)
+        }
+
+        /// How long until the spring, released at rest, is within `share` of its rest: the
+        /// inverse of `remaining(after:)`. Only for a critically damped spring.
+        public func time(toWithin share: Double) -> Double {
+            guard share < 1 else { return 0 }
+            var low = 0.0, high = response
+            while remaining(after: high) > share { high *= 2 }
+            for _ in 0..<60 {
+                let middle = (low + high) / 2
+                if remaining(after: middle) > share { low = middle } else { high = middle }
+            }
+            return high
+        }
+
+        /// Where something `offset` from its rest, moving at `velocity`, is `time` later and how fast it is moving
+        /// then, worked out exactly, so it can be stepped a frame at a time and turned towards a new rest on the way.
+        /// Under-damped it overshoots and rings; critically damped or more it is taken as critically damped.
+        public func step(offset x0: Double, velocity v0: Double, after time: Double) -> (offset: Double, velocity: Double) {
+            let omega = 2 * .pi / response, t = max(0, time)
+            guard dampingRatio < 1 else {
+                let e = exp(-omega * t)
+                return ((x0 + (v0 + omega * x0) * t) * e, (v0 - omega * (v0 + omega * x0) * t) * e)
+            }
+            let zeta = max(0, dampingRatio), damped = omega * (1 - zeta * zeta).squareRoot()
+            let e = exp(-zeta * omega * t), c = cos(damped * t), s = sin(damped * t)
+            return (e * (x0 * c + (v0 + zeta * omega * x0) / damped * s),
+                    e * (v0 * c - (zeta * omega * v0 + omega * omega * x0) / damped * s))
         }
 
         /// Where something let go `offset` from its rest at `velocity` is after `time`, still as
@@ -44,11 +96,84 @@ public enum MobileMotion {
         }
     }
 
-    /// The tab row settling when it is let go. In Arc Search the card's distance to its place
-    /// shrinks to 0.54 of itself every frame: a critically damped spring with a 0.34 s response.
+    /// The tab row settling as it opens out of the page. Fitted to Arc Search's row settling
+    /// (2024 footage, 30 fps): the card's distance to its place shrinks to 0.54 of itself every
+    /// frame, a critically damped spring with a 0.34 s response. Let go after a drag, the row
+    /// keeps the finger's speed instead (`MobileTabCarousel.Settle`).
     public static let tabRowSettle = Spring(response: 0.34, dampingRatio: 1)
+    /// The row settling in as a wave, Cra's own (asked for on Nov 29): each card left of the page's a little after
+    /// the card to its right, on its own `tabRowSettle`; the page's card and those right of it all at once
+    /// (`tabRowWaveDelay(at:page:)`). The two cards next to the page's each wait this long after the one to their
+    /// right; each further left waits `tabRowWaveEasing` as long again as the gap before, so the wave speeds up.
+    public static let tabRowWaveStep: TimeInterval = 0.02
+    /// How many gaps from the page's card are a whole `tabRowWaveStep` before they start to shrink.
+    public static let tabRowWaveEvenGaps = 2
+    public static let tabRowWaveEasing = 0.4
+    /// Cards further left than this many from the page's card, off the screen anyway, set off with that one.
+    public static let tabRowWaveReach = 6
+
+    /// How far below its place a card left of the page's rises from as the row opens from the tab button, its top at
+    /// `cardTop` on a screen `screenHeight` tall: from just under the screen's bottom edge, its shadow and all.
+    public static func tabRowRise(cardTop: CGFloat, screenHeight: CGFloat) -> CGFloat {
+        max(0, screenHeight - cardTop) + 24
+    }
+
+    /// How near its place a card left of the page's, rising into the row, is as it starts to fade in (asked for on
+    /// Nov 29): out of sight until then, so those cards come in late, close to where they land.
+    public static let tabRowFadeReach: CGFloat = 30
+    /// How long a card right of the page's takes to fade in, from as it sets off: there before it is on screen, as
+    /// quick as the page's card that is there from the start (asked for on Nov 29).
+    public static let tabRowQuickFade: TimeInterval = 0.15
+
+    /// When a card rising `rise` points into the row on `spring` starts to fade in, after it sets off, and how long
+    /// it takes. Right of the page's card (`rightOfPage`), at once over `tabRowQuickFade`; left of it, from
+    /// `tabRowFadeReach` short of its place until it is all but there (half a point), or over the whole way for a
+    /// card rising no further than that.
+    public static func tabRowFade(rise: CGFloat, rightOfPage: Bool = false,
+                                  on spring: Spring = tabRowSettle) -> (delay: TimeInterval, duration: TimeInterval) {
+        if rightOfPage { return (0, tabRowQuickFade) }
+        func time(toWithin points: CGFloat) -> TimeInterval {
+            guard rise > points else { return 0 }
+            // Critically damped, so it closes in without turning back: the first frame within is the time.
+            let frame = 1.0 / 240, share = Double(points / rise)
+            var t = 0.0
+            while t < 3, abs(spring.step(offset: -1, velocity: 0, after: t).offset) > share { t += frame }
+            return t
+        }
+        let start = time(toWithin: tabRowFadeReach)
+        return (start, max(frameTime, time(toWithin: 0.5) - start))
+    }
+
+    /// One display frame at 60 Hz.
+    private static let frameTime: TimeInterval = 1.0 / 60
+
+    /// How far right of its place a card right of the page's comes in from as the row opens from the tab button, its
+    /// left edge at `cardLeft` on a screen `screenWidth` wide: from just past the screen's right edge, its shadow and
+    /// all, rather than rising as the cards left of the page's do (asked for on Nov 29).
+    public static func tabRowSlideIn(cardLeft: CGFloat, screenWidth: CGFloat) -> CGFloat {
+        max(0, screenWidth - cardLeft) + 24
+    }
+
+    /// How long the card at `index` in the row waits before it settles, the page's card at `page` (the row's last
+    /// with none): nothing for the page's card and those to its right, and the wave's delay for those to its left
+    /// (asked for on Nov 29).
+    public static func tabRowWaveDelay(at index: Int, page: Int) -> TimeInterval {
+        tabRowWaveDelay(fromRight: page - index)
+    }
+
+    /// How long the card `fromRight` cards left of where the wave starts waits before it settles: `tabRowWaveStep`
+    /// for each of the first `tabRowWaveEvenGaps` gaps, each gap after that `tabRowWaveEasing` of the one before.
+    public static func tabRowWaveDelay(fromRight: Int) -> TimeInterval {
+        let gaps = min(max(0, fromRight), tabRowWaveReach)
+        return (0..<gaps).reduce(0) { delay, gap in
+            delay + tabRowWaveStep * pow(tabRowWaveEasing, Double(max(0, gap - tabRowWaveEvenGaps + 1)))
+        }
+    }
     /// A card growing into its page: there within five frames.
     public static let tabOpen = Spring(response: 0.26, dampingRatio: 1)
+    /// A button at the field's end coming in as the field fills or empties, or the mic as
+    /// incognito goes off: a quick scale up with a clear overshoot.
+    public static let accessoryEnter = Spring(response: 0.27, dampingRatio: 0.6)
     /// The flick's arriving tab, let go, on its way into the page. Each axis of its place is on
     /// its own fully damped spring that starts at the hand's own speed, so a tab thrown sideways
     /// carries on sideways on one smooth arc before it comes in; its lean lets go on a spring of
@@ -204,6 +329,9 @@ public enum MobileMotion {
     /// The tab button's front card leans this far: a card landing in it, or going back to it,
     /// lies the same way.
     public static let frontCardTilt = 8 * CGFloat.pi / 180
+
+    /// The card behind it leans the other way, further: a tab coming out of it lies as it did (#932 review).
+    public static let backCardTilt = -14 * CGFloat.pi / 180
 
     /// How tall the tab being dragged up may become before its bottom would pass the screen's
     /// own bottom: the hand holds it just under halfway down, so a twentieth of it sits above

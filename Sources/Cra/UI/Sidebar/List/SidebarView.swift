@@ -18,16 +18,81 @@ final class SidebarView: NSView {
     var addressFrameOnScreen: NSRect? { topBar.addressFrameOnScreen }
     /// The URL field's "Translation Available" (screen rect), nil while it isn't shown (#310).
     var translateFrameOnScreen: NSRect? { topBar.translateFrameOnScreen }
+    /// Where Arc's translate popover hangs from the sidebar (#942): under the whole URL field, its body
+    /// as wide as the field (#942's screenshot: 236 pt from 1 pt in), not under the line.
+    var translatePopoverAnchorOnScreen: NSRect? {
+        guard topBar.translateFrameOnScreen != nil else { return nil }
+        return TranslateURLLine.popoverHangsFromField ? topBar.urlFieldFrameOnScreen : topBar.translateFrameOnScreen
+    }
+    var urlFieldFrameOnScreen: NSRect? { topBar.urlFieldFrameOnScreen }
     /// The URL field's "Pop-ups Blocked" (#357), on the translate line's place.
     var blockedPopupsFrameOnScreen: NSRect? { topBar.translateFrameOnScreen }
     /// Scenario hook (#310): what the URL field's translate line says, nil while it isn't shown.
     var debugTranslateLine: String? { topBar.debugTranslateLine }
+    var debugTranslateLayout: String? { topBar.debugTranslateLayout }
+    func debugTranslateHover(_ on: Bool) -> Bool { topBar.debugTranslateHover(on) }
     /// Scenario hooks (#226): the URL field as if the pointer were over the header, and a press on
     /// one of its buttons. nil while the toolbar has the address.
     func debugURLFieldHover(_ on: Bool) -> [ToolbarComposition.Item]? { topBar.debugURLFieldHover(on) }
+    /// Keeps the URL field's buttons out while a permission prompt hangs from its sliders (#943).
+    func holdURLFieldAccessories(_ on: Bool) { topBar.accessoriesHeld = on }
+    /// For scenarios: the header's ↻ glyph, "double-headed" for a site that refreshes ignoring the cache (#942).
+    var debugReloadGlyph: String { topBar.debugReloadGlyph }
+    var debugTopMenus: (bar: [String], field: [String]) { topBar.debugMenus }
+    var debugMoreRows: [String] { topBar.debugMoreRows }
+    /// Opens the narrow header's ••• as a click does; false when the header isn't narrow (no •••).
+    func debugOpenMore() -> Bool { topBar.debugOpenMore() }
+
+    // The pointer over any part of the sidebar brings the URL field's buttons out, as in Arc (#942).
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for t in trackingAreas where t.owner === self && t.userInfo?["sidebarHover"] != nil { removeTrackingArea(t) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self,
+                                       userInfo: ["sidebarHover": true]))
+    }
+    override func mouseEntered(with event: NSEvent) {
+        if event.trackingArea?.userInfo?["sidebarHover"] != nil { setPointerInSidebar(true) } else { super.mouseEntered(with: event) }
+    }
+    override func mouseExited(with event: NSEvent) {
+        if event.trackingArea?.userInfo?["sidebarHover"] != nil { setPointerInSidebar(false) } else { super.mouseExited(with: event) }
+    }
+    /// The line above Today shows ↓ Clear on the same hover, in every list of this window but a Spaces card's (Arc).
+    private func setPointerInSidebar(_ on: Bool) {
+        pointerOver = on
+        refreshHoverControls()
+    }
+    private var pointerOver = false
+    /// The hover-only controls follow SidebarHover: the pointer over a docked sidebar, the whole time a floating one is
+    /// out, which the pointer brought out from the window's edge (#1331).
+    private func refreshHoverControls() {
+        let shown = SidebarHover.controlsShown(pointerInSidebar: pointerOver, floating: window is FloatingSidebarPanel)
+        topBar.sidebarHovered = shown
+        ui.pointerInSidebar = shown
+        SpaceListView.sidebarHoverChanged(for: ui)
+    }
+    // Into the floating panel or back into the window (⌘S, or the panel going in): no exit comes for the window the
+    // sidebar left, so where the pointer is now decides, and a floating sidebar shows its controls at once (#1331).
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let w = window {
+            pointerOver = bounds.contains(convert(w.mouseLocationOutsideOfEventStream, from: nil))
+        } else {
+            pointerOver = false
+        }
+        refreshHoverControls()
+    }
+    /// For scenarios: the pointer over the sidebar, away from the URL field (#942), or off it; nil leaves the pointer
+    /// where it is (#1331). What the field shows then.
+    func debugSidebarHover(_ on: Bool?) -> [ToolbarComposition.Item]? {
+        if let on { setPointerInSidebar(on) }
+        layoutSubtreeIfNeeded()
+        return topBar.debugShownItems
+    }
     func debugURLFieldPress(_ item: ToolbarComposition.Item) -> Bool { topBar.debugURLFieldPress(item) }
     func debugURLFieldClick() -> String { topBar.debugURLFieldClick() }
     var debugURLFieldState: String { topBar.debugURLFieldState }
+    var debugURLFieldShows: String { topBar.debugURLFieldShows }
+    var debugURLFieldLook: String { topBar.debugURLFieldLook }
     /// The URL field edited in place puts the address back (#344).
     func endAddressEditing() { topBar.endAddressEditing() }
     /// The URL field is being edited in place (#344).
@@ -58,6 +123,13 @@ final class SidebarView: NSView {
     private var libraryHost: LibraryView?
     /// Scenarios (#649): the Library's first download row hovered, its ••• and menu.
     var debugLibraryDownloadMore: String { libraryHost?.debugDownloadMore() ?? "no library" }
+    /// cra://debug?libraryTipStays=<label>: see LibraryListView.debugTipStays.
+    func debugLibraryTipStays(_ done: @escaping (String) -> Void) {
+        guard let libraryHost else { return done("no library") }
+        libraryHost.debugTipStays(done)
+    }
+    /// cra://debug?libraryRestore=<text>: see LibraryListView.debugRestore.
+    func debugLibraryRestore(_ text: String) -> String { libraryHost?.debugRestore(text) ?? "no library" }
     /// cra://debug?libraryRail=<page>: see LibraryRailView.debug.
     func debugLibraryRail(page: LibraryPage, hover: Bool?, press: Bool?, done: @escaping (String) -> Void) {
         guard let libraryHost else { return done("no library") }
@@ -69,6 +141,8 @@ final class SidebarView: NSView {
         libraryHost.debugBack()
         return true
     }
+    /// The Library rail's gift button, pressed (see LibraryView.debugGift); nil with no Library up.
+    func debugLibraryGift() -> String? { libraryHost?.debugGift() }
     /// Arc's Create a Space page, over the space's column while one is being made.
     private var creationHost: SpaceCreationView?
     var debugSpaceCreation: String { creationHost?.debugLine ?? "none" }
@@ -77,6 +151,8 @@ final class SidebarView: NSView {
     func debugSpaceCreationTip(_ row: String) -> String { creationHost?.debugTip(row) ?? "none" }
     /// For scenarios (#822): the colours the dock's + menu opens with.
     func debugCreationMenuColors() -> String { dock.debugCreationMenuColors() }
+    /// The colours the header's ••• menu opens with (#822).
+    func moreMenuColors() -> SidebarCreationMenuColors { topBar.moreMenuColors() }
     func closeSpaceCreationPopovers() { creationHost?.closeIconPicker() }
     func focusSpaceCreationName() { creationHost?.focusName() }
     /// The creation animation, then `done`; at once when the page isn't up.
@@ -89,7 +165,7 @@ final class SidebarView: NSView {
     private var lastSpaceID: UUID?
     private var shownTheme: SpaceTheme?
     /// The player's colour setting and the glass it was drawn for (Ideas #366), to recolour it on a change.
-    private var shownPlayerLook: (tint: NowPlayingTint, glass: Bool)?
+    private var shownPlayerLook: (tint: NowPlayingTint, glass: Bool, reduceTransparency: Bool)?
     private var shownLibrary: LibraryPage?
 
     init(store: SidebarStore, ui: SidebarUIState, actions: SidebarActions, favicons: FaviconCache) {
@@ -178,6 +254,14 @@ final class SidebarView: NSView {
 
     /// cra://debug's readout of the now-playing cards' fill (Ideas #366).
     var debugPlayerFill: String { player.debugFillHex }
+    /// cra://debug's readout of the player's cards, front first (Discussion #761).
+    var debugPlayerCards: [String] { player.debugCards }
+    /// cra://debug?agentCards=<label>: the agent cards in the player's stack, front first (Discussion #1123).
+    var debugAgentCards: [String] { player.debugAgentCards }
+    func debugClickAgentCard() { player.debugClickAgentCard() }
+    func debugTakeOverAgentCard() { player.debugTakeOverAgentCard() }
+    var debugAgentCardHits: String { player.debugAgentCardHits }
+    func debugSetPlayerOpen(_ open: Bool) { player.debugSetOpen(open) }
 
     required init?(coder: NSCoder) { fatalError() }
 
@@ -189,13 +273,18 @@ final class SidebarView: NSView {
             let space = ui.displayedSpace(in: store)
             _ = SystemAppearance.shared.isDark
             _ = store.settings.nowPlayingTint
+            _ = store.settings.nowPlayingStyle
             _ = SidebarGlassSetting.shared.isOn
+            _ = ReduceTransparency.shared.isOn
             bannerHeight = UpdateBannerView.preferredHeight
-            return (space, ui.libraryPage, ui.downloadsListOpen, DownloadHistory.shared.recent.count)
+            return (space, ui.libraryPage, ui.downloadsListOpen, DownloadHistory.shared.recent(incognito: ui.isIncognito).count)
         } onChange: { [weak self] in
             Task { @MainActor in self?.observe() }
         }
-        let playerLook = (tint: store.settings.nowPlayingTint, glass: SidebarGlassSetting.shared.isOn)
+        // Reduce transparency recolours the glass player at once, as it does the sidebar (Ady on Discord, 30 Nov 2026).
+        let playerLook = (tint: store.settings.nowPlayingTint, glass: SidebarGlassSetting.shared.isOn,
+                          reduceTransparency: ReduceTransparency.shared.isOn)
+        player.setStyle(store.settings.nowPlayingStyle)
         let paletteChanged = lastSpaceID == nil || space.theme.shown != shownTheme || space.id != lastSpaceID
             || shownPlayerLook.map { $0 != playerLook } ?? true
         shownTheme = space.theme.shown
@@ -212,8 +301,21 @@ final class SidebarView: NSView {
             bannerHost.colors = colors
             let shown = space.theme.shown
             bannerHost.themeColor = shown.accent ?? shown.colors.first
+            // Under the translucent sidebar the player is glass too, whatever its tint: the sidebar's own layers at
+            // its bottom over a capture of what is behind the window (NowPlayingTint.glassOverlay). In the auto-hiding
+            // sidebar's panel, the panel's own layers over its material instead (#1114).
+            let bottom = SpaceBackground.stops(palette).last.map(\.color)
+            func glass(floatingLift: Double?) -> (r: Double, g: Double, b: Double, a: Double)? {
+                bottom.flatMap { c in
+                    NowPlayingTint.glassOverlay(sidebarGlass: palette.glass,
+                                                colour: (Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent)),
+                                                colourAlpha: Double(c.alphaComponent), dark: palette.isDark,
+                                                reduceTransparency: playerLook.reduceTransparency, floatingLift: floatingLift)
+                }
+            }
             player.setTheme(shown.accent ?? shown.colors.first, dark: palette.isDark, tint: playerLook.tint,
-                            ground: NSColor(palette.playerGround))
+                            ground: NSColor(palette.playerGround), glass: glass(floatingLift: nil),
+                            floatingGlass: glass(floatingLift: FloatingSidebarController.glassLift(dark: palette.isDark)))
             libraryHost?.palette = palette
             creationHost?.palette = palette
             newSpacePlus.ink = colors.textPrimary
@@ -409,9 +511,11 @@ final class SidebarView: NSView {
     }
 
     /// A swipe's reveal `r` (SidebarUIState.libraryReveal): the Library is the page before the
-    /// first space and the two slide side by side like space pages while the sidebar widens under
-    /// them (LibrarySwipe). Each keeps its own width, so neither lays out again as it moves. Once
-    /// the swipe has landed the window controller has set the page, and the column takes that state.
+    /// first space and slides in over the space's content while the sidebar widens under them
+    /// (LibrarySwipe). The content stays where it is and recedes, shrinking toward the Library's
+    /// width and fading, and shows only past the Library's edge, as Arc's does (#942). Each keeps
+    /// its own width, so neither lays out again as it moves. Once the swipe has landed the window
+    /// controller has set the page, and the column takes that state.
     private func applyLibraryReveal() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -419,6 +523,8 @@ final class SidebarView: NSView {
         guard let r = ui.libraryReveal else {
             layer?.masksToBounds = false
             tabs.setFrameOrigin(.zero)
+            recede(reveal: nil)
+            libraryHost?.railStretch = 0
             if let page = ui.libraryPage {
                 let host = libraryHost ?? makeLibraryHost(page)
                 host.page = page
@@ -446,12 +552,58 @@ final class SidebarView: NSView {
         // Neither page shows outside the column, under the card's inset.
         layer?.masksToBounds = true
         let base = ui.libraryRevealBase, library = ui.libraryRevealWidth
-        host.frame = NSRect(x: LibrarySwipe.libraryX(reveal: r, base: base, library: library), y: 0, width: library, height: bounds.height)
-        // Out to a hidden sidebar (base 0) no tab list follows the Library.
+        let x = LibrarySwipe.libraryX(reveal: r, base: base, library: library)
+        host.frame = NSRect(x: x, y: 0, width: library, height: bounds.height)
+        host.railStretch = LibrarySwipe.railStretch(reveal: r, base: base, library: library)
+        // Out to a hidden sidebar (base 0) there is no tab list under the Library.
         tabs.isHidden = base <= 0
         if base > 0 {
-            tabs.frame = NSRect(x: LibrarySwipe.spaceX(reveal: r, base: base, library: library), y: 0, width: base, height: bounds.height)
+            tabs.frame = NSRect(x: 0, y: 0, width: base, height: bounds.height)
+            recede(reveal: r, under: x + library, library: library)
         }
+    }
+
+    /// Clips the tab list's layer past the Library's edge while a swipe moves the Library over it.
+    private var recedeMask: CALayer?
+
+    /// The space's content under a Library `r` of the way in: shrunk toward the Library's width across and the
+    /// column's middle down, faded, and showing only right of the Library's edge `edge` (LibrarySwipe.contentScale,
+    /// contentAlpha, #942). nil puts it back as it was.
+    private func recede(reveal r: CGFloat?, under edge: CGFloat = 0, library: CGFloat = 0) {
+        guard let layer = tabs.layer else { return }
+        guard let r else {
+            layer.sublayerTransform = CATransform3DIdentity
+            layer.mask = nil
+            recedeMask = nil
+            return
+        }
+        let s = LibrarySwipe.contentScale(reveal: r)
+        let anchor = LibrarySwipe.contentAnchor(library: library, height: tabs.bounds.height)
+        // A sublayer transform works from the layer's middle (FolderPreview): about the anchor from there.
+        let a = CGPoint(x: anchor.x - tabs.bounds.midX, y: anchor.y - tabs.bounds.midY)
+        layer.sublayerTransform = CATransform3DConcat(CATransform3DMakeScale(s, s, 1),
+                                                      CATransform3DMakeTranslation((1 - s) * a.x, (1 - s) * a.y, 0))
+        tabs.alphaValue = LibrarySwipe.contentAlpha(reveal: r)
+        let mask = recedeMask ?? CALayer()
+        mask.backgroundColor = NSColor.black.cgColor
+        let h = tabs.bounds.height
+        // Past the Library's edge, and wide enough for content that shrinks toward a point past the column's.
+        mask.frame = NSRect(x: edge, y: -h, width: 2 * max(library, tabs.bounds.width), height: h * 3)
+        recedeMask = mask
+        if layer.mask !== mask { layer.mask = mask }
+    }
+
+    /// Scenarios (#942): where a swipe has the Library and the space's content, as a debug hook holds it.
+    func debugLibraryReveal() -> String {
+        guard let r = ui.libraryReveal else { return "none" }
+        let t = tabs.layer.map { CATransform3DGetAffineTransform($0.sublayerTransform) } ?? .identity
+        let host = libraryHost
+        // Where the content shows its point (26, 100), a row's corner: through the layer's own transform.
+        let p = CGPoint(x: 26 - tabs.bounds.midX, y: 100 - tabs.bounds.midY).applying(t)
+        return String(format: "reveal %.2f: library x=%d tabs x=%d scale=%.3f alpha=%.2f clip=%d row=(%.1f,%.1f) %@",
+                      Double(r), Int((host?.frame.minX ?? 0).rounded()), Int(tabs.frame.minX.rounded()), Double(t.a),
+                      Double(tabs.alphaValue), Int((recedeMask?.frame.minX ?? -1).rounded()),
+                      Double(p.x + tabs.bounds.midX), Double(p.y + tabs.bounds.midY), host?.railReadout ?? "no library")
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -483,12 +635,12 @@ final class SidebarView: NSView {
         bannerHost.frame = NSRect(x: 0, y: bannerTop - overhang, width: b.width, height: bannerHeight + overhang)
         // The player rests where the list ends and takes that room from it; opened, it grows over the list.
         player.frame = NSRect(x: 0, y: th, width: b.width, height: max(0, bannerTop - th))
-        let listBottom = bannerTop - NowPlayingMetrics.restHeight(cards: player.shownCount)
+        let listBottom = bannerTop - player.restHeight
         // While a space is being made its page stands where the column was, and the column is off to the left.
         pager.frame = NSRect(x: creationHost != nil ? -b.width * (1 - creationPull) : 0, y: th, width: b.width, height: max(0, listBottom - th))
         creationClip?.frame = creationFrame
         creationHost?.frame = NSRect(origin: .zero, size: creationFrame.size).offsetBy(dx: creationPull * b.width, dy: 0)
-        let rows = DownloadHistory.shared.recent.count
+        let rows = DownloadHistory.shared.recent(incognito: ui.isIncognito).count
         let trayH = DownloadsTrayMetrics.listHeight(rows: rows) + 4
         // Down to the Library button: the way up to the list from there keeps it open (#575).
         let libraryTop = dock.frame.minY + (dockH - SpaceDockView.librarySide) / 2
@@ -550,7 +702,16 @@ final class SidebarTopBarView: NSView {
         let f = window.convertToScreen(pill.convert(pill.bounds, to: nil))
         return NSRect(x: f.maxX - 5 - 28, y: f.minY + (f.height - 28) / 2, width: 28, height: 28)
     }
-    private var hoverHeader = false { didSet { if hoverHeader != oldValue { pill.showAccessories = hoverHeader } } }
+    private var hoverHeader = false { didSet { if hoverHeader != oldValue { refreshAccessoriesShown() } } }
+    /// The field's buttons stay out while a permission prompt hangs from its sliders (#943), as Arc's do.
+    var accessoriesHeld = false { didSet { if accessoriesHeld != oldValue { refreshAccessoriesShown() } } }
+    /// The pointer anywhere over the sidebar: Arc shows the field's buttons then, not only over the field (#942).
+    var sidebarHovered = false { didSet { if sidebarHovered != oldValue { refreshAccessoriesShown() } } }
+    private func refreshAccessoriesShown() { pill.showAccessories = hoverHeader || accessoriesHeld || sidebarHovered }
+
+    var debugShownItems: [ToolbarComposition.Item]? { pill.isHidden ? nil : pill.shownItems }
+    var debugReloadGlyph: String { lastReloadSymbol == SidebarSymbols.ignoreCacheReload ? "double-headed" : lastReloadSymbol }
+    private var lastReloadSymbol = ""
 
     func debugURLFieldHover(_ on: Bool) -> [ToolbarComposition.Item]? {
         hoverHeader = on
@@ -571,6 +732,14 @@ final class SidebarTopBarView: NSView {
     func endAddressEditing() { pill.endEditing(commit: false) }
     var isEditingAddress: Bool { !pill.isHidden && pill.isEditing }
     var debugURLFieldState: String { pill.isHidden ? "hidden" : pill.editingText.map { "editing \($0)" } ?? "not editing" }
+    /// Scenarios (#1148): what the field reads.
+    var debugURLFieldShows: String { pill.isHidden ? "hidden" : pill.shownText }
+
+    /// Scenarios (#1400): the field as drawn, "text=Search... glass=17.5 textX=34 fits=1 weight=medium ink=white 0.30".
+    var debugURLFieldLook: String {
+        layoutSubtreeIfNeeded()
+        return pill.isHidden ? "hidden" : pill.debugLook
+    }
 
     /// Scenarios (#648): the address row as it stands, "url=<the field's address> back=1 forward=0".
     var debugAddressRow: String {
@@ -588,11 +757,19 @@ final class SidebarTopBarView: NSView {
 
     var preferredHeight: CGFloat { CraMetrics.titleAreaHeight + (compact ? 2 + pill.height + 8 : 0) }
 
+    var urlFieldFrameOnScreen: NSRect? {
+        guard !pill.isHiddenOrHasHiddenAncestor, let window else { return nil }
+        return window.convertToScreen(pill.convert(pill.bounds, to: nil))
+    }
     var translateFrameOnScreen: NSRect? {
         guard !pill.isHiddenOrHasHiddenAncestor, let window, let f = pill.translateFrame else { return nil }
         return window.convertToScreen(pill.convert(f, to: nil))
     }
     var debugTranslateLine: String? { pill.isHidden ? nil : pill.translateTitle }
+    /// Scenario readouts (#942): the field's layout with its translate line, and whether the line underlines
+    /// when hovered.
+    var debugTranslateLayout: String? { pill.isHidden ? nil : pill.debugTranslateLayout }
+    func debugTranslateHover(_ on: Bool) -> Bool { pill.debugTranslateHover(on) }
 
     init(store: SidebarStore, ui: SidebarUIState, actions: SidebarActions) {
         self.store = store
@@ -647,6 +824,16 @@ final class SidebarTopBarView: NSView {
         return b
     }
 
+    /// Arc's ← → and ↻ are the same size and weight in the header as in the toolbar (#1400), and smaller in the narrow
+    /// header's 28 pt boxes, as Arc's are.
+    private func navIconSize(narrow: Bool) -> CGFloat {
+        CGFloat(narrow ? ToolbarComposition.narrowNavigationGlyphPointSize : ToolbarComposition.navigationGlyphPointSize)
+    }
+    private var navWeight: NSFont.Weight { ToolbarComposition.navigationGlyphWeight.nsWeight }
+    /// The narrow header's arrows are semibold and its ••• bold.
+    private var narrowNavWeight: NSFont.Weight { ToolbarComposition.narrowNavigationGlyphWeight.nsWeight }
+    private var narrowMoreWeight: NSFont.Weight { ToolbarComposition.narrowMoreGlyphWeight.nsWeight }
+
     private func apply() {
         let wasCompact = compact
         let wasHeight = preferredHeight
@@ -662,7 +849,9 @@ final class SidebarTopBarView: NSView {
         // A Peek in front takes the address row while the address is in the sidebar, as in Arc (#648).
         let peek = PeekAddress.sidebarShows(peek: ui.peekPage, showToolbar: store.settings.showToolbar)
         let canGoBack = peek?.canGoBack ?? ui.canGoBack, canGoForward = peek?.canGoForward ?? ui.canGoForward
-        let reloadSymbol = (peek?.isLoading ?? ui.isLoading) ? "xmark" : "arrow.clockwise"
+        let ignoresCache = tab?.tab.map { store.settings.refreshesIgnoringCache(url: $0.url) } ?? false
+        let reloadSymbol = (peek?.isLoading ?? ui.isLoading) ? "xmark" : ignoresCache ? SidebarSymbols.ignoreCacheReload : "arrow.clockwise"
+        lastReloadSymbol = reloadSymbol
         fullscreen = ui.windowFullscreen
         // Arc 1.171: the header always carries the sidebar toggle; the toolbar has one only while the
         // sidebar is hidden (PaneToolbarView), so a floating sidebar shows both.
@@ -743,11 +932,12 @@ final class SidebarTopBarView: NSView {
             // page's next navigation.
             let popups = tab.map { ui.navState(for: $0.id).blockedPopups } ?? 0
             let line = popups > 0 ? BlockedPopups.buttonTitle(count: popups)
-                : translation?.offersTranslation == true ? (narrowWidth ? "Translate" : "Translation Available") : nil
+                : translation?.urlLine(narrow: narrowWidth)
             pill.pinsProfile = profile
             pill.show(url: url, hasTab: tab != nil, colors: colors, active: active,
                       pinned: pinned, protectedMedia: tab.flatMap { ui.navState(for: $0.id).protectedMedia },
                       translate: line,
+                      reader: (tab.map { ui.navState(for: $0.id).reader } ?? .none).shown(store.settings.showReaderButton),
                       tabID: tab?.id,
                       // An empty split pane has no address: the bar's "Search or Enter URL…" fills it.
                       editInPlace: store.settings.editAddressInPlace && tab?.isEmptyTab != true,
@@ -756,7 +946,9 @@ final class SidebarTopBarView: NSView {
             pill.onTranslate = { [weak self] in
                 guard let self, let tabID else { return }
                 if popups > 0 { self.actions.showBlockedPopups(tabID, self.translateFrameOnScreen) }
-                else { self.actions.showTranslate(tabID, self.translateFrameOnScreen) }
+                else {
+                    self.actions.showTranslate(tabID, TranslateURLLine.popoverHangsFromField ? self.urlFieldFrameOnScreen : self.translateFrameOnScreen)
+                }
             }
         }
         needsLayout = true
@@ -772,6 +964,7 @@ final class SidebarTopBarView: NSView {
         // Arc draws it from 20 pt in (glyph 20–38.5 pt), in the floating panel too (#315); a windowed
         // floating panel draws stand-in lights.
         // It moves left to stay 2 pt clear of ← when the sidebar is just wide enough for both.
+        // Every glyph in the row is centred on the lights, as in Arc (#876: Cra drew them 1 pt higher).
         let lights = !fullscreen
         let nav = toggleShown ? Array(rowButtons.dropFirst()) : rowButtons
         let afterLights: CGFloat = lights ? 77 : 13
@@ -779,6 +972,8 @@ final class SidebarTopBarView: NSView {
             let size = t.size.width
             t.frame = NSRect(x: afterLights, y: CraMetrics.titleRowCenter - 0.5 - size / 2, width: size, height: size)
         }
+        // A narrow floating sidebar sets ← → ••• 2 pt nearer the edge, toward Arc's 3 (#1400).
+        let floating = window is FloatingSidebarPanel
         if narrow {
             for (b, box) in zip(nav, SidebarHeaderLayout.navButtons(width: Double(w))) {
                 b.frame = NSRect(x: box.x, y: CraMetrics.titleRowCenter - 0.5 - box.size / 2, width: box.size, height: box.size)
@@ -812,8 +1007,48 @@ final class SidebarTopBarView: NSView {
         }
     }
 
-    /// The narrow header's ••• (Arc 1.17x, #287): Reload and Toggle Sidebar with their shortcuts,
-    /// in a popover under the button, which shows ✕ while it's open.
+    /// The ••• menu's colours: Arc's ArcMenu, dark in Dark mode and the space's light palette in Light (#287, #822).
+    func moreMenuColors() -> SidebarCreationMenuColors {
+        let dark = SystemAppearance.shared.isDark
+        let theme = store.focusedSpace(window: ui.windowID).theme
+        return SidebarCreationMenuColors(SidebarMoreMenu.tones(theme: dark ? theme : theme.shown, dark: dark))
+    }
+
+    /// The narrow header's ••• rows (CraCore's SidebarMoreMenu.rows): Reload and Toggle Sidebar with their shortcuts, and on
+    /// a Developer Mode page Force Reload and Clear Cookies between them, as Arc's (#287, Discussion #1336).
+    private func moreItems() -> [SidebarMorePanel.Item] {
+        let keys = { (id: String) in KeyBindingRegistry.shared.action(id)?.primary?.caps ?? [] }
+        let tab = store.selectedTab(window: ui.windowID)?.tab
+        let developer = tab.map { store.settings.isDeveloperMode(url: $0.url) } ?? false
+        return SidebarMoreMenu.rows(developerMode: developer).map { row in
+            let symbol = switch row.action {
+            case "hardReload": SidebarSymbols.ignoreCacheReload
+            case "clearCookies": "arrow.triangle.2.circlepath"
+            case "toggleSidebar": store.settings.sidebarSide.toggleSymbol
+            default: "arrow.clockwise"
+            }
+            return .init(symbol: symbol, title: row.title, keys: keys(row.action), enabled: !row.needsTab || tab != nil) { [weak self] in
+                switch row.action {
+                case "reload": self?.actions.reload()
+                case "toggleSidebar": self?.actions.toggleSidebar()
+                default: self?.actions.performAction(row.action)
+                }
+            }
+        }
+    }
+
+    /// What the narrow header's ••• lists, "Title keys" per row, for scenarios (Discussion #1336).
+    var debugMoreRows: [String] {
+        moreItems().map { ([$0.title] + $0.keys).joined(separator: " ") + ($0.enabled ? "" : " (dimmed)") }
+    }
+
+    func debugOpenMore() -> Bool {
+        guard buttons["more"] != nil else { return false }
+        if morePanel == nil { toggleMorePanel() }
+        return morePanel != nil
+    }
+
+    /// The narrow header's ••• (Arc 1.17x, #287): its rows in a popover under the button, which shows ✕ while it's open.
     private func toggleMorePanel() {
         if let p = morePanel { p.dismiss(); return }
         guard let window, let b = buttons["more"] else { return }
@@ -822,7 +1057,7 @@ final class SidebarTopBarView: NSView {
         let panel = SidebarMorePanel(items: [
             .init(symbol: "arrow.clockwise", title: "Reload", keys: keys("reload"), enabled: hasTab) { [weak self] in self?.actions.reload() },
             .init(symbol: store.settings.sidebarSide.toggleSymbol, title: "Toggle Sidebar", keys: keys("toggleSidebar"), enabled: true) { [weak self] in self?.actions.toggleSidebar() },
-        ], ink: ui.displayedSpace(in: store).theme.shadedDark)
+        ], colors: moreMenuColors())
         panel.onClose = { [weak self] in
             self?.morePanel = nil
             self?.apply()
@@ -854,6 +1089,20 @@ final class SidebarTopBarView: NSView {
     }
     override func mouseEntered(with event: NSEvent) { hoverHeader = true }
     override func mouseExited(with event: NSEvent) { hoverHeader = false }
+
+    /// A right-click on the bar's empty part opens the open space's menu, as Arc's sidebar does (#942); its buttons
+    /// and the URL field have their own.
+    override func menu(for event: NSEvent) -> NSMenu? { spaceMenu() }
+
+    func spaceMenu() -> NSMenu? {
+        SpaceMenu.make(spaceID: store.focusedSpaceID(window: ui.windowID), store: store, ui: ui, actions: actions, anchor: self)
+    }
+
+    /// For scenarios: the rows of the bar's menu and of the URL field's (#942).
+    var debugMenus: (bar: [String], field: [String]) {
+        func rows(_ m: NSMenu?) -> [String] { m?.items.map { $0.isSeparatorItem ? "|" : $0.title } ?? [] }
+        return (rows(spaceMenu()), rows(pill.contextMenu()))
+    }
 }
 
 /// The ⌄ after the developer-mode nav buttons: page actions in a menu.
@@ -906,12 +1155,15 @@ private final class DevMenuChevron: NSView {
 }
 
 /// The page toolbar’s extended context menu for a right-click on Reload.
+/// Its rows are CraCore's ReloadMenuRows: Clear Site Data and Refresh only for a Developer Mode site.
 @MainActor
 enum ReloadMenu {
-    static func make(_ perform: @escaping (String) -> Void) -> NSMenu {
+    /// `choose`: Developer Mode's ⌄ (#942), where Reload and Refresh (Ignore Cache) also set how the site refreshes;
+    /// the check marks the one it uses (`ignoresCache`).
+    static func make(_ perform: @escaping (String) -> Void, developerMode: Bool, ignoresCache: Bool = false, choose: ((Bool) -> Void)? = nil) -> NSMenu {
         let m = NSMenu()
         m.autoenablesItems = false
-        for group in [["reload", "hardReload"], ["clearCookies", "clearCache"], ["viewSource", "devTools"]] {
+        for group in ReloadMenuRows.shown(developerMode: developerMode) {
             if m.numberOfItems > 0 { m.addItem(.separator()) }
             for id in group { MenuItems.add(m, action: id, on: id == "reload" ? true : nil) { perform(id) } }
         }
@@ -938,6 +1190,9 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
     var pinsProfile = "Default"
     var showAccessories = false { didSet { if showAccessories != oldValue { refreshAccessories(animated: true) } } }
     private let label = SidebarAddressLabel(labelWithString: "")
+    /// The magnifier before "Search..." while there's no page (#1400).
+    private let glass = SidebarFieldGlass()
+    private var textLeading: CGFloat = 12
     private let addressFade = CAGradientLayer()
     private let search = NSButton()
     private let tip: ArcTooltipAnchorView
@@ -953,6 +1208,22 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
     private var url = ""
     /// The address the field stands for (its tip), for scenarios.
     var shownURL: String { url }
+    /// What the field reads, for scenarios (#1148).
+    var shownText: String { label.stringValue }
+    /// Scenarios (#1400): the text, the magnifier's middle ("-" without one), where the text starts, whether it
+    /// is drawn whole, and its ink.
+    var debugLook: String {
+        layoutSubtreeIfNeeded()
+        let fmt = { (v: CGFloat) in String(format: "%g", Double(v)) }
+        let drawn = (label.stringValue as NSString).size(withAttributes: [.font: label.font ?? .systemFont(ofSize: 13)]).width
+        let ink = label.textColor?.usingColorSpace(.sRGB)
+        let weights: [(String, NSFont.Weight)] = [("regular", .regular), ("medium", .medium), ("semibold", .semibold), ("bold", .bold)]
+        let font = label.font ?? NSFont.systemFont(ofSize: 13)
+        let weight = weights.first { NSFont.systemFont(ofSize: font.pointSize, weight: $0.1) == font }?.0 ?? "other"
+        return "text=\(label.stringValue) glass=\(glass.isHidden ? "-" : fmt(glass.frame.midX)) textX=\(fmt(label.frame.minX + SidebarText.inset)) "
+            + "fits=\(drawn <= label.frame.width - 2 * SidebarText.inset ? 1 : 0) weight=\(weight) "
+            + "ink=\((ink?.redComponent ?? 0) > 0.5 ? "white" : "black") \(String(format: "%.2f", Double(ink?.alphaComponent ?? 0)))"
+    }
     private var tabID: UUID?
     /// Settings ▸ Tabs "Edit the address in place" (#344): a click edits in place.
     private var editInPlace = false
@@ -964,6 +1235,27 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
     var onCommit: (UUID, String) -> Void = { _, _ in }
     /// Scenarios (cra://debug?hover=SidebarURLPill): the pill as the pointer leaves it hovered (#293).
     func debugHover() { hovering = true }
+
+    /// Arc's menu on the sidebar's URL field (#942): Copy URL, Share, Capture…, Capture Full Page, then Show as Toolbar.
+    /// (Arc's last row, Enable Shared Quotes, is a feature Cra doesn't have.)
+    override func menu(for event: NSEvent) -> NSMenu? { field == nil ? contextMenu() : nil }
+
+    func contextMenu() -> NSMenu? {
+        guard hasTab, let actions else { return nil }
+        let m = NSMenu()
+        m.autoenablesItems = false
+        MenuItems.add(m, action: "copyURL", title: "Copy URL") { actions.performAction("copyURL") }
+        if let link = URL(string: url) {
+            let share = NSSharingServicePicker(items: [link]).standardShareMenuItem
+            share.title = "Share"
+            m.addItem(share)
+        }
+        MenuItems.add(m, action: "capturePage", title: "Capture…") { actions.performAction("capturePage") }
+        MenuItems.add(m, action: "captureFullPage", title: "Capture Full Page") { actions.performAction("captureFullPage") }
+        m.addItem(.separator())
+        MenuItems.add(m, action: "toggleToolbar", title: "Show as Toolbar") { actions.performAction("toggleToolbar") }
+        return m
+    }
     private var model: (pinned: [(String, String, NSImage?)], active: Bool)?
     /// The field shows a Peek's page (#648): Copy Link is its only accessory.
     private var showsPeek = false
@@ -993,6 +1285,8 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
         search.action = #selector(click)
         addSubview(search)
         addSubview(label)
+        glass.isHidden = true
+        layer?.addSublayer(glass)
         translateLine.isHidden = true
         tip.followsCursor = true
         tip.autoresizingMask = [.width, .height]
@@ -1034,22 +1328,33 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
         if ToolbarKeyboard.presses(event) { click() } else { super.keyDown(with: event) }
     }
 
-    /// Arc's "Translation Available" under the address (#310): a second line in the field, the
-    /// address's left edge, 17 pt tall, opening the translate popover. Arc 1.17x AX (10 Nov): the
-    /// address at 6 pt from the field's top, the line at 23 pt, the tab list 2 pt under it.
+    /// Arc's "Translation Available" under the address (#310), "Translated" once translated (#942): a
+    /// second line in the field at the address's left edge, opening the translate popover. The field stays
+    /// 36 pt tall; the address moves up and dims (CraCore's TranslateURLLine, from #942's screenshots).
     private let translateLine = TranslateLineButton()
     var onTranslate: () -> Void = {}
     var translateTitle: String? { translateLine.isHidden ? nil : translateLine.title }
     var translateFrame: NSRect? { translateLine.isHidden ? nil : translateLine.frame }
-    /// 36 pt, or 42 with the translate line.
-    var height: CGFloat { translateLine.isHidden ? 36 : 42 }
+    /// Scenario readout (#942): the field's height, the address's and the line's baselines from its top,
+    /// and their inks' alpha.
+    var debugTranslateLayout: String {
+        layoutSubtreeIfNeeded()
+        let fmt = { (v: CGFloat) in String(format: "%g", Double(v)) }
+        let address = label.frame.minY + label.firstBaselineOffsetFromTop
+        let line = translateLine.isHidden ? "-" : fmt(translateLine.frame.minY + translateLine.baselineFromTop)
+        return "height=\(fmt(bounds.height)) address=\(fmt(address)) line=\(line) "
+            + "addressInk=\(fmt(label.textColor?.alphaComponent ?? 0)) lineInk=\(translateLine.isHidden ? "-" : fmt(translateLine.ink.alphaComponent))"
+    }
+    var height: CGFloat { CGFloat(TranslateURLLine.fieldHeight) }
+    func debugTranslateHover(_ on: Bool) -> Bool { translateLine.debugHover(on) }
 
     func show(url: String, hasTab: Bool, colors: SidebarColors, active: Bool,
               pinned: [(String, String, NSImage?)], protectedMedia: String? = nil, translate: String? = nil,
-              tabID: UUID? = nil, editInPlace: Bool = false, peek: Bool = false, quote: Bool = false) {
+              reader: ToolbarComposition.ReaderButton = .none, tabID: UUID? = nil, editInPlace: Bool = false, peek: Bool = false, quote: Bool = false) {
         // Another tab, or the option turned off, ends the edit; the same tab loading keeps it. A Peek
         // passes its own id, so the field going over to it, or back to the tab, ends an edit too (#648).
         if field != nil, tabID != editingTab || !editInPlace { endEditing(commit: false) }
+        self.reader = reader
         self.editInPlace = editInPlace
         showsPeek = peek
         self.url = url
@@ -1097,6 +1402,8 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
     private var pinsInField = true
     /// A WebKit page's service: the pins dim and say why (docs/protected-media.md).
     private var protectedMedia: String?
+    /// Reader's button (#1202): the page has an article, or Reader shows.
+    private var reader = ToolbarComposition.ReaderButton.none
 
     /// Arc's URL-bar accessories (ToolbarComposition.urlFieldAccessories): pinned extensions
     /// (while they leave the address room), Copy Link, then the Site Control Center's sliders,
@@ -1130,8 +1437,9 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
             switch item {
             case .pinnedExtension(let id):
                 // Arc's pinned extension buttons have no tooltip (#106), unless they can't run here.
-                b.configure(symbol: nil, image: pins[id]?.image, help: protectedMedia.map(ExtensionStore.offOnProtectedMedia) ?? "",
-                            enabled: protectedMedia == nil, width: 30, iconSize: 16, tint: colors.textSecondary,
+                let state = ExtensionStore.shared.pinButton(id, protectedMedia: protectedMedia, help: "")
+                b.configure(symbol: nil, image: pins[id]?.image, help: state.help,
+                            enabled: state.enabled, width: 30, iconSize: 16, tint: colors.textSecondary,
                             accessibilityName: pins[id]?.name ?? id)
                 b.iconRowHeight = 30
                 b.action = { actions.runExtension(id) }
@@ -1206,7 +1514,7 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
         search.frame = NSRect(x: 6, y: (h - 24) / 2, width: 24, height: 24)
         let x: CGFloat = search.isHidden ? 13 : 33
         let lh = label.intrinsicContentSize.height
-        let labelY = translateLine.isHidden ? (h - lh) / 2 : 6 + (18 - lh) / 2
+        let labelY = translateLine.isHidden ? (h - lh) / 2 : CGFloat(TranslateURLLine.addressBaseline) - label.firstBaselineOffsetFromTop
         label.frame = NSRect(x: x - SidebarText.inset, y: labelY, width: max(0, right - x) + 2 * SidebarText.inset, height: lh)
         // The two-point text-cell inset at the trailing edge stays clear. Text that
         // reaches the final 21 points fades even when the last letter just fits.
@@ -1226,7 +1534,7 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
         field?.frame = label.frame
         if !translateLine.isHidden {
             let tw = min(translateLine.fittingWidth, max(0, right - x))
-            translateLine.frame = NSRect(x: x, y: 23, width: tw, height: 17)
+            translateLine.frame = NSRect(x: x, y: CGFloat(TranslateURLLine.lineBaseline) - translateLine.baselineFromTop, width: tw, height: 17)
         }
     }
 
@@ -1259,7 +1567,8 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
     /// developer bar's address does (ToolbarURLButton.beginEditing). The buttons step aside.
     func beginEditing() {
         guard field == nil, let window else { return }
-        let f = AddressTextField(string: url)
+        // Edited as read: a Cyrillic host in Cyrillic (#1148). Chromium encodes it again when it goes.
+        let f = AddressTextField(string: IDNDisplay.url(url))
         f.isBordered = false
         f.drawsBackground = false
         f.focusRingType = .none
@@ -1340,12 +1649,31 @@ final class SidebarURLPill: NSView, NSTextFieldDelegate {
     }
 }
 
-/// The URL field's "Translation Available" line (#310): plain text in the field's secondary ink,
-/// the primary on hover, that opens Arc's translate popover. Arc's AX frame is 122 × 17 pt, the
-/// width of the title in 12 pt.
+/// The URL field's magnifier (#1400): Arc's short-handled magnifier (SidebarAddressField), stroked in the field's
+/// tertiary ink. A layer, not a view, so a click on it is a click on the field.
+private final class SidebarFieldGlass: CAShapeLayer {
+    override init() {
+        super.init()
+        // SidebarAddressField measures from the top left, as the pill's flipped layer does.
+        let side = CGFloat(SidebarAddressField.glassBox)
+        path = ArcGlassImage.path(side: side)
+        fillColor = nil
+        lineWidth = ArcGlassImage.stroke(side: side)
+        lineCap = .round
+    }
+
+    override init(layer: Any) { super.init(layer: layer) }
+
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+/// The URL field's "Translation Available" line (#310): plain text, Arc's 80 % ink, underlined while
+/// the pointer is on it (#942's screenshots), that opens Arc's translate popover. Arc's AX frame is
+/// 122 × 17 pt, the width of the title in 12 pt.
 final class TranslateLineButton: NSView {
     var action: () -> Void = {}
     private let label = NSTextField.sidebarLabel(size: 12)
+    var ink = NSColor.labelColor { didSet { refresh() } }
     var isQuote = false {
         didSet {
             guard oldValue != isQuote else { return }
@@ -1361,20 +1689,25 @@ final class TranslateLineButton: NSView {
     override func keyDown(with event: NSEvent) {
         if ToolbarKeyboard.presses(event) { action() } else { super.keyDown(with: event) }
     }
-    var tint = NSColor.secondaryLabelColor { didSet { refresh() } }
-    var hoverTint = NSColor.labelColor { didSet { refresh() } }
     private var hovering = false { didSet { refresh() } }
+    private var text = ""
     var title: String {
-        get { label.stringValue }
+        get { text }
         set {
-            label.stringValue = newValue
+            text = newValue
             setAccessibilityLabel(newValue)
+            refresh()
             needsLayout = true
         }
     }
+    /// The text's baseline from the button's top.
+    var baselineFromTop: CGFloat {
+        let h = label.intrinsicContentSize.height
+        return (17 - h) / 2 + label.firstBaselineOffsetFromTop
+    }
     /// The title's own width (Arc's button is as wide as its text).
     var fittingWidth: CGFloat {
-        ceil((label.stringValue as NSString).size(withAttributes: [.font: label.font ?? .systemFont(ofSize: 12)]).width) + 1
+        ceil((text as NSString).size(withAttributes: [.font: label.font ?? .systemFont(ofSize: 12)]).width) + 1
     }
 
     override init(frame: NSRect) {
@@ -1391,7 +1724,20 @@ final class TranslateLineButton: NSView {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
-    private func refresh() { label.textColor = hovering ? hoverTint : tint }
+    private func refresh() {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        var attributes: [NSAttributedString.Key: Any] = [.font: label.font ?? NSFont.systemFont(ofSize: 12), .foregroundColor: ink,
+                                                         .paragraphStyle: paragraph]
+        if TranslateURLLine.underlined(hovering: hovering) { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+        label.attributedStringValue = NSAttributedString(string: text, attributes: attributes)
+    }
+    /// Scenario hook (#942): the line as hovered or not.
+    func debugHover(_ on: Bool) -> Bool {
+        hovering = on
+        let shown = label.attributedStringValue
+        return shown.length > 0 && shown.attribute(.underlineStyle, at: 0, effectiveRange: nil) != nil
+    }
 
     override func layout() {
         super.layout()
@@ -1415,6 +1761,8 @@ final class TranslateLineButton: NSView {
     override func mouseUp(with event: NSEvent) {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
     }
+    var hoverTint = NSColor.labelColor { didSet { refresh() } }
+    var tint = NSColor.secondaryLabelColor { didSet { refresh() } }
 }
 
 // MARK: - Dock
@@ -1444,6 +1792,12 @@ final class SpaceDockView: NSView {
     /// The new space's item while Arc's Create a Space page is up; not a space of the store's.
     private static let pendingID = UUID()
     private var creating = false
+    private static let all = NSHashTable<SpaceDockView>.weakObjects()
+
+    /// Scenarios (cra://debug?spaceHeader=<label>): how many space icons the window's dock shows.
+    static func debugIconCount(ui: SidebarUIState) -> Int? {
+        all.allObjects.first { $0.ui === ui && $0.window != nil }.map { $0.order.count }
+    }
 
     init(store: SidebarStore, ui: SidebarUIState, actions: SidebarActions) {
         self.store = store
@@ -1461,6 +1815,7 @@ final class SpaceDockView: NSView {
         plus.action = { [weak self] in self?.toggleCreationMenu() }
         addSubview(library)
         addSubview(plus)
+        ui.observeSpaceSwipe { [weak self] in self?.spaceSwipeChanged() }
         sync()
     }
 
@@ -1518,15 +1873,19 @@ final class SpaceDockView: NSView {
         syncQueued = false
         var spaces: [Space] = []
         var pending: SpaceCreationDraft?
+        var agentTabs: Set<UUID> = []
+        var agentNames: [UUID: String] = [:]
+        var spaceFaces = false
         withObservationTracking {
             colors = SidebarColors(ui.displayedSpace(in: store).theme.palette)
             colors.lightBlankDock = !colors.isDark && store.isBlank(window: ui.windowID)
             incognito = store.window(ui.windowID).isIncognito
             let f = store.focusedSpaceID(window: ui.windowID)
             focused = f
-            // Arc's single-space mode drops the lone space icon along with the header; incognito and
-            // Blank Windows show no space icons (Arc 1.172 keeps the + in a Blank Window).
-            spaces = store.isStandalone(window: ui.windowID) || store.hidesSpaceHeader(f) ? [] : store.orderedSpaces
+            // Arc's single-space mode drops the lone space icon along with the header (Settings ▸ Tabs ▸ Space
+            // header keeps them: they change space); incognito and Blank Windows show no space icons (Arc 1.172
+            // keeps the + in a Blank Window).
+            spaces = store.isStandalone(window: ui.windowID) || store.hidesSpaceIcons(f) ? [] : store.orderedSpaces
             pending = ui.spaceCreation
         } onChange: { [weak self] in
             Task { @MainActor in
@@ -1572,6 +1931,14 @@ final class SpaceDockView: NSView {
             }()
             c.show(icon: s.icon, title: s.title)
         }
+        // The spaces an agent works in wear its face, its tip naming the agents and how many of the space's tabs.
+        let withAgents = MCPAgentPresence.spacesWithAgents(agentTabs, spaceOf: { store.spaceID(ofItem: $0) })
+        for s in spaces {
+            let tabs = agentTabs.filter { store.spaceID(ofItem: $0) == s.id }
+            let tip = withAgents.contains(s.id)
+                ? MCPAgentPresence.spaceFaceTip(agents: tabs.compactMap { agentNames[$0] }, tabs: tabs.count, space: s.title) : nil
+            cells[s.id]?.showAgent(tip)
+        }
         order = ids
         refreshCells()
         needsLayout = true
@@ -1580,7 +1947,7 @@ final class SpaceDockView: NSView {
     /// What each cell draws and how wide, and whether the Library and "+" buttons show, for a scenario.
     var debugLine: String {
         let ws = cellWidths
-        let drawn = order.enumerated().map { i, id in "\(cells[id]?.markLabel ?? "?")@\(String(format: "%g", ws[i]))" }
+        let drawn = order.enumerated().map { i, id in "\(cells[id]?.markLabel ?? "?")\(cells[id]?.agentLabel ?? "")@\(String(format: "%g", ws[i]))" }
         return "\(drawn.joined(separator: " ")) buttons=\(library.isHidden ? 0 : 1)\(plus.isHidden ? 0 : 1)"
     }
 
@@ -1590,7 +1957,7 @@ final class SpaceDockView: NSView {
         hovered = cells.first { $0.value === cell }?.key
         // The readout the space-dots-hover scenario checks: what each cell draws, at what width.
         let ws = cellWidths
-        let drawn = order.enumerated().map { i, id in "\(cells[id]?.markLabel ?? "?")@\(String(format: "%g", ws[i]))" }
+        let drawn = order.enumerated().map { i, id in "\(cells[id]?.markLabel ?? "?")\(cells[id]?.agentLabel ?? "")@\(String(format: "%g", ws[i]))" }
         let order = order
         let place = { (id: UUID?) in id.flatMap { order.firstIndex(of: $0) }.map { "\($0 + 1)" } ?? "-" }
         CraLog.note("space dock: hovered \(place(hovered)), wide \(place(wide)): \(drawn.joined(separator: " "))")
@@ -1599,7 +1966,7 @@ final class SpaceDockView: NSView {
     /// A squeezed dock hands its wide cell to the hovered space (#252): the cells slide over
     /// Arc's ~0.2 s while the icons trade places.
     private func hoverChanged() {
-        guard SpaceDock.isSqueezed(count: order.count, room: room), reorder == nil else { return refreshCells() }
+        guard SpaceDock.isSqueezed(count: order.count, room: room, narrow: narrow), reorder == nil else { return refreshCells() }
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.2
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -1616,23 +1983,75 @@ final class SpaceDockView: NSView {
     }
 
     private func refreshCells(animated: Bool = false) {
-        let squeezed = SpaceDock.isSqueezed(count: order.count, room: room)
+        let squeezed = SpaceDock.isSqueezed(count: order.count, room: room, narrow: narrow)
         let wide = wide
         for (id, c) in cells {
             c.setState(selected: id == focused, hovered: hovered == id && reorder == nil, pressed: reorder?.id == id,
                        wide: id == wide, squeezed: squeezed, colors: colors, animated: animated)
+        }
+        updateSwipeInk()
+    }
+
+    private func spaceSwipeChanged() {
+        // endSpaceSwipe commits the new Space before sending the final offset and flushing the
+        // page's settle to Core Animation. The dock's store observation is queued: light the
+        // committed Space now, rather than letting the old one reappear for that frame.
+        if !ui.spaceSwipeTracking, !creating, ui.libraryPage == nil {
+            let committed = store.focusedSpace(window: ui.windowID)
+            if committed.id != focused, order.contains(committed.id) {
+                focused = committed.id
+                colors = SidebarColors(committed.theme.palette)
+                refreshCells()
+                needsLayout = true
+                return
+            }
+        }
+        updateSwipeInk()
+    }
+
+    /// Only the two participating glyphs change ink; their marks, widths and hit targets stay put.
+    private func updateSwipeInk() {
+        let index = focused.flatMap { order.firstIndex(of: $0) }
+        let swipe = !creating && reorder == nil && ui.spaceSwipeTracking && ui.libraryPage == nil
+            ? index.flatMap { SpaceDock.swipeInk(from: $0, count: order.count, offset: ui.spaceSwipe) } : nil
+        for (i, id) in order.enumerated() {
+            let ink = swipe.flatMap { swipe -> CGFloat? in
+                if i == index { return 1 - swipe.progress }
+                if i == swipe.neighbor { return swipe.progress }
+                return nil
+            }
+            cells[id]?.setSwipeInk(ink)
         }
     }
 
     /// The central dock begins 34 pt inside the two outer buttons’ strip.
     private var room: CGFloat { max(0, bounds.width - 68) }
 
+    /// Settings ▸ Tabs ▸ "Fit more in a narrow sidebar" (Discussions #988): icons in narrower cells before dots.
+    private var narrow: Bool { SidebarDensitySetting.current.narrow }
+
+    /// That setting changed: every dock lays its cells out again.
+    static func densityChanged() {
+        for d in all.allObjects { d.needsLayout = true }
+    }
+
+    /// Scenarios (cra://debug?spaceDock=<label>): what each cell of the window's dock draws, at what width.
+    static func debugLine(ui: SidebarUIState) -> String? {
+        all.allObjects.first { $0.ui === ui && $0.window != nil }.map(\.debugLine)
+    }
+
+    /// The rendered icon opacity (or dot opacity), in dock order, for a held-swipe scenario.
+    static func debugInk(ui: SidebarUIState) -> String? {
+        guard let dock = all.allObjects.first(where: { $0.ui === ui && $0.window != nil }) else { return nil }
+        return dock.order.compactMap { dock.cells[$0]?.debugInk }.joined(separator: " ")
+    }
+
     /// SpaceDock's widths, Arc's: 34 pt each until the share drops under 22, then the open space
     /// (or the hovered one, #252) keeps 22 and the others split the rest. The strip stays centred,
     /// so it never runs past the buttons.
     private var cellWidths: [CGFloat] {
         if creating { return SpaceDock.widthsWhileCreating(count: order.count - 1, room: max(0, bounds.width - 20)) }
-        return SpaceDock.widths(count: order.count, open: wide.flatMap { order.firstIndex(of: $0) }, room: room)
+        return SpaceDock.widths(count: order.count, open: wide.flatMap { order.firstIndex(of: $0) }, room: room, narrow: narrow)
     }
 
     /// Left edges of the cells, in order.
@@ -1790,10 +2209,7 @@ final class SpaceDockView: NSView {
     /// Change Space Icon… points its popover down at that icon.
     override func menu(for event: NSEvent) -> NSMenu? {
         guard !creating, let i = index(at: point(event)), let cell = cells[order[i]] else { return nil }
-        let id = order[i], ui = self.ui
-        return SpaceMenu.make(spaceID: id, store: store, ui: ui, actions: actions, anchor: cell, from: .dock) {
-            ui.renamingSpaceID = id
-        }
+        return SpaceMenu.make(spaceID: order[i], store: store, ui: ui, actions: actions, anchor: cell, from: .dock)
     }
 }
 
@@ -1824,12 +2240,19 @@ final class SpaceCellView: NSView, ArcTooltipTarget {
     var markLabel: String {
         switch mark {
         case .emoji(let e): return e
-        case .symbol(let s): return s
+        // Arc's Ionicons glyph drawn for its stand-in (#944): "globe.americas.fill=planet".
+        case .symbol(let s): return ArcSpaceIcon.ionicon(forSymbol: s).map { "\(s)=\(symbol.image?.accessibilityDescription == $0 ? $0 : "missing")" } ?? s
         case .image: return "image"
         case .dot(let d): return "dot\(Int(d))"
         }
     }
     private var title = ""
+    /// Mark in the sidebar ▸ Face on the space (Discussion #1123): an agent works in one of the space's tabs; the tip
+    /// says who and in how many.
+    private var agentTip: String?
+    private var agentFace: AgentFaceView?
+    /// Scenarios (cra://debug?spaceDock): " agent" on a cell that wears the face.
+    var agentLabel: String { agentTip == nil ? "" : "+agent" }
     private var selected = false
     private var colors = SidebarColors()
     private var state: (Bool, Bool, Bool)?
@@ -1841,6 +2264,7 @@ final class SpaceCellView: NSView, ArcTooltipTarget {
         }
     }
     private var lit = false
+    private var swipeInk: CGFloat?
 
     init(spaceID: UUID, store: SidebarStore, ui: SidebarUIState) {
         self.spaceID = spaceID
@@ -1911,21 +2335,56 @@ final class SpaceCellView: NSView, ArcTooltipTarget {
         }
         emojiHolder.isHidden = { if case .dot = mark { return true } else { return false } }()
         dot.isHidden = !emojiHolder.isHidden
-        dot.backgroundColor = (colors.isDark ? NSColor.white : NSColor.black)
-            .withAlphaComponent(SpaceDock.dotAlpha(dark: colors.isDark, lit: lit)).cgColor
-        emojiHolder.alphaValue = lit ? 1 : 0.45
         symbol.contentTintColor = colors.textPrimary
-        emojiHolder.layer?.filters = lit ? nil : [CIFilter(name: "CIColorControls", parameters: ["inputSaturation": 0.2])!]
+        refreshInk()
         // Arc fills a hovered cell only when the dock has room; a squeezed one shows the icon instead.
         refreshFill(pressed || (hovered && !squeezed))
+    }
+
+    func setSwipeInk(_ ink: CGFloat?) {
+        guard swipeInk != ink else { return }
+        swipeInk = ink
+        refreshInk(immediate: true)
+    }
+
+    private func refreshInk(immediate: Bool = false) {
+        let ink = swipeInk ?? (lit ? 1 : 0)
+        if emojiHolder.isHidden {
+            let dim = SpaceDock.dotAlpha(dark: colors.isDark, lit: false)
+            let full = SpaceDock.dotAlpha(dark: colors.isDark, lit: true)
+            dot.backgroundColor = (colors.isDark ? NSColor.white : NSColor.black)
+                .withAlphaComponent(dim + (full - dim) * ink).cgColor
+        } else {
+            // The samples already describe the animation. Do not have Core Animation lag behind the fingers.
+            if immediate {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+            }
+            emojiHolder.alphaValue = 0.45 + 0.55 * ink
+            emojiHolder.layer?.filters = ink == 1 ? nil : [
+                CIFilter(name: "CIColorControls", parameters: [kCIInputSaturationKey: 0.2 + 0.8 * ink])!
+            ]
+            if immediate { CATransaction.commit() }
+        }
+    }
+
+    var debugInk: String {
+        if emojiHolder.isHidden {
+            return String(format: "dot=%.3f", dot.backgroundColor?.alpha ?? 0)
+        }
+        let saturation = emojiHolder.layer?.filters?.first
+            .flatMap { ($0 as? CIFilter)?.value(forKey: kCIInputSaturationKey) as? NSNumber }?.doubleValue ?? 1
+        return String(format: "icon=%.3f/%.3f", emojiHolder.alphaValue, saturation)
     }
 
     private func showSymbol(_ name: String?) {
         guard symbolName != name else { return }
         symbolName = name
-        symbol.image = name.flatMap { SpaceIconImage.symbol($0, points: 13) }
+        // Arc's planet, pizza and skull come from Ionicons (#944); an SF Symbol takes the view's configuration.
+        symbol.image = name.flatMap { IoniconSpaceGlyph.image(forSymbol: $0, pointSize: 11) ?? SpaceIconImage.symbol($0, points: 13) }
         symbol.isHidden = name == nil
-        if symbol.superview == nil { symbol.imageScaling = .scaleNone; emojiHolder.addSubview(symbol) }
+        // Down to fit a narrow sidebar's cell (#988); Arc's cells are wider than any icon, so it draws as is there.
+        if symbol.superview == nil { symbol.imageScaling = .scaleProportionallyDown; emojiHolder.addSubview(symbol) }
     }
 
     private func showPicture(_ data: Data?) {
@@ -1933,7 +2392,7 @@ final class SpaceCellView: NSView, ArcTooltipTarget {
         pictureData = data
         picture.image = data.flatMap { SpaceIconImage.image($0, points: 16) }
         picture.isHidden = data == nil
-        if picture.superview == nil { picture.imageScaling = .scaleNone; emojiHolder.addSubview(picture) }
+        if picture.superview == nil { picture.imageScaling = .scaleProportionallyDown; emojiHolder.addSubview(picture) }
     }
 
     /// Arc's hovered/pressed cell on a dark space: white at ~7.8%, 6 pt corners.
@@ -1946,11 +2405,14 @@ final class SpaceCellView: NSView, ArcTooltipTarget {
     override func layout() {
         super.layout()
         emojiHolder.frame = bounds
-        // An icon only shows in a cell of 22 pt or more (squeezed cells are dots), so it keeps its size.
-        let size: CGFloat = 13
+        // Arc's icon shows only in a cell of 22 pt or more (squeezed cells are dots), so it keeps its 13 pt there. A
+        // narrow sidebar's dock (#988) keeps icons in narrower cells, drawn smaller, the emoji let out past the cell's
+        // edges so the label doesn't clip its ink.
+        let size = SpaceDock.iconSize(cellWidth: bounds.width)
         if emoji.font?.pointSize != size { emoji.font = .systemFont(ofSize: size) }
         let h = emoji.intrinsicContentSize.height
-        emoji.frame = emoji.frameHoldingInk(NSRect(x: 0, y: (bounds.height - h) / 2, width: bounds.width, height: h))
+        let out: CGFloat = bounds.width < SpaceDock.openCellWidth ? 2 : 0
+        emoji.frame = emoji.frameHoldingInk(NSRect(x: -out, y: (bounds.height - h) / 2, width: bounds.width + 2 * out, height: h))
         symbol.frame = bounds
         picture.frame = bounds
         symbol.symbolConfiguration = .init(pointSize: size - 2, weight: .medium)
@@ -1958,6 +2420,11 @@ final class SpaceCellView: NSView, ArcTooltipTarget {
             dot.bounds = CGRect(x: 0, y: 0, width: d, height: d)
             dot.cornerRadius = d / 2
             dot.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        }
+        // The agent's face on the space's icon, at its top right (Face on the space).
+        if let face = agentFace, !face.isHidden {
+            let side = face.frame.width > 0 ? face.frame.width : 12
+            face.frame = NSRect(x: bounds.maxX - side + 2, y: bounds.maxY - side + 2, width: side, height: side)
         }
     }
 
@@ -2004,7 +2471,21 @@ final class SpaceCellView: NSView, ArcTooltipTarget {
         return true
     }
 
-    var text: String { title }
+    var text: String { agentTip ?? title }
+
+
+    func showAgent(_ tip: String?) {
+        guard tip != agentTip else { return }
+        agentTip = tip
+        if tip != nil, agentFace == nil {
+            let face = AgentFaceView(side: 8, ownsPointer: false)
+            addSubview(face)
+            agentFace = face
+        }
+        agentFace?.isHidden = tip == nil
+        if tip != nil { agentFace?.show(fill: colors.textPrimary) }
+        needsLayout = true
+    }
     var keys: [String] { [] }
     // Arc 1.171: ~0.62 s after the pointer stops (two 120 Hz recordings, 3 Nov 2026), sooner
     // than a control's tip. Cra's panel takes ~0.07 s more to reach the screen.
@@ -2021,8 +2502,10 @@ final class SpaceCellView: NSView, ArcTooltipTarget {
 /// Arc's Library button (LibraryGlyphView: a box with a star, a dot and a triangle that move while the
 /// pointer is on it, #608) and, over it, the latest download's "bin" (DownloadsUI.DownloadToLibrary):
 /// the file's thumbnail, 32 pt with 8 pt corners, up and to the right of the glyph. It drops in from 6 pt above, overshoots 12 pt
-/// below and settles (Arc 1.170 at 60 fps), and is faint while the window is in the background.
+/// below and settles (Arc 1.170 at 60 fps), and is faint while the window is in the background. While its download runs,
+/// Arc's progress badge stands there instead of the file (#1172), and a click anywhere opens Library ▸ Downloads.
 final class LibraryButtonView: NSView, NSDraggingSource {
+
     private let store: SidebarStore
     private let ui: SidebarUIState
     private let actions: SidebarActions
@@ -2031,7 +2514,7 @@ final class LibraryButtonView: NSView, NSDraggingSource {
     private let bin = NSView()
     private let binImage = CALayer()
     private let binTip: ArcTooltipAnchorView
-    /// The ring on the bin's corner while downloads run (#272).
+    /// Arc's ring in the bin's place while downloads run (#272, #1172).
     private let badge = DownloadProgressBadgeView()
     private enum BadgeID: Equatable { case download(UInt32), media(UUID) }
     private var shownBadge: BadgeID?
@@ -2040,7 +2523,8 @@ final class LibraryButtonView: NSView, NSDraggingSource {
     private var pressedFile: (path: String, media: DownloadHistory.Entry?, point: NSPoint)?
     private var draggedFile = false
     private var hovering = false { didSet { if hovering != oldValue { glyph.setHovered(hovering); refresh() } } }
-    var colors = SidebarColors() { didSet { if colors != oldValue { glyph.colors = colors; badge.colors = colors; refresh() } } }
+    var colors = SidebarColors() { didSet { if colors != oldValue { glyph.colors = colors; refresh() } } }
+
     static let binOffset = CGSize(width: 9, height: -12)
     /// The download bin's frame, for Tidy Downloads' card to point at.
     var binFrame: NSRect { bin.frame }
@@ -2088,10 +2572,11 @@ final class LibraryButtonView: NSView, NSDraggingSource {
     /// The badge follows every running download together; when the last one ends, a check if the
     /// bin's download finished with a file, else it just goes.
     private func observeProgress() {
-        observeChanges(of: { [ui] in Progress(running: DownloadHistory.shared.progress, bin: ui.recentDownload?.id) }) { [weak self] p in
+        observeChanges(of: { [ui] in Progress(running: DownloadHistory.shared.progress(incognito: ui.isIncognito), bin: ui.recentDownload?.id) }) { [weak self] p in
             guard let self else { return }
             let finished = p.bin.map { id in !DownloadHistory.shared.live.contains { $0.id == id } } ?? false
             self.badge.show(progress: p.bin == nil ? nil : p.running, finished: finished)
+            self.showFile(DownloadBin.showsFile(running: p.bin != nil && p.running != nil))
         }
     }
 
@@ -2147,6 +2632,17 @@ final class LibraryButtonView: NSView, NSDraggingSource {
         bin.layer?.add(fade, forKey: "fade")
     }
 
+    /// The file on the bin, hidden behind the badge until its download stops (#1172); it fades in as the ring completes.
+    private func showFile(_ on: Bool) {
+        let opacity: Float = on ? 1 : 0
+        guard binImage.opacity != opacity else { return }
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(on && !ReduceMotion.isOn ? 0.2 : 0)
+        CATransaction.setDisableActions(!on)
+        binImage.opacity = opacity
+        CATransaction.commit()
+    }
+
     private func refresh() {
         glyph.layer?.backgroundColor = (hovering ? colors.hoverFill : .clear).cgColor
     }
@@ -2159,12 +2655,12 @@ final class LibraryButtonView: NSView, NSDraggingSource {
         bin.frame = NSRect(x: c.x - 16, y: c.y - 16, width: 32, height: 32)
         binImage.frame = bin.bounds
         binTip.frame = bin.bounds
-        // Over the bin's bottom right corner, 4 pt out (the bin isn't flipped).
+        // In the bin's place, centred where the file lands.
         let b = DownloadProgressBadgeView.size
-        badge.frame = NSRect(x: bin.bounds.maxX - b + 4, y: -4, width: b, height: b)
+        badge.frame = NSRect(x: bin.bounds.midX - b / 2, y: bin.bounds.midY - b / 2, width: b, height: b)
     }
 
-    /// The bin reveals its file when clicked. Until the download has one, the part hanging over the
+    /// The bin takes clicks once its download has a file. Until then, the part hanging over the
     /// sidebar's next button leaves that button its clicks (#491).
     private var binHasFile: Bool { !bin.isHidden && shownPath?.isEmpty == false }
 
@@ -2192,7 +2688,10 @@ final class LibraryButtonView: NSView, NSDraggingSource {
         let edge = convert(NSPoint(x: bin.frame.maxX - 2, y: bin.frame.midY), to: nil)
         let hit = root.hitTest(root.superview?.convert(edge, from: nil) ?? edge)
         let file = binHasFile ? "file" : "no file"
+        // What it draws (#1172): the file, or Arc's badge in its place while the download runs.
+        let drawn = binImage.opacity > 0 ? "thumbnail" : "badge"
         return "shown (\(file)), its edge hits \(hit === self ? "the bin" : hit.map { String(describing: type(of: $0)) } ?? "nothing")"
+            + ", draws \(drawn) \(Int(badge.frame.width))pt"
     }
 
     override func updateTrackingAreas() {
@@ -2249,7 +2748,8 @@ final class LibraryButtonView: NSView, NSDraggingSource {
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         context == .outsideApplication ? [.copy, .generic] : .copy
     }
-
+    /// Anywhere on it, the bin too: the Library, on Downloads while the bin is up. Cra's bin opened a Finder
+    /// window, which Arc's never does (#1172).
     override func mouseUp(with event: NSEvent) {
         defer { pressedFile = nil }
         guard !draggedFile else { return }
@@ -2265,5 +2765,27 @@ final class LibraryButtonView: NSView, NSDraggingSource {
         } else if pressedFile == nil, bounds.contains(p) {
             actions.toggleLibrary()
         }
+    }
+
+    /// cra://debug?libraryButtonClick=bin|glyph (#1172): a mouse up on the bin's centre or the glyph's, through mouseUp.
+    func debugClick(onBin: Bool) -> Bool {
+        guard let window else { return false }
+        let p = onBin ? NSPoint(x: bin.frame.midX, y: bin.frame.midY) : NSPoint(x: bounds.midX, y: bounds.midY)
+        guard !onBin || !bin.isHidden,
+              let up = NSEvent.mouseEvent(with: .leftMouseUp, location: convert(p, to: nil), modifierFlags: [],
+                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                          context: nil, eventNumber: 0, clickCount: 1, pressure: 0) else { return false }
+        mouseUp(with: up)
+        return true
+    }
+}
+
+/// An ArcMenu's colours from CraCore's tones (the + menu, the ••• menu, Back and Forward's history; #822).
+extension SidebarCreationMenuColors {
+    init(_ tones: ArcMenuTones) {
+        func color(_ c: RGB) -> NSColor { NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1) }
+        self.init(fill: color(tones.fill), hover: color(tones.hover), separator: color(tones.separator),
+                  shortcut: color(tones.shortcut), disabled: color(tones.disabled), ink: color(tones.ink),
+                  isDark: tones.ink == RGB(1, 1, 1))
     }
 }

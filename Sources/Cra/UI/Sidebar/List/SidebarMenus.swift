@@ -14,12 +14,6 @@ enum SidebarMenus {
         MenuItems.add(menu, title, enabled: enabled, on: on, run)
     }
 
-    @discardableResult
-    private static func add(_ menu: NSMenu, _ title: SpaceMenuTitle.Value, enabled: Bool = true, on: Bool? = nil,
-                            _ run: @escaping () -> Void) -> NSMenuItem {
-        MenuItems.add(menu, title, enabled: enabled, on: on, run)
-    }
-
     /// A row for a KeyBindings command, with its shortcut (MenuItems.add(_:action:)).
     @discardableResult
     private static func add(_ menu: NSMenu, action id: String, _ title: String? = nil, enabled: Bool = true, on: Bool? = nil,
@@ -68,11 +62,76 @@ enum SidebarMenus {
 
     // MARK: Tab groups
 
-    /// Arc's Tab Group Context Menu: one item, "Remove header" (the tabs stay, loose).
+    /// Arc's Tab Group Context Menu: one item, "Remove header" (the tabs stay, loose). On Open folders on cards, the
+    /// group's menu as on any group (cardsGroup).
     static func tabGroup(_ id: UUID, list: SpaceListView) -> NSMenu {
+        if list.store.settings.folderCards, let item = list.store.item(id) { return cardsGroup(item, list: list) }
         let menu = menu()
+        if let item = list.store.item(id) { colorRow(menu, item, list: list) }
         add(menu, "Remove header") { list.store.removeGroupHeader(id) }
         return menu
+    }
+
+    /// A group's menu on Open folders on cards, a folder's, a ⌘-click group's and a Tidy Tabs group's alike: Dia's rows in
+    /// Dia's order (TabGroupEdits.menu), opening with Dia's color swatches (colorRow). Rename…, Share Group… and Move to ▸
+    /// do what a folder's rows do. Change Icon… opens a tab's Emoji | Icon picker for a group that shows a site's logo or an
+    /// icon picked for it (GroupIcon), and the folder symbols for one that shows Arc's folder. New Tab in Group opens ⌘T's
+    /// bar for the group, as the + row of its preview does, and the address typed there opens at the group's end. New Group
+    /// puts an empty group named Group N at the group's top, its name ready to type (SidebarStore.newGroup(inside:)).
+    /// Separate Tabs leaves what the group holds loose in its place. Copy All Links copies what Copy Links does for tabs
+    /// picked: each address without trackers, one per line.
+    /// Close or Delete archives the group's tabs and removes it.
+    private static func cardsGroup(_ item: SidebarItem, list: SpaceListView) -> NSMenu {
+        let menu = menu()
+        let group: TabGroupCards.Group = item.isTabGroup ? .tidyTabs : item.isLinkGroup ? .linkGroup : .folder
+        addGroupRows(TabGroupEdits.menu(group), to: menu, item, list: list)
+        return menu
+    }
+
+    /// The rows of a group's menu on cards, `sections` a separator apart.
+    private static func addGroupRows(_ sections: [[TabGroupEdits.MenuRow]], to menu: NSMenu, _ item: SidebarItem, list: SpaceListView) {
+        let store = list.store, ui = list.ui, actions = list.actions
+        let id = item.id, pinned = store.isPinned(id)
+        for (i, section) in sections.enumerated() {
+            if i > 0 { menu.addItem(.separator()) }
+            for row in section {
+                switch row {
+                case .color: colorRow(menu, item, list: list)
+                case .rename: add(menu, "Rename…") { ui.renamingID = id }
+                case .changeIcon:
+                    let showsIcon = GroupIcon.picksLikeATab(item, item: { store.item($0) }, cards: true,
+                                                           siteIcons: store.settings.siteIconsOnFolders)
+                    add(menu, "Change Icon…") { if showsIcon { list.showGroupIconPicker(id) } else { list.showFolderIconPicker(id) } }
+                case .pin:
+                    // A Blank Window has no Pinned to go to, and a live folder in a group never moves into Today.
+                    let enabled = pinned ? TabGroupEdits.canUnpin(id, item: { store.item($0) }) : !store.isBlank(space: store.spaceID(ofItem: id))
+                    add(menu, pinned ? "Unpin" : "Pin", enabled: enabled) {
+                        if pinned { store.unpinGroup(id) } else { store.pinGroup(id) }
+                    }
+                case .newTabInGroup: add(menu, action: "newTabInGroup", "New Tab in Group") { actions.newTabInGroup(id) }
+                case .newGroup:
+                    add(menu, "New Group", enabled: store.newGroupPlace(inside: id) != nil) {
+                        if let made = store.newGroup(inside: id) { ui.renamingID = made }
+                    }
+                case .separateTabs: add(menu, "Separate Tabs") { store.separateTabs(id) }
+                case .duplicate:
+                    let favicons = list.favicons
+                    add(menu, "Duplicate") { store.duplicateGroup(id, window: ui.windowID, copyIcon: favicons.copyCustomIcon) }
+                case .copyAllLinks:
+                    let urls = store.tabs(under: id).compactMap { $0.tab?.url }
+                    add(menu, "Copy All Links", enabled: !urls.isEmpty) {
+                        copy(CleanURL.links(urls))
+                        actions.showToast("Copied item links")
+                    }
+                case .shareGroup: shareFolderItem(menu, item, list: list)
+                case .moveTo: moveToItems(menu, [id], list: list)
+                case .remove:
+                    add(menu, TabGroupEdits.removeRow(belowLine: !pinned, cards: true)) {
+                        actions.closeGroup(id, TabGroupEdits.closesWhole(belowLine: !pinned, cards: true))
+                    }
+                }
+            }
+        }
     }
 
     // MARK: Tabs
@@ -121,13 +180,23 @@ enum SidebarMenus {
             add(menu, "Open in Split View") { actions.performAction("openInSplit:\(id.uuidString)") }
         }
         add(menu, action: "duplicateTab", "Duplicate") { store.duplicateTab(id, window: ui.windowID) }
+        if store.settings.folderCards { groupItems(menu, id, list: list) }
         moveToItems(menu, [id], list: list)
+        // On cards every folder is a group, and Move to Group ▸ lists each folder Move to Folder ▸ does, Today's groups
+        // too, so the menu has only Dia's Move to Group ▸.
+        if !store.settings.folderCards { moveToFolderItems(menu, id, list: list) }
         menu.addItem(.separator())
+        // Not in Arc (Zen's Unload Tab; asked on X, Victor 5 Dec 2026): dimmed while the tab has no live page (TabUnload).
+        add(menu, action: "unloadTab", "Unload Tab", enabled: TabUnload.isEnabled(awake: ui.awakeTabIDs.contains(id))) {
+            actions.performAction("unloadTab:\(id.uuidString)")
+        }
         if m.pinned {
             // Arc's Remove Pin archives the tab (StorableArchiveItems, reason manual).
             add(menu, "Remove Pin") { store.archiveTab(id, reason: .manual, window: ui.windowID) }
         } else {
-            let archive = add(menu, action: "closeTab", "Archive Tab") { actions.closeTab(id) }
+            // On cards the row shows ⌘W's key and does what ⌘W does, so a group whose last tab it is goes too.
+            let cards = store.settings.folderCards
+            let archive = add(menu, action: "closeTab", "Archive Tab") { cards ? actions.closeTabAsCommandW(id) : actions.closeTab(id) }
             alternate(add(menu, "Archive Other Tabs", enabled: store.hasTodayTabs(above: id) || store.hasTodayTabs(below: id)) {
                 store.archiveOtherTabs(id, window: ui.windowID)
             }, of: archive)
@@ -152,19 +221,63 @@ enum SidebarMenus {
         item.isAlternate = true
     }
 
+    /// On Open folders on cards, after Duplicate as in Dia's tab menu: New Group with Tab, a group in the tab's place
+    /// holding it, with its name ready to type, and Move to Group ▸, the space's groups with ✓ on the tab's own
+    /// (TabGroupEdits). New Group with Tab has no key unless a person gives it one in Settings ▸ Shortcuts.
+    private static func groupItems(_ menu: NSMenu, _ id: UUID, list: SpaceListView) {
+        let store = list.store, ui = list.ui
+        add(menu, action: "newGroupWithTab", "New Group with Tab", enabled: store.newGroupPlace(with: id) != nil) {
+            if let group = store.newGroup(with: id) { ui.renamingID = group }
+        }
+        let groups = store.groupsToMoveTo(id)
+        let sub = submenu(menu, "Move to Group")
+        menu.items.last?.isEnabled = !groups.isEmpty
+        let own = store.item(id)?.parentID
+        for group in groups {
+            // A group with no name is named as the sidebar draws it (SpaceListView): Untitled for a Tidy Tabs group,
+            // Folder for a folder.
+            let title = store.item(group).map { $0.title ?? ($0.isTabGroup ? "Untitled" : "Folder") } ?? "Folder"
+            add(sub, title, on: group == own) {
+                guard group != own else { return }
+                store.moveTabToGroup(id, group: group)
+            }
+        }
+    }
+
     /// Arc's Move to ▸: every space, ✓ on the tab's own, ──, New Space… (which takes the tabs along).
     private static func moveToItems(_ menu: NSMenu, _ ids: [UUID], list: SpaceListView) {
         let store = list.store, ui = list.ui, actions = list.actions
         let sub = submenu(menu, "Move to")
         let own = ids.first.flatMap { store.spaceID(ofItem: $0, window: ui.windowID) }
         for s in store.orderedSpaces {
-            add(sub, SpaceMenuTitle.plain(s.labeled), on: s.id == own) {
+            MenuItems.add(sub, space: s, on: s.id == own) {
                 guard s.id != own else { return }
                 store.movePickedTabs(ids, toSpace: s.id, window: ui.windowID)
             }
         }
         sub.addItem(.separator())
         add(sub, "New Space…") { actions.newSpaceWith(ids) }
+    }
+
+    /// Move to Folder ▸ on a tab (discussion #987, Victor's call, 1 Dec 2026; Arc's tab menu only had Move to for
+    /// spaces, Zen's has this): the folders of the tab's space, each nested one indented under its parent
+    /// (FolderMoveTarget.menu), the one it's in ticked, then New Folder with the tab in it, named in place
+    /// (TabGroupEdits.moveToRow). On cards Move to Group ▸ (groupItems) takes its place.
+    private static func moveToFolderItems(_ menu: NSMenu, _ id: UUID, list: SpaceListView) {
+        let store = list.store, ui = list.ui, cards = store.settings.folderCards
+        guard let space = store.spaceID(ofItem: id).flatMap(store.space) else { return }
+        let sub = submenu(menu, TabGroupEdits.moveToRow(cards: cards))
+        let moving = store.splitContaining(id)?.id ?? id
+        let current = store.item(moving)?.parentID
+        for target in FolderMoveTarget.menu(in: space, children: { store.children(of: $0) }) {
+            let row = add(sub, target.name, on: target.folderID == current) {
+                guard target.folderID != current else { return }
+                _ = store.moveTabToFolder(id, folder: target.folderID, window: ui.windowID)
+            }
+            row.indentationLevel = target.depth
+        }
+        if !sub.items.isEmpty { sub.addItem(.separator()) }
+        add(sub, TabGroupEdits.moveToNewRow(cards: cards)) { ui.renamingID = store.createFolder(with: [moving], window: ui.windowID)?.id }
     }
 
     /// The menu on a tab that is one of several picked with ⌘/⇧-click (#356): Arc's rows for every
@@ -178,7 +291,7 @@ enum SidebarMenus {
                                          allMuted: !tabs.isEmpty && tabs.allSatisfy { $0.1.muted },
                                          anySound: tabs.contains { $0.1.muted || ui.audibleTabIDs.contains($0.0) },
                                          anyInSplit: ids.contains { store.splitContaining($0) != nil },
-                                         paneLimit: store.splitPaneLimit)
+                                         paneLimit: store.splitPaneLimit, cards: store.settings.folderCards)
         for (i, section) in PickedTabsMenu.shown(for: picks).enumerated() {
             if i > 0 { menu.addItem(.separator()) }
             for row in section {
@@ -222,7 +335,7 @@ enum SidebarMenus {
                     let sub = submenu(menu, title)
                     let own = store.spaceID(ofItem: ids[0], window: ui.windowID)
                     for s in store.orderedSpaces {
-                        add(sub, SpaceMenuTitle.plain(s.labeled), on: s.id == own) {
+                        MenuItems.add(sub, space: s, on: s.id == own) {
                             guard s.id != own else { return }
                             store.movePickedTabs(ids, toSpace: s.id, window: ui.windowID)
                             ui.clearPicks()
@@ -230,6 +343,12 @@ enum SidebarMenus {
                     }
                     sub.addItem(.separator())
                     add(sub, "New Space…") { actions.newSpaceWith(ids) }
+                case "newFolder" where picks.cards:
+                    // On cards Dia's group in the first pick's place, in Today unless every pick is pinned, its name ready
+                    // to type, as New Group with Tab makes one.
+                    add(menu, title, enabled: store.newGroupPlace(with: ids) != nil) {
+                        if let group = store.newGroup(with: ids) { ui.renamingID = group }
+                    }
                 case "newFolder":
                     add(menu, title, enabled: !store.isBlank(space: list.spaceID)) {
                         guard store.focusedSpaceID(window: ui.windowID) == list.spaceID else { return }
@@ -238,9 +357,11 @@ enum SidebarMenus {
                         }
                     }
                 case "archive":
-                    // Arc archives every pick, pinned ones too, without asking; a Today tab goes as ⌘W does.
+                    // Arc archives every pick, pinned ones too, without asking; a Today tab goes as ⌘W does, and on cards
+                    // takes a group whose last tab it is, as ⌘W over the picks does.
                     add(menu, title) {
                         let open = store.selectedTabID(window: ui.windowID)
+                        let cards = store.settings.folderCards
                         for id in ids.filter({ $0 != open }) + ids.filter({ $0 == open }) {
                             if store.isPinned(id) { store.archiveTab(id, reason: .manual, window: ui.windowID) } else { actions.closeTab(id) }
                         }
@@ -271,7 +392,42 @@ enum SidebarMenus {
         }
     }
 
+    /// Open folders on cards: Dia's 8 color swatches at the top of a group's menu, then the ring for a color of its own,
+    /// a separator under them. The color the group draws is ringed, its own or the one it inherits (GroupColorSwatches);
+    /// a pick saves it as the group's own, in a group inside a group too, as Dia allows, and a second click on its own
+    /// color removes it (GroupColor.clicked). The ring opens the picker beside the group (showGroupColorPicker). With
+    /// cards off the menu has no swatches, as Arc's.
+    private static func colorRow(_ menu: NSMenu, _ item: SidebarItem, list: SpaceListView) {
+        let store = list.store, id = item.id
+        guard store.settings.folderCards else { return }
+        let row = NSMenuItem(title: "Color", action: nil, keyEquivalent: "")
+        row.view = GroupColorSwatches(current: GroupColor.drawn(id, cards: true, item: { store.item($0) }), own: item.groupColor,
+                                      pick: { store.setGroupColor(GroupColor.clicked($0, own: store.item(id)?.groupColor), for: id) },
+                                      custom: { [weak list] in list?.showGroupColorPicker(id) })
+        menu.addItem(row)
+        menu.addItem(.separator())
+    }
+
+    /// Share Folder… on a folder: Arc's copied an arc.net link ("Copied Folder URL"); Cra's link carries the folder after
+    /// its #, so nothing is stored anywhere (FolderShareLink, #357). On Open folders on cards it is Share Group…, and its
+    /// question and toast say Group too (TabGroupEdits.shareRow).
+    private static func shareFolderItem(_ menu: NSMenu, _ item: SidebarItem, list: SpaceListView) {
+        let store = list.store, cards = store.settings.folderCards
+        let link = FolderShareLink.url(for: FolderShareLink.folder(item) { store.children(of: $0) })
+        let toast = list.actions.showToast
+        let kind = TabGroupEdits.containerName(cards: cards)
+        add(menu, TabGroupEdits.shareRow(cards: cards), enabled: link != nil) {
+            guard let link else { return }
+            confirmShare(over: list.window, kind: kind) {
+                copy(link)
+                toast("Copied \(kind) URL")
+            }
+        }
+    }
+
+    /// Arc's folder menu. On Open folders on cards, the group's menu as on any group (cardsGroup).
     static func folder(_ item: SidebarItem, list: SpaceListView) -> NSMenu {
+        if list.store.settings.folderCards { return cardsGroup(item, list: list) }
         let store = list.store, ui = list.ui
         let id = item.id
         let menu = menu()
@@ -327,27 +483,55 @@ enum SidebarMenus {
         return menu
     }
 
-    /// The live folder's menu (Arc: SidebarMenu+ListContextMenu liveFolderContextMenu).
+    /// The live folder's menu (Arc: SidebarMenu+ListContextMenu liveFolderContextMenu). On Open folders on cards, Dia's
+    /// color swatches above it (colorRow).
     static func liveFolder(_ item: SidebarItem, list: SpaceListView) -> NSMenu {
         let store = list.store, ui = list.ui, actions = list.actions
         let manager = LiveFolderManager.shared
         let id = item.id
         let live = item.liveFolder ?? LiveFolderData()
         let menu = menu()
+        colorRow(menu, item, list: list)
         let entry = LiveFolderPluginStore.shared.entry(for: live)
         let requests = submenu(menu, entry?.presentation.menuTitle ?? item.title ?? "Live Folder", image: entry?.icon)
         note(requests, manager.refreshing.contains(id) ? "Updating…" : LiveFolderText.lastUpdate(live))
         if let detail = live.plugin?.detailLabel { note(requests, detail) }
-        add(requests, "Refresh") { manager.refresh(id) }
-        requests.addItem(.separator())
-        for filter in entry?.presentation.filters ?? [] {
-            let on = live.plugin?.filters.contains(filter.id) == true
-            add(requests, filter.title, on: on) {
-                store.updateLiveFolder(id) { live in
-                    if on { live.plugin?.filters.removeAll { $0 == filter.id } }
-                    else { live.plugin?.filters.append(filter.id) }
+        if let intervals = entry?.presentation.refreshIntervals, !intervals.isEmpty {
+            let sub = submenu(requests, "Fetch Interval")
+            let defaultInterval = entry?.presentation.defaultRefreshInterval ?? LiveFolderManager.refreshInterval
+            let current = live.effectiveRefreshInterval(default: defaultInterval)
+            for seconds in intervals {
+                add(sub, LiveFolderRefreshInterval.title(for: seconds), on: abs(current - seconds) < 1) {
+                    store.updateLiveFolder(id) { $0.refreshInterval = seconds }
+                    manager.refreshStale()
                 }
-                manager.refresh(id, force: true)
+            }
+        }
+        add(requests, "Refresh") { manager.refresh(id) }
+        if !(entry?.presentation.filters ?? []).isEmpty {
+            requests.addItem(.separator())
+            for filter in entry?.presentation.filters ?? [] {
+                let on = live.plugin?.filters.contains(filter.id) == true
+                add(requests, filter.title, on: on) {
+                    store.updateLiveFolder(id) { live in
+                        if on { live.plugin?.filters.removeAll { $0 == filter.id } }
+                        else { live.plugin?.filters.append(filter.id) }
+                    }
+                    manager.refresh(id, force: true)
+                }
+            }
+        }
+        if let groups = entry?.presentation.optionGroups, !groups.isEmpty {
+            requests.addItem(.separator())
+            for group in groups {
+                let selected = live.plugin?.selectedOption(for: group)
+                let sub = submenu(requests, group.title)
+                for choice in group.choices {
+                    add(sub, choice.title, on: selected == choice.id) {
+                        store.updateLiveFolder(id) { $0.plugin?.settings[group.id] = choice.id }
+                        manager.refresh(id, force: true)
+                    }
+                }
             }
         }
         let repos = store.liveRepositories(id, fetched: manager.repositories[id])
@@ -366,19 +550,32 @@ enum SidebarMenus {
                 }
             }
         }
+        // Arc's Single Sign-On ▸ Required (toggleSSO, after Repositories): off, organisations behind SSO stop
+        // holding the folder back (#1279). Shown while some do, and while it's off so it can go back on.
+        if let toggle = entry?.presentation.signInSwitch, let plugin = live.plugin,
+           !plugin.signInRequired || plugin.snapshot?.warning != nil || plugin.snapshot?.actions.isEmpty == false {
+            requests.addItem(.separator())
+            let sub = submenu(requests, toggle.title)
+            if let message = toggle.note { note(sub, message) }
+            let required = plugin.signInRequired
+            add(sub, toggle.item, on: required) {
+                store.updateLiveFolder(id) { $0.plugin?.signInRequired = !required }
+                manager.refresh(id, force: true)
+            }
+        }
         if live.lastError == .notSignedIn, let signIn = live.plugin?.signIn {
             requests.addItem(.separator())
             add(requests, signIn.title) { actions.openURL(signIn.url) }
-        } else if let snapshot = live.plugin?.snapshot, !snapshot.actions.isEmpty {
+        } else if let plugin = live.plugin, !plugin.heldBackActions.isEmpty {
             requests.addItem(.separator())
-            if let message = snapshot.actionMessage { note(requests, message) }
-            for action in snapshot.actions { add(requests, action.title) { actions.openURL(action.url) } }
+            if let message = plugin.snapshot?.actionMessage { note(requests, message) }
+            for action in plugin.heldBackActions { add(requests, action.title) { actions.openURL(action.url) } }
         }
         menu.addItem(.separator())
         let spaces = submenu(menu, "Move to")
         for space in store.orderedSpaces {
             let current = store.isInSpace(id, space.id)
-            add(spaces, SpaceMenuTitle.plain(space.labeled), on: current) {
+            MenuItems.add(spaces, space: space, on: current) {
                 if !current { store.moveTab(id, toSpace: space.id, window: ui.windowID) }
             }
         }
@@ -444,6 +641,9 @@ enum SidebarMenus {
                     try await LiveFolderManager.shared.updateSignIn(&configuration, entry: entry)
                     guard let folder = store.createPluginFolder(configuration, title: entry.presentation.folderTitle, inSpace: space,
                         legacySource: entry.package.manifest.legacySource) else { return }
+                    if let interval = entry.presentation.defaultRefreshInterval {
+                        store.updateLiveFolder(folder.id) { $0.refreshInterval = interval }
+                    }
                     store.setExpanded(folder.id, true, window: owner)
                     LiveFolderManager.shared.refresh(folder.id, force: true)
                 } catch { AppDialog(title: "Could not add live folder", message: error.localizedDescription).runModal(over: window) }
@@ -457,7 +657,8 @@ enum SidebarMenus {
         dialog.present(over: window) { response in
             guard response == .alertFirstButtonReturn else { return }
             let input = (dialog.input ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let address = LiveFolderPluginConfiguration.normalizedAddress(input.isEmpty ? setup.defaultValue : input) else {
+            guard let address = LiveFolderPluginConfiguration.normalizedAddress(input.isEmpty ? setup.defaultValue : input,
+                                                                                   allowQuery: setup.allowQuery == true) else {
                 DispatchQueue.main.async { AppDialog(title: setup.invalidTitle, message: setup.invalidMessage).runModal(over: window) }
                 return
             }
@@ -580,13 +781,18 @@ enum SidebarMenus {
             add(menu, "Reset Name and Icon") { store.resetSplitNameAndIcon(id) }
         }
         if let changeIcon { add(menu, "Change Icon…") { changeIcon() } }
-        add(menu, "Rename…") { ui.renamingID = id }
+        // A favorite split's tile has no name to edit in place: Arc's Rename Tab… dialog (#1372).
+        if TabRenameDialog.asks(isFavorite: store.isFavorite(id)) {
+            add(menu, "Rename…") { actions.performAction("renameFavorite:\(id.uuidString)") }
+        } else {
+            add(menu, "Rename…") { ui.renamingID = id }
+        }
         menu.addItem(.separator())
         add(menu, "Duplicate") { store.duplicateSplit(id, window: ui.windowID) }
         let spaces = submenu(menu, "Move to")
         for s in store.orderedSpaces {
             let current = store.isInSpace(id, s.id)
-            add(spaces, SpaceMenuTitle.plain(s.labeled), on: current) {
+            MenuItems.add(spaces, space: s, on: current) {
                 if !current { store.moveTab(id, toSpace: s.id, window: ui.windowID) }
             }
         }

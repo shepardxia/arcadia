@@ -18,7 +18,7 @@ struct PrivacyPane: View {
                     SettingsPlainRow("Blocking",
                                        detail: store.settings.adBlockingLevel == .strict
                                            ? "Strict also blocks the ads and trackers EasyList and EasyPrivacy know about. It catches more, and now and then a page needs ads turned off for it."
-                                           : "Standard blocks well-known ad and tracker servers and rarely gets in a page’s way.",
+                                           : "Standard blocks well-known ad and tracker servers and YouTube’s ads, and rarely gets in a page’s way.",
                                        trailing: {
                         Picker("Blocking", selection: $store.settings.adBlockingLevel) {
                             Text("Standard").tag(AdBlockingLevel.standard)
@@ -39,7 +39,8 @@ struct PrivacyPane: View {
                                   isOn: $store.settings.fingerprintingProtection)
                 SettingsCardDivider()
                 SettingsPlainRow("Block lists",
-                                   detail: "Pick lists one by one, add a list by its address or write your own filters.",
+                                   detail: "Pick lists one by one, add a list by its address or write your own filters."
+                                       + (BlockLists.shared.inUse.map { " " + BlockListCount.inUse(rules: $0.rules, lists: $0.lists) } ?? ""),
                                    trailing: { Button("Advanced…") { showsBlockLists = true } })
             }
 
@@ -53,31 +54,70 @@ struct PrivacyPane: View {
             }
             if let dnsError { SettingsFootnote(dnsError).foregroundStyle(.red) }
 
+            // Not in Arc's settings (Arc leaves it to macOS's prompt): Crest and Ardia show this row, Victor's ask
+            // (8 Dec 2026). PasskeyAccess decides what it says.
+            SettingsHeader("Passkeys").padding(.top, 20)
+            SettingsFeatureCard {
+                SettingsPlainRow("Passkeys saved on this Mac", detail: passkeys.access.explanation, trailing: {
+                    switch passkeys.access.action {
+                    case .ask:
+                        Button("Allow Cra to Use Passkeys…") { passkeys.ask() }.disabled(passkeys.isAsking)
+                    case .openPrivacySettings, .openAutoFillSettings:
+                        Button("Open System Settings") { passkeys.access.action.map(passkeys.perform) }
+                    case nil:
+                        EmptyView()
+                    }
+                })
+            }
+            .onAppear { passkeys.refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                passkeys.refresh()
+            }
+
+            // GitHub #1311: Google Translate instead of Apple's on-device translation, Victor's yes (7 Dec 2026).
+            SettingsHeader("Translation").padding(.top, 20)
+            SettingsFeatureCard {
+                SettingsToggleRow("Translate with Google",
+                                  detail: "Translate pages with Google Translate, which is faster on long pages but sends the page’s text to Google. Off, pages are translated on this Mac by Apple, and Google is used only for a language Apple can’t translate.",
+                                  isOn: $store.settings.translateWithGoogle)
+            }
+
             SettingsHeader("Data").padding(.top, 20)
             SettingsFeatureCard {
                 SettingsPlainRow("Clear browsing data",
                                    detail: "Delete history, cookies and cached files for the current space’s profile. History you delete also leaves the command bar.",
                                    trailing: { Button("Clear…") { actions.openURL(BrowsingDataClear.pageURL) } })
                 SettingsCardDivider()
-                SettingsToggleRow("Share anonymous usage stats",
-                                  detail: "Once a day: your Cra and macOS versions, the kind of Mac, rough counts of spaces, tabs and extensions, and which settings you changed. Never the sites you visit, what you search or anything on a page. Each report has a new random ID, so reports can’t be tied together or to you.",
-                                  isOn: $store.settings.shareUsageStats) {
+                // Discussion #1282: one switch that stops everything Cra itself sends.
+                SettingsToggleRow("Send anonymous data to Cra",
+                                  detail: "Once a day, Cra sends a random ID made for this copy, with Cra’s version and the kind of chip, so we know how many people use Cra. Turn this off and Cra sends nothing about itself: no daily count, no usage stats and no crash reports. Checking for updates still works.",
+                                  isOn: $store.settings.sendAnonymousData) {
                     HStack(spacing: 12) {
-                        Button("Show What’s Sent") { SharingService.shared.showStats() }
+                        Button("Show What’s Sent") { SharingService.shared.showCheckIn() }
                         Link("How Cra handles your data", destination: URL(string: SiteLinks.tagged("https://crabrowser.app/privacy", from: .privacy))!)
                     }
+                }
+                SettingsCardDivider()
+                SettingsToggleRow("Share anonymous usage stats",
+                                  detail: "Once a day: your Cra and macOS versions, the kind of Mac, rough counts of spaces, tabs and extensions, and which settings you changed. Never the sites you visit, what you search or anything on a page. Each report has a new random ID, so reports can’t be tied together or to you.",
+                                  isOn: $store.settings.shareUsageStats, enabled: store.settings.sendAnonymousData) {
+                    Button("Show What’s Sent") { SharingService.shared.showStats() }
+                        .disabled(!store.settings.sendAnonymousData)
                 }
                 SettingsCardDivider()
                 SettingsPlainRow("Crash reports",
                                    detail: "A report shows what Cra was doing when it crashed, without your name, file paths or anything that identifies this Mac.",
                                    trailing: { EmptyView() }) {
-                    Picker("Crash reports", selection: $store.settings.crashReports) {
+                    // While sending is off this reads Never send (what happens) and keeps the choice underneath.
+                    Picker("Crash reports", selection: Binding(get: { store.settings.crashReportsInEffect },
+                                                               set: { store.settings.crashReports = $0 })) {
                         Text("Ask each time").tag(CrashReportChoice.ask)
                         Text("Send automatically").tag(CrashReportChoice.send)
                         Text("Never send").tag(CrashReportChoice.never)
                     }
                     .labelsHidden()
                     .fixedSize()
+                    .disabled(!store.settings.sendAnonymousData)
                 }
             }
         }
@@ -86,6 +126,7 @@ struct PrivacyPane: View {
 
     @State private var dnsError: String?
     @State private var showsBlockLists = false
+    private let passkeys = PasskeyAccessService.shared
 
     private var dnsFootnote: String? {
         let dns = SecureDNSSetting.shared
@@ -120,51 +161,34 @@ private struct BlockListsSheet: View {
 private struct BlockListRows: View {
     @Environment(SidebarStore.self) private var store
     private let lists = BlockLists.shared
-    @State private var regionalListsExpanded = false
     @State private var adding = false
     @State private var editingRules = false
     @State private var draft = ""
     @State private var text = ""
     @State private var error: String?
 
-    private func rows(_ category: DesktopFilterList.Category) -> some View {
-        let entries = DesktopFilterList.catalog.filter { $0.category == category }
-        return ForEach(entries) { list in
-            SettingsCardDivider()
-            listRow(list.address, name: list.name, detail: list.detail)
-        }
-    }
-
-    /// A card's rows with dividers only between them.
-    private func listRows(_ category: DesktopFilterList.Category) -> some View {
-        let entries = DesktopFilterList.catalog.filter { $0.category == category }
-        return ForEach(entries) { list in
-            if list.id != entries.first?.id { SettingsCardDivider() }
-            listRow(list.address, name: list.name, detail: list.detail)
-        }
-    }
-
     var body: some View {
         @Bindable var store = store
         VStack(alignment: .leading, spacing: 0) {
-            SettingsHeader("Ads")
+            SettingsHeader("Built-in lists")
             SettingsFeatureCard {
-                SettingsToggleRow("AdAway", detail: "Built in. Blocks third-party ad and tracker domains, including in-app advertising networks.", isOn: $store.settings.adAwayEnabled)
-                SettingsCardDivider()
-                SettingsToggleRow("Anudeep’s Blacklist", detail: "Built in. Blocks third-party connections to known advertising and tracking servers.", isOn: $store.settings.anudeepEnabled)
-                rows(.ads)
-            }
-            regionalListCard.padding(.top, 14)
-            SettingsHeader("Trackers").padding(.top, 14)
-            SettingsFeatureCard { listRows(.tracking) }
-            SettingsHeader("Cookie notices and page annoyances").padding(.top, 14)
-            SettingsFeatureCard { listRows(.annoyances) }
-            SettingsHeader("Security and privacy lists").padding(.top, 14)
-            SettingsFeatureCard {
-                ForEach(DesktopFilterList.catalog.filter { $0.category == .mixed }) { list in
-                    listRow(list.address, name: list.name, detail: list.detail)
-                    if list.id != DesktopFilterList.catalog.last(where: { $0.category == .mixed })?.id { SettingsCardDivider() }
+                SettingsToggleRow("AdAway", detail: "Built in. Blocks third-party ad and tracker domains, including in-app advertising networks.", isOn: $store.settings.adAwayEnabled) {
+                    RuleCountLine(count: lists.builtInCounts["adaway"])
                 }
+                SettingsCardDivider()
+                SettingsToggleRow("Anudeep’s Blacklist", detail: "Built in. Blocks third-party connections to known advertising and tracking servers.", isOn: $store.settings.anudeepEnabled) {
+                    RuleCountLine(count: lists.builtInCounts["anudeep"])
+                }
+            }
+            SettingsHeader("Filter lists").padding(.top, 14)
+            ForEach(DesktopFilterList.groups(selected: Set(store.settings.customBlocklists))) { group in
+                FilterListGroupCard(title: group.category.title, selected: group.selectedCount, total: group.entries.count,
+                                    isExpanded: [.ads, .tracking, .security].contains(group.category)) {
+                    ForEach(group.entries) { list in
+                        SettingsCardDivider()
+                        listRow(list.address, name: list.name, detail: list.detail)
+                    }
+                }.padding(.bottom, 6)
             }
             SettingsFootnote("These lists block connections to third-party domains on pages you visit. Opening a listed address directly does not show a warning.")
             HStack {
@@ -195,6 +219,7 @@ private struct BlockListRows: View {
                     Button("Edit…") { draft = store.settings.personalBlockFilters ?? ""; editingRules = true }
                         .disabled(editingRules)
                 }) {
+                    RuleCountLine(count: lists.personalCount(store.settings.personalBlockFilters))
                     if editingRules {
                         TextEditor(text: $draft)
                             .font(.system(.body, design: .monospaced))
@@ -216,42 +241,6 @@ private struct BlockListRows: View {
         }
     }
 
-    private var regionalListCard: some View {
-        let regional = DesktopFilterList.catalog.filter(\.regional)
-            .sorted { lhs, rhs in
-                let languageOrder = lhs.name.localizedStandardCompare(rhs.name)
-                if languageOrder == .orderedSame { return lhs.detail.localizedStandardCompare(rhs.detail) == .orderedAscending }
-                return languageOrder == .orderedAscending
-            }
-        let selected = Set(store.settings.customBlocklists)
-        let count = regional.filter { selected.contains($0.address) }.count
-        let summary = "\(count) of \(regional.count) selected"
-        return SettingsFeatureCard {
-            Button {
-                regionalListsExpanded.toggle()
-            } label: {
-                SettingsCardRow {
-                    Label("Regional lists", systemImage: "globe")
-                } trailing: {
-                    Text(summary).foregroundStyle(.secondary).monospacedDigit()
-                    Image(systemName: regionalListsExpanded ? "chevron.down" : "chevron.forward")
-                        .font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Regional lists")
-            .accessibilityValue(regionalListsExpanded ? "Expanded, " + summary : "Collapsed, " + summary)
-
-            if regionalListsExpanded {
-                ForEach(regional) { list in
-                    SettingsCardDivider()
-                    listRow(list.address, name: list.name, detail: list.detail)
-                }
-            }
-        }
-    }
-
     private func listRow(_ address: String, name: String, detail: String, removable: Bool = false) -> some View {
         SettingsPlainRow(name, detail: name == detail ? "" : detail, trailing: {
             if lists.fetching.contains(address) { ProgressView().controlSize(.mini) }
@@ -268,6 +257,7 @@ private struct BlockListRows: View {
             .help(address)
         }) {
             if let failure = lists.failures[address] { Text(failure).font(.caption).foregroundStyle(.red) }
+            if store.settings.customBlocklists.contains(address) { RuleCountLine(count: lists.count(address)) }
         }
     }
 
@@ -312,6 +302,18 @@ private struct BlockListRows: View {
 
 }
 
+/// A block list's rules under its row: "48,210 rules · 3,102 Cra can’t use" (BlockListCount).
+private struct RuleCountLine: View {
+    let count: BlockListCount?
+
+    var body: some View {
+        if let summary = count?.summary, !summary.isEmpty {
+            Text(summary).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                .accessibilityIdentifier("ruleCount")
+        }
+    }
+}
+
 /// Chromium's secure DNS setting (chrome://settings/security) as a menu, under "Always use
 /// secure connections": the lookup before the page (#133). Custom adds a row for the template.
 private struct SecureDNSRows: View {
@@ -323,18 +325,10 @@ private struct SecureDNSRows: View {
     @State private var customText = ""
 
     var body: some View {
-        SettingsPlainRow("Secure DNS",
-                           detail: "Before a page loads, the site’s address is looked up over an encrypted connection, so the network you’re on can’t see or change it." + (footnote.map { " " + $0 } ?? ""),
-                           trailing: { EmptyView() }) {
-            Picker("Secure DNS", selection: choice) {
-                Text("Automatic").tag(SecureDNSChoice.automatic)
-                Text("Off").tag(SecureDNSChoice.off)
-                Divider()
-                ForEach(SecureDNSProvider.all) { Text($0.name).tag(SecureDNSChoice.provider($0)) }
-                Divider()
-                Text("Custom…").tag(SecureDNSChoice.custom)
-            }
-            .labelsHidden()
+        SettingsPlainRow("DNS over HTTPS",
+                         detail: "Before a page loads, the site’s address is looked up over an encrypted connection, so the network you’re on can’t see or change it." + (footnote.map { " " + $0 } ?? ""),
+                         trailing: { EmptyView() }) {
+            DNSProviderMenu(choice: choice)
             .fixedSize()
             .disabled(dns.prefs == nil || dns.isManaged)
             .onAppear { dns.refresh() }

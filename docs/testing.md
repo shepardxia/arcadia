@@ -127,6 +127,7 @@ one. Every launch checks the sidebar and logs a fault for each broken link.
     scripts/scenario.sh fifty-tabs      # one
     scripts/scenario.sh all             # every one, about 6 minutes
     CRA_SCENARIO_SHARD=2/4 scripts/scenario.sh all   # every 4th from the 2nd (Nightly runs 4 per backdrop)
+    CRA_LANES=3 scripts/scenario.sh all # the ones that don't take the screen 3 at a time, then the rest
     scripts/scenario.sh web-features    # what pages ask the browser for: a release's gate
 
 A scenario (`Tests/Scenarios/*.scenario`) is a list of `cra://` commands plus a few
@@ -157,7 +158,11 @@ window content and sidebar both ways, and a Light one must not (#155).
 So do `pip-window-covered` and `pip-window-minimised`: a background copy reports every window
 visible, so automatic Picture in Picture of a window out of sight only runs on screen. They cover
 the window with `cra://debug?coverWindow=` and play `sound-video.html`, the fixture that makes sound
-(#117, #533).
+(#117, #533). So does `member-card-pointer`: its pointer tool (`click member-card <x>,<y> move`,
+scripts/hid-click) moves the real pointer only onto a Cra window in front, so it brings Settings
+forward. It moves the pointer onto the member card, into the band that only the grown card covers,
+and off it. `member-card-tilt` checks the same card in the background, through
+`cra://debug?memberCardHover=`, which does not pass through the card's hover handler.
 `CRA_FLAGS=backdrop=material` runs any scenario on the sidebar's `NSVisualEffectView` path
 instead of the private `CABackdropLayer` one (`FeatureFlags`); nightly runs both, so a macOS
 that breaks the private path fails a run instead of shipping.
@@ -178,7 +183,7 @@ compared" and refuses `CRA_SNAPSHOT_RECORD=1`.
 `CRA_SNAPSHOTS=strict`: a snapshot that differs, or couldn't be compared, fails even though budgets are
 only noted; a scenario that fails runs once more, and one that passes then is listed as "passed only the second
 time" (sidebar-parity's dark tiles drew a pixel apart once in about ten runs). It opens the copies on a 2x display: `CRA_TEST_SCREEN` when it names one, else the first one
-connected, else the virtual 2x "Cra Test Display" (`scripts/test-display.sh`), taken away afterwards.
+connected, else the virtual 2x "Cra Test Display" (`scripts/virtual-display.sh`), taken away afterwards.
 `scripts/release.sh` runs it after the web features, while Apple notarizes, and stops the release on a
 failure (`CRA_SKIP_SNAPSHOTS="<why>"` releases anyway; say why in the notes). Before it, nothing ran these
 scenarios before a release: two references went stale on main unseen when PR #678 gave the Arc fixture its
@@ -194,7 +199,8 @@ compare that view with Arc 1:1 on screen, and put both in the PR.
 AddressSanitizer, ThreadSanitizer and UBSan (`CRA_TEST_SWIFTC_FLAGS`), 400 000 fuzzed inputs
 (`scripts/fuzz.sh`), and on Mondays mutation testing. Xcode's toolchain has no libFuzzer on
 macOS, so the fuzzer mutates the fixtures itself with a fixed seed; a crash leaves its input
-in `build/fuzz/crash-input`.
+in `build/fuzz/crash-input`. One job builds the release app and the eight scenario jobs share
+it; each runs its off-screen scenarios three at a time (`CRA_LANES=3`).
 
 On GitHub's runners the scenarios run with `CRA_BUDGETS=report`: budgets (stalls, memory, the
 recorder's cost) and snapshot differences go in the job summary but don't fail the job, because

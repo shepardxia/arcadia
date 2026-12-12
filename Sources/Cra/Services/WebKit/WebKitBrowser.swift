@@ -13,10 +13,11 @@ import WebKit
 /// WebKit's own API. What WebKit can't do answers an error, and each caller already has a path
 /// for that (a page Chromium can't discard closes instead, for one).
 ///
-/// Not here: Chrome extensions (WebKit pages have none), Chromium's site settings, content
-/// blocking and HTTPS-Only (Chromium's network stack), Chrome's DevTools (WebKit's Web Inspector
-/// opens instead). Cookies are WebKit's own, per profile (WebKitStores): a service is signed into
-/// once more the first time it opens here.
+/// Not here: Chrome extensions (WebKit pages have none), Chromium's site settings and HTTPS-Only
+/// (Chromium's network stack), Chrome's DevTools (WebKit's Web Inspector opens instead). Ad
+/// blocking is WebKit's own content blocker, given Cra's lists (WebKitContentBlocking). Cookies
+/// are WebKit's own, per profile (WebKitStores): a service is signed into once more the first
+/// time it opens here.
 final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     private let container: NSView
     private(set) var webView: CraWebView?
@@ -29,6 +30,8 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
     private var closed = false
     private var pageClosedItself = false
     private var committed = false
+    /// Main-frame navigations started, as the engine's bridge counts them (BrowserManager reads a page again on a new one).
+    private var starts = 0
     /// The page's own navigation to another app's address asks once per load (decidePolicyFor).
     private var appRedirects = AppLinks.RedirectGuard()
     private var lastStatus = 0
@@ -58,6 +61,10 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
     private var findCount = 0
     private var findIndex = 0
     private var messages: ScriptMessageProxy?
+    /// The ad-blocking lists in the page now (WebKitContentBlocking).
+    private var installedRules: [WKContentRuleList] = []
+    /// ProtectedVideoHandoff's seek, kept for the page's scripts when they are installed again.
+    private var resumeScript: String?
     /// Downloads in flight, with their info for the sidebar.
     private var downloads: [ObjectIdentifier: (download: WKDownload, info: CraDownloadInfo, progress: NSKeyValueObservation?)] = [:]
     private static var nextDownloadID: UInt32 = 0x7000_0000
@@ -106,6 +113,22 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
         }
     }
 
+    /// Whether pages in Safari's engine see Dark (#1449): the websites' appearance, View ▸ Appearance's Light or Dark or
+    /// the Mac's on Automatic (WebsiteAppearance.pagesDark), set by AppDelegate. A web view takes prefers-color-scheme
+    /// from its own appearance, which it would otherwise inherit from the window's content: the space's colour, for
+    /// the sidebar (MainWindowController's shell), or a Little Window's dark. Chromium's pages follow the same rule.
+    @MainActor static var pagesDark = false {
+        didSet {
+            guard pagesDark != oldValue else { return }
+            for browser in live.allObjects { browser.applyPageAppearance() }
+        }
+    }
+    @MainActor private static let live = NSHashTable<WebKitBrowser>.weakObjects()
+
+    @MainActor private func applyPageAppearance() {
+        webView?.appearance = NSAppearance(named: Self.pagesDark ? .darkAqua : .aqua)
+    }
+
     /// The back and forward list as WKWebView saves it (PageHistory), nil before there is a page.
     var savedInteractionState: Data? {
         MainActor.assumeIsolated { webView?.backForwardList.currentItem == nil ? nil : webView?.interactionState as? Data }
@@ -129,14 +152,16 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
         }
         // A popup's configuration is its opener's copy: it gets its own scripts and handler.
         let content = WKUserContentController()
-        content.addUserScript(WKUserScript(source: PageScript.mediaSessionWrapper + PageScript.mainWorld, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
-        content.addUserScript(WKUserScript(source: PageScript.isolatedWorld + Self.isolatedAddOn, injectionTime: .atDocumentStart,
-                                           forMainFrameOnly: false, in: Self.world))
         if let resume, given == nil {
             let until = (Date().timeIntervalSince1970 + 60) * 1000
-            content.addUserScript(WKUserScript(source: ProtectedVideoHandoff.seekScript(url: resume.url, seconds: resume.seconds, until: until),
-                                               injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.world))
+            resumeScript = ProtectedVideoHandoff.seekScript(url: resume.url, seconds: resume.seconds, until: until)
         }
+        addUserScripts(to: content)
+        // Ad blocking (WebKitContentBlocking): the lists go in before the first load; each main-frame navigation
+        // decides again for its site (decidePolicyFor).
+        installedRules = WebKitContentBlocking.shared.lists(for: URL(string: pendingURL))
+        installedRules.forEach(content.add)
+        WebKitContentBlocking.shared.register(self)
         let proxy = ScriptMessageProxy(owner: self)
         content.add(proxy, contentWorld: Self.world, name: "cra")
         messages = proxy
@@ -161,8 +186,43 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
         container.addSubview(web)
         webView = web
         created = true
+        Self.live.add(self)
+        applyPageAppearance()
         observe(web)
         if audioMuted { setAudioMuted(true) }
+    }
+
+    /// The page world's script (PageScript's, with the filter lists' scriptlets, FilterPageScripts) and Cra's world's.
+    @MainActor
+    private func addUserScripts(to content: WKUserContentController) {
+        content.addUserScript(WKUserScript(source: PageScript.mediaSessionWrapper + FilterPageScripts.mainWorld, injectionTime: .atDocumentStart,
+                                           forMainFrameOnly: false, in: .page))
+        content.addUserScript(WKUserScript(source: PageScript.isolatedWorld + Self.isolatedAddOn, injectionTime: .atDocumentStart,
+                                           forMainFrameOnly: false, in: Self.world))
+        if let resumeScript {
+            content.addUserScript(WKUserScript(source: resumeScript, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.world))
+        }
+    }
+
+    /// The filter lists' scriptlets changed: the page's next document runs the new ones, as a Chromium page's does.
+    func reinstallUserScripts() {
+        MainActor.assumeIsolated {
+            guard let content = webView?.configuration.userContentController, !closed else { return }
+            content.removeAllUserScripts()
+            addUserScripts(to: content)
+        }
+    }
+
+    /// The ad-blocking lists for the page's site (`url`, or the page's own address): none where it's paused.
+    func applyContentRules(for url: URL? = nil) {
+        MainActor.assumeIsolated {
+            guard let content = webView?.configuration.userContentController, !closed else { return }
+            let wanted = WebKitContentBlocking.shared.lists(for: url ?? webView?.url ?? URL(string: pendingURL))
+            guard wanted.map(\.identifier) != installedRules.map(\.identifier) else { return }
+            content.removeAllContentRuleLists()
+            wanted.forEach(content.add)
+            installedRules = wanted
+        }
     }
 
     /// The popup WebKit opens for window.open in an opener page: it must be a web view made with
@@ -248,6 +308,7 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
     override var hostWindow: NSWindow? { nil }
     private var navigationCount = 0
     override var navigationStarts: Int { navigationCount }
+
     override var currentURL: String {
         MainActor.assumeIsolated { failedURL ?? webView?.url?.absoluteString ?? pendingURL }
     }
@@ -359,24 +420,32 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
         // A web page never opens local files (Chromium's rule; Cra's own file:// pages are Chromium's).
         if scheme == "file" { return decisionHandler(.cancel, preferences) }
         if !["http", "https", "about", "blob", "data"].contains(scheme) {
-            // zoommtg:, spotify:, itms-apps: go to their app after Chrome's "Open <app>?". A click
-            // asks each time; the page's own redirect (Spotify's "open in the app" when a link
-            // to it opens) asks once per page it loads, from the main frame, as Chrome's flood
-            // guard lets it.
-            let click = action.navigationType == .linkActivated
-            let asks = click || (action.targetFrame?.isMainFrame == true && appRedirects.mayAsk(userGesture: false))
+            // zoommtg:, spotify:, itms-apps: go to their app after Chrome's "Open <app>?". A click,
+            // or a click's script sending a frame there (Apple Music's "Open in Music", #1228), asks
+            // each time; the page's own redirect (Spotify's "open in the app" when a link to it
+            // opens) asks once per page it loads, from the main frame, as Chrome's flood guard lets it.
+            let asks = AppLinks.webKitMayAsk(linkClick: action.navigationType == .linkActivated,
+                                             userInitiated: Self.isUserInitiated(action),
+                                             mainFrame: action.targetFrame?.isMainFrame == true, redirects: &appRedirects)
             AppLinkPrompt.handle(url.absoluteString, from: self, userGesture: asks)
             return decisionHandler(.cancel, preferences)
         }
-        guard action.navigationType == .linkActivated else { return decisionHandler(.allow, preferences) }
+        // The site's ad blocking, before its page loads: a paused site loads without the lists. Only for a load that
+        // goes ahead here (not a link that opens in a new tab, a Peek or a split).
+        let mainFrame = action.targetFrame?.isMainFrame ?? true
+        let allow = { [weak self] in
+            if mainFrame, ["http", "https"].contains(scheme) { self?.applyContentRules(for: url) }
+            decisionHandler(.allow, preferences)
+        }
+        guard action.navigationType == .linkActivated else { return allow() }
         let s = url.absoluteString
         let mods = action.modifierFlags
         // ⌘-click and middle-click: a new tab, in the background unless ⇧ is down too (Chrome).
         if mods.contains(.command) || action.buttonNumber == 2 {
-            delegate?.browser(self, requestsNewTabWithURL: s, inBackground: !mods.contains(.shift))
+            openLinkTab(s, inBackground: !mods.contains(.shift))
             return decisionHandler(.cancel, preferences)
         }
-        guard action.targetFrame?.isMainFrame ?? true else { return decisionHandler(.allow, preferences) }
+        guard mainFrame else { return allow() }
         // Arc's Peek, and Shift-click (Chrome's new window).
         if delegate?.browser?(self, opensPeekForURL: s, shiftClick: mods.contains(.shift), newTab: false) == true {
             return decisionHandler(.cancel, preferences)
@@ -385,7 +454,16 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
             openShiftClickedLink(s)
             return decisionHandler(.cancel, preferences)
         }
-        decisionHandler(.allow, preferences)
+        allow()
+    }
+
+    /// Whether a click or key press started `action`: WebKit's own word for it (WKNavigationAction's _isUserInitiated,
+    /// what Safari asks before it opens another app). A script run by a click is no link click, but is the person's:
+    /// Apple Music's "Open in Music" sends a hidden frame to music:// from its button's click (#1228). False on a
+    /// WebKit without it.
+    static func isUserInitiated(_ action: WKNavigationAction) -> Bool {
+        guard action.responds(to: NSSelectorFromString("_isUserInitiated")) else { return false }
+        return action.value(forKey: "_isUserInitiated") as? Bool ?? false
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
@@ -430,8 +508,12 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
         if e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled { return }
         if e.domain == "WebKitErrorDomain" && (e.code == 102 || e.code == 204) { return }
         let url = (e.userInfo[NSURLErrorFailingURLStringErrorKey] as? String) ?? webView.url?.absoluteString ?? pendingURL
+        let failing = !closed && e.domain == NSURLErrorDomain ? URL(string: url) : nil
+        // The error page's own load starts no page of its own. A page that had committed ends before the failure is
+        // told, as from Chromium, so the error page's title is not taken for the tab's name (ErrorPageTitle).
+        if failing != nil { setCommitted(false) }
         delegate?.browser?(self, didFailLoadingURL: url, errorCode: Self.netError(e))
-        guard !closed, e.domain == NSURLErrorDomain, let failing = URL(string: url) else { return }
+        guard !closed, let failing else { return }
         // Chrome's error page shows the address that failed; Reload tries it again (reload()).
         failedURL = url
         webView.loadSimulatedRequest(URLRequest(url: failing), responseHTML: Self.errorPage(host: failing.host ?? url, message: e.localizedDescription))
@@ -489,16 +571,26 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
             if opensLittleWindow(action) || opensSplit(action) { return nil }
             let mods = action.modifierFlags
             if mods.contains(.command) || action.buttonNumber == 2 {
-                delegate?.browser(self, requestsNewTabWithURL: url, inBackground: !mods.contains(.shift))
+                openLinkTab(url, inBackground: !mods.contains(.shift))
             } else if delegate?.browser?(self, opensPeekForURL: url, shiftClick: mods.contains(.shift), newTab: true) != true {
                 if mods.contains(.shift) { openShiftClickedLink(url) }
-                else { delegate?.browser(self, requestsNewTabWithURL: url, inBackground: false) }
+                else { openLinkTab(url, inBackground: false) }
             }
             return nil
         }
         // window.open: a popup that keeps its opener (sign-in windows).
         guard let host = delegate?.browser(self, popupHostForURL: url, inBackground: false) as? WebKitBrowser else { return nil }
         return host.adoptPopup(configuration: configuration)
+    }
+
+    /// A link this page opens in a new tab: where a Chromium page's new tab goes, when the delegate places one
+    /// (WebKitPageDelegate, a tab's page); else the delegate's new tab (a Peek's page).
+    private func openLinkTab(_ url: String, inBackground background: Bool) {
+        if let pages = delegate as? WebKitPageDelegate {
+            pages.webKitPage(self, opensLinkTabWithURL: url, inBackground: background)
+        } else {
+            delegate?.browser(self, requestsNewTabWithURL: url, inBackground: background)
+        }
     }
 
     /// window.close(): the tab goes, like Chrome.
@@ -675,7 +767,7 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
     }
 
     override func exitFullscreen() {
-        MainActor.assumeIsolated { webView?.closeAllMediaPresentations {} }
+        MainActor.assumeIsolated { if let web = webView { WebKitMediaPresentations.close(web) } }
     }
 
     // MARK: Picture in Picture (WebKit's own, the system's floating window)
@@ -690,14 +782,8 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
             let action = WebKitPictureInPicture(automatic: automatic, active: inPictureInPicture || Self.flag(web, "_isPictureInPictureActive"),
                                                 canToggle: Self.flag(web, "_canTogglePictureInPicture"))
             CraLog.note("WebKit Picture in Picture: \(action) (WebKit: can toggle \(Self.flag(web, "_canTogglePictureInPicture")), active \(Self.flag(web, "_isPictureInPictureActive")))")
-            let toggle = {
-                let sel = NSSelectorFromString("_togglePictureInPicture")
-                guard let m = class_getInstanceMethod(type(of: web), sel) else { return }
-                typealias Fn = @convention(c) (AnyObject, Selector) -> Void
-                unsafeBitCast(method_getImplementation(m), to: Fn.self)(web, sel)
-            }
             switch action {
-            case .toggle: toggle()
+            case .toggle: Self.togglePictureInPicture(web)
             case .page:
                 runPictureInPicture("""
                 (() => { if (document.pictureInPictureElement) return;
@@ -706,11 +792,33 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
                     .sort((a, b) => ((b.paused ? 0 : 1) - (a.paused ? 0 : 1)) || (area(b) - area(a)))[0];
                   v?.requestPictureInPicture().catch(() => {}); })()
                 """)
-            case .exit:
-                // The page's document.exitPictureInPicture() never settled here; WebKit's own call ends it.
-                if Self.flag(web, "_isPictureInPictureActive") { toggle() } else { web.closeAllMediaPresentations {} }
+            case .exit: Self.endPictureInPicture(web)
             case .none: break
             }
+        }
+    }
+
+    /// WebKit's own Picture in Picture toggle, as Safari's menu uses it.
+    private static func togglePictureInPicture(_ web: WKWebView) {
+        let sel = NSSelectorFromString("_togglePictureInPicture")
+        guard let m = class_getInstanceMethod(type(of: web), sel) else { return }
+        typealias Fn = @convention(c) (AnyObject, Selector) -> Void
+        unsafeBitCast(method_getImplementation(m), to: Fn.self)(web, sel)
+    }
+
+    /// The video back into its page. The page's document.exitPictureInPicture() never settled here; WebKit's own
+    /// toggle ends what it opened, and closing the page's media presentations ends what the page's request opened.
+    @MainActor
+    private static func endPictureInPicture(_ web: WKWebView) {
+        if flag(web, "_isPictureInPictureActive") { togglePictureInPicture(web) } else { WebKitMediaPresentations.close(web) }
+    }
+
+    /// Another tab's video went into Picture in Picture (#1309): this one comes back into its page, as View ▸ Exit
+    /// Picture in Picture brings it.
+    func leavePictureInPicture() {
+        MainActor.assumeIsolated {
+            guard let web = webView, inPictureInPicture || Self.flag(web, "_isPictureInPictureActive") else { return }
+            Self.endPictureInPicture(web)
         }
     }
 
@@ -894,6 +1002,22 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
         MainActor.assumeIsolated { webView?.evaluateJavaScript(script) { _, _ in } }
     }
 
+    /// The page's own script, run with no click, as Chromium's engine runs `cra://debug?pageJS=`. WebKit's
+    /// evaluateJavaScript runs as a click (forceUserGesture), so once a click's navigation could open another app
+    /// (#1228) a scenario's "page's own redirect" would have counted as one. Debug only: the app's own scripts keep
+    /// evaluateJavaScript, which a page's player needs to play.
+    func executeJavaScriptWithoutClick(_ script: String) {
+        MainActor.assumeIsolated {
+            guard let web = webView else { return }
+            let sel = NSSelectorFromString("_evaluateJavaScriptWithoutUserGesture:completionHandler:")
+            guard web.responds(to: sel) else { return executeJavaScript(script) }
+            // @escaping: WebKit keeps the handler past the call, and a non-escaping block it kept is a crash ("closure
+            // argument passed as @noescape to Objective-C has escaped", the external-app-links scenario).
+            typealias Evaluate = @convention(c) (AnyObject, Selector, NSString, @escaping @convention(block) (Any?, Error?) -> Void) -> Void
+            unsafeBitCast(web.method(for: sel), to: Evaluate.self)(web, sel, script as NSString, { _, _ in })
+        }
+    }
+
     override func executeJavaScript(_ script: String, inDevTools: Bool) {
         if !inDevTools { executeJavaScript(script) }
     }
@@ -929,7 +1053,9 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
                     self?.reply(completion, (try? r.get()) as? String, "Page.getLayoutMetrics failed")
                 }
             case "Storage.clearDataForOrigin":
-                clearCookies(origin: Self.object(params)["origin"] as? String ?? "", completion: completion)
+                let p = Self.object(params)
+                clearSiteData(origin: p["origin"] as? String ?? "", everything: (p["storageTypes"] as? String) == SiteDataClearing.everything,
+                              completion: completion)
             case "Network.clearBrowserCache":
                 let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeFetchCache]
                 web.configuration.websiteDataStore.removeData(ofTypes: types, modifiedSince: .distantPast) { [weak self] in
@@ -963,6 +1089,10 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
                         self?.reply(completion, #"{"playing":\#(playing > 0),"session":false,"paused":\#(playing),"resisted":0}"#, nil)
                     }
                 }
+            case "Emulation.setPageScaleFactor":
+                // ⌘0 sets 1 (CraBrowser.resetZoom, #825): a trackpad pinch is WebKit's magnification.
+                web.magnification = (Self.object(params)["pageScaleFactor"] as? Double).map { CGFloat($0) } ?? 1
+                reply(completion, "{}", nil)
             case "Cra.setFreezingVote", "Cra.load":
                 // WebKit decides when a hidden page sleeps; tab sleeping closes the page instead.
                 reply(completion, "{}", nil)
@@ -1113,13 +1243,14 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
         return ctx.makeImage()
     }
 
-    /// Arc's "Clear Cookies and Refresh" for this site (its registrable domain's records).
+    /// Arc's "Clear Cookies and Refresh" for this site (its registrable domain's records), and with `everything`
+    /// Cra's "Clear Site Data and Refresh" (#853): every kind of data WebKit keeps for it.
     @MainActor
-    private func clearCookies(origin: String, completion: @escaping (String?, String?) -> Void) {
+    private func clearSiteData(origin: String, everything: Bool, completion: @escaping (String?, String?) -> Void) {
         guard let store = webView?.configuration.websiteDataStore, let host = URL(string: origin)?.host?.lowercased() else {
             return reply(completion, nil, "no origin")
         }
-        let types: Set<String> = [WKWebsiteDataTypeCookies]
+        let types: Set<String> = everything ? WKWebsiteDataStore.allWebsiteDataTypes() : [WKWebsiteDataTypeCookies]
         store.fetchDataRecords(ofTypes: types) { [weak self] records in
             let mine = records.filter { r in
                 let d = r.displayName.lowercased()
@@ -1190,6 +1321,7 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
                 web.uiDelegate = nil
                 web.configuration.userContentController.removeAllScriptMessageHandlers()
                 web.configuration.userContentController.removeAllUserScripts()
+                web.configuration.userContentController.removeAllContentRuleLists()
                 web.owner = nil
                 takeDown(web)
             }
@@ -1216,11 +1348,11 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
             switch action {
             case .removeNow:
                 Self.settling.removeValue(forKey: key)?.invalidate()
-                web.closeAllMediaPresentations {}
+                WebKitMediaPresentations.close(web)
                 web.removeFromSuperview()
                 container.removeFromSuperview()
             case .leave:
-                if !askedToLeave { askedToLeave = true; web.closeAllMediaPresentations {} }
+                if !askedToLeave { askedToLeave = true; WebKitMediaPresentations.close(web) }
             case .wait:
                 break
             }

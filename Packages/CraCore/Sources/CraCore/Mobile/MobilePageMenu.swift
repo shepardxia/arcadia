@@ -8,13 +8,19 @@ import Foundation
 /// Page Zoom and Request Desktop Site, "Site Settings", and a footer card that counts what was
 /// scrubbed and restores the page without blockers.
 public enum MobilePageMenu {
+    /// The bar's plus stays hidden while search or the page menu is up (#1324).
+    public static func barPlusShows(searching: Bool, menuUp: Bool) -> Bool {
+        !searching && !menuUp
+    }
+
     public enum Tile: String, CaseIterable {
-        case findOnPage, summarize, pin, share
+        case findOnPage, summarize, readerMode, pin, share
 
         public var label: String {
             switch self {
             case .findOnPage: return "Find on Page"
             case .summarize: return "Summarize"
+            case .readerMode: return "Reader Mode"
             case .pin: return "Pin"
             case .share: return "Share"
             }
@@ -39,9 +45,16 @@ public enum MobilePageMenu {
     /// What "Display Options" opens to, in its order.
     public static let displayOptions: [Row] = [.translate, .readerMode, .pageZoom, .requestDesktopSite]
 
-    /// The tiles on offer. Summarize needs the device's own model, and leaves when there is none.
+    /// The tiles on offer, always four. Summarize needs the device's own model; on a phone without it
+    /// Reader Mode takes its place, as in Arc Search (the reporter's iPhone 14 Pro, 7 Dec 2026, #1353),
+    /// where it had left an empty slot. Reader Mode stays under Display Options as well.
     public static func tiles(canSummarize: Bool) -> [Tile] {
-        Tile.allCases.filter { $0 != .summarize || canSummarize }
+        [.findOnPage, canSummarize ? .summarize : .readerMode, .pin, .share]
+    }
+
+    /// The Reader Mode tile's label: "Exit Reader Mode" while the page is in Reader, as the row's.
+    public static func readerLabel(isReader: Bool) -> String {
+        isReader ? "Exit Reader Mode" : Row.readerMode.label
     }
 
     /// Sheet top to the address capsule, and the capsule's and rows' distance from each side.
@@ -66,6 +79,33 @@ public enum MobilePageMenu {
     /// The footer card's bottom to the bottom safe area.
     public static let footerBottom: CGFloat = 22.3
     public static let cornerRadius: CGFloat = 38
+
+    /// The address capsule on its way between the bar's plus and its own place: its frame, and how
+    /// much of its own controls and of the plus's glyph show.
+    public struct CapsuleFold: Equatable, Sendable {
+        public var frame: CGRect
+        public var controls: CGFloat
+        public var plus: CGFloat
+
+        public init(frame: CGRect, controls: CGFloat, plus: CGFloat) {
+            self.frame = frame
+            self.controls = controls
+            self.plus = plus
+        }
+    }
+
+    /// The capsule `morph` of the way from the bar's plus at `pill` (0) to its own place at `home`
+    /// (1), as the menu grows out of the bar or goes back into it (asked for on 30 Nov 2026). Both
+    /// are measured from the menu's top, so the capsule rides the menu's edge. Its controls show
+    /// only over the second half and the plus's glyph only over the first, so neither is drawn
+    /// squeezed into the other's shape.
+    public static func capsuleFold(home: CGRect, pill: CGRect, morph: CGFloat) -> CapsuleFold {
+        let p = min(1, max(0, morph))
+        func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * p }
+        let frame = CGRect(x: mix(pill.minX, home.minX), y: mix(pill.minY, home.minY),
+                           width: mix(pill.width, home.width), height: mix(pill.height, home.height))
+        return CapsuleFold(frame: frame, controls: max(0, p * 2 - 1), plus: max(0, 1 - p * 2))
+    }
 
     /// A tile's width in a sheet `width` wide.
     public static func tileWidth(in width: CGFloat) -> CGFloat {

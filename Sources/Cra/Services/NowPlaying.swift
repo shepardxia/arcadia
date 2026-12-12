@@ -19,18 +19,41 @@ final class NowPlaying {
         var hasVideo = false
         /// The tab's media volume (Arc's volume drawer), 0...1.
         var volume = 1.0
+        /// What the page's media session and media element said at the last read (the island player,
+        /// Discussion #761), and when on the app's clock. Only read while that player is chosen.
+        var media: NowPlayingMedia?
+        var mediaReadAt: TimeInterval = 0
+        /// The page plays outside the document (Spotify, SoundCloud): its elements' time isn't the track's (#1188).
+        var playsOutsideDocument = false
+        /// The tab is in a call (#1054): the card shows the call's buttons (microphone, camera, hang up).
+        var call: PlayerCall?
+
+        /// Where the media is, moved on since the read while it plays.
+        var clock: NowPlayingClock? {
+            guard let m = media, let p = m.position else { return nil }
+            return NowPlayingClock(position: p, duration: m.duration, rate: m.rate, playing: playing && !m.paused, readAt: mediaReadAt)
+        }
     }
 
-    enum Action { case togglePlayback, previous, next, toggleMute, dismiss, show, pictureInPicture, setVolume(Double) }
+    /// `skip` moves the media by seconds (negative: back), `seek` puts it at seconds from the start, and
+    /// `refreshMedia` reads the page's media session again (the island player).
+    /// `call` runs one of the call's buttons through the page's media session handler (#1054).
+    enum Action { case togglePlayback, previous, next, toggleMute, dismiss, show, pictureInPicture, setVolume(Double), skip(Double), seek(Double), refreshMedia, call(PlayerCall.Button) }
 
     var entries: [Entry] = []
     /// Tabs in the window's panes, and tabs whose video is in Picture in Picture: no card.
     var onScreen: Set<UUID> = []
     var pictureInPicture: Set<UUID> = []
+    /// Settings ▸ Tabs ▸ "Sidebar player" (#1317, not in Arc). Off, no card shows; the entries are still kept, so
+    /// the tabs' speakers and Picture in Picture work as before and the cards are back when it's on again.
+    var playerOn = true
     @ObservationIgnored var perform: (UUID, Action) -> Void = { _, _ in }
 
     /// Oldest first, as Arc stacks them (the newest is the front card).
-    var shown: [Entry] { entries.filter { !onScreen.contains($0.id) && !pictureInPicture.contains($0.id) } }
+    var shown: [Entry] {
+        let ids = Set(SidebarPlayerCards.shown(entries.map(\.id), onScreen: onScreen, pictureInPicture: pictureInPicture, playerOn: playerOn))
+        return entries.filter { ids.contains($0.id) }
+    }
 
     func update(_ id: UUID, _ change: (inout Entry) -> Void) {
         guard let i = entries.firstIndex(where: { $0.id == id }) else { return }

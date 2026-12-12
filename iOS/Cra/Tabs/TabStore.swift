@@ -56,8 +56,8 @@ final class TabStore {
         changed()
     }
 
-    /// "Open in Background Tab": a tab at the end of the row, not shown. An incognito one waits
-    /// unseen while the private session goes on (`MobileTabsDocument.addInBackground`).
+    /// "Open in Background Tab": a tab at the end of the row, not shown, an incognito one too
+    /// (`MobileTabsDocument.addInBackground`).
     func addInBackground(url: String, incognito: Bool) -> MobileTab {
         let tab = MobileTab(url: url, lastActive: now(), isIncognito: incognito)
         document.addInBackground(tab)
@@ -65,8 +65,10 @@ final class TabStore {
         return tab
     }
 
-    func select(_ id: UUID) {
-        document.select(id, now: now())
+    /// The neighbouring tab a swipe along the bar brings in: shown, the row and the tab button's
+    /// stack left as they were (`MobileTabsDocument.walk`).
+    func walk(to id: UUID) {
+        document.walk(to: id, now: now())
         changed()
     }
 
@@ -76,17 +78,23 @@ final class TabStore {
         changed()
     }
 
-    /// The tab row's tabs: incognito tabs are never in it.
+    /// The tab row's tabs, which the tab switcher shows: every open tab, incognito ones too.
     var rowTabs: [MobileTab] { document.rowTabs }
 
-    /// The tab switcher's cards: the row, and on a private page the private tabs waiting unseen.
-    var switcherTabs: [MobileTab] { document.switcherTabs }
-
-    /// Where a flick up on the tab button goes: the tab looked at before this one.
+    /// Where a flick up on the tab button goes: the tab in front in the button.
     var previousTab: MobileTab? { document.previousTab }
 
-    /// The two tabs the button's preview shows: the previous one, then the one behind it.
-    var tabsBehindCurrent: [MobileTab] { document.tabsBehindCurrent }
+    /// A flick up on the tab button to `id` (`MobileTabsDocument.flick(to:now:)`).
+    func flick(to id: UUID) {
+        document.flick(to: id, now: now())
+        changed()
+    }
+
+    /// The two tabs the button's preview shows: those to the page's left in the switcher.
+    var buttonPreview: [MobileTab] { document.buttonPreview }
+
+    /// The tab `step` along the row from the page, where a swipe along the bar goes.
+    func rowTab(beside step: Int) -> MobileTab? { document.rowTab(beside: step) }
 
     /// The card the tab row opens focused on: the one to the left of the page on screen.
     var switcherFocus: MobileTab? { document.switcherFocus }
@@ -101,8 +109,9 @@ final class TabStore {
     func close(_ id: UUID) {
         let wasSelected = document.selected == id
         let opener = liveOpener(of: id)
-        document.close(id)
-        if wasSelected, let opener { document.select(opener.tabID, now: now()) }
+        document.close(id, returningTo: opener?.tabID)
+        // Back on its opener, whose archive clock restarts as when it is picked.
+        if wasSelected, let opener, document.selected == opener.tabID { document.select(opener.tabID, now: now()) }
         pages[id] = nil
         snapshots[id] = nil
         try? FileManager.default.removeItem(at: snapshotFile(id))
@@ -113,16 +122,25 @@ final class TabStore {
     var archived: [MobileTab] { document.archived }
 
     /// Closes a tab into the archive, as throwing its card away does.
-    func archive(_ id: UUID) {
+    /// `showingLeft`: the tab to its left in the row comes on screen, as closing it by a swipe back does.
+    func archive(_ id: UUID, showingLeft: Bool = false) {
         let wasSelected = document.selected == id
         let opener = liveOpener(of: id)
-        document.archive(id, returningTo: opener?.tabID)
+        document.archive(id, returningTo: opener?.tabID, showingLeft: showingLeft)
         // Back on its opener, whose archive clock restarts as when it is picked.
         if wasSelected, let opener, document.selected == opener.tabID { document.select(opener.tabID, now: now()) }
         if let page = pages[id] { saveHistory(of: page) }
         pages[id] = nil
         snapshots[id] = nil
         changed()
+    }
+
+    /// The tab that would be on screen once `id` went to the archive: what a swipe back on its first page shows
+    /// coming out of the tab button before it lets go.
+    func tabShownAfterArchiving(_ id: UUID, showingLeft: Bool = false) -> MobileTab? {
+        var after = document
+        after.archive(id, returningTo: liveOpener(of: id)?.tabID, showingLeft: showingLeft)
+        return after.selectedTab
     }
 
     func restore(_ id: UUID) {
@@ -166,18 +184,6 @@ final class TabStore {
     }
 
     private func changed() {
-        // A private popup's source is still live: window.close() must be able to return to it.
-        // Leaving that live chain for an unrelated tab still closes every private tab in it.
-        var retained = Set<UUID>()
-        var opener = document.selected.flatMap { pages[$0]?.opener }
-        while let page = opener {
-            retained.insert(page.tabID)
-            opener = page.opener
-        }
-        for id in document.closeIncognitoTabsLeftBehind(keeping: retained) {
-            pages[id] = nil
-            snapshots[id] = nil
-        }
         scheduleSave()
     }
 
@@ -205,6 +211,8 @@ final class TabStore {
     }
 
     func existingPage(_ id: UUID) -> WebPage? { pages[id] }
+    /// Every tab's page that is loaded now.
+    var loadedPages: [WebPage] { Array(pages.values) }
 
     // MARK: Pictures
 
@@ -278,11 +286,8 @@ final class TabStore {
 
     func saveNow() {
         saveScheduled = false
-        // Incognito tabs are never written down.
-        var saved = document
-        saved.tabs.removeAll(where: \.isIncognito)
-        if let selected = saved.selected, !saved.tabs.contains(where: { $0.id == selected }) { saved.selected = saved.tabs.last?.id }
-        guard let data = try? JSONEncoder().encode(saved) else { return }
+        // Incognito tabs are never written down (`MobileTabsDocument.forDisk`).
+        guard let data = try? JSONEncoder().encode(document.forDisk) else { return }
         try? data.write(to: fileURL, options: .atomic)
     }
 }

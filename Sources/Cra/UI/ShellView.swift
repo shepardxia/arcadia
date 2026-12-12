@@ -19,7 +19,7 @@ final class ShellView: NSView {
     /// so NSVisualEffectView, and with it Arc's sidebar, swaps its capture for the desktop
     /// tint (CAChameleonLayer). We do the same (GitHub #83).
     private var desktopTintLayer: CALayer?
-    var windowFullscreen = false { didSet { if windowFullscreen != oldValue { refreshLift(); needsLayout = true } } }
+    var windowFullscreen = false { didSet { if windowFullscreen != oldValue { invalidateSpaceBackdrop(); needsLayout = true } } }
     /// AppKit's answer to whether the window draws its active look (MainWindowController.materialActiveNow).
     let activeAppearance = ActiveAppearanceProbe()
     private var loggedBackdrop: String?
@@ -35,11 +35,17 @@ final class ShellView: NSView {
     private(set) var solidDarkGradient = false
     /// Settings ▸ Tabs ▸ "Translucent sidebar" (Ideas #366): SidebarGlass's material in place of Arc's.
     private(set) var glass = false
+    /// A one-colour theme, and macOS's own Dark: an inactive window lays both on Arc's dark grey (#876).
+    private(set) var solidOneColour = false
+    private(set) var macOSDark = false
+    /// What the backdrop layer draws now (cra://debug?themeShown prints its grey).
+    private(set) var drawnBackdrop: SidebarBackdrop?
     /// System Settings ▸ Accessibility ▸ Display ▸ Reduce transparency (or Increase contrast):
     /// AppKit's materials, and Arc's sidebar, go opaque. The backdrop layer path follows (GitHub #156).
-    private var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    private var reduceTransparency = ReduceTransparency.shared.isOn
     private var themeMaterial: NSVisualEffectView.Material?
-    var usesBackdropLayer: Bool { themeMaterial == nil && (solidBackdrop || vibrantLight && !vibrantDark) && backdropLayer != nil }
+    var usesBackdropLayer: Bool { themeMaterial == nil && (solidBackdrop || vibrantLight || vibrantDark) && backdropLayer != nil }
+
     /// Lifts the dark blur toward Arc's mid-grey base before the gradient goes on.
     let vibrancyLift = NSView()
     let backgroundHost: NSView
@@ -50,6 +56,8 @@ final class ShellView: NSView {
     /// Pane cards in pane order (one card, `noTabID`, when nothing is selected).
     private(set) var paneCards: [PaneCardView] = []
     private var handles: [SplitDraggerHandleView] = []
+    /// The split's dividers, for scenarios.
+    var dividerHandles: [SplitDraggerHandleView] { handles }
     /// Keeps Alloy-hosted Chromium views that no pane shows right now.
     let parkingView = NSView()
     /// DevTools dock on the right of the focused page, like Chrome's default.
@@ -68,6 +76,10 @@ final class ShellView: NSView {
     let sidePanelHandle = DevToolsResizeHandle()
     /// The panel's width; 0 = no panel.
     var sidePanelWidth: CGFloat = 0 { didSet { if sidePanelWidth != oldValue { needsLayout = true } } }
+    /// Settings ▸ Extensions ▸ Side panels: the header in the card, or above it as in Dia. The page's area moves with it.
+    var sidePanelLook = ExtensionSidePanelLook.headerInCard {
+        didSet { if sidePanelLook != oldValue { sidePanel.look = sidePanelLook; needsLayout = true } }
+    }
     /// The panel page's area (window coordinates), nil while no panel shows.
     var onSidePanelFrame: ((NSRect?) -> Void)?
     /// Reports the dock area (window coordinates) so the DevTools child window follows it.
@@ -78,6 +90,12 @@ final class ShellView: NSView {
     var onAnimatePaneFrames: (([UUID: NSRect], TimeInterval, CAMediaTimingFunction) -> Void)?
     /// The user dragged a divider and let go: new width factors per pane.
     var onPaneResizeEnded: (([UUID: CGFloat], SplitArrangement?) -> Void)?
+    /// The same for a grid split: its new column and row sizes, nil for equal ones (Discussion #1050).
+    var onGridResizeEnded: ((SplitGridFactors?) -> Void)?
+    /// The same for a stacked split: its stacks with their new sizes.
+    var onStacksResizeEnded: ((SplitStacks) -> Void)?
+    /// A divider drag just snapped its two sides equal (#1417): the window plays the haptic tick.
+    var onDividerSnap: (() -> Void)?
     var onPaneResizeTrackingChanged: ((Bool) -> Void)?
     /// Builds a pane's toolbar (the window controller owns the environment).
     var makeToolbar: ((UUID?) -> NSView)?
@@ -102,10 +120,23 @@ final class ShellView: NSView {
     private(set) var paneFactors: [UUID: CGFloat] = [:]
     private(set) var arrangement: SplitArrangement?
     private(set) var splitOrientation: SplitOrientation = .horizontal
+    /// Links ▸ "Show four panes as a grid" (Discussion #1050, not in Arc): four or more panes lay out
+    /// as a grid (`SplitGridLayout`) with these sizes.
+    var splitGrid = false { didSet { if splitGrid != oldValue { needsLayout = true } } }
+    private(set) var gridFactors = SplitGridFactors()
+    /// Whether the panes on screen are in a grid.
+    var showsGrid: Bool { !showsStacks && SplitGridLayout.applies(panes: paneCards.count, enabled: splitGrid) }
+    /// Links ▸ "Stack panes in a split" (not in Arc): the split's stacks while the setting is on, nil otherwise.
+    private(set) var splitStacks: SplitStacks?
+    /// Whether the panes on screen sit in stacks (`SplitStackLayout`); they take the grid's place.
+    var showsStacks: Bool { SplitStacks.applies(splitStacks, ids: paneCards.map(\.tabID), enabled: true) }
+    /// The stacks as they show, their panes in their lines, for a drop's proposal; nil for a row or column.
+    var shownStackLines: [[UUID]]? { showsStacks ? splitStacks?.pruned(to: paneCards.map(\.tabID)).lines : nil }
     private(set) var focusedPaneID: UUID?
     /// A tab or link dragged over the panes (PageSplitDrop): Arc opens an empty pane where it
     /// would land, and the others make room for it, until the drag leaves or ends.
-    private(set) var dropPreview: SplitDropProposal.Insert?
+    /// It is an `.insert`, or a `.stack` (Links ▸ "Stack panes in a split"), never a `.replace`.
+    private(set) var dropPreview: SplitDropProposal.Target?
     static let dropRegionID = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
     let dropRegion = SplitDropRegionView()
     private let dropDividerInk = CAShapeLayer()
@@ -119,10 +150,32 @@ final class ShellView: NSView {
             refreshLoadingInk()
         }
     }
+    func followEmptyCard(from: SpaceTheme, to: SpaceTheme, progress: Double, tracking: Bool, settling: Bool, velocity: Double) {
+        guard let card = paneCards.first(where: { $0.tabID == Self.noTabID }) else { return }
+        if tracking {
+            let a = PaneCardView.noTabVeil(for: from.emptyCardGround)
+            let b = PaneCardView.noTabVeil(for: to.emptyCardGround)
+            card.trackNoTabVeil(a + (b - a) * CGFloat(progress))
+        } else if settling {
+            card.settleNoTabVeil(to: from.emptyCardGround, velocity: velocity)
+        }
+    }
+
+    /// The release updates the card before the store observer runs. A rapid round trip can put
+    /// the original theme back before that observer ever sees a different theme.
+    func syncEmptyCardAfterSwipe(to theme: SpaceTheme) {
+        guard let card = paneCards.first(where: { $0.tabID == Self.noTabID }), card.ground != cardGround else { return }
+        cardGround = theme.emptyCardGround
+    }
+
+    var debugEmptyCardVeilSettle: String? {
+        paneCards.first(where: { $0.tabID == Self.noTabID })?.debugVeilSettle
+    }
     /// The empty pane's tint follows the lightness of its Space.
     var cardGroundLightness = 0.5 {
         didSet { for c in paneCards { c.groundLightness = cardGroundLightness } }
     }
+
     /// The ring around the focused split pane: the space's shadedDark (PaneCardView.focusRing).
     var focusRingColor: NSColor? { didSet { if focusRingColor != oldValue { updateFocusRings() } } }
     /// Each tab's page background ("#RRGGBB"), painted under its page window (PaneCardView.pageColor).
@@ -130,6 +183,12 @@ final class ShellView: NSView {
         didSet {
             for c in paneCards where c.pageColor != pageColors[c.tabID] { c.pageColor = pageColors[c.tabID] }
             refreshLoadingInk()
+        }
+    }
+    /// Each tab's Reader (#1202), laid over its page in the card that shows the tab (PaneCardView.reader).
+    var readers: [UUID: NSView] = [:] {
+        didSet {
+            for c in paneCards where c.reader !== readers[c.tabID] { c.reader = readers[c.tabID] }
         }
     }
     /// Each tab's toolbar colour ("#RRGGBB"), painted behind its toolbar (PaneCardView.toolbarColor).
@@ -154,6 +213,9 @@ final class ShellView: NSView {
     var sidebarVisible = true { didSet { needsLayout = true } }
     var floatingSidebar = false { didSet { needsLayout = true } }
     var contentFullscreen = false { didSet { needsLayout = true } }
+    /// The tab whose page is in full screen: in a split it takes the whole content area and the other panes are out of
+    /// sight until it leaves (SplitPaneLayout.fullscreenPane, #1111).
+    var contentFullscreenTabID: UUID? { didSet { if oldValue != contentFullscreenTabID { needsLayout = true } } }
     /// Settings ▸ "Pages fill the window edge to edge" (GitHub #24): no margin, square cards.
     var edgeToEdge = false { didSet { needsLayout = true } }
     /// Settings ▸ Tabs ▸ "Rounded corners" (Ideas #582): edge to edge, the cards keep their round.
@@ -251,11 +313,30 @@ final class ShellView: NSView {
     var onSidebarPointerMove: ((CGPoint) -> Void)?
     /// Set again each time the window becomes key; only a change rebuilds the backdrop.
     var windowActive = true {
-        didSet { if windowActive != oldValue { refreshLift() } }
+        didSet { if windowActive != oldValue { invalidateSpaceBackdrop(); onWindowActiveChange?() } }
     }
+    /// The floating sidebar's ground follows the window's active look as the docked sidebar's does (#1304).
+    var onWindowActiveChange: (() -> Void)?
 
-    /// Dark vibrant themes keep the earlier calibration (underWindowBackground + 15% lift).
+    /// Dark imported themes use the under-window material calibration.
     private(set) var vibrantDark = false
+
+    /// Update the material flags and window backing together. A Space swipe can stage the new
+    /// theme before resolving its last frame, without drawing either theme in the wrong window.
+    func setSpaceTheme(_ palette: SpacePalette, redraw: Bool = true) {
+        vibrantDark = palette.vibrant && palette.isDark
+        vibrantLight = palette.vibrant && !palette.isDark
+        solidBackdrop = palette.solid
+        solidLightMaterial = palette.lightMaterial
+        solidDarkGradient = palette.darkGradient
+        glass = palette.glass
+        solidOneColour = palette.oneColour
+        macOSDark = palette.macOSDark
+        spaceWindowBackground = palette.vibrant ? nil : NSColor(palette.gradientColors.first ?? .gray)
+        if redraw {
+            refreshLift()
+        }
+    }
 
     /// A space's theme in one refresh: set one flag at a time, a switch from a vibrant to a solid
     /// space drew a frame with the vibrant calibration (two cra.log lines, dim 0.36 then 0.30).
@@ -294,6 +375,34 @@ final class ShellView: NSView {
         return tint.count == 2 ? [tint[0], blur, tint[1]] : [blur]
     }
 
+    /// The blurred capture of what is behind the window, as the sidebar's backdrop draws it; nil without
+    /// CABackdropLayer or CAFilter (or with CRA_FLAGS asking for the material). The now-playing cards under the
+    /// translucent sidebar make their own (NowPlayingFillView).
+    static func makeBehindWindowCapture() -> CALayer? {
+        guard FeatureFlags.current.backdrop == .layer,
+              let cls = NSClassFromString("CABackdropLayer") as? CALayer.Type,
+              case let filters = makeBackdropFilters(), !filters.isEmpty else { return nil }
+        let b = cls.init()
+        b.filters = filters
+        b.setValue(backdropScale, forKey: "scale")
+        b.setValue(true, forKey: "windowServerAware")
+        b.setValue("NSCGSWindowBehindWindowCaptureBackdropGroup", forKey: "groupName")
+        // While the window server rebuilds the capture (activation, a Space switch) the
+        // layer showed the stale, unblurred backdrop: the window behind, sharp (GitHub
+        // #83). NSVisualEffectView's own layer allows a substitute colour for that time.
+        if b.responds(to: NSSelectorFromString("setAllowsSubstituteColor:")) { b.setValue(true, forKey: "allowsSubstituteColor") }
+        return b
+    }
+
+    /// The desktop's tint (CAChameleonLayer) with the material's colour filters, the full-screen sidebar's backdrop
+    /// and the glass now-playing card's there (NowPlayingFillView); nil without the class.
+    static func makeDesktopTint() -> CALayer? {
+        guard let tintClass = NSClassFromString("CAChameleonLayer") as? CALayer.Type else { return nil }
+        let t = tintClass.init()
+        t.filters = makeTintFilters()
+        return t
+    }
+
     /// The hudWindow material's filters on its desktop tint: SDR normalize, saturate 1.6.
     static func makeTintFilters() -> [NSObject] {
         guard let cls = NSClassFromString("CAFilter") as? NSObject.Type else { return [] }
@@ -315,6 +424,154 @@ final class ShellView: NSView {
         CraLog.note("sidebar backdrop: " + (layer ? "layer" : "material (\(why))"))
     }
 
+    private func resolvedBackdrop(for palette: SpacePalette? = nil) -> SidebarBackdrop {
+        let t = CraTuning.shared
+        let light = palette?.lightMaterial ?? solidLightMaterial
+        if palette?.glass ?? glass {
+            return SidebarGlass.backdrop(dark: !light, fullscreen: windowFullscreen,
+                                         reduceTransparency: reduceTransparency, tintAvailable: desktopTintLayer != nil)
+        }
+        let darkImport = palette.map { $0.vibrant && $0.isDark && !$0.solid } ?? (vibrantDark && !solidBackdrop)
+        if darkImport {
+            // Match the measured dark underWindowBackground response (41–83 over black–white)
+            // with its 15% white lift. Share the capture with other translucent Spaces.
+            let active = windowActive || t.forceActiveBlur
+            if !active { return .init(source: .none, dim: 1, liftTop: 0.936, liftBottom: 0.936) }
+            if reduceTransparency { return .init(source: .none, dim: 1, liftTop: 0.337, liftBottom: 0.337) }
+            let source: SidebarBackdrop.Source = windowFullscreen && desktopTintLayer != nil ? .desktopTint : .blur
+            return .init(source: source, dim: 0.804, liftTop: 0.287, liftBottom: 0.287)
+        }
+        return SidebarBackdrop.resolve(
+            solid: palette?.solid ?? solidBackdrop, active: windowActive, fullscreen: windowFullscreen,
+            reduceTransparency: reduceTransparency, tintAvailable: desktopTintLayer != nil,
+            vibrant: .init(dim: t.blurDim, liftTop: t.liftActive, liftBottom: t.liftActiveBottom,
+                           dimInactive: t.blurDimInactive, liftInactive: t.liftInactive),
+            lightMaterial: light, darkGradient: palette?.darkGradient ?? solidDarkGradient,
+            oneColour: palette?.oneColour ?? solidOneColour, macOSDark: palette?.macOSDark ?? macOSDark)
+    }
+
+    private var swipedBackdrop: SidebarBackdrop?
+    private var backdropSettle: DispatchWorkItem?
+    private var spaceWindowBackground: NSColor?
+    private static let backdropSettleKey = "spaceBackdropSettle"
+
+    var debugMaterialSettle: String? {
+        guard let spring = dimLayer.animation(forKey: Self.backdropSettleKey) as? CASpringAnimation,
+              let from = spring.fromValue as? NSNumber, let to = spring.toValue as? NSNumber else { return nil }
+        return String(format: "%.3f to %.3f", from.doubleValue, to.doubleValue)
+    }
+
+    /// The window is opaque where nothing behind it shows through (WindowOpacity), so macOS stops compositing what's
+    /// behind it. Runs once the backdrop is drawn: an inactive or Reduce transparency window draws a flat fill.
+    private func refreshSpaceWindowBackground() {
+        let swiping = swipedBackdrop != nil
+        let opaque = WindowOpacity.opaque(backdrop: drawnBackdrop, swiping: swiping,
+                                          hasSolidBackground: spaceWindowBackground != nil)
+        // The flat fill is the black dim under the lift, so without a theme colour the window is backed in black.
+        let color = swiping ? nil : spaceWindowBackground ?? (opaque ? .black : nil)
+        if window?.isOpaque != opaque {
+            window?.isOpaque = opaque
+            onOpacityChange?()
+        }
+        if window?.backgroundColor != (color ?? .clear) { window?.backgroundColor = color ?? .clear }
+    }
+    /// The window's shadow follows its opacity (WindowShadow).
+    var onOpacityChange: (() -> Void)?
+
+    private func spaceBackdrop(for palette: SpacePalette) -> SidebarBackdrop? {
+        guard palette.solid || palette.vibrant else { return nil }
+        return resolvedBackdrop(for: palette)
+    }
+
+    func followSpaceBackdrop(from: SpacePalette, to: SpacePalette, progress: Double, settling: Bool, velocity: Double) {
+        let previous = swipedBackdrop
+        let dim = dimLayer.opacity
+        let lift = liftLayer.colors as? [CGColor]
+        backdropSettle?.cancel()
+        backdropSettle = nil
+        swipedBackdrop = nil
+        guard backdropLayer != nil else { return }
+        // On lift, the focus already points at the winning Space, but the store's window
+        // refresh is queued. Retiring the swipe layer with the old theme here briefly made
+        // an opaque window (and dropped the capture) even when landing on a material Space.
+        let handingOff = progress == 0 && settling && previous != nil
+        if handingOff { setSpaceTheme(from, redraw: false) }
+        let start = spaceBackdrop(for: from), end = spaceBackdrop(for: to)
+        if progress != 0, let a = start ?? end, let b = end ?? start, a.source == b.source {
+            // An opaque gradient hides the material entirely. Keep the translucent Space's
+            // material below the two gradients so it is uncovered at the pace of the swipe.
+            if a != b || start == nil || end == nil {
+                func mix(_ start: Double, _ end: Double) -> Double { start + (end - start) * progress }
+                swipedBackdrop = progress == 1 ? b : .init(source: a.source, dim: mix(a.dim, b.dim),
+                                        liftTop: mix(a.liftTop, b.liftTop), liftBottom: mix(a.liftBottom, b.liftBottom))
+            }
+        }
+        if progress == 0, settling, let previous, !from.vibrant {
+            swipedBackdrop = previous
+            let spring = spaceBackdropSpring(velocity: velocity)
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.backdropSettle = nil
+                self.swipedBackdrop = nil
+                self.refreshLift()
+            }
+            backdropSettle = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + spring.settlingDuration, execute: work)
+        }
+        if handingOff || previous?.source != swipedBackdrop?.source {
+            refreshLift()
+        }
+        guard let backdrop = swipedBackdrop ?? (previous == nil ? nil : start) else { return }
+        dimLayer.removeAnimation(forKey: Self.backdropSettleKey)
+        liftLayer.removeAnimation(forKey: Self.backdropSettleKey)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        drawBackdropShade(backdrop)
+        if settling, let lift {
+            func animate(_ layer: CALayer, key: String, from: Any, to: Any) {
+                let spring = spaceBackdropSpring(velocity: velocity)
+                spring.keyPath = key
+                spring.fromValue = from
+                spring.toValue = to
+                layer.add(spring, forKey: Self.backdropSettleKey)
+            }
+            // At the detent the shade may already be the destination's. Replacing it with
+            // an identical animation still hands the live material to the render server.
+            if dim != dimLayer.opacity { animate(dimLayer, key: "opacity", from: dim, to: dimLayer.opacity) }
+            if let target = liftLayer.colors as? [CGColor], lift != target {
+                animate(liftLayer, key: "colors", from: lift, to: target)
+            }
+        }
+        CATransaction.commit()
+    }
+
+    /// The cached swipe shade was resolved against the previous window and accessibility state.
+    private func invalidateSpaceBackdrop() {
+        backdropSettle?.cancel()
+        backdropSettle = nil
+        swipedBackdrop = nil
+        dimLayer.removeAnimation(forKey: Self.backdropSettleKey)
+        liftLayer.removeAnimation(forKey: Self.backdropSettleKey)
+        refreshLift()
+    }
+
+    private func spaceBackdropSpring(velocity: Double) -> CASpringAnimation {
+        let spring = CASpringAnimation(perceptualDuration: LibrarySwipe.response, bounce: 0)
+        spring.initialVelocity = velocity
+        spring.duration = spring.settlingDuration
+        return spring
+    }
+
+    private func drawBackdropShade(_ backdrop: SidebarBackdrop) {
+        drawnBackdrop = backdrop
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        dimLayer.opacity = Float(backdrop.dim)
+        liftLayer.colors = [NSColor(white: 1, alpha: backdrop.liftTop).cgColor,
+                            NSColor(white: 1, alpha: backdrop.liftBottom).cgColor]
+        CATransaction.commit()
+    }
+
     func refreshLift() {
         if let themeMaterial {
             backdropHost.isHidden = true
@@ -330,21 +587,13 @@ final class ShellView: NSView {
         let t = CraTuning.shared
         let lift = vibrantDark ? (windowActive ? 0.15 : 0.93) : (windowActive ? t.liftActive : t.liftInactive)
         vibrancyLift.layer?.backgroundColor = NSColor(white: 1, alpha: lift).cgColor
-        if usesBackdropLayer {
+        if usesBackdropLayer || swipedBackdrop != nil {
             vibrancy.isHidden = true
             vibrancyLift.isHidden = true
             backdropHost.isHidden = false
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            let backdrop = glass
-                ? SidebarGlass.backdrop(dark: !solidLightMaterial, fullscreen: windowFullscreen,
-                                        reduceTransparency: reduceTransparency, tintAvailable: desktopTintLayer != nil)
-                : SidebarBackdrop.resolve(
-                    solid: solidBackdrop, active: windowActive, fullscreen: windowFullscreen,
-                    reduceTransparency: reduceTransparency, tintAvailable: desktopTintLayer != nil,
-                    vibrant: .init(dim: t.blurDim, liftTop: t.liftActive, liftBottom: t.liftActiveBottom,
-                                   dimInactive: t.blurDimInactive, liftInactive: t.liftInactive),
-                    lightMaterial: solidLightMaterial, darkGradient: solidDarkGradient)
-            dimLayer.opacity = Float(backdrop.dim)
+            let backdrop = swipedBackdrop ?? resolvedBackdrop()
+            drawBackdropShade(backdrop)
             // The desktop tint stays in the tree, as in AppKit's material: at 0.05 windowed, active or not,
             // and in place of the blur in full screen. Only Reduce transparency takes it out. Inserted
             // fresh, it drew nothing until the window server had resolved it (GitHub #156). It sits under
@@ -358,7 +607,6 @@ final class ShellView: NSView {
             if let b = backdropLayer, (backdrop.source == .blur) != (b.superlayer != nil) {
                 if backdrop.source == .blur { backdropHost.layer?.insertSublayer(b, at: desktopTintLayer?.superlayer == nil ? 0 : 1) } else { b.removeFromSuperlayer() }
             }
-            liftLayer.colors = [NSColor(white: 1, alpha: backdrop.liftTop).cgColor, NSColor(white: 1, alpha: backdrop.liftBottom).cgColor]
             CATransaction.commit()
             let state = (glass ? "glass, " : "") + backdrop.logLine(active: windowActive, reduceTransparency: reduceTransparency)
             if state != loggedBackdrop {
@@ -366,10 +614,12 @@ final class ShellView: NSView {
                 CraLog.note("sidebar backdrop: " + state)
             }
         } else {
+            drawnBackdrop = nil
             backdropHost.isHidden = true
             vibrancyLift.isHidden = false
             vibrancy.isHidden = !(vibrantLight || vibrantDark)
         }
+        refreshSpaceWindowBackground()
         vibrancy.material = vibrantDark ? .underWindowBackground : t.material
         vibrancy.state = (t.forceActiveBlur || windowActive) ? .active : .inactive
         vibrancy.appearance = NSAppearance(named: t.darkBlur ? .darkAqua : .aqua)
@@ -400,28 +650,18 @@ final class ShellView: NSView {
         // The window server only keeps a behind-window capture live for a layer that is
         // window-server aware in AppKit's capture group (NSVisualEffectView's own settings);
         // without them the blur showed only while the window was redrawing (GitHub #37).
-        if FeatureFlags.current.backdrop == .layer,
-           let cls = NSClassFromString("CABackdropLayer") as? CALayer.Type,
-           case let filters = ShellView.makeBackdropFilters(), !filters.isEmpty {
-            let b = cls.init()
-            b.filters = filters
-            b.setValue(ShellView.backdropScale, forKey: "scale")
-            b.setValue(true, forKey: "windowServerAware")
-            b.setValue("NSCGSWindowBehindWindowCaptureBackdropGroup", forKey: "groupName")
-            // While the window server rebuilds the capture (activation, a Space switch) the
-            // layer showed the stale, unblurred backdrop: the window behind, sharp (GitHub
-            // #83). NSVisualEffectView's own layer allows a substitute colour for that time.
-            if b.responds(to: NSSelectorFromString("setAllowsSubstituteColor:")) { b.setValue(true, forKey: "allowsSubstituteColor") }
-            backdropHost.layer?.addSublayer(b)
-            backdropLayer = b
+        if let b = ShellView.makeBehindWindowCapture() {
+            // The captures sit in a container, which comes and goes as the capture did: one capture over the whole
+            // window, or one per strip the page cards leave uncovered (#1402).
+            let host = CALayer()
+            host.addSublayer(b)
+            captures = [b]
+            backdropHost.layer?.addSublayer(host)
+            backdropLayer = host
             // AppKit's tint carries the material's colour filters, not the blur (hudWindow). Bare,
             // it skipped the SDR normalize and the saturate: the fullscreen sidebar came out greyer
             // than Arc's, and dark on the display in GitHub #132.
-            if let tintClass = NSClassFromString("CAChameleonLayer") as? CALayer.Type {
-                let t = tintClass.init()
-                t.filters = ShellView.makeTintFilters()
-                desktopTintLayer = t
-            }
+            desktopTintLayer = ShellView.makeDesktopTint()
         }
         dimLayer.backgroundColor = NSColor.black.cgColor
         backdropHost.layer?.addSublayer(dimLayer)
@@ -431,9 +671,8 @@ final class ShellView: NSView {
         backdropHost.isHidden = true
         addSubview(backdropHost)
         Self.logBackdropPath(layer: backdropLayer != nil)
-        NSWorkspace.shared.notificationCenter.addObserver(
-            self, selector: #selector(accessibilityDisplayOptionsChanged),
-            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(accessibilityDisplayOptionsChanged), name: ReduceTransparency.changed, object: nil)
         vibrancyLift.wantsLayer = true
         vibrancyLift.layer?.backgroundColor = NSColor(white: 1, alpha: 0.15).cgColor
         vibrancyLift.isHidden = true
@@ -480,10 +719,10 @@ final class ShellView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     @objc private func accessibilityDisplayOptionsChanged() {
-        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let reduce = ReduceTransparency.shared.isOn
         guard reduce != reduceTransparency else { return }
         reduceTransparency = reduce
-        refreshLift()
+        invalidateSpaceBackdrop()
     }
 
     override var isFlipped: Bool { false }
@@ -535,6 +774,7 @@ final class ShellView: NSView {
            (card.tabID == ShellView.noTabID) == (shownIDs[0] == ShellView.noTabID) {
             let id = shownIDs[0]
             card.retarget(to: id)
+            card.reader = readers[id]
             card.pageColor = pageColors[id]
             card.toolbarColor = toolbarColors[id]
             card.hasPage = id != ShellView.noTabID && !empty.contains(id)
@@ -553,8 +793,10 @@ final class ShellView: NSView {
                 card.groundLightness = cardGroundLightness
                 card.pageColor = pageColors[id]
                 card.toolbarColor = toolbarColors[id]
+                card.reader = readers[id]
                 card.showToolbar = barsShown(panes: shownIDs.count, fullscreen: contentFullscreen)
                 card.onToolbarHeightChange = { [weak self] in self?.needsLayout = true }
+                card.onBackdropCoverChange = { [weak self] in self?.refreshBackdropCutout() }
                 contentContainer.addSubview(card, positioned: .below, relativeTo: sidePanel)
                 cards.append(card)
             }
@@ -566,7 +808,6 @@ final class ShellView: NSView {
         }
         while handles.count < max(0, paneCards.count - 1) {
             let h = SplitDraggerHandleView(frame: .zero)
-            h.orientation = orientation
             let index = handles.count
             h.onDragBegan = { [weak self] in self?.beginPaneDrag(index) }
             h.onDrag = { [weak self] d in self?.dragPane(index, delta: d) }
@@ -676,11 +917,13 @@ final class ShellView: NSView {
         paneLayout(in: bounds, preview: dropPreview)
     }
 
-    private func paneLayout(in bounds: NSRect, preview: SplitDropProposal.Insert?) -> SplitPaneLayout.Result {
+    private func paneLayout(in bounds: NSRect, preview: SplitDropProposal.Target?) -> SplitPaneLayout.Result {
         let ids = paneCards.map(\.tabID)
+        var panes = ids.map { SplitPaneLayout.Pane(id: $0, factor: paneFactors[$0] ?? (1 / CGFloat(max(1, ids.count)))) }
+        var orientation = splitOrientation
         let size = paneArea(in: bounds).size
         let scale = window?.backingScaleFactor ?? 2
-        if let preview, let anchor = preview.anchor, let index = ids.firstIndex(of: anchor),
+        if let preview = preview?.insert, let anchor = preview.anchor, let index = ids.firstIndex(of: anchor),
            preview.index == index || preview.index == index + 1 {
             let base = arrangement ?? .strip(splitOrientation, weights: ids.map { paneFactors[$0] ?? 1 })
             var proposed = ids
@@ -690,15 +933,40 @@ final class ShellView: NSView {
         if let arrangement {
             return arrangement.geometry(ids: ids, size: size, scale: scale).layout
         }
-        var panes = ids.map { SplitPaneLayout.Pane(id: $0, factor: paneFactors[$0] ?? (1 / CGFloat(max(1, ids.count)))) }
-        var orientation = splitOrientation
-        if let preview {
+        // Stacks, or a drop that stacks a page with a pane: lines of stacked panes.
+        var stacks = showsStacks ? splitStacks?.pruned(to: ids) : nil
+        switch preview {
+        case .stack(let s)? where ids.indices.contains(s.index):
+            let base = stacks ?? SplitStacks.lines(of: ids, widthFactors: paneFactors.mapValues(Double.init))
+            stacks = base.stacking(Self.dropRegionID, with: ids[s.index], after: s.after)
+        case .insert(let i)? where stacks != nil:
+            stacks = stacks?.insertingLine(Self.dropRegionID, at: stacks?.line(startingAt: i.index) ?? 0)
+        default: break
+        }
+        if let stacks, stacks.isStacked {
+            var layout = SplitStackLayout(ids: stacks.order, stacks: stacks, orientation: orientation, containerSize: size)
+            layout.backingScaleFactor = window?.backingScaleFactor ?? 2
+            layout.fullscreenPane = contentFullscreen ? contentFullscreenTabID : nil
+            return layout.compute()
+        }
+        if let preview = preview?.insert {
             panes = SplitDropProposal.panes(panes, inserting: Self.dropRegionID, at: preview)
             orientation = preview.orientation
         }
+        if SplitGridLayout.applies(panes: panes.count, enabled: splitGrid) {
+            return gridLayout(panes.map(\.id), orientation: orientation, size: size, factors: gridFactors).compute()
+        }
         var layout = SplitPaneLayout(panes: panes, orientation: orientation, containerSize: size)
-        layout.backingScaleFactor = scale
+        layout.backingScaleFactor = window?.backingScaleFactor ?? 2
+        layout.fullscreenPane = contentFullscreen ? contentFullscreenTabID : nil
         return layout.compute()
+    }
+
+    private func gridLayout(_ ids: [UUID], orientation: SplitOrientation, size: CGSize, factors: SplitGridFactors) -> SplitGridLayout {
+        var layout = SplitGridLayout(ids: ids, orientation: orientation, containerSize: size, factors: factors)
+        layout.backingScaleFactor = window?.backingScaleFactor ?? 2
+        layout.fullscreenPane = contentFullscreen ? contentFullscreenTabID : nil
+        return layout
     }
 
     /// Each pane's page area in window coordinates, for the given card frames.
@@ -720,7 +988,8 @@ final class ShellView: NSView {
     // MARK: Drop region
 
     /// Show the prospective pane at its final size before the next drag update hit-tests it.
-    func setDropPreview(_ preview: SplitDropProposal.Insert?) {
+    func setDropPreview(_ preview: SplitDropProposal.Target?, animated: Bool = true) {
+        let preview = preview?.opensRegion == true ? preview : nil
         guard preview != dropPreview else { return }
         dropPreview = preview
         if preview == nil {
@@ -735,12 +1004,13 @@ final class ShellView: NSView {
     }
 
     private func layoutDropRegion(_ layout: SplitPaneLayout.Result, animated: Bool) {
-        guard !animatingPanes, let preview = dropPreview, let f = layout.frames[Self.dropRegionID] else { return }
+        guard !animatingPanes, let f = layout.frames[Self.dropRegionID] else { return }
+        let preview = dropPreview?.insert
         // Arc shows the divider pill where the empty drop card meets a page. Ordinary
         // dividers keep their hover behavior, and the preview accepts no mouse events.
         let path = CGMutablePath()
-        for (index, gap) in layout.gaps.enumerated() where index == preview.index || index + 1 == preview.index {
-            guard layout.gapAxes[index] == preview.orientation,
+        for (index, gap) in layout.gaps.enumerated() where index == preview?.index || index + 1 == preview?.index {
+            guard let preview, layout.gapAxes.indices.contains(index), layout.gapAxes[index] == preview.orientation,
                   gap.insetBy(dx: -1, dy: -1).intersects(f) else { continue }
             let pill = SplitDraggerHandleView.pillFrame(in: gap, orientation: preview.orientation)
             path.addRoundedRect(in: pill, cornerWidth: SplitDraggerHandleView.Style.pillThickness / 2,
@@ -784,6 +1054,12 @@ final class ShellView: NSView {
         defer { dropTarget?.pageDragExited(sender) }
         return dropTarget?.pageDragPerform(sender) ?? false
     }
+    private var dragStartGrid = SplitGridFactors()
+    private var dragStartStacks: SplitStacks?
+
+    private var snapTick = SplitSnapTick(startsSnapped: false)
+    /// Snaps the drag gave, for scenarios (`debug?dividerCursor`).
+    private(set) var dividerSnapTicks = 0
 
     // MARK: Divider drags
 
@@ -804,6 +1080,8 @@ final class ShellView: NSView {
     private func beginPaneDrag(_ index: Int) {
         paneDrag = PaneDrag(factors: paneFactors, arrangement: arrangement, divider: nestedDivider(at: index))
         for c in paneCards { c.frozenWebBounds = nil }
+        // Panes already equal tick only once the drag has left the snap and come back.
+        snapTick = SplitSnapTick(startsSnapped: paneDrag(index, delta: 0)?.snapped ?? false)
         onPaneResizeTrackingChanged?(true)
     }
 
@@ -814,11 +1092,37 @@ final class ShellView: NSView {
             layoutContentChildren()
             return
         }
-        let ids = paneCards.map(\.tabID)
-        let panes = ids.map { SplitPaneLayout.Pane(id: $0, factor: drag.factors[$0] ?? (1 / CGFloat(max(1, ids.count)))) }
-        let layout = SplitPaneLayout(panes: panes, orientation: splitOrientation, containerSize: paneArea(in: contentContainer.bounds).size)
-        paneFactors = layout.dragging(dividerAfter: index, by: delta).factors
+        guard let step = paneDrag(index, delta: delta) else { return }
+        step.apply()
         layoutContentChildren()
+        if snapTick.offer(snapped: step.snapped) {
+            dividerSnapTicks += 1
+            onDividerSnap?()
+        }
+    }
+
+    /// What dragging divider `index` by `delta` from where the drag began gives: whether it snaps, and the change.
+    private func paneDrag(_ index: Int, delta: CGFloat) -> (snapped: Bool, apply: () -> Void)? {
+        let ids = paneCards.map(\.tabID)
+        if let start = dragStartStacks {
+            let layout = SplitStackLayout(ids: ids, stacks: start, orientation: splitOrientation, containerSize: paneArea(in: contentContainer.bounds).size)
+            let dividers = layout.compute().dividers
+            guard dividers.indices.contains(index) else { return nil }
+            let moved = layout.draggingSnap(dividers[index], by: delta)
+            return (moved.snapped, { [weak self] in self?.splitStacks = moved.stacks })
+        }
+        if showsGrid {
+            let area = paneArea(in: contentContainer.bounds).size
+            let start = gridLayout(ids, orientation: splitOrientation, size: area, factors: dragStartGrid)
+            let dividers = start.compute().dividers
+            guard dividers.indices.contains(index) else { return nil }
+            let moved = start.draggingSnap(dividers[index], by: delta)
+            return (moved.snapped, { [weak self] in self?.gridFactors = moved.factors })
+        }
+        let panes = ids.map { SplitPaneLayout.Pane(id: $0, factor: dragStartFactors[$0] ?? (1 / CGFloat(max(1, ids.count)))) }
+        let layout = SplitPaneLayout(panes: panes, orientation: splitOrientation, containerSize: paneArea(in: contentContainer.bounds).size)
+        let moved = layout.dragging(dividerAfter: index, by: delta)
+        return (moved.snapped, { [weak self] in self?.paneFactors = moved.factors })
     }
 
     private func endPaneDrag() {
@@ -835,17 +1139,23 @@ final class ShellView: NSView {
     private func resetPaneWidths(at index: Int) {
         if let divider = nestedDivider(at: index) {
             arrangement = arrangement?.resizing(divider, by: nil)
-        } else {
-            let n = CGFloat(max(1, paneCards.count))
-            for c in paneCards { paneFactors[c.tabID] = 1 / n }
+            layoutContentChildren(animated: true)
+            onPaneResizeEnded?(paneFactors, arrangement)
+            return
         }
+        let n = CGFloat(max(1, paneCards.count))
+        let grid = showsGrid, stacked = showsStacks
+        if stacked, let s = splitStacks { splitStacks = SplitStackLayout.evened(s) }
+        else if grid { gridFactors = SplitGridFactors() } else { for c in paneCards { paneFactors[c.tabID] = 1 / n } }
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.2
             ctx.timingFunction = SplitPaneLayout.Constants.transitionTiming
             ctx.allowsImplicitAnimation = true
             layoutContentChildren(animated: true)
         }
-        onPaneResizeEnded?(paneFactors, arrangement)
+        if stacked, let splitStacks { onStacksResizeEnded?(splitStacks) }
+        else if grid { onGridResizeEnded?(nil) }
+        else { onPaneResizeEnded?(paneFactors, arrangement) }
     }
 
     // MARK: Tracking
@@ -1046,6 +1356,12 @@ final class ShellView: NSView {
     }
 
     /// Scenarios (#694): the first pane's bar colour and the fill its buttons and address show under the pointer.
+    /// Scenarios (#1253): the first pane's right-hand toolbar buttons in order.
+    func toolbarItemsReadout(_ label: String) -> String {
+        layoutSubtreeIfNeeded()
+        return "toolbar items \(label): " + ((paneCards.first?.toolbarHost as? PaneToolbarView)?.debugRightItems ?? "no bar")
+    }
+
     func toolbarHoverReadout(_ label: String) -> String {
         let bar = paneCards.first?.toolbarColor.map { $0.replacingOccurrences(of: "#", with: "") } ?? "white"
         return "toolbar hover \(label): bar=\(bar) " + ((paneCards.first?.toolbarHost as? PaneToolbarView)?.debugHover ?? "no bar")
@@ -1139,9 +1455,12 @@ final class ShellView: NSView {
         if floating {
             // The floating sidebar hovers over the page; the card does not move (Arc), until a swipe
             // brings the Library in under it.
-            let m = FloatingSidebarGeometry.margin
+            // It rests Arc's 5 pt in, or on the card's edge at a narrower page margin with the card's
+            // corners, its own never cut inside the card's (FloatingSidebarGeometry.rest, cornerRadius).
+            let m = FloatingSidebarGeometry.rest(pageMargin: pageMargin, fillsWindow: fill)
+            let corner = FloatingSidebarGeometry.cornerRadius(rest: m, cardInset: inset, cardRadius: radius)
             return Frames(sidebar: NSRect(x: m, y: m, width: width, height: b.height - 2 * m),
-                          handle: .zero, content: card, cornerRadius: radius, sidebarCorner: 12)
+                          handle: .zero, content: card, cornerRadius: radius, sidebarCorner: corner)
         }
         // Sidebar hidden: Arc keeps the rounded card floating in its inset (measured 25 Oct:
         // card edge 10 pt from the window edge after ⌘S), with a sidebar toggle in the bar.
@@ -1190,9 +1509,83 @@ final class ShellView: NSView {
         CATransaction.commit()
         vibrancyLift.frame = bounds
         backgroundHost.frame = bounds
-        if animatingFrames { layoutContentChildren(); return }
+        if animatingFrames { layoutContentChildren(); refreshBackdropCutout(); return }
         let f = frames(sidebarVisible: sidebarVisible, floating: floatingSidebar, fullscreen: contentFullscreen, width: sidebarWidth)
         apply(f)
+        refreshBackdropCutout()
+    }
+
+    /// How the window's blur leaves out the page cards (#1402): not at all, through a mask, or as strips around them.
+    /// cra://debug?backdropCutoutMode= switches it, to compare what each costs the window server.
+    enum CutoutMode: String { case off, mask, strips }
+    var cutoutMode = CutoutMode.strips { didSet { refreshBackdropCutout() } }
+    /// The behind-window captures in `backdropLayer`: the first is made with the window, the rest as strips need them.
+    private var captures: [CALayer] = []
+    private(set) var backdropHoles: [CGRect] = []
+    private var cutoutRecheck: DispatchWorkItem?
+
+    /// While a card moves its hole would trail it, so the blur covers the window again until the next layout.
+    private var cardsMoving: Bool {
+        animatingFrames || contentContainer.layer?.animationKeys()?.isEmpty == false
+            || paneCards.contains { $0.layer?.animationKeys()?.isEmpty == false }
+    }
+
+    /// Lays the captures out around the opaque page fills, so a page that redraws every frame (a video) no longer
+    /// makes the window server rebuild the blur under it (#1402).
+    func refreshBackdropCutout() {
+        guard let host = backdropLayer, let first = captures.first else { return }
+        let bounds = backdropHost.bounds
+        let shown = !contentContainer.isHidden && contentContainer.alphaValue == 1
+        let fills: [BackdropCutout.Fill] = cutoutMode == .off || !shown ? [] : paneCards.compactMap { card in
+            guard card.superview === contentContainer, !card.isHidden else { return nil }
+            var fill = card.backdropCover
+            fill.frame = backdropHost.convert(fill.frame, from: card)
+            return fill
+        }
+        let moving = cardsMoving
+        let holes = BackdropCutout.holes(fills: fills, bounds: bounds, moving: moving)
+        backdropHoles = holes
+        // A card's own animation ends with no layout after it: look again once it has settled, so the holes come back.
+        cutoutRecheck?.cancel()
+        cutoutRecheck = nil
+        if moving {
+            let recheck = DispatchWorkItem { [weak self] in self?.refreshBackdropCutout() }
+            cutoutRecheck = recheck
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: recheck)
+        }
+        let rects = cutoutMode == .strips ? BackdropCutout.strips(bounds: bounds, holes: holes) : [bounds]
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // A capture inserted fresh draws its substitute colour until the window server has resolved it (GitHub #156),
+        // so the ones a split needed stay, hidden, for the next.
+        while captures.count < rects.count, let c = Self.makeBehindWindowCapture() {
+            host.insertSublayer(c, above: captures.last ?? first)
+            captures.append(c)
+        }
+        for (i, c) in captures.enumerated() {
+            c.isHidden = i >= rects.count
+            if i < rects.count, c.frame != rects[i] { c.frame = rects[i] }
+        }
+        if cutoutMode == .mask, !holes.isEmpty {
+            let mask = (host.mask as? CAShapeLayer) ?? CAShapeLayer()
+            let path = CGMutablePath()
+            path.addRect(bounds)
+            for h in holes { path.addRect(h) }
+            mask.fillRule = .evenOdd
+            mask.frame = bounds
+            mask.path = path
+            host.mask = mask
+        } else if host.mask != nil {
+            host.mask = nil
+        }
+        CATransaction.commit()
+    }
+
+    var backdropCutoutReadout: String {
+        func r(_ rect: CGRect) -> String { String(format: "%.0f,%.0f,%.0fx%.0f", rect.minX, rect.minY, rect.width, rect.height) }
+        let live = captures.filter { !$0.isHidden }
+        return "mode=\(cutoutMode.rawValue) window=\(r(backdropHost.bounds)) holes=\(backdropHoles.count)[\(backdropHoles.map(r).joined(separator: ";"))]"
+            + " captures=\(live.count)[\(live.map { r($0.frame) }.joined(separator: ";"))] masked=\(backdropLayer?.mask != nil ? 1 : 0)"
     }
 
     func apply(_ f: Frames) {
@@ -1238,7 +1631,7 @@ final class ShellView: NSView {
         guard let card = paneCards.first(where: { !$0.isHidden && $0.frame.minX <= x && x < $0.frame.maxX }) ?? focusedCard,
               card.hasPage else { return .margin }
         let barOnTop = card.showToolbar && (!card.toolbarIsFloating || card.toolbarRevealed)
-        guard barOnTop else { return .page(card.pageColor) }
+        guard barOnTop else { return LoadingIndicator.pageGround(page: card.pageColor, tab: card.toolbarColor) }
         return card.developerBar != nil ? .developerBar : .toolbar(card.toolbarColor)
     }
 
@@ -1283,6 +1676,9 @@ final class ShellView: NSView {
             if !animatingPanes, let f = layout.frames[c.tabID] {
                 if animated { c.animator().frame = f } else if c.frame != f { c.frame = f }
             }
+            // Out of sight while another pane's page is in full screen (#1111).
+            let hidden = layout.hidden.contains(c.tabID)
+            if c.isHidden != hidden { c.isHidden = hidden }
             c.layoutSubtreeIfNeeded()
         }
         layoutDropRegion(layout, animated: animated)
@@ -1357,6 +1753,19 @@ final class ShellView: NSView {
         // The handle covers the gap and reaches a little into the cards on both sides.
         sidePanelHandle.frame = NSRect(x: f.minX - gap - 3, y: cb.minY, width: gap + 6, height: cb.height)
         onSidePanelFrame?(contentContainer.convert(sidePanel.convert(sidePanel.pageArea.frame, to: contentContainer), to: nil))
+    }
+
+    /// For `cra://debug?sidePanelLook=`: the side panel's look and where its header, card and page are in the content
+    /// area, from its top left (`x,y wxh`), with the card's round and its gap to the panes, e.g. `look=headerAbove
+    /// panel=870,0 360x780 header=870,0 360x40 card=870,40 360x740 page=870,40 360x740 round=6 gap=10`.
+    var sidePanelReadout: String {
+        guard !sidePanel.isHidden else { return "look=\(sidePanelLook.rawValue) shown=0" }
+        let h = contentContainer.bounds.height
+        func box(_ r: NSRect) -> String { String(format: "%.0f,%.0f %.0fx%.0f", r.minX, h - r.maxY, r.width, r.height) }
+        let f = sidePanel.debugFrames(in: contentContainer)
+        let panes = paneCards.filter { !$0.isHidden }.map(\.frame.maxX).max() ?? contentContainer.bounds.minX
+        return "look=\(sidePanelLook.rawValue) panel=\(box(sidePanel.frame)) header=\(box(f.header)) card=\(box(f.card)) "
+            + "page=\(box(f.page)) round=\(String(format: "%.0f", sidePanel.cornerRadius)) gap=\(String(format: "%.0f", sidePanel.frame.minX - panes))"
     }
 
     /// Chrome-style hosting: the status bubble moves into a click-through panel above the
@@ -1527,6 +1936,14 @@ final class ShellView: NSView {
         }
         slidingPage = nil
     }
+
+    // MARK: Divider drags
+
+    private var dragStartFactors: [UUID: CGFloat] = [:]
+    /// The space's Auto, Light or Dark and how light its colours are, for a card with no tab (CardVeil.noTabCard, #669).
+    var cardGround: (appearance: String, lightness: Double) = ("auto", 0.5) {
+        didSet { for c in paneCards { c.ground = cardGround } }
+    }
 }
 
 extension NSWindow {
@@ -1638,12 +2055,3 @@ final class ResizeHandleView: NSView {
 }
 
 
-/// Thin vertical grab area on the DevTools divider.
-final class DevToolsResizeHandle: NSView {
-    var onDrag: ((CGFloat) -> Void)?
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
-    override func mouseDragged(with event: NSEvent) { onDrag?(event.deltaX) }
-    override func hitTest(_ point: NSPoint) -> NSView? { bounds.contains(convert(point, from: superview)) ? self : nil }
-}

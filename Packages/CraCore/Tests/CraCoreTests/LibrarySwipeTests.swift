@@ -5,12 +5,70 @@ import Testing
 
 /// The swipe into the Library moves like a space swipe: the Library is the page before the first space.
 struct LibrarySwipeTests {
+
+    @Test(arguments: [
+        [0.5, 1.0, 208.5], [0.25, 0.5, 268.25], [0.0, 0.0, 328.0],
+        [0.75, 0.5, 312.75], [1.0, 0.0, 417.0], [1.1, 0.0, 425.9],
+    ])
+    func pinKeepsWidthAndLetsReleaseSettleOrReverse(_ test: [Double]) {
+        let start = LibrarySwipe.PinStart(reveal: 0.5, drawnWidth: 208.5, base: 328, library: 417)
+        let remaining = start.remaining(at: test[0])
+        let width = LibrarySwipe.sidebarWidth(reveal: test[0], base: 328, library: 417) + start.widthCorrection * remaining
+        #expect(abs(remaining - test[1]) < 0.001)
+        #expect(abs(width - test[2]) < 0.001)
+    }
+    @Test func dockedWindowControlsFollowTheVisibleRow() {
+        func lights(_ reveal: CGFloat, _ side: SidebarSide = .left) -> (offset: CGFloat, opacity: CGFloat) {
+            LibrarySwipe.dockedWindowControls(reveal: reveal, base: 328, library: 417, side: side, windowWidth: 1280)
+        }
+        #expect(lights(0).offset == 0)
+        #expect(lights(0).opacity == 1)
+        #expect(lights(0.35).offset > 0)
+        #expect(lights(0.35).opacity == LibrarySwipe.contentAlpha(reveal: 0.35))
+        #expect(lights(0.65).offset < -100)
+        #expect(lights(0.9).offset < 0)
+        #expect(lights(1).offset == 0)
+        #expect(lights(1).opacity == 1)
+        #expect(lights(0, .right).offset == 952)
+        #expect(lights(0.65, .right).opacity == 0)
+        #expect(lights(1, .right).offset == 863)
+        #expect(lights(1, .right).opacity == 1)
+    }
+
+    @Test func windowControlsLeaveWithTheLibraryWhenTheSidebarIsHidden() {
+        func lights(_ reveal: CGFloat, _ side: SidebarSide = .left) -> (offset: CGFloat, opacity: CGFloat) {
+            LibrarySwipe.dockedWindowControls(reveal: reveal, base: 0, library: 400, side: side, windowWidth: 1280)
+        }
+
+        #expect(lights(1).offset == 0)
+        #expect(lights(0.5).offset == -200)
+        #expect(lights(0.25).offset == -300)
+        #expect(lights(0).opacity == 0)
+        #expect(lights(1, .right).offset == 880)
+        #expect(lights(1, .right).opacity == 1)
+        #expect(lights(0.5, .right).opacity == 0)
+    }
+
+    /// The detached Library enters from the right edge, so its physical origin,
+    /// not the docked column's, anchors the buttons throughout the gesture.
+    @Test(arguments: [-0.1, 0, 0.02, 0.5, 0.9, 1, 1.07])
+    func rightHiddenWindowControlsTrackTheDetachedRail(reveal: CGFloat) {
+        let width: CGFloat = 417
+        let window: CGFloat = 1280
+        let x = LibrarySwipe.libraryX(reveal: reveal, base: 0, library: width)
+        let bounds = CGRect(x: 0, y: 0, width: window, height: 800)
+        let library = SidebarSide.right.place(CGRect(x: x, y: 0, width: width, height: 800), in: bounds)
+        let lights = LibrarySwipe.dockedWindowControls(reveal: reveal, base: 0, library: width,
+                                                       side: .right, windowWidth: window, detached: true)
+        #expect(lights.offset == library.minX)
+        #expect(lights.opacity == (reveal > 0 ? 1 : 0))
+    }
+
     /// The Library's right edge moves with the fingers, point for point.
     @Test func followsTheFingersOneToOne() {
         #expect(LibrarySwipe.reveal(from: 0, travel: 208.5, width: 417) == 0.5)
         #expect(LibrarySwipe.reveal(from: 1, travel: -208.5, width: 417) == 0.5)
         #expect(LibrarySwipe.libraryX(reveal: 0.5, base: 347, library: 417) == -208.5)
-        #expect(LibrarySwipe.spaceX(reveal: 0.5, base: 347, library: 417) == 208.5)
     }
 
     /// Like Arc, the sidebar widens with the reveal and lands at the Library's width.
@@ -213,5 +271,117 @@ struct LibrarySwipeTests {
         }
         #expect(done.map { $0 > 0.25 && $0 < 0.45 } == true)
         #expect(LibrarySwipe.settle(from: 0, velocity: 0, to: 1, at: 0.1) > 0.6)
+    }
+}
+
+/// The swipe into the Library as the reporter's recording of Arc on #942 shows it: the Library slides in over the
+/// space's content, which recedes under it, with no tick on the trackpad; past the Library the rail's panel flexes;
+/// and an incognito window swipes into a Library of its own three pages.
+struct LibrarySwipeContentTests {
+    /// The content shrinks to 0.9 as the Library comes in (Arc: 0.987, 0.981, 0.974 at 13 %, 19 %, 27 %), toward the
+    /// Library's width across and the column's middle down. It slid away beside the Library before.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/942"))
+    func theSpacesContentShrinksUnderTheLibrary() {
+        #expect(LibrarySwipe.contentScale(reveal: 0) == 1)
+        #expect(abs(LibrarySwipe.contentScale(reveal: 0.134) - 0.987) < 0.002)
+        #expect(abs(LibrarySwipe.contentScale(reveal: 0.267) - 0.974) < 0.002)
+        #expect(LibrarySwipe.contentScale(reveal: 1) == 0.9)
+        // Not past the Library: the rubber band and a pull the other way leave it as it was.
+        #expect(LibrarySwipe.contentScale(reveal: 1.2) == 0.9)
+        #expect(LibrarySwipe.contentScale(reveal: -0.1) == 1)
+        let anchor = LibrarySwipe.contentAnchor(library: 417, height: 1000)
+        #expect(anchor == CGPoint(x: 417, y: 500))
+        // The anchor stays put; a row near the top left moves in toward it, a little right and down.
+        #expect(LibrarySwipe.contentPoint(anchor, reveal: 0.5, anchor: anchor) == anchor)
+        let row = LibrarySwipe.contentPoint(CGPoint(x: 26, y: 100), reveal: 1, anchor: anchor)
+        #expect(abs(row.x - 65.1) < 0.01 && abs(row.y - 140) < 0.01)
+    }
+
+    /// Its text fades from 5 % of the way in and is gone a little past halfway (Arc: 0.91, 0.84, 0.69, 0.45 at
+    /// 10, 13, 21 and 34 %), the same on the way back out.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/942"))
+    func theSpacesContentFadesUnderTheLibrary() {
+        #expect(LibrarySwipe.contentAlpha(reveal: 0) == 1)
+        #expect(LibrarySwipe.contentAlpha(reveal: 0.05) == 1)
+        for (r, arc) in [(0.096, 0.914), (0.134, 0.843), (0.209, 0.693), (0.341, 0.449)] as [(CGFloat, CGFloat)] {
+            #expect(abs(LibrarySwipe.contentAlpha(reveal: r) - arc) < 0.03)
+        }
+        #expect(LibrarySwipe.contentAlpha(reveal: 0.6) == 0)
+        #expect(LibrarySwipe.contentAlpha(reveal: 1) == 0)
+    }
+
+    /// Past the Library the rail's panel stays against the column's edge and widens by the overscroll, its buttons
+    /// going with the pages (Arc: 48 pt of overscroll, the panel's left edge still at 0). On the way in it is the
+    /// Library's own.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/942"))
+    func theRailFlexesPastTheLibrary() {
+        #expect(LibrarySwipe.railStretch(reveal: 0.5, base: 347, library: 417) == 0)
+        #expect(LibrarySwipe.railStretch(reveal: 1, base: 347, library: 417) == 0)
+        let past = LibrarySwipe.reveal(from: 1, travel: 300, width: 417)!
+        let x = LibrarySwipe.libraryX(reveal: past, base: 347, library: 417)
+        #expect(x > 0)
+        #expect(LibrarySwipe.railStretch(reveal: past, base: 347, library: 417) == x)
+    }
+
+    /// No tick into the Library or back out, by drag or by flick; a swipe out that goes on to the next space ticks
+    /// there, once. It ticked at the Library before (#260's detent).
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/942"))
+    func theLibrarySwipeGivesNoTick() {
+        func ticks(_ reveals: [CGFloat], landing: CGFloat, from start: CGFloat, thenSpaces spaces: [CGFloat] = [], landingOn page: Int? = nil) -> Int {
+            var haptics = PageDetentHaptics(page: LibrarySwipe.detentPage(reveal: start))
+            var n = reveals.filter { haptics.track(position: CGFloat(LibrarySwipe.detentPage(reveal: $0)), pages: -1...0) }.count
+            if haptics.land(on: LibrarySwipe.detentPage(reveal: landing)) { n += 1 }
+            n += spaces.filter { haptics.track(position: $0, pages: 0...1) }.count
+            if let page, haptics.land(on: page) { n += 1 }
+            return n
+        }
+        #expect(ticks([0.3, 0.6, 0.9], landing: 1, from: 0) == 0)
+        #expect(ticks([0.2], landing: 1, from: 0) == 0)
+        #expect(ticks([0.8, 0.3], landing: 0, from: 1) == 0)
+        // Out of the Library and on to the next space: one tick, for that space.
+        #expect(ticks([0.6, 0.2], landing: 0, from: 1, thenSpaces: [0.2, 0.6, 0.9], landingOn: 1) == 1)
+    }
+
+    /// An incognito window swipes into its Library as a normal one does, but never onto the normal windows' spaces;
+    /// a Blank Window doesn't swipe. Its Library offers Media, Downloads and Easels only.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/942"))
+    func anIncognitoWindowSwipesIntoAThreePageLibrary() {
+        #expect(LibrarySwipe.pages(incognito: false, blank: false) == .spacesAndLibrary)
+        #expect(LibrarySwipe.pages(incognito: true, blank: false) == .libraryOnly)
+        #expect(LibrarySwipe.pages(incognito: false, blank: true) == .none)
+        #expect(LibraryPage.offered(incognito: true) == [.media, .downloads, .easels])
+        #expect(LibraryPage.offered(incognito: false) == LibraryPage.allCases)
+        #expect(LibraryPage.shown(.easels, incognito: true) == .easels)
+        #expect(LibraryPage.shown(.spaces, incognito: true) == .downloads)
+        #expect(LibraryPage.shown(.archive, incognito: true) == .downloads)
+        #expect(LibraryPage.shown(.archive, incognito: false) == .archive)
+    }
+
+    /// Settings' "Swipe between spaces" off (#1003, not in Arc): a sideways swipe over the sidebar pages nothing, in any
+    /// window, so a Magic Mouse's sideways drift can't switch spaces or profiles. On, as before and as in Arc.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1003"))
+    func swipeBetweenSpacesOffPagesNothing() {
+        #expect(LibrarySwipe.pages(incognito: false, blank: false, swipeOff: true) == .none)
+        #expect(LibrarySwipe.pages(incognito: true, blank: false, swipeOff: true) == .none)
+        #expect(LibrarySwipe.pages(incognito: false, blank: false, swipeOff: false) == .spacesAndLibrary)
+        #expect(AppSettings().swipeBetweenSpaces, "on by default, as Arc swipes")
+        let old = try! JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        #expect(old.swipeBetweenSpaces, "a settings file from before the switch swipes as it did")
+    }
+
+    /// Settings' "Haptic feedback when switching spaces" (#1392, not in Arc): a Force Touch trackpad can't tick once
+    /// the fingers are off it, so a flick's tick comes and goes; the reporter turns them off. On by default, as Cra
+    /// and Arc tick; a file from before the switch ticks as it did, one with it off stays off, and its use is reported.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1392"))
+    func spaceSwipeHapticsSwitch() throws {
+        #expect(AppSettings().hapticFeedbackOnSpaceSwipe, "on by default")
+        let old = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        #expect(old.hapticFeedbackOnSpaceSwipe, "a settings file from before the switch ticks as it did")
+        let off = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"hapticFeedbackOnSpaceSwipe":false}"#.utf8))
+        #expect(!off.hapticFeedbackOnSpaceSwipe)
+        let again = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(off))
+        #expect(!again.hapticFeedbackOnSpaceSwipe, "saved and loaded, it stays off")
+        #expect(again.hapticFeedbackOnReorder, "the reorder ticks keep their own switch")
+        #expect(UsageStats.changedSettings(off)["hapticFeedbackOnSpaceSwipe"] == "false")
     }
 }

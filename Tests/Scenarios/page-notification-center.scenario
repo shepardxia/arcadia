@@ -1,0 +1,33 @@
+# promise: #1310
+# web-features: a page's notification after Allow. Cra's process has one notification center, UNUserNotificationCenter,
+# for Notify Me and Chromium's page banners alike (CraModernNotifications; engine cra-notifications-modern-client.patch).
+# macOS keeps an app on one kind of client and remembers it: after 0.1.65-0.1.67 had used UNUserNotificationCenter it
+# refused Chromium's NSUserNotificationCenter banners on that Mac for good, so Slack and a test page never notified
+# (#1310). The center keeps one delegate, the relay, which takes the one Chromium sets when its banner service starts
+# and hands it Chromium's notifications. That macOS kept the banner is page-notification-delivered's (a real Mac where
+# Cra may notify).
+budget rss=900 stalls50=30
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
+home
+cra://debug?windowSize=1200x800
+cra://debug?notifications=launch
+expect-log notifications launch: relay is the center's delegate,
+cra://open?url=${ORIGIN}/features.html?n=notify
+expect-log GET /features.html\?n=notify
+wait 2
+
+cra://debug?cdp=Runtime.evaluate&params={"expression":"settle('notify',Notification.requestPermission().then(r=>{if(r!='granted')throw {name:r}}))","userGesture":true}
+expect-log permission card: http://127\.0\.0\.1:[0-9]+/? wants to show notifications$
+cra://debug?permissionCard=Allow
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'notify '+state.notify"}
+expect-log "value":"notify ok"
+
+# A banner (no requireInteraction): Chromium's in-process service, which sets its delegate on the center as it starts.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Notification('Cra scenario',{body:'A page notification'}),'posted'"}
+expect-log "value":"posted"
+wait 2
+cra://debug?notifications=page
+expect-log notifications page: relay is the center's delegate, Chromium's delegate relayed
+reject-log fault:

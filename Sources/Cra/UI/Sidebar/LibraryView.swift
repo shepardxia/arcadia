@@ -20,52 +20,6 @@ enum LibraryArtwork {
     }
 }
 
-/// The Library's pages Cra has, in the order of Arc's rail (which also lists Easels and Boosts).
-enum LibraryPage: String, CaseIterable {
-    case media, downloads, easels, spaces, boosts, archive
-
-    var title: String {
-        switch self {
-        case .media: "Media"
-        case .downloads: "Downloads"
-        case .easels: "Easels"
-        case .spaces: "Spaces"
-        case .boosts: "Boosts"
-        case .archive: "Archived Tabs"
-        }
-    }
-    var symbol: String {
-        switch self {
-        case .media: "photo.on.rectangle"
-        case .downloads: "arrow.down.circle"
-        case .easels: "pencil.and.scribble"
-        case .spaces: "square.on.square"
-        case .boosts: "paintbrush.pointed"
-        case .archive: "archivebox"
-        }
-    }
-    /// The animation used for this page in the Library rail.
-    var railIcon: LibraryRailIcon {
-        switch self {
-        case .media: .media
-        case .downloads: .downloads
-        case .easels: .easels
-        case .spaces: .spaces
-        case .boosts: .boosts
-        case .archive: .archive
-        }
-    }
-    var searchPrompt: String {
-        switch self {
-        case .media: "Search Media…"
-        case .downloads: "Search Downloads…"
-        case .easels: "Search Easels…"
-        case .boosts: "Search Boosts…"
-        default: "Search Archive…"
-        }
-    }
-}
-
 /// Arc's Library: not a window but a mode of the sidebar (WindowState+Library, HomeButton/*),
 /// so it never ends up behind the browser. Measured on Arc 1.170 (window captures + AX tree,
 /// 1728×1084 window, 27 Oct 2026):
@@ -76,7 +30,8 @@ enum LibraryPage: String, CaseIterable {
 /// - The list column: a 36 pt search field ("Search Archive…") from x 120 and a Filter button
 ///   at the top, 10 pt from the window top; day headers ("Today", 13 pt semibold); rows 56 pt
 ///   apart with a 24 pt icon at x 130, the title at x 164 (14 pt) and the URL under it (12 pt).
-/// - A back arrow (32×32 at x 8, 8 pt above the bottom) leaves the Library.
+/// - A back arrow (32×32 at x 8, 8 pt above the bottom) leaves the Library; a gift button at x 73 on its row opens
+///   "Share Arc with a friend", Cra's Share Cra with a Friend (LibraryRailTile.giftFrame).
 /// - Arc leaves it by the shortcut, Escape, that arrow or a swipe (LibraryCloseSource), never by
 ///   clicking elsewhere, and reopens it on the page last shown.
 /// - Opening takes 2–3 frames (the Library slides in from a little to the left); closing slides
@@ -91,7 +46,7 @@ final class LibraryView: NSView {
     private let store: SidebarStore
     private let actions: SidebarActions
     private let favicons: FaviconCache
-    private let rail = LibraryRailView()
+    private let rail: LibraryRailView
     private let list: LibraryListView
     private let ui: SidebarUIState
     /// The Spaces page (Manage Spaces…) shows every space instead of a list.
@@ -107,6 +62,9 @@ final class LibraryView: NSView {
         self.actions = actions
         self.favicons = favicons
         list = LibraryListView(page: page, store: store, windowID: ui.windowID, actions: actions, favicons: favicons)
+        list.incognito = ui.isIncognito
+        // An incognito window's Library has Media, Downloads and Easels only, as Arc's (#942).
+        rail = LibraryRailView(pages: LibraryPage.offered(incognito: ui.isIncognito))
         super.init(frame: .zero)
         rail.onPick = { actions.showLibrary($0) }
         rail.onBack = { actions.closeLibrary() }
@@ -133,8 +91,17 @@ final class LibraryView: NSView {
     /// Scenarios (#726): the rail's back arrow, as its click sends it.
     func debugBack() { rail.onBack() }
 
+    /// Scenarios: the rail's gift button, as its click sends it; its glyph, tip and place beside the back arrow's.
+    func debugGift() -> String { rail.pressGift() }
+
     /// Scenarios (#649): see LibraryListView.debugDownloadMore.
     func debugDownloadMore() -> String { list.debugDownloadMore() }
+
+    /// Scenarios: see LibraryListView.debugTipStays.
+    func debugTipStays(_ done: @escaping (String) -> Void) { list.debugTipStays(done) }
+
+    /// Scenarios: see LibraryListView.debugRestore.
+    func debugRestore(_ text: String) -> String { list.debugRestore(text) }
 
     private func pageChanged() {
         rail.show(page: page)
@@ -180,6 +147,19 @@ final class LibraryView: NSView {
 
     func focusSearch() { list.focusSearch() }
 
+    /// How far the rail's panel reaches back past the Library's leading edge: past the Library, as a swipe
+    /// rubber-bands, it stays against the column's edge and widens while its buttons go with the pages, as Arc's
+    /// flexes (LibrarySwipe.railStretch, #942).
+    var railStretch: CGFloat {
+        get { rail.stretch }
+        set { rail.stretch = newValue }
+    }
+
+    /// Scenarios (#942): the rail's pages and where its panel starts.
+    var railReadout: String {
+        "pages=\(rail.pages.map(\.rawValue).joined(separator: ",")) wash x=\(Int(rail.washFrame.minX.rounded())) w=\(Int(rail.washFrame.width.rounded()))"
+    }
+
     override var acceptsFirstResponder: Bool { true }
     static func mediaSourcesMenu(_ store: SidebarStore) -> NSMenu {
         let menu = NSMenu()
@@ -202,7 +182,15 @@ final class LibraryView: NSView {
         return menu
     }
 
-    override func cancelOperation(_ sender: Any?) { actions.closeLibrary() }
+    override func cancelOperation(_ sender: Any?) { escapeInLibrary() }
+
+    /// Esc in the Library (its view, or its search field): it leaves the Library, and with no page open in the user's
+    /// full screen Arc's leaves full screen at once instead (#1398).
+    private func escapeInLibrary() {
+        if (window?.windowController as? MainWindowController)?.escapeLeavesWindowFullscreen(NSApp.currentEvent, origin: .window,
+                                                                                              from: "the Library", inLibrary: true) == true { return }
+        actions.closeLibrary()
+    }
 
     override func layout() {
         super.layout()
@@ -213,12 +201,13 @@ final class LibraryView: NSView {
 }
 
 /// The rail: a faint wash brightening to the right, ending in a hairline; the page buttons
-/// centred; the back arrow at the bottom.
+/// centred; the back arrow and the gift button at the bottom.
 private final class LibraryRailView: NSView {
     var onPick: (LibraryPage) -> Void = { _ in }
     /// Arc's "Show media" folders, on a right-click of the Media button.
     var pageMenu: (LibraryPage) -> NSMenu? = { _ in nil }
     var onBack: () -> Void = {}
+    var onGift: () -> Void = {}
     var colors = SidebarColors() { didSet { refresh() } }
     /// The icons' two colours, from the space's theme: their lines, and what fills the shown page's.
     var tones: (lines: NSColor, inside: NSColor) = (.white, .black) { didSet { refresh() } }
@@ -226,16 +215,22 @@ private final class LibraryRailView: NSView {
     private let hairline = CALayer()
     private var buttons: [LibraryRailButton] = []
     private var back: SidebarGlyphButton?
+    private var gift: SidebarGlyphButton?
     private var page: LibraryPage = .downloads
+    let pages: [LibraryPage]
+    /// The panel's reach back past the rail's leading edge (LibraryView.railStretch).
+    var stretch: CGFloat = 0 { didSet { if stretch != oldValue { placeWash() } } }
+    var washFrame: NSRect { wash.frame }
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+    init(pages: [LibraryPage]) {
+        self.pages = pages
+        super.init(frame: .zero)
         wantsLayer = true
         wash.startPoint = CGPoint(x: 0, y: 0.5)
         wash.endPoint = CGPoint(x: 1, y: 0.5)
         layer?.addSublayer(wash)
         layer?.addSublayer(hairline)
-        for p in LibraryPage.allCases {
+        for p in pages {
             let b = LibraryRailButton(page: p)
             b.onPress = { [weak self] in self?.onPick(p) }
             b.menuProvider = { [weak self] in self?.pageMenu(p) }
@@ -247,6 +242,16 @@ private final class LibraryRailView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+
+    /// The wash from `stretch` points before the rail to its hairline: the panel's gradient widens with it.
+    private func placeWash() {
+        let w = LibraryMetrics.rail - 1, h = bounds.height
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        wash.frame = NSRect(x: -stretch, y: 0, width: w + stretch, height: h)
+        hairline.frame = NSRect(x: w, y: 0, width: 1, height: h)
+        CATransaction.commit()
+    }
 
     func show(page: LibraryPage) {
         // A change of page while the rail is on screen is the user's pick, and its icon plays for it.
@@ -278,19 +283,32 @@ private final class LibraryRailView: NSView {
             addSubview(b)
             back = b
         }
+        if gift == nil {
+            // Arc's gift beside its back arrow, drawn as that arrow is.
+            let b = SidebarGlyphButton(symbol: "gift", size: 32, height: 32, iconSize: 15, weight: .regular,
+                                       help: "Share Cra with a friend", colors: colors) { [weak self] in self?.onGift() }
+            addSubview(b)
+            gift = b
+        }
         back?.colors = colors
+        gift?.colors = colors
         needsLayout = true
+    }
+
+    /// cra://debug?libraryGift: the gift button's click, and what it is and where, beside the back arrow.
+    func pressGift() -> String {
+        guard let gift, let back else { return "none" }
+        func place(_ f: NSRect) -> String { "\(Int(f.minX)),\(Int(f.minY)) \(Int(f.width))x\(Int(f.height))" }
+        let readout = "\(gift.debugReadout) at \(place(gift.frame)), back arrow at \(place(back.frame))"
+        gift.action()
+        return readout
     }
 
     override func layout() {
         super.layout()
         let w = LibraryMetrics.rail - 1, h = bounds.height
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        wash.frame = NSRect(x: 0, y: 0, width: w, height: h)
-        hairline.frame = NSRect(x: w, y: 0, width: 1, height: h)
-        CATransaction.commit()
-        // Spacer(minLength: title area), the buttons 20 apart, Spacer, the back arrow 8 pt in.
+        placeWash()
+        // Spacer(minLength: title area), the buttons 20 apart, Spacer, the back arrow and the gift 8 pt in.
         // The tiles between the title area and the back arrow; a short window shrinks them and drops their labels.
         let column = LibraryRailTile.column(count: buttons.count, height: h, topInset: CraMetrics.titleAreaHeight, bottomInset: 40)
         let width = LibraryRailTile.size.width
@@ -298,7 +316,8 @@ private final class LibraryRailView: NSView {
             b.showsLabel = column.showsLabel
             b.frame = NSRect(x: (w - width) / 2, y: column.top + CGFloat(i) * column.slot, width: width, height: column.tileHeight)
         }
-        back?.frame = NSRect(x: 8, y: h - 8 - 32, width: 32, height: 32)
+        back?.frame = LibraryRailTile.backFrame(railHeight: h)
+        gift?.frame = LibraryRailTile.giftFrame(railHeight: h)
     }
 }
 
@@ -389,7 +408,7 @@ private final class LibraryRailButton: NSView {
         CATransaction.setDisableActions(true)
         wash.frame = to
         CATransaction.commit()
-        guard animated, window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, from != to else {
+        guard animated, window != nil, !ReduceMotion.isOn, from != to else {
             wash.removeAnimation(forKey: "press")
             return
         }
@@ -455,12 +474,23 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         case boost(Boost)
         case download(DownloadHistory.Listed)
         case archived(ArchivedItem)
+
+        /// The row as ListRefresh names it: a header by its text, a download by its id. Other rows rebuild the list.
+        var refreshKey: String? {
+            switch self {
+            case .header(let label): return "h:" + label
+            case .download(let e): return "d:" + e.id
+            default: return nil
+            }
+        }
     }
 
     private let store: SidebarStore
     private let windowID: UUID
     private let actions: SidebarActions
     private let favicons: FaviconCache
+    /// In an incognito window: Downloads lists only that window's kind of download (#899).
+    var incognito = false
     var exportEasels: (UUID?) -> Void = { _ in }
     var page: LibraryPage {
         didSet {
@@ -486,6 +516,8 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
     var switchKnob = NSColor.white
     private var query = ""
     private var rows: [Row] = []
+    /// This page's files at MediaScanner: each window's Media page reads its own search's.
+    private let mediaPage = UUID()
     /// The width the grid rows were last sized for.
     private var gridWidth: CGFloat = 0
     private let searchBox = NSView()
@@ -504,7 +536,33 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         guard let cell = table.view(atColumn: 0, row: i, makeIfNecessary: true) as? LibraryItemCell else { return "no cell" }
         let shown = cell.debugHoverMore()
         let items = cell.downloadMenu()?.items.map { $0.isSeparatorItem ? "|" : $0.title } ?? []
-        return "more=\(shown ? 1 : 0) menu=\(items.joined(separator: ", "))"
+        return "more=\(shown ? 1 : 0) menu=\(items.joined(separator: ", ")) tip=\(cell.debugTip) icon=\(cell.debugIcon)"
+    }
+
+    /// Scenarios (#1172): over 2.5 s of a running download, how many tip anchors left the window (each one restarts the
+    /// hovered row's wait, so a tip that waits 1.6 s never showed) and how many reloads kept the rows in place.
+    func debugTipStays(_ done: @escaping (String) -> Void) {
+        guard rows.contains(where: { if case .download(.live) = $0 { return true } else { return false } }) else { return done("no running download") }
+        let detaches = ArcTooltipAnchorView.debugDetaches, inPlace = Self.debugInPlaceRefreshes
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            let tip = self?.firstDownloadCell?.debugTip ?? "none"
+            done("detached=\(ArcTooltipAnchorView.debugDetaches - detaches) inPlace=\(Self.debugInPlaceRefreshes - inPlace) tip=\(tip)")
+        }
+    }
+
+    private var firstDownloadCell: LibraryItemCell? {
+        guard let i = rows.firstIndex(where: { if case .download = $0 { return true } else { return false } }) else { return nil }
+        return table.view(atColumn: 0, row: i, makeIfNecessary: false) as? LibraryItemCell
+    }
+
+    /// Scenarios: the archived row whose address holds `text`, its Restore pressed as the button's click sends it.
+    func debugRestore(_ text: String) -> String {
+        guard let i = rows.firstIndex(where: { if case .archived(let e) = $0 { return e.item.tab?.url.contains(text) == true } else { return false } })
+        else { return "no row" }
+        table.scrollRowToVisible(i)
+        guard let cell = table.view(atColumn: 0, row: i, makeIfNecessary: true) as? LibraryItemCell else { return "no cell" }
+        cell.debugRestore()
+        return "pressed"
     }
     private let empty = LibraryEmptyView()
     private var mediaCard: NSHostingView<MediaOptInCard>?
@@ -578,6 +636,12 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
 
     required init?(coder: NSCoder) { fatalError() }
 
+    deinit {
+        // Its files and its walk, if one waits, are no one's now.
+        let page = mediaPage
+        Task { @MainActor in MediaScanner.shared.forget(page) }
+    }
+
     override var isFlipped: Bool { true }
 
     func focusSearch() {
@@ -601,7 +665,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
                 _ = DownloadHistory.shared.thumbnails.count
             case .media:
                 _ = CaptureLibrary.shared.revision
-                _ = MediaScanner.shared.files
+                _ = MediaScanner.shared.generation
                 _ = store.settings.mediaLibraryEnabled
                 _ = store.settings.showLibraryCaptures
                 _ = store.settings.mediaHidden
@@ -631,10 +695,10 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             let external = store.settings.mediaLibraryEnabled
             var directories = external ? store.settings.mediaFolders.compactMap(MediaScanner.url) : []
             if store.settings.showLibraryCaptures { directories.append(CaptureLibrary.directory) }
-            MediaScanner.shared.rescan(directories)
+            MediaScanner.shared.rescan(store.settings.mediaFolders, query: query, hidden: Set(store.settings.mediaHidden), for: mediaPage)
             let visibleDirectories = Set(directories.map { $0.standardizedFileURL.path })
             let hidden = Set(store.settings.mediaHidden)
-            let all = MediaScanner.shared.files.filter {
+            let all = MediaScanner.shared.files(for: mediaPage).filter {
                 !hidden.contains($0.path) && visibleDirectories.contains(URL(fileURLWithPath: $0.path).deletingLastPathComponent().standardizedFileURL.path)
             }
             if !external && all.isEmpty {
@@ -644,8 +708,9 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             }
             let shown = MediaLibrary.shown(all, query: query)
             out = MediaLibrary.rows(shown).map { .media($0) }
-            empty.show(symbol: "photo.on.rectangle", title: all.isEmpty ? "Nothing here yet!" : "No matches",
-                       detail: all.isEmpty ? "Save media to your Documents, Desktop, and Download Folders to see them here, alongside your Captures in Arc." : nil)
+            let state = MediaLibrary.emptyState(scanned: all, query: query)
+            empty.show(symbol: "photo.on.rectangle", title: state.title,
+                       detail: state.explains ? "Save media to your Documents, Desktop, and Download Folders to see them here, alongside your Captures in Arc." : nil)
         case .downloads:
             // Running, failed and cancelled downloads too, as in the tray (#245).
             let all = DownloadHistory.shared.library(query: "")
@@ -698,13 +763,28 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
             empty.show(symbol: "archivebox", title: store.archive.isEmpty ? "Nothing here yet!" : "No matches",
                        detail: store.archive.isEmpty ? "Hover your mouse over a tab and press the × to archive it." : nil)
         }
+        let inPlace = ListRefresh.inPlace(old: rows.map(\.refreshKey), new: out.map(\.refreshKey))
         rows = out
         needsLayout = true
         empty.isHidden = !out.isEmpty || (page == .media && mediaCard?.isHidden == false)
         scroll.isHidden = out.isEmpty
-        table.reloadData()
+        // A running download's progress keeps its rows: they show the new numbers in place, so the hovered
+        // row keeps its view and its speed tip (#1172). A rebuild took every row out of the window.
+        if inPlace { refreshVisibleRows() } else { table.reloadData() }
         refresh()
     }
+
+    private func refreshVisibleRows() {
+        let visible = table.rows(in: table.visibleRect)
+        for i in visible.location..<(visible.location + visible.length) where rows.indices.contains(i) {
+            guard case .download(let e) = rows[i], let v = table.view(atColumn: 0, row: i, makeIfNecessary: false) as? LibraryItemCell else { continue }
+            v.showDownload(e, colors: colors)
+        }
+        Self.debugInPlaceRefreshes += 1
+    }
+
+    /// For scenarios (#1172): how many reloads refreshed the rows in place.
+    static var debugInPlaceRefreshes = 0
 
     private func refresh() {
         let ink: NSColor = colors.isDark ? .white : .black
@@ -1189,6 +1269,8 @@ private final class LibraryHeaderCell: NSView {
 private final class LibraryItemCell: NSView, NSDraggingSource {
     private let card = FlippedView()
     private let tile = NSView()
+    /// A running download's ring in the tile's place (#1172).
+    private let progressBadge = DownloadProgressBadgeView(side: DownloadBin.rowBadgeSize)
     private let icon = NSImageView()
     private let title = NSTextField.sidebarLabel(size: 14)
     private let detail = NSTextField.sidebarLabel(size: 12)
@@ -1213,12 +1295,6 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
     }
     private var hovering = false { didSet { if hovering != oldValue { refreshHover(); needsLayout = true } } }
 
-    private static let age: RelativeDateTimeFormatter = {
-        let f = RelativeDateTimeFormatter()
-        f.unitsStyle = .full
-        return f
-    }()
-
     override init(frame: NSRect) {
         super.init(frame: frame)
         card.wantsLayer = true
@@ -1233,6 +1309,8 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
         card.addSubview(tile)
         icon.imageScaling = .scaleProportionallyUpOrDown
         tile.addSubview(icon)
+        progressBadge.isHidden = true
+        card.addSubview(progressBadge)
         card.addSubview(title)
         card.addSubview(detail)
         for (b, symbol, label) in [(binButton, "trash", "Delete"), (restoreButton, "arrow.uturn.backward", "Restore")] {
@@ -1279,6 +1357,14 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
         return !moreButton.isHidden
     }
 
+    /// Scenarios (#1172): the tip the row shows on hover, "none" without one.
+    var debugTip: String { tip.map { $0.text.isEmpty ? "none" : $0.text } ?? "none" }
+    /// Scenarios (#1172): what stands in the row's tile, a running download's ring or the file's picture.
+    var debugIcon: String { progressBadge.isHidden ? "file" : "ring \(Int(progressBadge.side))pt" }
+
+    /// Scenarios: an archived row's Restore, as its click sends it.
+    func debugRestore() { restore?() }
+
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
@@ -1289,6 +1375,7 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
         download = nil
         listed = nil
         isDownloadRow = false
+        progressBadge.isHidden = true
         self.restore = restore
         self.remove = remove
         setAccessibilityElement(true)
@@ -1314,7 +1401,7 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
         apply(ink: ink)
     }
 
-    /// A download on Library ▸ Downloads: a finished file (thumbnail, name, age) or one still
+    /// A download on Library ▸ Downloads: a finished file (thumbnail, name, kind and site) or one still
     /// running, failed or cancelled (its type's icon, name, progress or what went wrong; #245).
     func showDownload(_ listed: DownloadHistory.Listed, colors: SidebarColors) {
         rowID = listed.id
@@ -1329,6 +1416,7 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
         let ink: NSColor = colors.isDark ? .white : .black
         icon.isHidden = true
         let image: NSImage?
+        var progress: Double?
         switch listed {
         case .finished(let e):
             download = e
@@ -1342,10 +1430,21 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
             }
         case .live(let l):
             download = nil
-            image = NSWorkspace.shared.icon(for: UTType(filenameExtension: (l.name as NSString).pathExtension) ?? .data)
+            // Running: Arc's ring in the tile's place, as on the Library button (#1172); else the file type's icon.
+            if case let .downloading(received, total, _) = l.row {
+                image = nil
+                progress = total > 0 ? Double(received) / Double(total) : 0
+            } else {
+                image = NSWorkspace.shared.icon(for: UTType(filenameExtension: (l.name as NSString).pathExtension) ?? .data)
+            }
             detail.stringValue = DownloadRow.subtitle(l.row, now: Date())
         }
-        if let image {
+        progressBadge.isHidden = progress == nil
+        if let progress { progressBadge.set(progress: progress) }
+        if progress != nil {
+            tile.layer?.contents = nil
+            tile.layer?.backgroundColor = nil
+        } else if let image {
             var rect = NSRect(x: 0, y: 0, width: 32, height: 32)
             let scale = window?.backingScaleFactor ?? 2
             tile.layer?.contents = image.cgImage(forProposedRect: &rect, context: nil, hints: [.ctm: AffineTransform(scale: scale)])
@@ -1359,9 +1458,19 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
         setAccessibilityHelp(detail.stringValue)
         title.stringValue = listed.name
         title.lineBreakMode = .byTruncatingMiddle
-        tip?.text = ""
+        // A running download's speed on hover, Arc's tip off the row's corner (#1172).
+        let speed: String? = if case .live(let l) = listed, case .downloading = l.row { DownloadRow.speedText(l.bytesPerSecond) } else { nil }
+        if let speed, tip == nil { tip = ArcTooltipAnchorView.attach(to: self, help: speed) }
+        tip?.text = speed ?? ""
         apply(ink: ink)
     }
+
+
+    private static let age: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .full
+        return f
+    }()
 
     private func apply(ink: NSColor) {
         title.textColor = ink.withAlphaComponent(0.82)
@@ -1384,6 +1493,8 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
         let t: CGFloat = isDownload ? 26 : 24
         let x: CGFloat = isDownload ? 9 : 13
         tile.frame = NSRect(x: x, y: (h - t) / 2, width: t, height: t)
+        let b = progressBadge.side
+        progressBadge.frame = NSRect(x: tile.frame.midX - b / 2, y: tile.frame.midY - b / 2, width: b, height: b)
         icon.frame = NSRect(x: (t - 16) / 2, y: (t - 16) / 2, width: 16, height: 16)
         // Arc's archived row on hover: the bin and the restore arrow 34 pt apart, 14 pt from the right.
         let showsButtons = hovering && remove != nil && !isDownloadRow

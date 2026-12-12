@@ -16,8 +16,9 @@ Everything else stays in Chromium.
 It isn't only a fixed list of sites. **Any other site whose Widevine fails moves to WebKit by
 itself**: when its licence is refused, its keys can't play or its licence request goes unanswered,
 the site plays in Safari's engine from then on, signed in, and Cra says so (see
-[Widevine that fails](#widevine-that-fails)). A site that only asks for Widevine also gets a
-**Safari's Engine** switch in its Site Control Center, which moves it or takes it back by hand.
+[Widevine that fails](#widevine-that-fails)). And **any site** can be moved by hand: every web page's
+Site Control Center has a **Safari's Engine** switch, which moves the site or takes it back (see
+[Any site, by choice](#any-site-by-choice)).
 
 A third kind is the site that is mostly not DRM: YouTube, where a film bought or rented plays at
 480p in Cra's Chromium among ordinary videos that play fine. There Cra asks, and moves only the
@@ -63,9 +64,10 @@ licence, keys usable, 720p playing). That is the whole requirement.
   the switch below. Amazon has path entries: Prime Video at
   `amazon.<store>/gp/video` (the US and Amazon's other stores that serve it there), and Amazon Music at
   `music.amazon.<store>`. The rest of Amazon (shopping, Login with Amazon) stays in Chromium.
-- **Any other site, by the user**: when a Chromium page asks for Widevine (PageScript's `drm`, a
-  wrapper around `navigator.requestMediaKeySystemAccess`), the Site Control Center shows a
-  **Safari's Engine** switch. The request counts for the page whichever of its frames made it
+- **Any other site, by the user**: every web page's Site Control Center shows a **Safari's Engine**
+  switch ([Any site, by choice](#any-site-by-choice); until #1203 only a Chromium page that asked for
+  Widevine had it: PageScript's `drm`, a wrapper around `navigator.requestMediaKeySystemAccess`,
+  which the mixed sites' prompt still uses). The request counts for the page whichever of its frames made it
   (`WidevineSignal` in CraCore): Fandango at Home's player is a frame of its own
   (`athome.fandango.com/bluesteel/player_frame.html`), and while only the top frame was asked
   that site never got the switch. Each frame's copy of the script tells the top frame's, in
@@ -83,7 +85,8 @@ licence, keys usable, 720p playing). That is the whole requirement.
 - **A page Cra opens** (a tab restored or created, a link opened in a new tab, a Little Window, an
   address typed, a pinned tab reset) gets WebKit for a listed site and Chromium for anything else.
 - **A Chromium page's own navigation** (a link, a redirect, history) to a listed site is stopped
-  before its request goes out. Then the tab's page opens again in WebKit at that address, in the
+  before its request goes out. A server's redirect is caught too (engine -27, #1437): a typed
+  spotify.com, which Spotify sends on to open.spotify.com, left the player in Chromium, where every track skipped. Then the tab's page opens again in WebKit at that address, in the
   same split pane and with the same focus. Stopping it that early means a sign-in callback's
   one-time code is spent where the session will live. A POST stays in Chromium, because its body
   can't move.
@@ -102,10 +105,15 @@ fails, it moves to WebKit as if its switch had been turned on.
 - **What counts as failing** (CraCore's `WidevineSignal`, in every frame as the request wrapper
   is): a key session whose keys went to a `<video>` or `<audio>` element (`setMediaKeys`), and then
   its licence was refused (`MediaKeySession.update` rejected), every key came back
-  `output-restricted` or `internal-error`, or a licence request (`message`) went unanswered for
-  10 seconds while the session stayed open. Only playback fails. A page that only asks for
-  Widevine, as fingerprinting scripts do, a session no element plays, a session the page closed,
-  and a film that plays in Chromium (one usable key is enough, SD included) tell nothing.
+  `output-restricted` or `internal-error`, a licence request (`message`) went unanswered for
+  10 seconds while the session stayed open, or the page closed the session before its licence
+  came while no licence had worked in that frame yet. That last one is SoundCloud's protected
+  tracks (#1447): its licence server answers Cra's Chromium with a 403 that the player never hands
+  to the session; it takes the keys off its `<audio>`, closes the session and tries the next track,
+  about once a second. Only playback fails. A page that only asks for Widevine, as fingerprinting
+  scripts do, a session no element plays, a session closed unanswered after a licence has worked
+  there (a track skipped before its licence came), and a film that plays in Chromium (one usable
+  key is enough, SD included) tell nothing.
   Told once per session; a player frame's failure is its page's, as its request is.
 - **Which pages** (`ProtectedMediaSites.movesWhenWidevineFails`): a Chromium page of any site
   that isn't listed and isn't mixed (a mixed site asks per video instead), and isn't one the user
@@ -129,8 +137,41 @@ fails, it moves to WebKit as if its switch had been turned on.
 
 Scenario `widevine-fails` covers it with Clear Key, which every Chromium has and whose licence a
 fixture can refuse on purpose (`CRA_WIDEVINE_KEY_SYSTEMS=org.w3.clearkey` watches it as Widevine,
-`CRA_WIDEVINE_ANSWER_MS` shortens the wait). Whether a real service that isn't listed moves and
-then plays is a line in the release checklist: it needs an account.
+`CRA_WIDEVINE_ANSWER_MS` shortens the wait), including a player that closes its session
+unanswered (`play('close')`, #1447). Whether a real service that isn't listed moves and then plays
+is a line in the release checklist: it needs an account. SoundCloud needs none: on 9 Dec 2026 a
+signed-out protected track moved by itself and then played with FairPlay in Safari's engine.
+
+## Any site, by choice
+
+Either engine for any site (#1203, Victor's call; Crest and Yab do the same, Arc ran everything on
+Chromium). The choice is the same one the services' switch makes, kept in `protected-media.json`'s
+`added` (Safari's engine) and `removed`/`kept` (Chromium), so everything above holds for a site
+moved by hand: Cra's own pages open there, a Chromium page's link to it hands off before its
+request, a WebKit page stays in WebKit wherever it goes by itself, and its cookies come along.
+
+- **The switch** is on every http(s) page (`ProtectedVideoPages.row`): Off on a Chromium page, On on a
+  WebKit one. A mixed site's Chromium page still gets it only once a video asked, since its row is
+  about the videos. With `webKitProtectedMedia` off there is no switch.
+- **Its help** (the row's tooltip, `SafariEngineRow.help`) says what doesn't carry over: Chrome
+  extensions don't run in Safari's engine, a Boost's colours tint pictures too (#1016), and the site's
+  own cookies come along while sites it signs in through (Google, Apple) ask once more. Going back,
+  what was signed into in Safari's engine stays there.
+- **The command bar** has it as **Open in Safari's Engine** on a Chromium page and **Open in Chromium**
+  on a WebKit one (`SafariEngineCommand`, found by "safari", "webkit", "chromium" or "engine"). It
+  presses the switch. It isn't in the page menu, which matches Arc's.
+- **Settings ▸ Advanced ▸ Sites with their own engine** lists the sites with a choice, each with its
+  engine (`ProtectedMediaChoices.siteEngines`; a host the switch kept under a service's entry, as
+  www.netflix.com under netflix.com, is that entry's row). Removing one (`forgetting`) gives the site
+  back the engine Cra picks: Safari's for a listed service, Chromium for the rest. Tabs already open
+  keep their engine until Cra opens them again.
+
+Not done: a built-in rule for Apple Pay checkouts (Chromium has no Apple Pay; Yab sends them to
+WebKit), which waits for Victor.
+
+Tested by `SiteEnginesTests` (CraCore) and `scripts/scenario.sh site-engine`: a plain page that never
+asks for Widevine has the switch and its help, the command moves it to WebKit with its cookie and
+back, and Settings lists it and removes it.
 
 ## Protected videos on an ordinary site
 
@@ -247,24 +288,51 @@ services pick their DRM by browser.
   timer and stays through Why?. Only its ✕ closes it, so Cra knows it was seen; the ✕ shows its
   round fill only under the pointer. Services whose ✕ was pressed are kept in the
   `told` list of `protected-media.json`. One left open shows again the next session.
-- **The Site Control Center**: on a WebKit page, a Protected Media card takes the Extensions
-  grid's place. It names the service, says why, and lists what that means here: you sign in once,
-  extensions don't run, and Web Inspector opens instead of DevTools. Learn more opens
-  crabrowser.app/help/protected-media. The Block Ads & Trackers switch is left out there,
-  because Chromium's blocker doesn't see the page.
+- **The Site Control Center**: on a WebKit page, a Protected Media card comes before the Extensions
+  grid. It names the service, says why, and lists what that means here: you sign in once,
+  extensions can't reach the page, and Web Inspector opens instead of DevTools. The grid under it
+  works as the pinned buttons do: an extension with a popup opens it, one without is dimmed and says
+  why, and pins work on both. ⌘E's picker goes only through the ones that open. Learn more opens
+  crabrowser.app/help/protected-media. Its Ad Blocking switch pauses the site as on a Chromium
+  page (see "Ad blocking" below).
 - **Extension buttons**: pinned extensions in the toolbar, the sidebar's URL field and the
-  sidebar's grid dim, and their tooltip says "Extensions don't run on Spotify".
+  sidebar's grid keep working when the extension has a popup: it opens in a window of its own, in
+  the space's profile, as when no page can hold Chrome's popup. 1Password's then finds and copies a
+  login (Discord #ideas, 30 Nov), though it can't fill the page or see it. Those without a popup only
+  act on the page, so they dim and their tooltip says "Extensions don't run on Spotify"
+  (`ExtensionLaunch.runsOnWebKitPage`, PolicyTests, `webkit-extension-popups.scenario`).
 
 All three follow the page's real engine (`TabNavState.protectedMedia`, from the page), not its
 address. A WebKit page signing in on accounts.spotify.com still counts as Spotify's.
 
+## Ad blocking
+
+A WebKit page blocks with the lists Settings ▸ Privacy has on, as a Chromium page does
+(`WebKitContentBlocking`). WebKit has no per-request callback, so the network rules Chromium's
+blocker gets (`DesktopNetworkRules.compile`) are written as WebKit content-blocker lists
+(`WebKitContentRules`, CraCore) and compiled by WebKit into the data folder's `Blocklists/WebKit`
+store. A list's name is its rules' digest, so an unchanged selection compiles nothing, at launch
+either. WebKit reads a list's rules in order, so they go out by Chromium's priority (blocks,
+exceptions, `$important` blocks, `$important` exceptions), and every list ends by letting the
+tab's own page and a popup's page load (Chromium's rules leave `main_frame` alone). WebKit refuses
+a list over 150,000 rules: a bigger selection is split into lists of 70,000, each repeating every
+exception. Chromium's limit of 30,000 rules isn't WebKit's, so WebKit pages get the whole selection.
+
+A page takes the lists before each main-frame load and leaves them off on a paused site. The
+lists' scriptlets run in the page's own world before its scripts (`FilterPageScripts.mainWorld`
+as a user script), and element hiding and procedural hiding come from BrowserManager as on a
+Chromium page. A list update reaches open pages from their next load. Not on WebKit: `$redirect`
+(WebKit can't replace a response) and the AdShield and page-recovery helpers, which are Chromium's.
+Tested by `WebKitContentRulesTests` and `webkit-ad-blocking.scenario`.
+
 ## What a WebKit page doesn't have
 
 - **Chrome extensions**, including password managers' autofill: those services are signed into
-  once, by hand or from the password manager's own app.
+  once, by hand, from the password manager's own app, or by copying from its popup (a pinned
+  extension's popup still opens, in a window of its own).
 - **Chromium's logins and cookies**: the first visit to a service signs in again. The exception
   is a page moved for a protected video on a mixed site, whose sign-in cookies are copied.
-- **Chromium's site settings, content blocking, HTTPS-Only and fingerprinting protection**
+- **Chromium's site settings, HTTPS-Only and fingerprinting protection**
   (fingerprinting-protection.patch is in Cra's Chromium): camera and microphone ask
   through Cra's prompt on every visit.
 - **Chrome's DevTools**: Develop ▸ Developer Tools opens WebKit's Web Inspector in its own window.
@@ -311,6 +379,15 @@ Always, written only once it has an entry), so each test instance (`CRA_DATA_DIR
 its own and never writes the daily Cra's. They are read at launch. A test instance takes `CRA_WEBKIT_DRM=0|1`,
 `CRA_WEBKIT_HOSTS=<host,host>` (the scenarios list `localhost`) and `CRA_MIXED_HOSTS=<host,host>`
 (its own mixed sites; `protected-video-prompt` lists `127.0.0.1`).
+
+**Settings ▸ General ▸ Web engine** (not in Arc) is a menu with each engine's logo: Chromium, the
+default, is everything above; WebKit opens every http(s) page in WebKit
+(`ProtectedMediaSites.defaultEngine`), streaming sites included, and leaves only what Chromium alone
+shows (`chrome://`, `file:`, `about:`) in Chromium. The Safari's Engine switch still keeps a site in
+Chromium (`kept`), mixed sites have nothing left to ask about, and the "plays with Safari's engine"
+toast stays quiet. A Chromium page open at the switch moves on its next navigation; a WebKit page
+stays until Cra opens it again. It's `defaultEngine` in `protected-media.json`, written only when it
+is `webKit`. Rules: `DefaultWebEngineTests`; wiring: the `web-engine-setting` scenario.
 
 ## Testing
 

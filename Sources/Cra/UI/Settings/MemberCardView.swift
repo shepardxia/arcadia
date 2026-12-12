@@ -29,6 +29,7 @@ struct MemberPane: View {
             .padding(.bottom, SettingsMetrics.paneBottom)
         }
         .scrollIndicators(.automatic)
+        .settingsSearchTarget("Member Card")
         .onAppear { system.refresh() }
         .sheet(isPresented: $sharing) { ShareCraSheet() }
     }
@@ -58,8 +59,10 @@ private struct DefaultBrowserBanner: View {
 
 // MARK: - The card
 
-/// First run offers another design. Settings offers a clipboard copy of the saved design.
+/// First run offers another design. Settings offers a clipboard copy of the saved design. The card turns toward the
+/// pointer and lights its art there, as Arc's does (MemberCardTilt); the buttons and the picture they make stay flat.
 struct MemberCardColumn: View {
+
     let variation: UInt
     var randomize: (() -> Void)?
     private var isFirstRun: Bool { randomize != nil }
@@ -104,6 +107,7 @@ struct MemberCardColumn: View {
     }
 
     @MainActor static func render(_ card: MemberCard, isFirstRun: Bool = false) -> NSImage? {
+        MemberCardHover.shared.pictures += 1
         let renderer = ImageRenderer(content: MemberCardFace(card: card, isFirstRun: isFirstRun).environment(\.colorScheme, .light))
         renderer.scale = 2
         return renderer.nsImage
@@ -125,6 +129,70 @@ struct MemberCardColumn: View {
         NSPasteboard.general.writeObjects([image])
         copied = true
         Task { try? await Task.sleep(for: .seconds(2)); copied = false }
+    }
+}
+
+/// The card on screen, turned toward the pointer. A view of its own, so a pointer move redraws the card alone: in the
+/// column it reran the column's body, which draws the 480 × 720 share picture and reads the data folder's creation
+/// date (docs/reviewing.md: nothing expensive per update; `cra://debug?memberCard=` counts the pictures).
+private struct TiltingMemberCard: View {
+    let card: MemberCard
+    /// What the pointer did. It is drawn through Reduce Motion as the setting is now, so a change of the setting shows
+    /// with the pointer at rest (MemberCardTilt.drawn).
+    @State private var tilt = MemberCardTilt.flat
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    /// The setting, or what a scenario set: `cra://debug?memberCardReduceMotion=` for this card, else
+    /// `cra://debug?reduceMotion=` for the app (ReduceMotion). SwiftUI's value is read-only.
+    private var reduceMotion: Bool { MemberCardHover.shared.reduceMotion ?? ReduceMotion.forced ?? systemReduceMotion }
+
+    var body: some View {
+        let reach = MemberCardTilt.reach(in: MemberCardFace.size)
+        let drawn = tilt.drawn(reduceMotion: reduceMotion)
+        MemberCardFace(card: card, hover: drawn)
+            .scaleEffect(drawn.scale)
+            // SwiftUI turns the left edge (about y) and the bottom edge (about x) of a positive angle toward the
+            // viewer, with the eye one card height away, as Arc's card turns.
+            .rotation3DEffect(.degrees(-drawn.yaw), axis: (x: 0, y: 1, z: 0))
+            .rotation3DEffect(.degrees(-drawn.pitch), axis: (x: 1, y: 0, z: 0))
+            .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+            // The pointer is read in the flat card's points, so the turn doesn't move what is under it, and as far
+            // around it as the grown, turned card reaches, so the card stays up while the pointer is on it near an
+            // edge (MemberCardTilt.isOnCard). The padding back out keeps the layout to the flat card.
+            .frame(width: MemberCardFace.size.width, height: MemberCardFace.size.height)
+            // Where the flat card is in its window, for `cra://debug?memberCardPoint=` (a scripted Cra only).
+            .clickTarget(MemberCardHover.target)
+            .padding(reach)
+            .contentShape(Rectangle())
+            .onContinuousHover(coordinateSpace: .local) { phase in
+                switch phase {
+                case .active(let point): hover(at: CGPoint(x: point.x - reach, y: point.y - reach))
+                case .ended: leave()
+                }
+            }
+            .padding(-reach)
+            .onChange(of: MemberCardHover.shared.point) { _, point in
+                if let point { hover(at: point) } else { leave() }
+            }
+            // A change of the setting redraws the card with the pointer at rest, so the readout follows it too.
+            .onChange(of: reduceMotion) { _, now in MemberCardHover.shared.shown = tilt.drawn(reduceMotion: now) }
+    }
+
+    private func hover(at point: CGPoint) {
+        guard MemberCardTilt.isOnCard(point, in: MemberCardFace.size, hovered: tilt.lightStrength > 0,
+                                      reduceMotion: reduceMotion) else { return leave() }
+        // Turned as with Reduce Motion off; the body draws it as the setting is.
+        let next = MemberCardTilt.hovered(at: point, in: MemberCardFace.size, reduceMotion: false)
+        guard next != tilt else { return }
+        let coming = tilt.lightStrength == 0
+        withAnimation(.smooth(duration: coming ? MemberCardTilt.settle : MemberCardTilt.follow)) { tilt = next }
+        MemberCardHover.shared.shown = next.drawn(reduceMotion: reduceMotion)
+    }
+
+    private func leave() {
+        let next = tilt.left
+        guard next != tilt else { return }
+        withAnimation(.smooth(duration: MemberCardTilt.settle)) { tilt = next }
+        MemberCardHover.shared.shown = next.drawn(reduceMotion: reduceMotion)
     }
 }
 
@@ -166,8 +234,12 @@ struct MemberCardFace: View {
     static let blue = Color(.sRGB, red: 0x3f / 255, green: 0x6d / 255, blue: 0xf5 / 255)
     static let coral = Color(.sRGB, red: 0xf0 / 255, green: 0x57 / 255, blue: 0x4f / 255)
     static let green = Color(.sRGB, red: 0x4f / 255, green: 0xbe / 255, blue: 0x7e / 255)
+    /// The card's own frame, which places the light over the art.
+    fileprivate static let space = "member card"
 
     let card: MemberCard
+    /// The pointer's light over the art, on screen only: nil in the picture Share, Save and Copy make.
+    var hover: MemberCardTilt?
     var isFirstRun = false
     var pointer: CGPoint?
 
@@ -365,6 +437,74 @@ private struct Hatch: Shape {
     }
 }
 
+/// The pointer's light over the art: white in its middle, fading out over more than the card's width, so it washes
+/// the whole art and most on the pointer's side, as Arc's does. Placed by the card's frame, which the art is 16 pt
+/// inside of. It comes up quickly and fades slowly.
+private struct ArtLight: View {
+    let hover: MemberCardTilt
+
+    var body: some View {
+        GeometryReader { g in
+            let art = g.frame(in: .named(MemberCardFace.space))
+            let card = MemberCardFace.size
+            RadialGradient(colors: [.white.opacity(MemberCardTilt.lightOpacity), .white.opacity(0)],
+                           center: UnitPoint(x: (hover.light.x * card.width - art.minX) / max(art.width, 1),
+                                             y: (hover.light.y * card.height - art.minY) / max(art.height, 1)),
+                           startRadius: 0, endRadius: MemberCardTilt.lightReach * card.width)
+        }
+        .opacity(hover.lightStrength)
+        .animation(hover.lightStrength == 0 ? .easeOut(duration: MemberCardTilt.lightFade) : .smooth(duration: MemberCardTilt.follow),
+                   value: hover.lightStrength)
+        .allowsHitTesting(false)
+    }
+}
+
+/// `cra://debug?memberCardHover=<x>,<y>|off`: the pointer on Settings' member card at that point (in the flat card's
+/// points, 240 × 360, past them in the band the grown card reaches) or gone, as a mouse moves it, so a scenario turns
+/// the card with no mouse. `memberCard=<label>`:
+/// "member card <label>: yaw=… pitch=… scale=… light=<x>,<y> strength=… pictures=<n>", what the card last turned to,
+/// and how many share pictures the column drew since the last readout, then none again.
+@MainActor
+@Observable
+final class MemberCardHover {
+    static let shared = MemberCardHover()
+    var point: CGPoint?
+    /// Reduce Motion as a scenario sets it (nil: the system's setting).
+    var reduceMotion: Bool?
+    @ObservationIgnored var shown = MemberCardTilt.flat
+    /// The share pictures MemberCardColumn.render drew since the last readout: none for a pointer move.
+    @ObservationIgnored var pictures = 0
+
+    static func move(_ value: String) {
+        let xy = value.split(separator: ",").compactMap { Double($0) }
+        shared.point = xy.count == 2 ? CGPoint(x: xy[0], y: xy[1]) : nil
+    }
+
+    static func readout(_ label: String) -> String {
+        let t = shared.shown, pictures = shared.pictures
+        shared.pictures = 0
+        func n(_ v: Double) -> String { String(format: "%.2f", v) }
+        return "member card \(label): yaw=\(n(t.yaw)) pitch=\(n(t.pitch)) scale=\(n(t.scale)) "
+            + "light=\(n(t.light.x)),\(n(t.light.y)) strength=\(n(t.lightStrength)) pictures=\(pictures)"
+    }
+
+    /// The flat card's name in DialogClick.frames.
+    static let target = "member card"
+
+    /// `cra://debug?memberCardPoint=<x>,<y>`: "member card point: <x> <y>", that point of the flat card (its 240 × 360
+    /// points, past them in the band the grown card reaches) in top-left screen points, as `rowPoint` gives a row's:
+    /// where scripts/scenario.sh's `click member-card <x>,<y> move` puts the real pointer, so the card's own
+    /// `.onContinuousHover` reads it. "none" with no Settings window on the card's tab.
+    static func screenPoint(_ value: String, in window: NSWindow?) -> String {
+        let xy = value.split(separator: ",").compactMap { Double($0) }
+        guard xy.count == 2, let card = DialogClick.frames[target], let window, let root = window.contentView,
+              let top = NSScreen.screens.first?.frame.maxY else { return "member card point: none" }
+        let x = card.minX + xy[0], y = card.minY + xy[1]
+        let p = window.convertPoint(toScreen: root.convert(NSPoint(x: x, y: root.isFlipped ? y : root.bounds.height - y), to: nil))
+        return "member card point: \(Int(p.x)) \(Int(top - p.y))"
+    }
+}
+
 // MARK: - Sharing Cra
 
 /// Arc's "Gift Arc to a Friend" card. Arc unlocks icons for gifts it counts on its server; Cra counts nothing, so the
@@ -395,6 +535,9 @@ private struct ShareCraCard: View {
 struct ShareCraSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var copied = false
+    /// Set when AppKit hangs the sheet on a browser window (the Library's gift button): SwiftUI's dismiss closes only
+    /// what SwiftUI presented, as Settings' sheet is.
+    var close: (() -> Void)?
 
     private static let background = Color(.sRGB, red: 0.11, green: 0.11, blue: 0.12)
     private static let ticket = Color(.sRGB, red: 0.13, green: 0.19, blue: 0.2)
@@ -404,7 +547,7 @@ struct ShareCraSheet: View {
         VStack(spacing: 0) {
             HStack {
                 Spacer()
-                Button { dismiss() } label: {
+                Button { if let close { close() } else { dismiss() } } label: {
                     Image(systemName: "xmark").font(.system(size: 15, weight: .medium)).foregroundStyle(.white.opacity(0.8))
                 }
                 .buttonStyle(.plain)
@@ -436,10 +579,15 @@ struct ShareCraSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 16) {
                 Text(ShareCra.message)
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { Self.shown["message"] = $0 }
                 Text(ShareCra.link).textSelection(.enabled)
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { Self.shown["link"] = $0 }
             }
-            .font(.system(size: 14))
+            .font(Self.font)
             .foregroundStyle(.white)
+            // As tall as its lines, so they wrap as Arc's do: the sheet's stack gave the ticket less height than they
+            // need, and each stopped at the end of its first line with "…".
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16).padding(.top, 28).padding(.bottom, 24)
             Button {
@@ -463,6 +611,27 @@ struct ShareCraSheet: View {
         .clipShape(TicketEdges())
         .overlay(TicketEdges().stroke(Self.green, lineWidth: 1.5))
         .frame(width: 340)
+    }
+}
+
+extension ShareCraSheet {
+    /// The ticket's message and link.
+    private static let font = Font.system(size: 14)
+    /// The size the ticket's message and link were last laid out at.
+    private static var shown: [String: CGSize] = [:]
+
+    /// `cra://debug?shareTicket=<label>`: how many lines the ticket shows of the message and of the link, and cut=1
+    /// when one needs more lines than that at its width, so it ends in "…".
+    static func readout(_ label: String) -> String {
+        let lines = [("message", ShareCra.message), ("link", ShareCra.link)].map { name, text in
+            guard let size = shown[name] else { return "\(name) not shown" }
+            // SwiftUI measures the same text a point wider than it was laid out: one line of it, and all of it.
+            let measure = NSHostingController(rootView: Text(text).font(Self.font))
+            let line = measure.sizeThatFits(in: NSSize(width: size.width + 1, height: 0)).height
+            let whole = measure.sizeThatFits(in: NSSize(width: size.width + 1, height: .greatestFiniteMagnitude)).height
+            return "\(name) lines=\(Int((size.height / line).rounded())) cut=\(whole - size.height > line / 2 ? 1 : 0)"
+        }
+        return "share ticket \(label): " + lines.joined(separator: ", ")
     }
 }
 

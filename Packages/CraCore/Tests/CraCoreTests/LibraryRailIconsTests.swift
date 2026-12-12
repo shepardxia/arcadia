@@ -49,6 +49,23 @@ import Testing
         #expect(abs(p.frame(at: 0.4) - 7) < 1e-6)
     }
 
+    /// The view stops its display link when a frame's time is past the end, then draws that frame a moment
+    /// before that time: the icon rested on frame 34 of 35 (GitHub's virtual Mac, Nightly 48131039272).
+    @Test(arguments: LibraryRailIcon.allCases) func aFinishedSelectionRestsOnItsLastFrame(_ icon: LibraryRailIcon) {
+        var p = I.Player(icon)
+        p.selected(at: 10)
+        p.finish()
+        #expect(p.frame(at: 10 + p.duration - 1.0 / 60) == icon.selectionEnd)
+        #expect(p.isSettled(at: 10.1))
+        // Picked again, it plays again.
+        p.selected(at: 20)
+        #expect(p.frame(at: 20) == 1 && !p.isSettled(at: 20.1))
+        // Unpicked first, nothing finishes.
+        var q = I.Player(icon)
+        q.finish()
+        #expect(q.frame(at: 0) == 1)
+    }
+
     @Test func settlingPutsItAtRestAtOnce() {
         var p = I.Player(.downloads)
         p.selected(at: 0)
@@ -109,6 +126,18 @@ import Testing
         #expect(T.labelTop(tileHeight: 70) == 44.5)
         #expect(T.column(count: 6, height: 100, topInset: 44, bottomInset: 40).slot == 32)
         #expect(T.tooltipDelay == 0.45)
+    }
+
+    /// Arc 1.170's foot (AX frames): the back arrow 32 x 32 pt at x 8, 8 pt above the bottom, and the gift button at
+    /// x 73 on its row, 8 pt in from the 113 pt rail's right edge.
+    @Test func theGiftButtonSitsRightOfTheBackArrowAsArcs() {
+        typealias T = LibraryRailTile
+        #expect(T.backFrame(railHeight: 1000) == CGRect(x: 8, y: 960, width: 32, height: 32))
+        #expect(T.giftFrame(railHeight: 1000) == CGRect(x: 73, y: 960, width: 32, height: 32))
+        // A short window moves the row with the bottom, and the gift stays clear of the arrow and inside the rail.
+        let back = T.backFrame(railHeight: 300), gift = T.giftFrame(railHeight: 300)
+        #expect(gift.minY == back.minY && gift.minX > back.maxX)
+        #expect(gift.maxX + 8 == CGFloat(LibraryWidth.rail))
     }
 
     /// The icon's lines are the palette's maxContrastColor and its insides the cutoutColor: on a dark

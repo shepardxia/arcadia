@@ -1,8 +1,9 @@
 import Foundation
 
 /// The command bar's ranking pieces that need no store (SuggestionEngine, GitHub #617): how much a
-/// recent visit lifts a row, which switches count, and the empty bar's most recent tabs. At 5,000 tabs a
-/// keystroke built a Date() twice per matching tab and the empty bar sorted every tab to take seven.
+/// recent visit lifts a row, which switches count, the empty bar's most recent tabs, and the space the
+/// typed text names. At 5,000 tabs a keystroke built a Date() twice per matching tab and the empty bar
+/// sorted every tab to take seven.
 public enum CommandBarRanking {
     /// Switches to a tab this recent count towards its rank.
     public static let switchWindow: TimeInterval = 7 * 86400
@@ -32,12 +33,78 @@ public enum CommandBarRanking {
         top.reserveCapacity(count + 1)
         for item in items {
             let d = date(item)
-            if top.count == count, let last = top.last, d <= last.date { continue }
+            if top.count == count, let last = top.last, d.isAtOrBefore(last.date) { continue }
             // After the last one with a date at least as late: ties keep their order.
             let at = top.firstIndex { $0.date < d } ?? top.count
             top.insert((item, d), at: at)
             if top.count > count { top.removeLast() }
         }
         return top.map(\.item)
+    }
+
+    /// Which of the ranked `rows` goes above the typed search: the one whose space's name (`spaceTitle`, nil for a row
+    /// that switches to no space) the typed text `q` names (`namesSpace`). Arc lists "Focus on FINANCE" first for
+    /// "finan" and selects it, so Return goes to the space. With several, the exact name wins ("rndm": RNDM before
+    /// RNDM EU), then the shortest name, then the rank order. Nil for a single letter or an address ("localhost").
+    /// When the text ended in a space (`endsInSpace`), only a space whose name has each typed word whole counts, so "new "
+    /// finds New York and not News, whatever the order of the two.
+    public static func leadingSpace<T>(_ q: String, endsInSpace: Bool = false, in rows: some Sequence<T>, spaceTitle: (T) -> String?) -> Int? {
+        guard q.count >= 2, !TypedURL.looksLikeURL(q) else { return nil }
+        let typed = q.lowercased()
+        var best: (index: Int, exact: Bool, length: Int)?
+        for (i, row) in rows.enumerated() {
+            guard let name = spaceTitle(row)?.lowercased(), namesSpace(typed, name: name), !endsInSpace || namesWholeWords(typed, name: name) else { continue }
+            let exact = name == typed
+            if let b = best, b.exact || (!exact && b.length <= name.count) { continue }
+            best = (i, exact, name.count)
+        }
+        return best?.index
+    }
+
+    /// Whether the typed text `q` names the space called `name`, in any case: the whole name starts with it ("finan",
+    /// FINANCE), as in Arc, or each typed word starts a word of the name, in order, from its first word ("lo s" and
+    /// "lo spac ne", LONG SPACE NEME), past Arc. The match starts at the name's first word: a word from inside the name
+    /// ("proj", Side Projects; "space", LONG SPACE NEME) would take Return from a search that shares a word with the space.
+    public static func namesSpace(_ q: String, name: String) -> Bool {
+        let q = q.lowercased(), name = name.lowercased()
+        if name.hasPrefix(q) { return true }
+        let typed = CommandBarScore.Query(q).tokens.map(\.text)
+        let words = CommandBarScore.Key(title: name, url: "", host: "").words
+        return typed.count <= words.count && zip(typed, words).allSatisfy { $1.hasPrefix($0) }
+    }
+
+    /// The row the command bar lists first and selects.
+    public enum FirstRow: Equatable {
+        /// The space's "Focus on" row at this index of the ranked rows. The row that completed the text, if any, comes
+        /// next, then the typed row, and the field completes nothing, so Return goes to the space.
+        case space(Int)
+        /// The row at this index, which supplies the inline completion; the typed row comes next.
+        case completion(Int)
+        /// The command at the top of the ranked rows ("sett": Settings); the typed row comes next (Arc 1.171).
+        case command
+        /// The typed row.
+        case typed
+    }
+
+    /// What goes first in the command bar: `typed`, the text as typed, before the rest of the bar trims it; `space`,
+    /// `leadingSpace`'s row and its space's name; `completion`, the row whose address completes the text; `command`,
+    /// whether the top row is a command the text names. A space the text names goes before a completing address: with
+    /// spaces RNDM and RNDM EU and a tab on rndm-ad…, "rndm" put the tab first, completed the text to its address, and
+    /// left the space's row out of the five shown. A command the text names keeps the first row while nothing completes,
+    /// unless a space follows whole words of the name: Arc puts "Focus on RT" first for "rt ". "print " with a space
+    /// called Printing keeps Print first, as "print" only starts the name.
+    public static func firstRow(_ typed: String, space: (index: Int, name: String)?, completion: Int?, command: Bool) -> FirstRow {
+        let commandLeads = command && completion == nil
+        if let space, !commandLeads || typed.hasSuffix(" ") && namesWholeWords(typed, name: space.name) { return .space(space.index) }
+        if let completion { return .completion(completion) }
+        return command ? .command : .typed
+    }
+
+    /// Whether each typed word of `q` is the whole word of `name` in its place, from its first word, in any case:
+    /// "rndm eu" for RNDM EU, but not "new" for News or "rndm e" for RNDM EU.
+    static func namesWholeWords(_ q: String, name: String) -> Bool {
+        let typed = CommandBarScore.Key(title: q.lowercased(), url: "", host: "").words
+        let words = CommandBarScore.Key(title: name.lowercased(), url: "", host: "").words
+        return !typed.isEmpty && typed.count <= words.count && zip(typed, words).allSatisfy { $0 == $1 }
     }
 }

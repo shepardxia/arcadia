@@ -8,10 +8,10 @@ import Observation
 /// tab's address is `easel://<id>`; the easel itself is `Easels/<id>.json` in the data folder, with
 /// its pictures in `Easels/<id>/`.
 final class EaselBrowser: NativeBrowser {
-    /// Arc's Peek shows the canvas on #0B0B0B, where a tab shows the space's backdrop through it.
-    func usePeekLook() { canvas.layer?.backgroundColor = NSColor(white: 11.0 / 255, alpha: 1).cgColor }
+    /// Arc's Peek shows the canvas on #0B0B0B (white in Light, #1042), where a tab shows the space's backdrop through it.
+    func usePeekLook() { MainActor.assumeIsolated { canvas.peekLook = true } }
     /// In a tab again (Peek's ⤢): the veiled backdrop.
-    func usePageLook() { canvas.layer?.backgroundColor = NSColor(white: 0, alpha: 0.5).cgColor }
+    func usePageLook() { MainActor.assumeIsolated { canvas.peekLook = false } }
 
     private let canvas: EaselCanvasView
 
@@ -36,6 +36,8 @@ final class EaselBrowser: NativeBrowser {
                 guard let self else { return }
                 self.delegate?.browser(self, didChangeTitle: title)
             }
+            // The toolbar above takes the Easel's bar colour for the new appearance (#1042).
+            canvas.onAppearanceChange = { [weak self] in self?.probeBackgroundColor() }
         }
     }
 
@@ -55,8 +57,9 @@ final class EaselBrowser: NativeBrowser {
         // Arc's canvas is the window's backdrop under a 50 % black veil (#63614B over a gold
         // space's #C6BE96 sidebar): the card lets the backdrop through, the canvas veils it.
         delegate?.browser?(self, didReportBackgroundColor: "clear")
-        // A dark bar colour, so the toolbar's glyphs and address are light over the veil.
-        delegate?.browser(self, didReportThemeColor: "#1E1E1E")
+        // A dark bar colour, so the toolbar's glyphs and address are light over the veil; in Light a white one over
+        // Arc's white Easel (#1042).
+        delegate?.browser(self, didReportThemeColor: MainActor.assumeIsolated { EaselLook.tones.barColor })
     }
     override func close() {
         guard !isClosed else { return }
@@ -74,13 +77,13 @@ final class EaselBrowser: NativeBrowser {
 @MainActor
 enum EaselFiles {
     static var folder: URL {
-        let u = AppPaths.supportDir.appendingPathComponent("Easels", isDirectory: true)
+        let u = AppPaths.supportDir.appendingPathComponent(SettingsSync.easelsName, isDirectory: true)
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         return u
     }
     static func store(_ id: UUID) -> JSONStore<Easel> {
         _ = folder
-        return JSONStore<Easel>("Easels/\(id.uuidString).json", decoder: Easel.documentDecoder())
+        return JSONStore<Easel>("\(SettingsSync.easelsName)/\(id.uuidString).json", decoder: Easel.documentDecoder())
     }
     static func load(_ id: UUID) -> Easel { store(id).load(or: { Easel(id: id) }) }
 
@@ -89,25 +92,32 @@ enum EaselFiles {
     /// A canvas holds what its easel is now; its file follows 0.4 s after an edit (JSONStore.save)
     /// and is written over when the tab closes. So whatever reads or changes an easel that is open
     /// goes through its canvas.
-    private static var open: [UUID: NSHashTable<EaselCanvasView>] = [:]
+    private final class Open { weak var canvas: EaselCanvasView? }
+    private static var open: [UUID: [Open]] = [:]
 
     static func opened(_ canvas: EaselCanvasView) {
-        let id = canvas.document.id
-        let copies = open[id] ?? NSHashTable<EaselCanvasView>.weakObjects()
-        copies.add(canvas)
-        open[id] = copies
+        let entry = Open()
+        entry.canvas = canvas
+        open[canvas.document.id] = (open[canvas.document.id] ?? []).filter { $0.canvas != nil } + [entry]
     }
 
     static func closed(_ canvas: EaselCanvasView) {
         let id = canvas.document.id
-        open[id]?.remove(canvas)
-        if open[id]?.allObjects.isEmpty == true { open[id] = nil }
+        open[id]?.removeAll { $0.canvas == nil || $0.canvas === canvas }
+        if open[id]?.isEmpty == true { open[id] = nil }
     }
 
-    static func canvas(for id: UUID) -> EaselCanvasView? { open[id]?.anyObject }
+    /// Every canvas open, for cra://debug?easelLives=.
+    static var allCanvases: [EaselCanvasView] { open.values.flatMap { $0.compactMap(\.canvas) } }
+
+    /// Every canvas showing the easel, the one opened last at the end.
+    static func canvases(for id: UUID) -> [EaselCanvasView] { open[id]?.compactMap(\.canvas) ?? [] }
+
+    static func canvas(for id: UUID) -> EaselCanvasView? { canvases(for: id).last }
+
 
     static func propagate(_ document: Easel, from sender: EaselCanvasView) {
-        for canvas in open[document.id]?.allObjects ?? [] where canvas !== sender {
+        for canvas in canvases(for: document.id) where canvas !== sender {
             canvas.receive(document, editedAt: sender.editedAt)
         }
     }
@@ -124,6 +134,60 @@ enum EaselFiles {
 
     static func listChanged() { Changes.shared.count += 1 }
 
+    /// Sync's change to an easel open in a tab, made on each of its canvases: `change` gets what that canvas
+    /// shows and returns the easel it shows next, nil to delete it. False when no tab has it open, or it
+    /// was deleted here: that canvas saves nothing, so the service writes the file.
+    static func changeOpen(_ id: UUID, _ change: (Easel) -> Easel?) -> Bool {
+        let shown = canvases(for: id)
+        guard !deleted.contains(id), !shown.isEmpty else { return false }
+        for each in shown {
+            // Deleted on the other Mac (nil for every canvas): the closing canvases write nothing back;
+            // their tabs close with `closeTabs`.
+            guard let new = change(each.document) else { delete(id); return true }
+            if new != each.document { each.replace(with: new) }
+        }
+        return true
+    }
+
+    /// After sync changed the easels: Library lists them again, and one deleted here that a bundle
+    /// brought back (Import) saves again, its canvases still loaded (a Favorite) showing Import's copy.
+    static func synced() {
+        let back = deleted.filter { FileManager.default.fileExists(atPath: store($0).url.path) }
+        deleted.subtract(back)
+        for id in back {
+            let easel = load(id)
+            for canvas in canvases(for: id) { canvas.replace(with: easel) }
+        }
+        listChanged()
+    }
+
+    /// Easels deleted this session: a tab still closing must not write one back.
+    static var deleted: Set<UUID> = []
+
+    /// Runs the removal a second after a delete; a test runs it when it chooses.
+    static var afterDelete: (@escaping @MainActor @Sendable () -> Void) -> Void = {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: $0)
+    }
+
+    /// Deleting from Library ▸ Easels: the easel's file and its pictures.
+    static func delete(_ id: UUID) {
+        deleted.insert(id)
+        (canvas(for: id)?.store ?? store(id)).remove()
+        EaselFolder.remove(id, in: folder)
+        // An edit made just before is written 0.4 s later (JSONStore.save): remove what it writes too, unless Import or
+        // a drawing brought the easel back since.
+        afterDelete { if deleted.contains(id) { EaselFolder.remove(id, in: folder) } }
+        listChanged()
+    }
+
+    /// An easel going (Library ▸ Easels ▸ Delete, or deleted on another Mac): every tab showing it
+    /// closes through `close`, and none writes it back.
+    static func closeTabs(of id: UUID, in store: SidebarStore, close: (UUID) -> Void) {
+        deleted.insert(id)
+        let url = Easel(id: id).url
+        for tab in store.allTabs() where tab.tab?.url == url { close(tab.id) }
+    }
+
     /// Arc's capture menu ▸ Send To…: the capture added below what the easel holds. With `source`
     /// (the page it came from) it is a capture that can go live, else a plain picture.
     static func add(picture png: Data, to id: UUID, source: Easel.Capture? = nil) -> Bool {
@@ -139,6 +203,14 @@ enum EaselFiles {
         }
         easel.items.append(item)
         return saveCapture(item, in: easel)
+    }
+
+    /// File ▸ New Easel: an empty easel, on disk before its tab opens (a canvas writes none), so Library ▸ Easels lists it.
+    static func create() -> Easel {
+        let easel = Easel()
+        store(easel.id).saveNow(easel)
+        listChanged()
+        return easel
     }
 
     /// Arc's capture menu ▸ New Easel: an easel with the capture on it, under the title.
@@ -174,7 +246,7 @@ enum EaselFiles {
     }
 
     static func exportSource(_ selected: UUID?) -> EaselWebExport.Source {
-        .init(directory: folder, open: open.compactMapValues { $0.anyObject?.document }, deleted: deleted, selected: selected)
+        .init(directory: folder, open: open.compactMapValues { $0.compactMap(\.canvas).last?.document }, deleted: deleted, selected: selected)
     }
 
     /// Every easel on disk, newest edit first, for Library ▸ Easels.
@@ -188,8 +260,8 @@ enum EaselFiles {
             let live = canvas(for: e.id)
             return (e.id, live?.document.title ?? e.title, max(date, live?.editedAt ?? .distantPast))
         }
-        for (id, entry) in open where !deleted.contains(id) && !listed.contains(where: { $0.id == id }) {
-            if let canvas = entry.anyObject { listed.append((id, canvas.document.title, Date())) }
+        for id in open.keys where !deleted.contains(id) && !listed.contains(where: { $0.id == id }) {
+            if let canvas = canvas(for: id) { listed.append((id, canvas.document.title, Date())) }
         }
         return listed.sorted { $0.edited > $1.edited }
     }

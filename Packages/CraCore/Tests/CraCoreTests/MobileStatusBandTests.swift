@@ -3,6 +3,18 @@ import Testing
 
 /// The band behind the status bar over a page (#657).
 struct MobileStatusBandTests {
+    /// An incognito tab's band is the incognito bar's dark whatever the page, so its white status bar text and its
+    /// "Incognito" read on it.
+    @Test func anIncognitoTabsBandIsTheIncognitoBarsDark() {
+        let fill = MobileStatusBand.fill(themeColor: "#FFFFFF", underPage: "#FFFFFF", incognito: true)
+        #expect(fill == MobileStatusBand.incognitoFill)
+        #expect(MobileStatusBand.fill(themeColor: nil, underPage: nil, incognito: true) == MobileStatusBand.incognitoFill)
+        #expect(fill.map(MobileStatusBand.lightContent(fill:)) == true)
+        #expect(MobileStatusBand.height(safeTop: 62, incognito: false) == 62)
+        #expect(MobileStatusBand.height(safeTop: 62, incognito: true) == 84, "room for its word under the safe area")
+        #expect(MobileStatusBand.incognitoLabelRise == 13, "the word in the strip under the safe area, a little high")
+    }
+
     /// The page's theme-color, else its own background; the status bar's text reads on it; it is there
     /// only over a page shown full size.
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/657"))
@@ -34,5 +46,19 @@ struct MobileStatusBandTests {
     @Test func noBandOverAPageStillDrawingUnderItsCover() {
         #expect(!MobileStatusBand.shown(hasPage: true, switching: false, covered: true))
         #expect(MobileStatusBand.shown(hasPage: true, switching: false, covered: false))
+    }
+
+    /// The new tab drawer grown out of the bar pushes the page back onto black: white text over it, even over a
+    /// light page. On the home screen there is no page behind the drawer, only the light (or dark) home: the text
+    /// is the app's own, not white on the light first-run home.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1189"))
+    func theDrawerOverTheHomeScreenKeepsTheAppsOwnStatusBarText() {
+        #expect(MobileStatusBand.lightText(drawerFromBar: true, pageBehind: true, fill: "#FFFFFF") == true)
+        #expect(MobileStatusBand.lightText(drawerFromBar: true, pageBehind: true, fill: nil) == true)
+        #expect(MobileStatusBand.lightText(drawerFromBar: true, pageBehind: false, fill: nil) == nil,
+                "the first-run home: no page pushed back, the app's own text")
+        #expect(MobileStatusBand.lightText(drawerFromBar: false, pageBehind: false, fill: nil) == nil)
+        #expect(MobileStatusBand.lightText(drawerFromBar: false, pageBehind: true, fill: "#FFFFFF") == false)
+        #expect(MobileStatusBand.lightText(drawerFromBar: false, pageBehind: true, fill: "#1C1C1E") == true)
     }
 }

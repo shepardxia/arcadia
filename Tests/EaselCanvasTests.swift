@@ -109,6 +109,8 @@ enum EaselCanvasTests {
         severalItems()
         resizeLikeArc()
         fittedCanvas()
+        captureEditor()
+        makeSpace()
         window.close()
         print("Easel canvas: selection, movement, editing and deletion passed")
     }
@@ -251,6 +253,59 @@ enum EaselCanvasTests {
         print("Easel canvas: shapes resize from their edges, text boxes take a dragged width and keep it (#680)")
     }
 
+    // promise: #1059
+    /// Arc's space handle: the pointer at the canvas's left edge shows a line with the selection outline on what it would
+    /// move; dragging from there moves what the line crosses and what is below it, picks nothing, and undoes as one step.
+    @MainActor
+    static func makeSpace() {
+        let above = Easel.Item(kind: .rectangle, frame: .init(x: 300, y: 100, width: 100, height: 100))
+        let crossed = Easel.Item(kind: .ellipse, frame: .init(x: 300, y: 300, width: 100, height: 100))
+        let note = Easel.Item(kind: .text("Below", size: 18), frame: .init(x: 300, y: 500, width: 240, height: 27))
+        let sheet = EaselSheetView(document: Easel(items: [above, crossed, note]))
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 900, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = sheet
+        sheet.layoutSubtreeIfNeeded()
+        defer { window.close() }
+        var changes = 0
+        sheet.onChange = { _ in changes += 1 }
+        let field = sheet.subviews.compactMap { $0 as? NSTextField }.first { $0.identifier?.rawValue == note.id.uuidString }!
+        func event(_ type: NSEvent.EventType, _ p: NSPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: sheet.convert(p, to: nil), modifierFlags: [], timestamp: 1,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)!
+        }
+        func frame(_ id: UUID) -> Easel.Rect { sheet.document.items.first { $0.id == id }!.frame }
+
+        sheet.mouseMoved(with: event(.mouseMoved, NSPoint(x: 6, y: 350)))
+        precondition(sheet.spaceLine == 350, "the pointer at the left edge shows the line at its height")
+        sheet.mouseMoved(with: event(.mouseMoved, NSPoint(x: 120, y: 350)))
+        precondition(sheet.spaceLine == nil, "away from the edge, no line")
+
+        // Something picked first: the handle's drag picks nothing.
+        sheet.mouseDown(with: event(.leftMouseDown, NSPoint(x: 350, y: 150)))
+        sheet.mouseUp(with: event(.leftMouseUp, NSPoint(x: 350, y: 150)))
+        precondition(sheet.picked == [above.id])
+        sheet.mouseMoved(with: event(.mouseMoved, NSPoint(x: 6, y: 350)))
+        sheet.mouseDown(with: event(.leftMouseDown, NSPoint(x: 6, y: 350)))
+        precondition(sheet.picked.isEmpty, "nothing is picked while the handle moves")
+        sheet.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: 6, y: 380)))
+        sheet.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: 6, y: 410)))
+        precondition(sheet.spaceDrag?.now == 410 && sheet.spaceLine == nil, "while dragging, the handle follows and the line is gone")
+        precondition(frame(above.id) == above.frame, "what is above the line stays")
+        precondition(frame(crossed.id).y == 360 && frame(note.id).y == 560, "what the line crosses and what is below move by the drag")
+        precondition(field.frame.minY == 560, "a text box's field moves with it")
+        sheet.mouseUp(with: event(.leftMouseUp, NSPoint(x: 6, y: 410)))
+        precondition(changes == 1 && sheet.spaceDrag == nil, "the drag is saved once")
+        sheet.undo(nil)
+        precondition(frame(crossed.id).y == 300 && frame(note.id).y == 500, "one undo puts the room back")
+
+        // An ordinary drag elsewhere still moves just the item.
+        sheet.mouseDown(with: event(.leftMouseDown, NSPoint(x: 350, y: 150)))
+        sheet.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: 360, y: 150)))
+        sheet.mouseUp(with: event(.leftMouseUp, NSPoint(x: 360, y: 150)))
+        precondition(frame(above.id).x == 310 && frame(crossed.id).y == 300, "a drag on an item moves only it")
+    }
+
     // promise: #580
     /// Picking several items as on the rest of the Mac (#580): ⌘- and ⇧-click add and remove, a drag from
     /// empty canvas draws a box that picks what it touches, and the picked items move, snap, colour,
@@ -360,6 +415,53 @@ enum EaselCanvasTests {
         sheet.cut(nil)
         precondition(sheet.document.items.count == 3 && sheet.picked.isEmpty, "Cut removes every picked item")
         print("Easel canvas: several items picked, moved, layered, copied and deleted together (#580)")
+    }
+
+    /// Arc's image editor for a capture (Capture ▸ Edit, #851): the capture in a card in the middle at a point per
+    /// pixel, Easel's seven tools without Duplicate, and what is drawn on it goes into the capture, at its pixels, when
+    /// a click lands on the dark page around the card. Closing with nothing drawn hands back the capture as it was.
+    // promise: #851
+    @MainActor
+    static func captureEditor() {
+        let ctx = CGContext(data: nil, width: 400, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 300))
+        let capture = ctx.makeImage()!
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 1000, height: 800), styleMask: [.titled], backing: .buffered, defer: false)
+        func open() -> CaptureEditorView {
+            let editor = CaptureEditorView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800), image: capture)
+            window.contentView = NSView(frame: editor.frame)
+            window.contentView!.addSubview(editor)
+            editor.layoutSubtreeIfNeeded()
+            return editor
+        }
+        let editor = open()
+        precondition(editor.cardFrame == NSRect(x: 300, y: 250, width: 400, height: 300), "the capture is in the middle, a point per pixel")
+        precondition(!editor.toolbar.showsDuplicate && editor.toolbar.frame == NSRect(x: 12, y: 300 - 12 - 44, width: 272, height: 44),
+                     "Easel's seven tools at the card's bottom left")
+        precondition(editor.sheet.editsImage, "the sheet has no title over a capture")
+        editor.sheet.insert(Easel.Item(kind: .rectangle, frame: .init(x: 20, y: 20, width: 100, height: 80)))
+        var out: CGImage?
+        editor.onDone = { out = $0 }
+        // A click on the dark page around the card closes the editor.
+        let click = NSEvent.mouseEvent(with: .leftMouseDown, location: editor.convert(NSPoint(x: 10, y: 10), to: nil), modifierFlags: [],
+                                       timestamp: 1, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)!
+        editor.mouseDown(with: click)
+        guard let out else { preconditionFailure("a click beside the card closes the editor with the capture") }
+        precondition(out.width == 400 && out.height == 300 && editor.superview == nil, "the edited capture keeps its pixels and the editor goes")
+        let rep = NSBitmapImageRep(cgImage: out)
+        let inside = rep.colorAt(x: 70, y: 60)!.usingColorSpace(.deviceRGB)!, outside = rep.colorAt(x: 300, y: 250)!.usingColorSpace(.deviceRGB)!
+        precondition(abs(inside.redComponent - 1) + abs(inside.greenComponent - 1) + abs(inside.blueComponent - 1) > 0.2,
+                     "the rectangle is drawn into the capture")
+        precondition(outside.redComponent > 0.98 && outside.greenComponent > 0.98 && outside.blueComponent > 0.98, "the rest of the capture is as taken")
+        let untouched = open()
+        var back: CGImage?
+        untouched.onDone = { back = $0 }
+        untouched.finish()
+        precondition(back === capture, "with nothing drawn the capture comes back as it was")
+        window.close()
+        print("Easel canvas: Capture ▸ Edit draws on the capture as Arc's editor does (#851)")
     }
 
     /// Every kind of item drawn as Arc draws it (pixels checked), the picker's colours, the canvas menu,
@@ -615,6 +717,19 @@ enum EaselCanvasTests {
         _ = sheet.pick(index: before - 1)
         sheet.deleteSelected()
         precondition(!sheet.document.items.contains { if case .link = $0.kind { return true }; return false }, "the link card deletes")
+
+        // A page read after the easel was deleted fills nothing in, so it can't make the easel again.
+        var late: ((EaselLinkMetadata?, Data?, Data?) -> Void)?
+        EaselHooks.fetchLink = { _, done in late = done }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("https://example.com/late", forType: .string)
+        sheet.paste(nil)
+        let deletedEasel = sheet.document
+        EaselFiles.deleted.insert(deletedEasel.id)
+        late?(EaselLinkMetadata(title: "Late post", summary: "Text"), nil, nil)
+        EaselFiles.deleted.remove(deletedEasel.id)
+        precondition(sheet.document == deletedEasel, "a page read after the easel was deleted changes nothing")
+        sheet.deleteSelected()
 
         // Alignment guides: a move that ends 4 pt off another item's left edge lines up with it.
         let other = sheet.document.items.first { $0.id == rect.id }!

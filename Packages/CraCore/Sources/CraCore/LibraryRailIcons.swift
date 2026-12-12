@@ -173,6 +173,7 @@ public enum LibraryRailIcons {
     public struct Player: Equatable, Sendable {
         public let icon: LibraryRailIcon
         private var start = -Double.infinity
+        private var finished = false
 
         public init(_ icon: LibraryRailIcon) { self.icon = icon }
 
@@ -181,16 +182,23 @@ public enum LibraryRailIcons {
 
         public func frame(at time: Double) -> Double {
             guard start.isFinite else { return LibraryRailIcons.hoverStart }
+            if finished { return icon.selectionEnd }
             return min(icon.selectionEnd, LibraryRailIcons.hoverStart + max(0, time - start) * LibraryRailIcons.frameRate)
         }
 
-        public func isSettled(at time: Double) -> Bool { !start.isFinite || time - start >= duration }
+        public func isSettled(at time: Double) -> Bool { finished || !start.isFinite || time - start >= duration }
 
         /// The page was picked.
-        public mutating func selected(at time: Double) { start = time }
+        public mutating func selected(at time: Double) { start = time; finished = false }
+
+        /// The selection played to its end (the display link's last frame was due at or after it): it stays on
+        /// selection-end from here, whatever the clock says. The view draws that last frame a moment before
+        /// the time the link gave it, which put the icon to rest one frame short (34 of 35 on GitHub's
+        /// virtual Mac, Nightly 48131039272).
+        public mutating func finish() { if start.isFinite { finished = true } }
 
         /// Takes its rest at once: with Reduce Motion, and when the icon leaves its window.
-        public mutating func settle() { start = -.infinity }
+        public mutating func settle() { start = -.infinity; finished = false }
     }
 
     // MARK: Drawing
@@ -566,6 +574,23 @@ public enum LibraryRailTile {
         let group = slot * (n - 1) + tile
         let top = max(topInset, (height - bottomInset - group) / 2)
         return Column(top: top, slot: slot, tileHeight: tile, showsLabel: slot > labelSlotFloor)
+    }
+
+    /// The rail's foot (Arc 1.170, AX frames, 27 Oct 2026): the back arrow, 32 × 32 pt at x 8 and 8 pt above the
+    /// bottom, leaves the Library; the gift button at x 73, the arrow's place mirrored against the 113 pt rail, opens
+    /// Share Cra with a Friend where Arc's opens "Share Arc with a friend".
+    public static let footButton: CGFloat = 32
+    public static let footInset: CGFloat = 8
+
+    /// The back arrow in a rail `railHeight` tall, from the rail's top-left.
+    public static func backFrame(railHeight: CGFloat) -> CGRect {
+        CGRect(x: footInset, y: railHeight - footInset - footButton, width: footButton, height: footButton)
+    }
+
+    /// The gift button: on the back arrow's row, as far in from the rail's right edge as the arrow is from its left.
+    public static func giftFrame(railHeight: CGFloat) -> CGRect {
+        CGRect(x: CGFloat(LibraryWidth.rail) - footInset - footButton, y: railHeight - footInset - footButton,
+               width: footButton, height: footButton)
     }
 
     /// The sidebar's ink is the system's label colour: white on a dark theme and black on a light one,

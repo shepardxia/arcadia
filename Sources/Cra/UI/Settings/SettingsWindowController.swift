@@ -8,6 +8,9 @@ struct SettingsActions {
     var openURL: (String) -> Void = { _ in }
     /// A page in a space on that profile (nil is Default), e.g. its chrome://settings/languages.
     var openProfilePage: (String, UUID?) -> Void = { _, _ in }
+    /// Extensions ▸ Install from .crx File…: the package to Chrome's installer through chrome://extensions; a message
+    /// back for a file that isn't a current package (#1065).
+    var installCrx: (URL) -> String? = { _ in nil }
     var exportDiagnostics: () -> Void = {}
     var newProfile: () -> Void = {}
     /// Advanced ▸ Reset Translated-site Prompts (Arc): the translate choices of every profile are forgotten.
@@ -36,6 +39,7 @@ extension SettingsTab {
         case .advanced: return "slider.horizontal.3"
         case .privacy: return "hand.raised"
         case .extensions: return "puzzlepiece.extension"
+        case .agents: return "sparkles"
         case .additional: return "gearshape"
         }
     }
@@ -60,6 +64,37 @@ final class SettingsNavigation {
 
     /// The action Shortcuts opens on: Use Both's toast's "Edit the shortcut" (#374).
     var shortcut: String?
+    /// The first tab's Share Cra with a Friend sheet is up.
+    var sharing = false
+
+    // Search (Discussion #1089, not in Arc): the field takes the tabs' place and the results the pane's.
+    var searching = false
+    var query = ""
+    /// The result ↓ ↑ moved to, which Return picks.
+    var selection = 0
+    /// The row a picked result went to: its pane scrolls to it and lights it for a moment.
+    private(set) var highlight: String?
+    private var highlightGeneration = 0
+
+    func startSearch() { searching = true }
+    func endSearch() {
+        searching = false
+        query = ""
+    }
+
+    /// A result picked: its tab, scrolled to the row (or its section) and lit for a moment.
+    func reveal(_ entry: SettingsEntry) {
+        endSearch()
+        show(entry.tab)
+        highlight = entry.target
+        highlightGeneration += 1
+        let generation = highlightGeneration
+        CraLog.note("settings search: showed \(entry.tab.rawValue), lit \(entry.target ?? "nothing")")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+            guard let self, self.highlightGeneration == generation else { return }
+            self.highlight = nil
+        }
+    }
     var profileSelection: UUID?
     var maxProfile: UUID?
     var showChatGPT = 0
@@ -97,7 +132,23 @@ final class SettingsWindowController: NSWindowController {
         nav.shortcut = action
         nav.show(.shortcuts)
     }
+    /// The first tab with its Share Cra with a Friend sheet up, as the card's Share Cra button opens it.
+    func showShareCra() {
+        nav.show(.sync)
+        nav.sharing = true
+    }
     var debugPane: String { nav.tab.rawValue }
+
+    /// `cra://debug?settingsSearch=<query>[&pick=<n>]` (#1089): the query typed into the search, what it found,
+    /// and with `pick` the nth result picked, as a click on it does.
+    func debugSearch(_ query: String, pick: Int?) {
+        nav.startSearch()
+        nav.query = query
+        let found = SettingsSearch.results(for: query)
+        CraLog.note("settings search: \"\(query)\" found \(found.count)" +
+                    (found.first.map { ", first \($0.tab.rawValue) / \($0.title)" } ?? ""))
+        if let pick, found.indices.contains(pick - 1) { nav.reveal(found[pick - 1]) }
+    }
     func didShow() { nav.didShow() }
     /// Arc opens Settings on its first tab each time it is opened, not on the one used last.
     func showFirstTabIfClosed(profile: UUID?) {
@@ -143,6 +194,14 @@ final class SettingsWindowController: NSWindowController {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 }
 
+/// Takes neither the keyboard nor main while Cra comes forward for a press on Picture in Picture's window, as the
+/// browser windows do (#1411): AppKit raised it then, over the app the user was in. The covered one is out of sight
+/// meanwhile (BrowserWindowsBehind); this keeps AppKit from picking one that isn't, such as one on another Space.
+final class SettingsWindow: NSWindow {
+    override var canBecomeKey: Bool { !CraWindow.stayBehindWhileComingForward && super.canBecomeKey }
+    override var canBecomeMain: Bool { !CraWindow.stayBehindWhileComingForward && super.canBecomeMain }
+}
+
 private final class SettingsHostingController<Content: View>: NSHostingController<Content> {
     override func viewDidLayout() {
         super.viewDidLayout()
@@ -180,12 +239,29 @@ struct SettingsRoot: View {
                 .clipped()
         }
         .background(Color.settingsWindow)
+        .environment(\.settingsHighlight, nav.highlight)
         // Arc's title, the tab's name, centred and dimmed in the title bar (the system's would sit beside the buttons).
         .overlay(alignment: .top) {
-            Text(nav.tab.title(fullName: NSFullUserName())).font(.system(size: 13, weight: .bold))
+            Text(nav.searching ? "Search Settings" : nav.tab.title(fullName: NSFullUserName()))
+                .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(Color(white: scheme == .dark ? 163 / 255 : 89 / 255))
                 .frame(height: 30)
                 .allowsHitTesting(false)
+        }
+        // Search (#1089, Cra's own, Victor's pick of three on 2 Dec): a magnifier at the title bar's right end, and
+        // ⌘F, put the field in the tabs' place; again, or Esc, puts the tabs back.
+        .overlay(alignment: .topTrailing) {
+            Button { nav.searching ? nav.endSearch() : nav.startSearch() } label: {
+                Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(nav.searching ? Color.settingsBlue : Color.secondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut("f", modifiers: .command)
+            .help("Search Settings (⌘F)")
+            .accessibilityLabel("Search Settings")
+            .padding(.trailing, 8)
         }
         .ignoresSafeArea(.container, edges: .top)
         .onChange(of: nav.tab) { _, tab in titleChanged(tab) }
@@ -201,27 +277,10 @@ struct SettingsRoot: View {
         case .shortcuts: ShortcutsPane(nav: nav, actions: actions)
         case .icon: IconPane()
         case .advanced: AdvancedPane(actions: actions, nav: nav)
-        case .additional:
-            SettingsCardPane {
-                SettingsCard {
-                    SettingsCardRow { Text("Privacy") } trailing: { Button("Privacy Settings…") { nav.show(.privacy) } }
-                    SettingsCardDivider()
-                    SettingsCardRow { Text("Extensions") } trailing: { Button("Extension Settings…") { nav.show(.extensions) } }
-                }
-                DisclosureGroup("More app icons") {
-                    IconPane(additional: true).settingsNested()
-                }
-                .padding(.top, 14)
-                AdditionalProfileSettings(nav: nav, actions: actions).padding(.top, 14)
-                SystemIntegrationSettings()
-                TabsPane().settingsNested().padding(.top, 20)
-                AdditionalLinkSettings()
-                AdditionalBrowserSettings(actions: actions)
-                SettingsHeader("Performance").padding(.top, 20)
-                PerformancePane(nav: nav, actions: actions).settingsNested()
-            }
+        case .additional: AdditionalSettingsPane(nav: nav, actions: actions)
         case .privacy: PrivacyPane(actions: actions)
         case .extensions: ExtensionsPane(actions: actions)
+        case .agents: AgentsPane(actions: actions)
         }
     }
 }
@@ -321,5 +380,132 @@ private struct SettingsTabButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel(tab.title(fullName: NSFullUserName()))
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// The search field in the tabs' place (#1089): focused when it opens, Esc closes it, ↓ ↑ and Return pick.
+private struct SettingsSearchField: View {
+    @Bindable var nav: SettingsNavigation
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search every setting", text: $nav.query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .focused($focused)
+                .onSubmit { if let first = nav.selectedResult { nav.reveal(first) } }
+                .onKeyPress(.downArrow) { nav.moveSelection(1); return .handled }
+                .onKeyPress(.upArrow) { nav.moveSelection(-1); return .handled }
+                .onExitCommand { nav.endSearch() }
+            if !nav.query.isEmpty {
+                Button { nav.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear")
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(width: 360, height: 30)
+        .background(RoundedRectangle(cornerRadius: SettingsMetrics.tabCorner, style: .continuous)
+            .fill(Color(nsColor: SettingsPalette.card)))
+        .overlay(RoundedRectangle(cornerRadius: SettingsMetrics.tabCorner, style: .continuous)
+            .strokeBorder(Color.settingsHairline, lineWidth: 1))
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8)
+        .onAppear {
+            // Let the new field join the window before asking it to take keyboard input.
+            DispatchQueue.main.async { focused = true }
+        }
+    }
+}
+
+extension SettingsNavigation {
+    var results: [SettingsEntry] { SettingsSearch.results(for: query) }
+    var selectedResult: SettingsEntry? {
+        let r = results
+        return r.indices.contains(selection) ? r[selection] : r.first
+    }
+    func moveSelection(_ by: Int) {
+        let count = results.count
+        guard count > 0 else { return }
+        selection = min(max(0, selection + by), count - 1)
+    }
+}
+
+/// What the query finds, in the pane's place: each row's tab glyph, its name, and where it is.
+private struct SettingsSearchResults: View {
+    let nav: SettingsNavigation
+
+    var body: some View {
+        let results = nav.results
+        Group {
+            if nav.query.trimmingCharacters(in: .whitespaces).isEmpty {
+                hint("Type what you’re looking for: a setting, a switch or a tab.")
+            } else if results.isEmpty {
+                hint("No settings match “\(nav.query)”.")
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(Array(results.enumerated()), id: \.offset) { i, entry in
+                                SettingsSearchRow(entry: entry, selected: i == min(nav.selection, results.count - 1)) {
+                                    nav.reveal(entry)
+                                }
+                                .id(i)
+                            }
+                        }
+                        .padding(.horizontal, SettingsMetrics.paneInset - 10)
+                        .padding(.vertical, SettingsMetrics.paneTop)
+                    }
+                    .onChange(of: nav.selection) { _, i in proxy.scrollTo(i) }
+                }
+            }
+        }
+        .onChange(of: nav.query) { _, _ in nav.selection = 0 }
+    }
+
+    private func hint(_ text: String) -> some View {
+        Text(text).font(.system(size: 13)).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.top, 40)
+    }
+}
+
+private struct SettingsSearchRow: View {
+    let entry: SettingsEntry
+    let selected: Bool
+    let pick: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: pick) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: entry.tab.symbol).font(.system(size: 14))
+                    .foregroundStyle(Color.settingsBlue)
+                    .frame(width: 22, height: 18)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.title).font(.system(size: 13))
+                    Text(place).font(.system(size: 11)).foregroundStyle(.secondary)
+                    if !entry.detail.isEmpty {
+                        Text(entry.detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: SettingsMetrics.cardCorner, style: .continuous)
+                .fill(Color.settingsBlue.opacity(selected ? 0.16 : hovered ? 0.08 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+    }
+
+    /// "Links ▸ Peek": the tab, and the section when there is one.
+    private var place: String {
+        let tab = entry.tab.title(fullName: NSFullUserName())
+        return entry.section.isEmpty ? tab : "\(tab) ▸ \(entry.section)"
     }
 }

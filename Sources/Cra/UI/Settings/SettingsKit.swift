@@ -180,6 +180,7 @@ struct SettingsHeader: View {
         Text(text).font(.system(size: 11)).foregroundStyle(.secondary)
             .padding(.leading, SettingsMetrics.cardRowInset)
             .padding(.bottom, 6)
+            .settingsSearchTarget(text)
     }
 }
 
@@ -259,6 +260,7 @@ struct SettingsFeatureRow<Picture: View, Trailing: View, Below: View>: View {
         }
         .padding(.horizontal, SettingsMetrics.cardRowInset)
         .padding(.vertical, hasPicture ? 10 : 9)
+        .settingsSearchTarget(title)
     }
 }
 
@@ -387,7 +389,7 @@ struct SettingsCardPane<Content: View>: View {
             VStack(alignment: .leading, spacing: 0) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            ScrollView(.vertical) {
+            SettingsScrollView {
                 VStack(alignment: .leading, spacing: 0) { content }
                     .padding(.horizontal, SettingsMetrics.paneInset)
                     .padding(.top, SettingsMetrics.paneTop)
@@ -424,6 +426,7 @@ struct SettingsSwitchLine<Note: View>: View {
                 .toggleStyle(.arcSwitch).labelsHidden()
                 .disabled(!enabled).opacity(enabled ? 1 : 0.5)
         }
+        .settingsSearchTarget(title)
     }
 }
 
@@ -506,6 +509,7 @@ struct SettingsTileRow: View {
         } trailing: {
             Toggle(title, isOn: $isOn).toggleStyle(.arcSwitch).labelsHidden()
         }
+        .settingsSearchTarget(title)
     }
 }
 
@@ -516,13 +520,42 @@ struct SettingsMarginSlider: View {
     var enabled = true
 
     var body: some View {
+        SettingsPointsSlider("Margin", value: $margin, range: PageMargin.range, clamp: PageMargin.clamped,
+                             enabled: enabled, disabledValue: 0)
+    }
+}
+
+/// A slider in whole points with its value beside it: Settings ▸ Pages ▸ Margin, Settings ▸ Tabs ▸ Tab height and
+/// Text size. What it shows and sets is `clamp`ed, so a stored value outside `range` shows as the nearest one.
+struct SettingsPointsSlider: View {
+    let label: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let clamp: (Double) -> Double
+    var enabled = true
+    /// What it reads while greyed (Margin: Edge to edge's 0 pt).
+    var disabledValue: Double?
+    /// After the number: points, or nothing for a count (Favorites per row).
+    var unit = "pt"
+
+    init(_ label: String, value: Binding<Double>, range: ClosedRange<Double>, clamp: @escaping (Double) -> Double,
+         enabled: Bool = true, disabledValue: Double? = nil, unit: String = "pt") {
+        self.unit = unit
+        self.label = label
+        self._value = value
+        self.range = range
+        self.clamp = clamp
+        self.enabled = enabled
+        self.disabledValue = disabledValue
+    }
+
+    var body: some View {
         HStack(spacing: 8) {
-            Slider(value: Binding(get: { PageMargin.clamped(margin) }, set: { margin = PageMargin.clamped($0) }),
-                   in: PageMargin.range, step: 1) { Text("Margin") }
+            Slider(value: Binding(get: { clamp(value) }, set: { value = clamp($0) }), in: range, step: 1) { Text(label) }
                 .labelsHidden()
                 .controlSize(.small)
                 .frame(width: 120)
-            Text(enabled ? "\(Int(PageMargin.clamped(margin))) pt" : "0 pt")
+            Text("\(Int(enabled ? clamp(value) : disabledValue ?? clamp(value)))\(unit.isEmpty ? "" : " \(unit)")")
                 .font(.system(size: 11).monospacedDigit())
                 .foregroundStyle(.secondary)
                 .frame(width: 32, alignment: .trailing)
@@ -530,5 +563,64 @@ struct SettingsMarginSlider: View {
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.5)
         .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - Search (Discussion #1089)
+
+private struct SettingsHighlightKey: EnvironmentKey { static let defaultValue: String? = nil }
+
+extension EnvironmentValues {
+    /// The title of the row a Settings search picked: its pane scrolls to it and lights it for a moment.
+    var settingsHighlight: String? {
+        get { self[SettingsHighlightKey.self] }
+        set { self[SettingsHighlightKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// A row Settings search can go to by its title (SettingsEntry.target): its pane's scroll view finds it by
+    /// this anchor, and it lights up while it is the one picked.
+    func settingsSearchTarget(_ title: String) -> some View { modifier(SettingsSearchTarget(title: title)) }
+}
+
+/// What a row's anchor in its pane's scroll view is called (SwiftUI `.id`), so a picked result can be scrolled to.
+private func settingsSearchAnchor(_ title: String) -> String { "settings-row:" + title }
+
+private struct SettingsSearchTarget: ViewModifier {
+    let title: String
+    @Environment(\.settingsHighlight) private var highlight
+
+    func body(content: Content) -> some View {
+        let lit = highlight == title
+        content
+            .background {
+                RoundedRectangle(cornerRadius: SettingsMetrics.cardCorner, style: .continuous)
+                    .fill(Color.settingsBlue.opacity(lit ? 0.18 : 0))
+                    .animation(.easeOut(duration: lit ? 0.15 : 0.6), value: lit)
+            }
+            .id(settingsSearchAnchor(title))
+    }
+}
+
+/// A pane's vertical scroll view that brings the row a Settings search picked into view.
+struct SettingsScrollView<Content: View>: View {
+    @ViewBuilder let content: Content
+    @Environment(\.settingsHighlight) private var highlight
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) { content }
+                .onAppear { reveal(proxy) }
+                .onChange(of: highlight) { _, _ in reveal(proxy) }
+        }
+    }
+
+    private func reveal(_ proxy: ScrollViewProxy) {
+        guard let highlight else { return }
+        // After the pane has laid out its rows: a tab switch and the scroll come in one go otherwise.
+        DispatchQueue.main.async {
+            withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(settingsSearchAnchor(highlight), anchor: .center) }
+        }
     }
 }

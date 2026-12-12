@@ -13,6 +13,7 @@ enum KeyBindingsTests {
 
     @MainActor
     static func main() {
+        recordedDeleteShortcuts()
         recordedShortcuts()
         let registry = KeyBindingRegistry.shared
         let builtIn = registry.actions.count
@@ -47,9 +48,94 @@ enum KeyBindingsTests {
         expect(registry.actions.count == builtIn && registry.action(github.id) == nil, "a disabled plugin's command goes")
 
         priorities(registry, file: file)
+        openPasswordsKey(registry)
+        siteDataKey(registry)
+        newGroupWithTabKey(registry)
+        newTabInGroupKey(registry)
+        notifyMeCommand(registry)
 
         print("Key bindings: \(checks) checks, \(failures) failed")
         exit(failures == 0 ? 0 : 1)
+    }
+
+    /// Notify Me's command has no menu item and no shortcut of its own and the words people reach for.
+    /// Whether it shows is the app's (PageWatchCommand), not the registry's.
+    @MainActor
+    static func notifyMeCommand(_ registry: KeyBindingRegistry) {
+        let action = registry.action("notifyMe")
+        expect(action?.name == "Notify Me When This Page Changes…", "Notify Me has its command")
+        expect(action?.section == MenuSection.none && action?.shortcuts.isEmpty == true, "without a menu item or a shortcut")
+        expect(["notify", "watch", "monitor"].allSatisfy { action?.triggers.contains($0) == true }, "found by notify, watch and monitor")
+        expect(action?.symbol == "bell.badge" && action?.inCommandBar == true, "with a bell in the command bar")
+    }
+
+    // promise: #905
+    /// Open Passwords has ⌥⌘P of its own (#905), and no other built-in command takes that chord.
+    @MainActor
+    static func openPasswordsKey(_ registry: KeyBindingRegistry) {
+        let chord = Shortcut("p", [.command, .option])
+        expect(registry.action("openPasswords")?.shortcuts == [chord], "Open Passwords is ⌥⌘P")
+        let others = registry.actions.filter { $0.id != "openPasswords" && $0.shortcuts.contains(chord) }.map(\.id)
+        expect(others.isEmpty, "no other command is ⌥⌘P: \(others)")
+    }
+
+    /// Open folders on cards: New Group with Tab has no key of its own, as Dia's ⌃⌘N is Arc's Blank Window in Cra, and ⌃⌘N
+    /// stays Blank Window's alone. A person gives New Group with Tab a key in Settings ▸ Shortcuts.
+    @MainActor
+    static func newGroupWithTabKey(_ registry: KeyBindingRegistry) {
+        let blankWindow = Shortcut("n", [.command, .control])
+        expect(registry.action("newGroupWithTab")?.shortcuts == [], "New Group with Tab is a command with no default shortcut")
+        expect(registry.action("newBlankWindow")?.shortcuts == [blankWindow], "Blank Window is ⌃⌘N")
+        let others = registry.actions.filter { $0.id != "newBlankWindow" && $0.shortcuts.contains(blankWindow) }.map(\.id)
+        expect(others.isEmpty, "no other command is ⌃⌘N: \(others)")
+        let chord = Shortcut("g", [.command, .control])
+        registry.setShortcuts([chord], for: "newGroupWithTab")
+        expect(registry.action("newGroupWithTab")?.shortcuts == [chord], "New Group with Tab takes a shortcut when one is set")
+        registry.resetShortcuts(for: "newGroupWithTab")
+        expect(registry.action("newGroupWithTab")?.shortcuts == [], "and goes back to none on reset")
+    }
+
+    /// Open folders on cards: New Tab in Group is Dia's ⌥⌘T, which no other built-in command has. The key runs it only
+    /// while cards are on (TabGroupEdits.offers): with them off ⌥⌘T matches no command and goes to the page, as before, and
+    /// so does a key a person gave New Group with Tab.
+    @MainActor
+    static func newTabInGroupKey(_ registry: KeyBindingRegistry) {
+        let chord = Shortcut("t", [.command, .option])
+        expect(registry.action("newTabInGroup")?.shortcuts == [chord], "New Tab in Group is ⌥⌘T")
+        let others = registry.actions.filter { $0.id != "newTabInGroup" && $0.shortcuts.contains(chord) }.map(\.id)
+        expect(others.isEmpty, "no other command is ⌥⌘T: \(others)")
+        func press(_ key: String, _ code: UInt16, _ mods: NSEvent.ModifierFlags) -> NSEvent? {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: 0, windowNumber: 0, context: nil,
+                             characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)
+        }
+        guard let optionCommandT = press("t", 17, [.command, .option]), let controlCommandG = press("g", 5, [.command, .control]) else {
+            return expect(false, "set up: key events")
+        }
+        let group = Shortcut("g", [.command, .control])
+        registry.setShortcuts([group], for: "newGroupWithTab")
+        defer {
+            registry.resetShortcuts(for: "newGroupWithTab")
+            registry.offers = { _ in true }
+        }
+        registry.offers = { TabGroupEdits.offers(action: $0, cards: true) }
+        expect(registry.action(for: optionCommandT)?.id == "newTabInGroup", "on cards ⌥⌘T runs New Tab in Group")
+        expect(registry.action(for: controlCommandG)?.id == "newGroupWithTab", "and a key given New Group with Tab runs it")
+        registry.offers = { TabGroupEdits.offers(action: $0, cards: false) }
+        expect(registry.action(for: optionCommandT) == nil, "with cards off ⌥⌘T runs nothing of Cra's")
+        expect(registry.action(for: controlCommandG) == nil, "nor does the key given New Group with Tab")
+        expect(registry.action("newTabInGroup") != nil, "the command is still in the list, for Settings to hide")
+    }
+
+    /// Clear Site Data and Refresh has no key of its own, so it can't clash with a hyper-key setup, and takes
+    /// one from Settings ▸ Shortcuts like any other command (Discussion #518).
+    @MainActor
+    static func siteDataKey(_ registry: KeyBindingRegistry) {
+        expect(registry.action("clearSiteData")?.shortcuts == [], "Clear Site Data and Refresh has no default shortcut")
+        let chord = Shortcut("r", [.command, .option, .shift])
+        registry.setShortcuts([chord], for: "clearSiteData")
+        expect(registry.action("clearSiteData")?.shortcuts == [chord], "Clear Site Data and Refresh takes ⌥⇧⌘R when it's set")
+        registry.resetShortcuts(for: "clearSiteData")
+        expect(registry.action("clearSiteData")?.shortcuts == [], "and goes back to none on reset")
     }
 
     /// Who gets a shortcut's keys, Cra or the page (#374): today's split until the user picks, a pick
@@ -73,6 +159,35 @@ enum KeyBindingsTests {
         registry.setPriority(.preferWebsites, for: "find")
         expect(!registry.isOverridden("find"), "picking the default again leaves nothing to reset")
         registry.resetOverrides()
+    }
+
+    // promise: #1360
+    @MainActor
+    static func recordedDeleteShortcuts() {
+        let shifted: NSEvent.ModifierFlags = [.command, .shift]
+        let cases: [(UInt16, String, String, String)] = [
+            (51, "\u{7F}", Shortcut.delete, "⇧⌘⌫"),
+            (117, "\u{F728}", Shortcut.forwardDelete, "⇧⌘⌦"),
+        ]
+        for (code, chars, key, display) in cases {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shifted,
+                                        timestamp: 0, windowNumber: 0, context: nil, characters: chars,
+                                        charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
+            expect(Shortcut.recordingStep(keyCode: event.keyCode, modifiers: event.modifierFlags.rawValue) == .record,
+                   "\(display) records instead of clearing")
+            let shortcut = Shortcut.from(event: event)
+            expect(shortcut == KeyChord(key: key, modifiers: shifted.rawValue), "record \(display)")
+            guard let shortcut else { continue }
+            expect(shortcut.matches(event), "\(display) matches its original press")
+            let saved = try! JSONEncoder().encode(shortcut)
+            expect(try! JSONDecoder().decode(Shortcut.self, from: saved) == shortcut, "\(display) survives saving")
+            expect(shortcut.display == display, "show \(display)")
+        }
+        let plain = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                    timestamp: 0, windowNumber: 0, context: nil, characters: "\u{7F}",
+                                    charactersIgnoringModifiers: "\u{7F}", isARepeat: false, keyCode: 51)!
+        expect(Shortcut.recordingStep(keyCode: plain.keyCode, modifiers: plain.modifierFlags.rawValue) == .clear,
+               "plain ⌫ still clears")
     }
 
     @MainActor

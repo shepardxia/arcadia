@@ -1,16 +1,20 @@
 import SwiftUI
 
 /// Arc's Links tab (Arc 1.172.2, GitHub #372): a picture band, a line on Little Windows and the switches that open
-/// one, a rule, a line on Peek and its switches, a rule, and "Choose where links open" with Air Traffic Control….
-/// Additional fork-specific controls live under Advanced.
+/// one, a rule, a line on Peek and its switches, a rule, and "Choose where links open" with Air Traffic Control…. Cra
+/// puts Air Traffic Control first, under the picture band.
+/// Additional fork-specific controls live under Advanced. Every switch has
+/// a picture of what it does, as the Tabs section's do (Victor, 30 Nov 2026; Pictures/LinksPictures.swift).
 struct LinksPane: View {
     @Environment(SidebarStore.self) private var store
     @Environment(\.colorScheme) private var scheme
     @State private var showsAirTrafficControl = false
+    @State private var showsLinkHandlers = false
+    @State private var showsApps = false
 
     var body: some View {
         @Bindable var store = store
-        ScrollView(.vertical) {
+        SettingsScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Image(nsImage: SettingsArtwork.linksHeader)
                     .resizable().frame(height: 135)
@@ -20,8 +24,48 @@ struct LinksPane: View {
                     SettingsBlurb("Little Arc is a smaller, simpler Arc window. It’s perfect for quick lookups and reading funny tweets your friends send you.")
                         .padding(.top, 24)
                     SettingsCard {
+                        SettingsCardRow {
+                            Text("Choose where links open inside Cra.").font(.system(size: 13))
+                                .help(routesDetail)
+                        } trailing: {
+                            Button("Air Traffic Control…") { showsAirTrafficControl = true }
+                        }
+                        SettingsCardDivider()
+                        // Not in Arc (GitHub #1103): the sites a profile let open email and other links.
+                        SettingsPlainRow("Websites that open links",
+                                         detail: "Sites like Gmail that you let open email and other links, instead of an app on your Mac.") {
+                            Button("Websites…") { showsLinkHandlers = true }
+                        }
+                        SettingsCardDivider()
+                        // Not in Arc (Discussion #470): sites installed with File ▸ Install Page as App….
+                        SettingsPlainRow("Sites installed as apps",
+                                         detail: "Each has its own window and Dock icon. Open or remove them here.") {
+                            Button("Apps…") { showsApps = true }
+                        }
+                        SettingsCardDivider()
+                        SettingsCardRow {
+                            Text("Links to other sites in apps:").font(.system(size: 13))
+                                .help("A link you click in an installed app to another site opens in Cra, through Air Traffic Control, or stays in the app’s window.")
+                        } trailing: {
+                            Picker("Links to other sites in apps", selection: $store.settings.appLinks) {
+                                ForEach(WebAppLinkPolicy.allCases) { Text($0.label).tag($0) }
+                            }
+                            .labelsHidden().fixedSize()
+                        }
+                        .settingsTextColumn()
+                    }
+                    .padding(.top, 20)
+
+                    SettingsRule().padding(.top, 24)
+
+                    SettingsBlurb("Little Window is a smaller, simpler window. It’s perfect for quick lookups and reading funny tweets your friends send you.")
+                        .padding(.top, 24)
+                    // Arc's Little Window switches, each with a picture of what it does (Victor, 30 Nov 2026).
+                    SettingsFeatureCard {
                         // Arc: "Open Little Arc when I press ⌥⌘N in any app" (#195).
-                        SettingsSwitchLine("Open Little Arc when I press \(shortcut) in any app", isOn: $store.settings.littleWindowShortcutEverywhere)
+                        SettingsSwitchRow("Open Little Arc when I press \(shortcut) in any app",
+                                          detail: "Wherever you are on your Mac, \(shortcut) opens a Little Window over it for a quick look.",
+                                          isOn: $store.settings.littleWindowShortcutEverywhere) { SettingsArt.littleWindowShortcut }
                         SettingsCardDivider()
                         // With this switch off, ⌥⌘-click opens Split View.
                         SettingsSwitchLine("Open Little Arc when clicking on links with ⌥⌘ held", isOn: $store.settings.littleWindowOnOptionCommandClick)
@@ -36,6 +80,7 @@ struct LinksPane: View {
                             }
                             .padding(.trailing, 25.5)
                         }
+                        .settingsTextColumn()
                     }
                     .padding(.top, 24)
 
@@ -43,8 +88,10 @@ struct LinksPane: View {
 
                     SettingsBlurb("Peek is a way to preview a link without opening a new tab. It’s perfect for quickly looking at a link from an email, news article, or tweet.")
                         .padding(.top, 24)
-                    SettingsCard {
-                        SettingsSwitchLine("Open a Peek window when clicking on links with Shift held", isOn: $store.settings.peekOnShiftClick)
+                    SettingsFeatureCard {
+                        SettingsSwitchRow("Open a Peek window when clicking on links with Shift held",
+                                          detail: "A link you click with ⇧ held opens in a Peek over the page, to read and close again.",
+                                          isOn: $store.settings.peekOnShiftClick) { SettingsArt.peekOnShiftClick }
                         SettingsCardDivider()
                         SettingsSwitchLine("Open a Peek window when clicking on links to other sites", isOn: $store.settings.peekLinksToOtherSites) {
                             if !store.settings.peekInEveryTab {
@@ -79,6 +126,13 @@ struct LinksPane: View {
         .sheet(isPresented: $showsAirTrafficControl) {
             AirTrafficControlView().environment(store)
         }
+        .sheet(isPresented: $showsLinkHandlers) {
+            LinkHandlersView().environment(store)
+        }
+        .sheet(isPresented: $showsApps) {
+            InstalledAppsView().environment(store)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: LinkHandlersView.show)) { _ in showsLinkHandlers = true }
     }
 
     private var shortcut: String { KeyBindingRegistry.shared.action("newLittleWindow")?.primary?.display ?? "⌥⌘N" }

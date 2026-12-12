@@ -45,6 +45,35 @@ public struct WheelSpaceSwitch: Sendable {
         return step
     }
 
+    /// The lines a mouse wheel event (not a trackpad's) pages by over the sidebar, nil for one that scrolls the
+    /// list. A sideways wheel pages by its horizontal delta. Shift + wheel pages too: macOS 26 hands it to the app
+    /// already turned sideways, but a reporter on macOS 15 saw Shift + wheel do nothing while the event carried
+    /// Shift and its vertical lines (#925), so with Shift held the vertical lines page as well, the same way a
+    /// turned-sideways event would.
+    public static func pagingDelta(dx: CGFloat, dy: CGFloat, shift: Bool) -> CGFloat? {
+        if abs(dx) > abs(dy) { return dx }
+        guard shift else { return nil }
+        if dx != 0 { return dx }
+        return dy != 0 ? dy : nil
+    }
+
+    /// The lines a scroll event pages by over the sidebar, nil for one that scrolls the list or belongs to a swipe.
+    /// A plain wheel's `scrollingDX`/`scrollingDY` are lines and page by `pagingDelta`. Smoothing tools (Vorssaint,
+    /// Mos) send a side wheel's notch as small precise events with no gesture phase (#746), which Cra used to leave to
+    /// the trackpad's swipe, so the side wheel did nothing over the sidebar: a sideways one pages by `lineDX`
+    /// (AppKit's `deltaX`, its line equivalent), so its frames add up like a plain wheel's flick. A precise `phased`
+    /// event (a gesture or momentum phase: a trackpad or Magic Mouse) is the swipe's, which follows pixels. A phased
+    /// event in lines (a Wacom pen's Pan/Scroll button, #1083) pages like a plain wheel, as it did before #746.
+    /// `swipeOff`: Settings' "Swipe between spaces in the sidebar" is off (#1003, not in Arc). Then no wheel pages
+    /// either, sideways, with Shift or smoothed: each is left to the list, and only clicks, the keys and a mouse's
+    /// back and forward buttons switch spaces.
+    public static func sidebarLines(precise: Bool, phased: Bool, scrollingDX: CGFloat, scrollingDY: CGFloat,
+                                    lineDX: CGFloat, shift: Bool, swipeOff: Bool = false) -> CGFloat? {
+        guard !swipeOff, !(phased && precise) else { return nil }
+        guard precise else { return pagingDelta(dx: scrollingDX, dy: scrollingDY, shift: shift) }
+        return abs(scrollingDX) > abs(scrollingDY) ? lineDX : nil
+    }
+
     /// Where a wheel step goes, the Library being the page before the first space as in a swipe.
     public enum Target: Equatable, Sendable {
         case space(Int)
@@ -62,13 +91,14 @@ public struct WheelSpaceSwitch: Sendable {
         return next < count && step != 0 ? .space(next) : nil
     }
 
-    /// Spaces ▸ Previous/Next Space (⌥⌘←/→): the wheel's page, so the first space's previous is the Library and Next
-    /// Space takes it out, as a swipe and the mouse buttons do (#707). Where the wheel stops they wrap, as the keys
-    /// always did: from the last space to the first, and from the first to the last where no Library can come in.
-    /// Nothing comes before the Library.
+    /// Spaces ▸ Previous/Next Space (⌥⌘←/→): the next or previous space, wrapping at both ends, as Arc's do (Arc
+    /// 1.176.1 with a docked sidebar: Previous Space on the first space goes to the last, Next Space on the last to the
+    /// first; #1408). The keys never bring the Library in: a swipe, the wheel and a mouse's back button do. In the
+    /// Library Next Space takes it back out to the first space, and nothing comes before it (#707). `libraryAllowed`
+    /// doesn't change where the keys go.
     public static func menuTarget(step: Int, index: Int, count: Int, inLibrary: Bool, libraryAllowed: Bool) -> Target? {
-        if let page = target(step: step, index: index, count: count, inLibrary: inLibrary, libraryAllowed: libraryAllowed) { return page }
-        guard !inLibrary, count > 1, step != 0 else { return nil }
+        if inLibrary { return step > 0 ? .closeLibrary : nil }
+        guard count > 1, step != 0 else { return nil }
         return .space(((index + step) % count + count) % count)
     }
 }

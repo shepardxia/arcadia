@@ -16,11 +16,11 @@ final class CommandTextField {
         field = Self.makeField(controller: controller, coordinator: coordinator)
     }
 
-    /// Arc's address panel (#663) types in 13 pt, the full bar in 18; the developer bar's panel in the bar's own
-    /// monospaced 12 pt (#663 follow-up).
-    func setCompact(_ compact: Bool, developer: Bool = false) {
-        let size: CGFloat = developer ? 12 : compact ? CGFloat(SidebarAddressPanel.fontSize) : 18
-        let font: NSFont = developer ? .monospacedSystemFont(ofSize: size, weight: .regular) : .systemFont(ofSize: size, weight: .medium)
+    /// Arc's address panel (#663) types in 13 pt, the full bar in 18; the panel over the developer bar or the toolbar in
+    /// the bar's own font (`barFont`: monospaced 12 pt on the developer bar, #663 follow-up).
+    func setCompact(_ compact: Bool, barFont: NSFont? = nil) {
+        let size: CGFloat = barFont?.pointSize ?? (compact ? CGFloat(SidebarAddressPanel.fontSize) : 18)
+        let font: NSFont = barFont ?? .systemFont(ofSize: size, weight: .medium)
         guard field.font != font else { return }
         field.font = font
         field.placeholderAttributedString = Self.placeholder(controller.placeholder, size: size)
@@ -188,6 +188,12 @@ final class CommandTextField {
             }
             let text = field.stringValue
             let deleting = text.count < lastTyped.count || (pendingCompletion != nil && text == lastTyped)
+            // Space typed (not pasted) after a keyword scopes the bar to its engine (#944).
+            let typedSpace = NSApp.currentEvent.map { $0.type == .keyDown && $0.charactersIgnoringModifiers == " " } ?? false
+            if controller.enterScopeBySpace(before: lastTyped, after: text, typed: typedSpace) {
+                pendingCompletion = nil
+                return
+            }
             undo?.adopt(field.currentEditor())
             undo?.typed(from: lastTyped, to: text)
             lastTyped = text

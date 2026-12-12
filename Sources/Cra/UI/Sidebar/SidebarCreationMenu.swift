@@ -1,7 +1,8 @@
 import AppKit
 
 /// The sidebar's menu + (Arc's PlusMenuIcon): two 2 pt round-capped strokes 14 pt end to end,
-/// turned 45° into an × on a spring while the creation menu is open.
+/// turned 45° clockwise into an × on a spring while the creation menu is open, as Arc turns it (#944; the layer's
+/// y runs up, so clockwise is a negative angle).
 @MainActor
 enum SidebarPlusMark {
     static let size = CGSize(width: 14, height: 14)
@@ -29,8 +30,8 @@ enum SidebarPlusMark {
 
     /// Sets the layer's resting angle, then springs to it from where it is on screen.
     static func turn(_ layer: CALayer, open: Bool, animated: Bool) {
-        let angle: CGFloat = open ? .pi / 4 : 0
-        let from = (layer.presentation()?.value(forKeyPath: "transform.rotation.z") as? CGFloat) ?? (open ? 0 : .pi / 4)
+        let angle: CGFloat = open ? -.pi / 4 : 0
+        let from = (layer.presentation()?.value(forKeyPath: "transform.rotation.z") as? CGFloat) ?? (open ? 0 : -.pi / 4)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.transform = CATransform3DMakeRotation(angle, 0, 0, 1)
@@ -39,7 +40,7 @@ enum SidebarPlusMark {
     }
 }
 
-/// The menu's colours, from the space's dark semantic palette (CraCore ArcMenuTones).
+/// The menu's colours, from the half of the space's semantic palette that matches the Mac's appearance (CraCore ArcMenuTones).
 struct SidebarCreationMenuColors {
     var fill = NSColor(srgbRed: 5 / 255, green: 6 / 255, blue: 39 / 255, alpha: 1)
     var hover = NSColor(srgbRed: 47 / 255, green: 51 / 255, blue: 145 / 255, alpha: 1)
@@ -48,6 +49,8 @@ struct SidebarCreationMenuColors {
     var disabled = NSColor(srgbRed: 121 / 255, green: 120 / 255, blue: 129 / 255, alpha: 1)
     /// Titles and enabled glyphs: white in Dark mode, black in Light (ArcMenuTones.ink, #822).
     var ink = NSColor.white
+    /// The menu is dark (Dark mode), its titles white.
+    var isDark = true
 
 }
 

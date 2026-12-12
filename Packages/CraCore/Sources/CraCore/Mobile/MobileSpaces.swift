@@ -18,6 +18,8 @@ public enum MobileSpaces {
         public var title: String
         /// How deep inside folders the row sits.
         public var depth: Int
+        /// A folder's icon and glyph colour, as the Mac draws them (#1446).
+        public var folder: FolderLook? = nil
     }
 
     public struct SpaceView: Equatable, Identifiable {
@@ -29,6 +31,8 @@ public enum MobileSpaces {
         /// The theme's colours as "#RRGGBB".
         public var colors: [String]
         public var rows: [Row]
+        /// The Space's theme, which the light sheet draws as the Mac's sidebar shows it (#1446).
+        public var theme: SpaceTheme
     }
 
     static func tabTitle(item: SidebarItem, tab: TabData) -> String {
@@ -61,8 +65,8 @@ public enum MobileSpaces {
     /// Every Space in the Mac's order, with its pinned tabs and folders, then its Today tabs, as
     /// Arc Search lists them: favorites left out, folders shut unless listed in `openFolders`
     /// (the sidebar keeps no open state; Arc Search opens one on a tap). Blank-window spaces are
-    /// left out.
-    public static func spaces(in document: SidebarDocument, openFolders: Set<UUID> = []) -> [SpaceView] {
+    /// left out. Each folder carries its icon as the Mac draws it, by the Mac's "More folder icons" (#1446).
+    public static func spaces(in document: SidebarDocument, openFolders: Set<UUID> = [], moreFolderIcons: Bool = true) -> [SpaceView] {
         let items = Dictionary(document.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let byID = Dictionary(document.spaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ordered = document.spaceOrder.compactMap { byID[$0] } + document.spaces.filter { !document.spaceOrder.contains($0.id) }
@@ -77,7 +81,8 @@ public enum MobileSpaces {
                     return [Row(id: id, kind: .tab(url: tab.url), title: title, depth: depth)]
                 case .folder:
                     let open = openFolders.contains(id)
-                    let folder = Row(id: id, kind: .folder(open: open), title: item.title ?? "Folder", depth: depth)
+                    let folder = Row(id: id, kind: .folder(open: open), title: item.title ?? "Folder", depth: depth,
+                                     folder: folderLook(item, moreFolderIcons: moreFolderIcons))
                     return [folder] + (open ? rows(under: id, depth: depth + 1) : [])
                 case .split, .container:
                     // A split's tabs are its children: listed one by one.
@@ -91,7 +96,7 @@ public enum MobileSpaces {
             let today = rows(under: space.todayContainerID, depth: 0)
             let header = today.isEmpty ? [] : [Row(id: space.todayContainerID, kind: .todayHeader, title: "Today", depth: 0)]
             return SpaceView(id: space.id, title: space.title, emoji: space.emoji, symbol: space.symbol,
-                             colors: space.theme.colors, rows: pinned + header + today)
+                             colors: space.theme.colors, rows: pinned + header + today, theme: space.theme)
         }
     }
 
@@ -159,29 +164,6 @@ public enum MobileSpaces {
     }
 }
 
-extension MobileSpaces {
-    /// The Spaces sheet's colour and its text: the Space's first colour softened a third of the
-    /// way to white, and white text where that comes out dark enough (Arc Search's purple Space,
-    /// #a687c8 in TidBITS' screenshot, has white text).
-    public struct SheetStyle: Equatable {
-        public var fill: String
-        public var lightText: Bool
-
-        public init(fill: String, lightText: Bool) {
-            self.fill = fill
-            self.lightText = lightText
-        }
-    }
-
-    public static func sheetStyle(colors: [String]) -> SheetStyle? {
-        guard let first = colors.first, let c = HexColor.components(first) else { return nil }
-        func softened(_ v: Double) -> Double { v + (1 - v) * 0.35 }
-        let (r, g, b) = (softened(c.r), softened(c.g), softened(c.b))
-        let fill = String(format: "#%02X%02X%02X", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()))
-        return SheetStyle(fill: fill, lightText: (HexColor.luminance(fill) ?? 1) < 0.62)
-    }
-}
-
 /// "Favorite in App": the sites the phone keeps under the empty search field. `favorites.json`.
 public struct MobileFavorites: Codable, Equatable {
     public struct Site: Codable, Equatable, Identifiable {
@@ -206,10 +188,16 @@ public struct MobileFavorites: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey { case sites }
 
-    /// A page counts as the favorite of its address without tracking parameters or fragment.
+    /// A page counts as the favorite of its address without tracking parameters or fragment, and a web page whatever
+    /// its scheme, "www.", host case, trailing slash or default port (80 or 443); another port is another page.
+    /// It matches the page the drawer switches to an open tab for
+    /// (`MobileSuggestions.pageKey`). Keyed on its spelling, one site was pinned again for each (#1212).
     static func key(_ url: String) -> String {
         var clean = CleanURL.withoutTrackers(url)
         if let hash = clean.firstIndex(of: "#") { clean = String(clean[..<hash]) }
+        if let url = URL(string: clean), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" {
+            return MobileSuggestions.pageKey(clean)
+        }
         return clean.hasSuffix("/") ? String(clean.dropLast()) : clean
     }
 
@@ -233,10 +221,9 @@ public struct MobileFavorites: Codable, Equatable {
         sites.insert(sites.remove(at: source), at: destination)
     }
 
-    /// What shows under the empty search field: the first four, as in Arc Search.
-    public func shown(limit: Int = MobileSearchSheet.visibleRows) -> [Site] {
-        Array(sites.prefix(limit))
-    }
+    /// What shows under the empty search field: every favorite, in its order, the list scrolling past the
+    /// four in view.
+    public func shown() -> [Site] { sites }
 }
 
 extension MobileSpaces {

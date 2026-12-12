@@ -83,10 +83,11 @@ private struct ArtBackdrop: View {
 
 // MARK: - Credentials
 
-/// The unlock and passwords steps: a key over the same two rings as the badge ring.
+/// The unlock and passwords steps: a key over the same two rings as the badge ring (a bookmark for a bookmarks file).
 private struct KeyArt: View {
     let colors: ImportColors
     let accent: Color
+    var symbol = "key.fill"
     var body: some View {
         ZStack {
             ForEach([118.0, 140.0], id: \.self) { r in
@@ -96,7 +97,7 @@ private struct KeyArt: View {
             Circle().fill(colors.dark ? Color(white: 0.13) : Color(white: 0.97))
                 .frame(width: 132, height: 132)
                 .shadow(color: .black.opacity(colors.dark ? 0.4 : 0.14), radius: 16, y: 6)
-            Image(systemName: "key.fill").font(.system(size: 58, weight: .regular)).foregroundStyle(accent)
+            Image(systemName: symbol).font(.system(size: 58, weight: .regular)).foregroundStyle(accent)
         }
         .frame(width: 477, height: 544)
     }

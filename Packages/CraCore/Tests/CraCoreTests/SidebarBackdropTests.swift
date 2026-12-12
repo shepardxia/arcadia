@@ -1,8 +1,25 @@
 import CraCore
+import Foundation
 import Testing
 
 /// The sidebar's backdrop layer through activation, fullscreen and Reduce Transparency (GitHub #156).
 struct SidebarBackdropTests {
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1404"))
+    func floatingCoverIsOpaqueUnlessGlassIsEnabled() {
+        let regular = SidebarBackdrop.floatingCover(dark: true, glass: false, reduced: false, lift: 0.15)
+        let glass = SidebarBackdrop.floatingCover(dark: true, glass: true, reduced: false, lift: 0)
+        let reduced = SidebarBackdrop.floatingCover(dark: true, glass: true, reduced: true, lift: 0)
+        #expect(regular.alpha == 1)
+        #expect(regular.white > 0.20 && regular.white < 1)
+        #expect(glass.alpha < regular.alpha && glass.alpha > 0)
+        #expect(reduced.alpha == 1)
+        for dark in [false, true] {
+            for lift in [0.0, 0.15, 0.35] {
+                #expect(SidebarBackdrop.floatingCover(dark: dark, glass: false, reduced: false, lift: lift).alpha == 1)
+            }
+        }
+    }
+
     let vibrant = SidebarBackdrop.Vibrant(dim: 0.36, liftTop: 0.35, liftBottom: 0.37, dimInactive: 1, liftInactive: 0.28)
 
     func resolve(solid: Bool, active: Bool = true, fullscreen: Bool = false, reduce: Bool = false, tint: Bool = true) -> SidebarBackdrop {
@@ -49,6 +66,108 @@ struct SidebarBackdropTests {
         // Full screen swaps the capture for the desktop tint on either material.
         #expect(SidebarBackdrop.resolve(solid: true, active: true, fullscreen: true, reduceTransparency: false,
                                         tintAvailable: true, vibrant: vibrant, lightMaterial: true).source == .desktopTint)
+    }
+
+    /// A light pastel one-colour space at full intensity, "Translucent sidebar" off, macOS Light: the wallpaper still
+    /// shows faintly through the sidebar (a red shape behind it read as a pink blob), as it does in Arc. Arc's sidebar is
+    /// its NSVisualEffectView with the colour over it at solidAlpha(1) = 0.742, over the light material that passes
+    /// 0.315 of what is behind the window (offline Arc, 17 Nov 2026, pastel among the colours), so about 8 % of the
+    /// wallpaper's contrast comes through at the slider's end; Cra draws the same. Only Accessibility ▸ Display ▸ Reduce
+    /// transparency makes Arc's sidebar opaque (#156), and Cra's with it.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1390"))
+    func lightOneColourAtFullIntensityPassesArcsShareOfTheWallpaper() {
+        func light(reduce: Bool) -> SidebarBackdrop {
+            SidebarBackdrop.resolve(solid: true, active: true, fullscreen: false, reduceTransparency: reduce,
+                                    tintAvailable: true, vibrant: vibrant, lightMaterial: true)
+        }
+        let alpha = SpaceTheme.solidAlpha(intensity: 1)
+        #expect(abs(alpha - 0.742) < 0.005, "the slider's end is Arc's 0.742, not 1")
+        // The reporter's wallpaper: a red shape (green 80) on light blue (green 225), seen through a pastel pink.
+        func seen(_ b: SidebarBackdrop, over wallpaper: Double) -> Double { alpha * 0xD5 + (1 - alpha) * material(b, over: wallpaper) }
+        let passed = seen(light(reduce: false), over: 225) - seen(light(reduce: false), over: 80)
+        #expect(abs(passed - (1 - alpha) * 0.315 * 145) < 1.5, "Arc's share of the wallpaper: about 12 levels")
+        #expect(passed > 8)
+        // Reduce transparency: flat, nothing of the wallpaper.
+        let reduced = light(reduce: true)
+        #expect(reduced.source == .none)
+        #expect(abs(seen(reduced, over: 225) - seen(reduced, over: 80)) < 0.001)
+    }
+
+    /// An inactive window on macOS Dark: Arc 1.174.3 (offline, 27 Nov 2026, macOS 26.7 on Dark, View ▸ Appearance on
+    /// Automatic and on Dark alike, another app in front, window and screen captures equal) lays a one-colour space and
+    /// a dark gradient over a flat dark grey, about 25 and 28, so the sidebar goes darker when the window loses focus.
+    /// Cra laid them over 212, so its sidebar went lighter instead, the opposite of Arc (#876). A light gradient stays
+    /// over about 210, as before, and so does everything on macOS Light (17 Nov: 207).
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/876"))
+    func inactiveDarkThemesGoDarkOnMacOSDark() {
+        func inactive(macOSDark: Bool, oneColour: Bool = false, darkGradient: Bool = false, lightMaterial: Bool = false) -> SidebarBackdrop {
+            SidebarBackdrop.resolve(solid: true, active: false, fullscreen: false, reduceTransparency: false, tintAvailable: true,
+                                    vibrant: vibrant, lightMaterial: lightMaterial, darkGradient: darkGradient,
+                                    oneColour: oneColour, macOSDark: macOSDark)
+        }
+        // What Arc showed: navy #26456B at 0.8 (α 0.63) read 33/53/77; #666789 / #7F6589 at 0.8 read 75/75/96 at the
+        // top, and at 0.3 (α 0.355) 54/54/67. Each is the colour at α over the grey below.
+        let navy = inactive(macOSDark: true, oneColour: true)
+        #expect(navy.source == .none)
+        let ground = material(navy, over: 0)
+        for (c, seen) in zip([0x26, 0x45, 0x6B], [33, 53, 77]) {
+            #expect(abs(0.63 * Double(c) + 0.37 * ground - Double(seen)) < 2)
+        }
+        let gradient = inactive(macOSDark: true, darkGradient: true)
+        #expect(gradient.source == .none)
+        let gradientGround = material(gradient, over: 0)
+        for (c, seen) in zip([0x66, 0x67, 0x89], [75, 75, 96]) {
+            #expect(abs(0.63 * Double(c) + 0.37 * gradientGround - Double(seen)) < 2)
+        }
+        for (c, seen) in zip([0x66, 0x67, 0x89], [54, 54, 67]) {
+            #expect(abs(0.355 * Double(c) + 0.645 * gradientGround - Double(seen)) < 2)
+        }
+        // Darker than the active material over any backdrop (40 + 0.35 · backdrop on macOS Dark), as in the reporter's
+        // recording of Arc.
+        #expect(ground < 40 && gradientGround < 40)
+        // Unchanged: a light gradient (#6CBAD9 / #7F7EDC read 146/193/215, about 210 below), the light material,
+        // and macOS Light.
+        #expect(abs(material(inactive(macOSDark: true), over: 128) - 210) < 4)
+        #expect(inactive(macOSDark: true, oneColour: true, lightMaterial: true) == SidebarBackdrop.solidInactiveLight)
+        #expect(inactive(macOSDark: false, oneColour: true) == SidebarBackdrop.solidInactive)
+        #expect(inactive(macOSDark: false, darkGradient: true) == SidebarBackdrop.solidInactive)
+        // Reduce transparency doesn't change.
+        #expect(SidebarBackdrop.resolve(solid: true, active: false, fullscreen: false, reduceTransparency: true, tintAvailable: true,
+                                        vibrant: vibrant, oneColour: true, macOSDark: true) == SidebarBackdrop.solidReduced)
+    }
+
+    /// An active window on macOS Dark: Arc 1.174 (offline, 28 Nov 2026, macOS 26 on Dark, View ▸ Appearance on Automatic)
+    /// draws a one-colour space over a dark material, about 35 + 0.35 · backdrop, not the 63 + 0.529 · backdrop measured
+    /// on 17 Nov (with macOS on Light). Read off screen captures with a plain white or black
+    /// window behind Arc: black at full intensity (α 0.742) 9 over black and 32 over white, black at 0.5 (α 0.465) 18 and
+    /// 68, navy #26456B at full 42/60/86 and 66/83/110. Cra drew them over the lighter material, so at full intensity
+    /// its sidebar came out lighter than Arc's and passed half as much again of the desktop (#876, "even with the
+    /// slider all the way up it still appears semi-translucent"). Arc's doesn't go opaque either: 23/255 between a white
+    /// and a black backdrop at full intensity.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/876"))
+    func activeOneColourOnMacOSDarkUsesTheDarkMaterial() {
+        func active(macOSDark: Bool, oneColour: Bool = true, lightMaterial: Bool = false) -> SidebarBackdrop {
+            SidebarBackdrop.resolve(solid: true, active: true, fullscreen: false, reduceTransparency: false, tintAvailable: true,
+                                    vibrant: vibrant, lightMaterial: lightMaterial, oneColour: oneColour, macOSDark: macOSDark)
+        }
+        let b = active(macOSDark: true)
+        #expect(b.source == .blur)
+        // Black at full intensity and at 0.5, over a black and a white backdrop.
+        for (alpha, overBlack, overWhite) in [(SpaceTheme.solidAlpha(intensity: 1), 9.0, 32.0),
+                                              (SpaceTheme.solidAlpha(intensity: 0.5), 18.0, 68.0)] {
+            #expect(abs((1 - alpha) * material(b, over: 0) - overBlack) < 2.5)
+            #expect(abs((1 - alpha) * material(b, over: 255) - overWhite) < 2.5)
+        }
+        // How much of the backdrop shows through at full intensity: Arc 23/255, Cra had 35.
+        let a1 = SpaceTheme.solidAlpha(intensity: 1)
+        #expect(abs((1 - a1) * (material(b, over: 255) - material(b, over: 0)) - 23) < 2)
+        // Full screen still swaps in the desktop tint.
+        #expect(SidebarBackdrop.resolve(solid: true, active: true, fullscreen: true, reduceTransparency: false, tintAvailable: true,
+                                        vibrant: vibrant, oneColour: true, macOSDark: true).source == .desktopTint)
+        // Unchanged: macOS Light, the light material (Arc's View ▸ Appearance ▸ Light), and a light gradient.
+        #expect(active(macOSDark: false) == SidebarBackdrop.solidActive)
+        #expect(active(macOSDark: true, lightMaterial: true) == SidebarBackdrop.solidActiveLight)
+        #expect(active(macOSDark: true, oneColour: false) == SidebarBackdrop.solidActive)
     }
 
     /// One browser-wide appearance selects the material under every Space.
@@ -108,6 +227,45 @@ struct SidebarBackdropTests {
         #expect(resolve(solid: false, active: false) == SidebarBackdrop(source: .none, dim: 1, liftTop: 0.28, liftBottom: 0.28))
     }
 
+    /// The floating sidebar lays a one-colour space and a dark gradient on macOS Dark on the docked sidebar's ground, as
+    /// Arc's does: #1A1A1A at full intensity reads Arc's 28 with the window inactive, where Cra's panel read 38 over its
+    /// own material and 15 % white (ikoshura, macOS 27.2.1, Arc 1.176.1; #1304).
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1304"))
+    func floatingSidebarTakesTheDockedGroundOnMacOSDark() {
+        func ground(active: Bool, oneColour: Bool = true, darkGradient: Bool = false, macOSDark: Bool = true,
+                    lightMaterial: Bool = false, glass: Bool = false, reduce: Bool = false, solid: Bool = true) -> SidebarBackdrop? {
+            SidebarBackdrop.floatingGround(solid: solid, glass: glass, active: active, reduceTransparency: reduce,
+                                           lightMaterial: lightMaterial, darkGradient: darkGradient, oneColour: oneColour,
+                                           macOSDark: macOSDark)
+        }
+        func docked(active: Bool, oneColour: Bool = true, darkGradient: Bool = false) -> SidebarBackdrop {
+            SidebarBackdrop.resolve(solid: true, active: active, fullscreen: false, reduceTransparency: false, tintAvailable: false,
+                                    vibrant: vibrant, darkGradient: darkGradient, oneColour: oneColour, macOSDark: true)
+        }
+        for active in [false, true] {
+            #expect(ground(active: active) == docked(active: active))
+            #expect(ground(active: active, oneColour: false, darkGradient: true) == docked(active: active, oneColour: false, darkGradient: true))
+        }
+        // What the reporter sampled: #1A1A1A at full intensity, the window behind another app.
+        let alpha = SpaceTheme.solidAlpha(intensity: 1)
+        let inactive = try! #require(ground(active: false))
+        #expect(inactive.source == .none)
+        #expect(abs(alpha * 0x1A + (1 - alpha) * material(inactive, over: 0) - 28) < 2.5)
+        // In front, over the reporter's dark page (about 55 under the panel): Arc's 29–33, where Cra read 39.
+        let active = try! #require(ground(active: true))
+        #expect(active.source == .blur)
+        let seen = alpha * 0x1A + (1 - alpha) * material(active, over: 55)
+        #expect(seen > 27 && seen < 34)
+        // Unchanged: macOS Light, the light material, a light gradient, Reduce transparency, the translucent sidebar
+        // and themes not drawn over the material.
+        #expect(ground(active: false, macOSDark: false) == nil)
+        #expect(ground(active: false, lightMaterial: true) == nil)
+        #expect(ground(active: false, oneColour: false) == nil)
+        #expect(ground(active: false, reduce: true) == nil)
+        #expect(ground(active: false, glass: true) == nil)
+        #expect(ground(active: false, solid: false) == nil)
+    }
+
     /// The hidden sidebar's panel drops its lift under Reduce transparency: Arc's darker panel (#156).
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/156"))
     func floatingSidebarDropsItsLiftUnderReduceTransparency() {
@@ -150,5 +308,94 @@ struct SidebarBackdropTests {
         #expect(resolve(solid: true, fullscreen: true).logLine(active: true, reduceTransparency: false) == "desktop tint, active, dim 0.30")
         #expect(resolve(solid: true, active: false).logLine(active: false, reduceTransparency: false) == "flat, inactive, dim 1.00")
         #expect(resolve(solid: true, reduce: true).logLine(active: true, reduceTransparency: true) == "flat, active, dim 1.00, reduce transparency")
+    }
+
+    /// With macOS's Reduce transparency on, nothing behind the window shows through the sidebar, whatever the
+    /// theme and its intensity, with Translucent sidebar on or off, active or not, windowed or in full screen:
+    /// the material is one opaque fill under the space's colours, as Arc's NSVisualEffectView is. Without it,
+    /// Arc's own sidebar lets the desktop through even at full intensity (a one-colour space at α 0.742 over
+    /// a material that passes half of it), and so does Cra's. Asked for as an "opaque sidebar" option (#888).
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/888"))
+    func reduceTransparencyLetsNothingThrough() {
+        for solid in [true, false] {
+            for active in [true, false] {
+                for fullscreen in [true, false] {
+                    for (light, darkGradient, oneColour, macOSDark) in [(false, false, false, false), (true, false, false, false),
+                                                                        (false, true, false, true), (false, false, true, true)] {
+                        let b = SidebarBackdrop.resolve(solid: solid, active: active, fullscreen: fullscreen, reduceTransparency: true,
+                                                        tintAvailable: true, vibrant: vibrant, lightMaterial: light,
+                                                        darkGradient: darkGradient, oneColour: oneColour, macOSDark: macOSDark)
+                        #expect(b.source == .none && b.dim == 1, "solid \(solid) active \(active) fullscreen \(fullscreen): \(b)")
+                        // Over black and over white, the sidebar's ground is the same.
+                        #expect(material(b, over: 0) == material(b, over: 255))
+                    }
+                }
+            }
+        }
+        for dark in [true, false] {
+            for fullscreen in [true, false] {
+                let glass = SidebarGlass.backdrop(dark: dark, fullscreen: fullscreen, reduceTransparency: true, tintAvailable: true)
+                #expect(glass.source == .none && glass.dim == 1)
+            }
+        }
+        // Without it, an active window's sidebar shows what is behind, as Arc's does.
+        #expect(resolve(solid: true).source == .blur)
+        #expect(SidebarGlass.backdrop(dark: true, fullscreen: false, reduceTransparency: false, tintAvailable: true).source == .blur)
+    }
+}
+
+/// The floating sidebar's edge (GitHub #1219): Arc's dark floating sidebar draws a 1 pt white line just inside its
+/// rounded edge, measured at #696773 over a white page and #5d5864 over black, about 30 %. Cra drew none, so in
+/// dark mode the panel ran into the page with no outline.
+struct FloatingSidebarEdgeTests {
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1219"))
+    func darkFloatingSidebarDrawsArcsOutline() {
+        #expect(SidebarBackdrop.floatingEdgeAlpha(dark: true) == 0.30)
+        #expect(SidebarBackdrop.floatingEdgeWidth == 1)
+    }
+
+    /// Arc's light floating sidebar isn't measured yet, so the light one stays as it was.
+    @Test func lightFloatingSidebarKeepsNoOutline() {
+        #expect(SidebarBackdrop.floatingEdgeAlpha(dark: false) == 0)
+    }
+
+    /// GitHub #1277: the line is now on by default, but it is a line some people do not want around their sidebar.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1277"))
+    func theOutlineCanBeTurnedOff() {
+        #expect(SidebarBackdrop.floatingEdgeAlpha(dark: true, enabled: false) == 0)
+        #expect(SidebarBackdrop.floatingEdgeAlpha(dark: false, enabled: false) == 0)
+    }
+
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1277"))
+    func theSwitchIsOnByDefaultAndOlderSettingsKeepTheLine() throws {
+        #expect(AppSettings().floatingSidebarOutline)
+        let older = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        #expect(older.floatingSidebarOutline)
+
+        var settings = AppSettings()
+        settings.floatingSidebarOutline = false
+        let saved = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
+        #expect(saved.floatingSidebarOutline == false)
+    }
+}
+
+/// The floating sidebar follows the theme editor's Light and Dark as the docked one does (GitHub #1144).
+struct FloatingSidebarMaterialTests {
+    /// The report: with the sidebar hidden and out over the page, the editor's sun and moon changed nothing in it.
+    /// A dark colour on Light goes over the light material, a light colour on Dark over the dark one.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1144"))
+    func lightAndDarkPickTheFloatingPanelsMaterial() {
+        #expect(!SidebarBackdrop.floatingMaterialDark(paletteDark: true, overMaterial: true, lightMaterial: true))
+        #expect(SidebarBackdrop.floatingMaterialDark(paletteDark: false, overMaterial: true, lightMaterial: false))
+        #expect(SidebarBackdrop.floatingMaterialDark(paletteDark: true, overMaterial: true, lightMaterial: false))
+        #expect(!SidebarBackdrop.floatingMaterialDark(paletteDark: false, overMaterial: true, lightMaterial: true))
+    }
+
+    /// An opaque or vibrant theme (a preset, an Arc import) keeps the material its own darkness picks.
+    @Test func otherThemesKeepTheirOwnDarkness() {
+        for lightMaterial in [false, true] {
+            #expect(SidebarBackdrop.floatingMaterialDark(paletteDark: true, overMaterial: false, lightMaterial: lightMaterial))
+            #expect(!SidebarBackdrop.floatingMaterialDark(paletteDark: false, overMaterial: false, lightMaterial: lightMaterial))
+        }
     }
 }

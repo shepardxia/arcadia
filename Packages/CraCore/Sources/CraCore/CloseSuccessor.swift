@@ -1,23 +1,24 @@
-/// The tab Arc shows after the selected one closes (GitHub #105). Arc 1.171, offline copy driven
-/// through its menus, 2 Nov 2026:
-/// - It goes back to the tab shown just before, if that one still has a page: not when it was
-///   closed (a pinned tab ⌘W unloaded) or hasn't loaded since launch. Only that one tab counts;
-///   Arc doesn't walk further back, nor to the tab the closed one was opened from. "Shown just
-///   before" is per window and includes a space switch: the tab left in the other space counts,
-///   and as it's in another space, nothing goes back to it. Closing one pane of a split keeps
-///   the tab shown before the split.
+/// The tab shown after the selected one closes (GitHub #105, #1443). Arc 1.171, offline copy driven through its menus,
+/// 2 Nov 2026, and Arc 1.176.1, 9 Dec 2026:
+/// - Arc goes back to the tab shown just before, if that one still has a page: not when it was closed (a pinned tab ⌘W
+///   unloaded) or hasn't loaded since launch, nor to the tab the closed one was opened from. Only that one tab counts in
+///   Arc. Cra walks further back (Victor, 9 Dec 2026, #1443, Cra's own): through the tabs the window showed before,
+///   newest first, to the first that still has a page in the same space, as a Favorite's ⌘W does in Arc (#870). So
+///   pinned P1 → pinned P2 → new tab, close it → P2, close P2 → P1, where Arc shows nothing. "Shown before" is per
+///   window and includes a space switch: a tab left in another space is skipped. Closing one pane of a split keeps the
+///   split on screen.
 /// - Otherwise an unpinned tab hands over to its neighbour among the Today rows on screen, the one
 ///   above first, loaded or not: an open folder's tabs count, a closed folder's don't. A pinned
 ///   tab or favorite hands over to nothing, and so does the last tab.
 public enum CloseSuccessor {
     /// - Parameters:
-    ///   - previous: the tab shown in this window just before `closing`, if it is still in the
-    ///     same space.
-    ///   - hasPage: whether a tab's page is loaded.
+    ///   - shownBefore: the tabs this window showed before `closing`, newest first (ShownTabs).
+    ///   - counts: whether a tab is one to go back to: still open, in the same space, with its page loaded and not a
+    ///     Favorite closed with ⌘W (`counts(hasPage:closedWithCmdW:)`).
     ///   - list: the Today tabs shown as rows, top to bottom, `closing` among them; empty for a
     ///     pinned tab.
-    public static func next<ID: Equatable>(closing: ID, previous: ID?, hasPage: (ID) -> Bool, list: [ID]) -> ID? {
-        if let previous, previous != closing, hasPage(previous) { return previous }
+    public static func next<ID: Equatable>(closing: ID, shownBefore: [ID], counts: (ID) -> Bool, list: [ID]) -> ID? {
+        if let back = shownBefore.first(where: { $0 != closing && counts($0) }) { return back }
         guard let i = list.firstIndex(of: closing) else { return nil }
         if i > 0 { return list[i - 1] }
         return i + 1 < list.count ? list[i + 1] : nil
@@ -48,9 +49,48 @@ public enum CloseSuccessor {
         return awayFromPinnedPage ? .deselectGoingHome : .deselectKeepingPage
     }
 
-    /// A pinned tab or favorite closing (it unloads): back to the previous tab while it has a
-    /// page, else nothing. A pinned split hands over to nothing even then (Arc 1.171).
-    public static func afterPinned<ID: Equatable>(closing: ID, isSplit: Bool, previous: ID?, hasPage: (ID) -> Bool) -> ID? {
-        isSplit ? nil : next(closing: closing, previous: previous, hasPage: hasPage, list: [])
+    /// Whether a tab counts as one a close can go back to: its page is loaded and it isn't a Favorite closed with ⌘W. Such a
+    /// Favorite keeps its page (#740) but is closed, as Arc's ⌃Tab shows (#784): before 0.1.56 ⌘W unloaded it, so it never
+    /// counted, and since then repeated ⌘W on Favorites bounced between the two newest (#870).
+    public static func counts(hasPage: Bool, closedWithCmdW: Bool) -> Bool {
+        hasPage && !closedWithCmdW
+    }
+
+    /// A Favorite ⌘W only deselects (#740, #804): the tab to show instead. Arc goes back through the Favorites visited
+    /// before, one further with each ⌘W (Discord report, 26 Nov 2026, #870), so this walks the tabs the window showed
+    /// before, newest first (`shownBefore`, ShownTabs), to the first that `counts` (loaded, not closed with ⌘W, in the
+    /// same space), else nothing. A Favorite split still hands over to nothing, as a pinned split does (Arc 1.171).
+    public static func afterDeselectedFavorite<ID: Equatable>(closing: ID, isSplit: Bool, shownBefore: [ID],
+                                                             counts: (ID) -> Bool) -> ID? {
+        afterPinned(closing: closing, isSplit: isSplit, shownBefore: shownBefore, counts: counts)
+    }
+
+    /// A pinned tab or favorite closing (it unloads): back through the tabs shown before to the first that `counts`,
+    /// else nothing (#1443). A pinned split hands over to nothing even then (Arc 1.171).
+    public static func afterPinned<ID: Equatable>(closing: ID, isSplit: Bool, shownBefore: [ID], counts: (ID) -> Bool) -> ID? {
+        isSplit ? nil : next(closing: closing, shownBefore: shownBefore, counts: counts, list: [])
+    }
+}
+
+/// The tabs a window showed before the one on screen, newest first, each once: where a Favorite's ⌘W walks back to
+/// (CloseSuccessor.afterDeselectedFavorite, #870). Not saved: after a relaunch none of them has a page.
+public struct ShownTabs<ID: Hashable & Sendable>: Equatable, Sendable {
+    public private(set) var newestFirst: [ID] = []
+    public let limit: Int
+
+    public init(limit: Int = 50) { self.limit = limit }
+
+    /// The window moved off `id`: it's the newest tab shown before.
+    public mutating func left(_ id: ID) {
+        newestFirst.removeAll { $0 == id }
+        newestFirst.insert(id, at: 0)
+        if newestFirst.count > limit { newestFirst.removeLast(newestFirst.count - limit) }
+    }
+
+    /// `old` became `new` (a sync merge giving an item another id): it keeps its place.
+    public mutating func replace(_ old: ID, with new: ID) {
+        guard newestFirst.contains(old) else { return }
+        newestFirst.removeAll { $0 == new }
+        if let i = newestFirst.firstIndex(of: old) { newestFirst[i] = new }
     }
 }

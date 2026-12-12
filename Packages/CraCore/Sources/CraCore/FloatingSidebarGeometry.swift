@@ -12,6 +12,33 @@ public enum FloatingSidebarGeometry {
     /// GitHub #350, 1x frames): a 264 pt sidebar from x 5.5 to 269.5, its top at 5.5; 5 pt in full screen
     /// (10 Nov, #315). Cra's rested 8 pt in, so the reveal's swing uncovered the page left of it.
     public static let margin: CGFloat = 5
+    /// The floating sidebar's corner radius, Arc's.
+    public static let cornerRadius: CGFloat = 12
+
+    /// How far inside the window the floating sidebar rests at a page margin (Settings ▸ General ▸ Pages ▸
+    /// Margin, Ideas #366; not in Arc): Arc's `margin`, or the page card's own inset where that is nearer the
+    /// window's edge. It rested 5 pt in at every margin, so at a 4 pt one a 1 pt strip of the page showed
+    /// between the window's rim and the sidebar, left of it, above it and below it, and at 1 pt a 4 pt one.
+    /// Where the card fills the window (edge to edge, full screen with the sidebar hidden) it is Arc's 5 pt.
+    public static func rest(pageMargin: Double, fillsWindow: Bool) -> CGFloat {
+        fillsWindow ? margin : min(margin, CGFloat(PageMargin.clamped(pageMargin)))
+    }
+
+    /// The floating sidebar's corner radius over a page card `cardInset` in from the window's edges with
+    /// corners of `cardRadius`, the sidebar resting `rest` in. At a narrow margin the card's corners follow the
+    /// window's (`PageMargin.cardRadius`) and the sidebar stands on the card's edge, so its corner is the card's,
+    /// the two outlines one: Arc's 12 pt cut inside the card's 8 at a 4 pt margin in a 12 pt window corner and left
+    /// a wedge of the page in each corner, and in a 16 pt one (macOS 26) the card's are 15, 14 and 13 pt at 1, 2 and
+    /// 3 pt, where the squarer 12 reached up to 1.2 pt past them into the rim and at 1 pt past the window's own
+    /// outline, which cut it off. Inside the card's edge it is Arc's 12 pt, or less where the card's corner would
+    /// show round it: that stays under the sidebar's while their arcs' centres are no further apart than the radii
+    /// differ, (cardInset - rest) · (2 + √2) more than the card's, in whole points. A card that fills the window
+    /// has no corner there to cover.
+    public static func cornerRadius(rest: CGFloat, cardInset: CGFloat, cardRadius: CGFloat) -> CGFloat {
+        guard cardInset >= rest else { return cornerRadius }
+        guard cardInset > rest else { return cardRadius }
+        return min(cornerRadius, (cardRadius + (cardInset - rest) * (2 + 2.0.squareRoot())).rounded(.down))
+    }
     /// How far past the sidebar the pointer may go before it leaves. Arc 1.172.1 (120 fps, 9 Nov 2026,
     /// GitHub #293) keeps a 264 pt sidebar out until x ≈ 345, 81 pt past its width; Cra let go 32 pt past
     /// it, so a hand drifting off the sidebar's edge sent it away and back.
@@ -20,6 +47,9 @@ public enum FloatingSidebarGeometry {
     public static let offEdgeShortfall: CGFloat = 8
     /// Minimum time the pointer must stay in the edge strip to reveal the sidebar.
     public static let revealDwell: TimeInterval = 0.070
+    /// The strip's wait: Arc's `revealDwell`, or none with Settings ▸ General ▸ "Show the hidden sidebar without waiting"
+    /// (GitHub #1229, Cra's own, as Zen's default), where the sidebar comes out as the pointer reaches the strip.
+    public static func revealWait(atOnce: Bool) -> TimeInterval { atOnce ? 0 : revealDwell }
     /// How long a pointer thrown past the left edge rests out there before the sidebar comes out, and
     /// the longest one that keeps moving waits. Arc 1.172.2 (120 fps, 11 Nov 2026, GitHub #350) starts
     /// 135–160 ms after the pointer's last move, and 218–227 ms after it crossed the edge when it keeps
@@ -98,15 +128,21 @@ public enum FloatingSidebarStillPointer {
 
 public struct FloatingSidebarRevealDwell {
     public private(set) var since: TimeInterval?
+    /// How long the pointer stays in the strip: `FloatingSidebarGeometry.revealWait(atOnce:)` (GitHub #1229).
+    public var wait: TimeInterval = FloatingSidebarGeometry.revealDwell
 
     public init() {}
+
+    /// When the wait in the strip is over, so the sidebar can look then and not at the 30 Hz timer's next look,
+    /// up to ~43 ms later for a pointer resting in the strip (GitHub #1229).
+    public var due: TimeInterval? { since.map { $0 + wait } }
 
     /// One pointer sample: true once the pointer has been in the strip long enough.
     public mutating func sample(inStrip: Bool, at now: TimeInterval) -> Bool {
         guard inStrip else { since = nil; return false }
-        let start = since ?? now
-        since = start
-        return now - start >= FloatingSidebarGeometry.revealDwell
+        if since == nil { since = now }
+        // Against the time handed back as `due`, so a look at that time is never a hair too early.
+        return now >= due!
     }
 
     public mutating func reset() { since = nil }

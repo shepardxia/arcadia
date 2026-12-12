@@ -17,35 +17,25 @@ public enum MobileSwipe {
         return translation > 0 ? 1 : -1
     }
 
-    /// A swipe along the bottom bar moves between tabs as the tab row has them: a drag to the
-    /// right brings the older tab in from the left, a drag to the left the newer one. Returns the
-    /// step in the row (-1 older, 1 newer, 0 stay).
-    public static func tabStep(translation: CGFloat, velocity: CGFloat, width: CGFloat, hasOlder: Bool, hasNewer: Bool) -> Int {
-        switch direction(translation: translation, velocity: velocity, width: width) {
-        case 1: return hasOlder ? -1 : 0
-        case -1: return hasNewer ? 1 : 0
-        default: return 0
-        }
-    }
-
     /// What a drag on the bottom bar does, decided as it starts.
     public enum BarDrag: Equatable {
         /// Along the bar: the neighbouring tab in the row.
         case neighbour
-        /// Upwards: the tab row.
+        /// Upwards from the tab button's zone with no tab to flick to: the tab row.
         case tabRow
         /// Upwards from the tab button's zone (`MobileBottomBar.previousTabZone`): the tab
         /// looked at before this one (#537).
         case previousTab
-        /// Upwards from the pill (`MobileBottomBar.searchPullZone`): the search sheet, pulled
-        /// out under the finger (#623).
+        /// Upwards from the rest of the bar (`MobileBottomBar.searchPullZone`): the new tab
+        /// drawer, pulled out under the finger (#623).
         case searchSheet
     }
 
-    /// Sideways goes to the neighbouring tab and upwards opens the tab row. From the tab
-    /// button's zone, upwards brings the previous tab, and a thumb's flick that leans towards
-    /// the middle of the screen still counts as upwards: anything steeper than a third of the
-    /// way up from flat, since a swipe along the bar is close to flat.
+    /// Sideways goes to the neighbouring tab and upwards pulls out the new tab drawer. From the
+    /// tab button's zone, upwards brings the previous tab, or opens the tab row when there is
+    /// none, and a thumb's flick that leans towards the middle of the screen still counts as
+    /// upwards: anything steeper than a third of the way up from flat, since a swipe along the
+    /// bar is close to flat.
     public static func barDrag(velocity: CGPoint, startsInPreviousTabZone: Bool, hasPreviousTab: Bool,
                                startsInSearchPullZone: Bool = false) -> BarDrag {
         let up = -velocity.y
@@ -110,6 +100,38 @@ public enum MobileSwipe {
     public static func switchesToPreviousTab(dragUp distance: CGFloat, velocityUp: CGFloat) -> Bool {
         guard velocityUp > -200 else { return false }
         return distance > 90 || (distance > 20 && velocityUp > 500)
+    }
+
+    /// A pinned site under the empty search field swiped left: its contents slide aside for a red Remove, as iOS
+    /// lists do.
+    public enum FavoriteRow {
+        /// How far the contents slide for Remove, open.
+        public static let removeWidth: CGFloat = 88
+
+        /// Whether a drag on the row swipes it: sideways, leftwards to open, either way once open.
+        public static func starts(velocity: CGPoint, isOpen: Bool) -> Bool {
+            abs(velocity.x) > abs(velocity.y) * 1.5 && (velocity.x < 0 || isOpen)
+        }
+
+        /// How far the contents are slid, `start` before a drag of `translation` (negative leftwards): under the
+        /// finger up to Remove's width, then on a rubber band.
+        public static func offset(start: CGFloat, translation: CGFloat) -> CGFloat {
+            let wanted = start - translation
+            return wanted <= removeWidth ? max(0, wanted) : removeWidth + (wanted - removeWidth) * 0.3
+        }
+
+        /// Whether the row settles open as the finger lifts: flicked left, or let go past half of Remove without a
+        /// flick right. A cancelled drag closes.
+        public static func opens(offset: CGFloat, velocity: CGFloat, cancelled: Bool) -> Bool {
+            guard !cancelled else { return false }
+            return velocity < -300 || (velocity <= 300 && offset > removeWidth / 2)
+        }
+
+        /// How far the row that was open is slid while another is swiped `offset` open: it closes as that one
+        /// opens, the two Removes trading width under the finger.
+        public static func yieldingOffset(to offset: CGFloat) -> CGFloat {
+            max(0, removeWidth - offset)
+        }
     }
 
     public enum Navigation: Equatable {

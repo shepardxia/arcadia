@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 
 /// Arc's Picture in Picture hover controls, drawn over the video.
 ///
@@ -72,7 +73,7 @@ final class PictureInPictureControlsView: NSView {
             b.onPress = { [weak self] in self?.show() }
         }
         closeButton.onClick = { PictureInPictureChrome.shared.actions?.close() }
-        backButton.onClick = { PictureInPictureChrome.shared.actions?.backToTab() }
+        backButton.onClick = { PictureInPictureChrome.shared.backToTab() }
         minimizeButton.onClick = { PictureInPictureChrome.shared.actions?.minimize() }
         playButton.onClick = { [weak self] in
             PictureInPictureChrome.shared.actions?.togglePlayback()
@@ -103,6 +104,17 @@ final class PictureInPictureControlsView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+
+    func handlePlaybackKey(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty else { return false }
+        switch Int(event.keyCode) {
+        case kVK_LeftArrow: skipBackButton.onClick()
+        case kVK_RightArrow: skipAheadButton.onClick()
+        case kVK_Space: playButton.onClick()
+        default: return false
+        }
+        return true
+    }
 
     /// The centre cluster as laid out, for `cra://debug?pip`.
     var readout: String {

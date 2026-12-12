@@ -96,7 +96,9 @@ struct ShortcutsPane: View {
 
     private func conflicts(of a: KeyAction) -> [KeyAction] {
         guard let s = a.primary else { return [] }
-        return bindings.actions.filter { $0.id != a.id && $0.shortcuts.contains(s) }
+        // A key shared with a command cards hide while they are off is no conflict (TabGroupEdits.offers).
+        let cards = store.settings.folderCards
+        return bindings.actions.filter { $0.id != a.id && $0.shortcuts.contains(s) && TabGroupEdits.offers(action: $0.id, cards: cards) }
     }
 
     private var list: some View {
@@ -386,7 +388,10 @@ enum ShortcutDescriptions {
         "closeWindow": "Close the current window.",
         "closeTab": "Closes the tab or window that’s in focus.",
         "capturePage": "Take a screenshot of the page.",
+        ChatGPTCommandBar.actionID: "Compose a ChatGPT message in the Command Bar.",
         "print": "Print the page.",
+        "installApp": "Make the page an app of its own, with its own window and Dock icon.",
+        "notifyMe": "Have Cra check the page now and then, and tell you when what you described shows up.",
         "copyURL": "Copy the page’s URL.",
         "copyURLMarkdown": "Copy the page’s title and URL as a Markdown link.",
         "pasteAndGo": "Open the copied link as a new tab, or search the copied text. In a text field it just pastes.",
@@ -395,11 +400,14 @@ enum ShortcutDescriptions {
         "findPrevious": "Jump to the previous match.",
         "toggleSidebar": "Show or hide the sidebar.",
         "toggleToolbar": "Show or hide the toolbar above the page.",
+        "readerMode": "Show the page’s article alone as clean text, or go back to the page.",
         "stop": "Stop loading the page.",
         "reload": "Reload the page.",
         "hardReload": "Reload the page, ignoring cached content.",
         "clearCache": "Clear the browser cache and reload the page.",
         "clearCookies": "Clear this site’s cookies and reload the page.",
+        "clearSiteData": "Clear everything this site stores and reload the page, ignoring cached content.",
+        "openPasswords": "Open this space’s saved passwords, searched for the site you’re on.",
         "toggleDeveloperMode": "Show the full URL and developer tools for this site.",
         "resetZoom": "Return the page to its actual size.",
         "zoomIn": "Make the page larger.",
@@ -417,8 +425,9 @@ enum ShortcutDescriptions {
         "nextSplitPane": "Focus the next split pane.",
         "previousSplitPane": "Focus the previous split pane.",
         "nextSpace": "Switch to the next space, or out of the Library to the first one.",
-        "previousSpace": "Switch to the previous space. On the first space, open the Library.",
-        "editSpace": "Change the space’s name, emoji and theme.",
+        "previousSpace": "Switch to the previous space. On the first space, go to the last one.",
+        "editTheme": "Open the space’s theme editor: its colours, grain and light or dark.",
+        "renameSpace": "Give the current space a new name.",
         "changeProfile": "Pick the profile the space’s sign-ins, cookies and extensions come from.",
         "deleteSpace": "Delete the current space.",
         "manageSpaces": "Open the Library’s Spaces page: every space side by side, to reorder or edit them.",
@@ -433,7 +442,10 @@ enum ShortcutDescriptions {
         "favoriteTab": "Add the tab to the favorites grid.",
         "renameTab": "Give the tab a name of your own.",
         "duplicateTab": "Open a copy of the tab.",
+        "newGroupWithTab": "Put the current tab in a new group in its place, with the group’s name ready to type.",
+        "newTabInGroup": "Open a new tab at the end of the current tab’s group.",
         "resetTab": "Return a pinned tab to its original URL.",
+        "unloadTab": "Close the open tab’s page to free memory. The tab stays, and loads again when you open it.",
         "muteTab": "Mute or unmute the tab.",
         "pauseAllMedia": "Pause the audio and video playing in every window, space and profile. Sleeping tabs stay asleep, and nothing starts playing again by itself.",
         "goBack": "Go back a page.",
@@ -444,8 +456,10 @@ enum ShortcutDescriptions {
         "promoteLittleWindow": "Move the Little Window’s or Peek’s page into the space its Open in button names.",
         "closeLittleWindows": "Close all Little Windows.",
         "settings": "Open Settings.",
+        "shareCra": "Copy or share a link that helps a friend move from Arc to Cra.",
         "setDefaultBrowser": "Make Cra the default browser.",
         "importData": "Bring tabs, spaces and extensions over from Arc or Dia.",
+        "connectAgent": "Let Claude, Codex, Cursor or another AI agent on this Mac use Cra.",
         "rebuildArcProfiles": "Put spaces imported from Arc back on their Arc profiles, with their sign-ins and extensions.",
         "clearBrowsingData": "Delete history, cookies and cached files with Chrome’s dialog.",
         "languageSettings": "Choose the languages websites show their pages in, for this space’s profile.",

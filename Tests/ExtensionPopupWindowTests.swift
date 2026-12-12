@@ -17,14 +17,21 @@ enum ExtensionPopupWindowTests {
         window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
         expect(!window.canBecomeKey && !window.canBecomeMain, "the popup frame must not take Chrome's focus")
         expect(window.isMovable, "the rest of the titlebar remains draggable")
-        let titleBarBottom = window.frame.minY + window.contentLayoutRect.maxY
+        let titleBarBottom = window.frame.maxY - ExtensionPopupFrame.titleBarHeight
+        expect(window.frame.maxY - (window.frame.minY + window.contentLayoutRect.maxY) <= ExtensionPopupFrame.titleBarHeight,
+               "Arc's title bar is at least as tall as AppKit's")
         expect(bubble.frame.maxY - ExtensionPopupWindow.bubbleInset == titleBarBottom,
-               "the page starts right under AppKit's title bar, whatever its height, with no gap")
+               "the page starts right under Arc's 34 pt title bar, with no gap (#944)")
 
-        for kind: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+        for (index, kind) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
             guard let button = window.standardWindowButton(kind), let titlebar = button.superview,
-                  let light = titlebar.subviews.first(where: { $0 !== button && $0.frame == button.frame && !($0 is NSButton) })
+                  window.lights.count == 3, window.lights[index].superview === titlebar
             else { fatalError("Custom traffic light missing for \(kind)") }
+            let light = window.lights[index]
+            let mid = light.convert(NSPoint(x: light.bounds.midX, y: light.bounds.midY), to: nil)
+            expect(NSPoint(x: mid.x, y: window.frame.height - mid.y) == ExtensionPopupFrame.lightCentre(index)
+                   && light.frame.width == ExtensionPopupFrame.lightDiameter + 2,
+                   "light \(index) sits where Arc's does, as large (#944)")
             expect(button.isHidden && !light.isHidden, "the custom light replaces its native button")
             expect(light.window === window, "the custom light belongs to the popup frame")
             let center = NSPoint(x: light.bounds.midX, y: light.bounds.midY)
@@ -46,7 +53,8 @@ enum ExtensionPopupWindowTests {
         }
 
         let close = window.standardWindowButton(.closeButton)!
-        let light = close.superview!.subviews.first { $0 !== close && $0.frame == close.frame && !($0 is NSButton) }!
+        let light = window.lights[0]
+        expect(light.superview === close.superview, "the close light is in the title bar")
         let lowerEdge = NSPoint(x: light.bounds.midX, y: light.isFlipped ? light.bounds.maxY - 1.5 : light.bounds.minY + 1.5)
         bubble.orderFront(nil)
         expect(bubble.isVisible, "the stand-in Chrome bubble is visible before dismissal")
@@ -59,13 +67,20 @@ enum ExtensionPopupWindowTests {
         }
         expect(!bubble.isVisible, "dismissal closes the visible Chrome bubble asynchronously")
 
+        // Its clicks are the test's own, so the Mac's real button stays out of it: held at that moment (someone at the
+        // Mac, another test's pointer), its title-bar click became a drag that waited for a release forever.
+        ExtensionPopupWindow.leftButtonDown = { false }
         closesOnAClickElsewhere()
+        ExtensionPopupWindow.leftButtonDown = { NSEvent.pressedMouseButtons & 1 != 0 }
         await staysOpenForItsDevTools()
+        await staysOpenForASheetOnIt()
         // Before the drag tests: they dequeue events themselves, after which an await never resumes in this harness.
         await takesItsBubbleBackFromChrome()
         hangsUnderItsButtonUntilDragged()
         keepsItsPageInTheFrameWhenChromeMovesItMidDrag()
+        dragsItsTitleBarWithThePageItself()
         keepsADragWithARealMouse()
+        showsAsAPopoverWhenAttachedToItsIcon()
         print("Extension popup window: \(checks) checks passed")
     }
 
@@ -146,6 +161,34 @@ enum ExtensionPopupWindowTests {
         expect(frame.isVisible && page.parent === frame, "the popup's DevTools taking focus keep it open")
         NSApp.sendEvent(click(at: NSPoint(x: 100, y: 100), in: devtools))
         expect(frame.isVisible && page.parent === frame, "a click in its DevTools keeps it open")
+        let other = NSWindow(contentRect: NSRect(x: -12000, y: -10000, width: 300, height: 200),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+        other.title = "Cra"
+        other.isReleasedWhenClosed = false
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: other)
+        expect(!frame.isVisible && page.parent == nil, "another of Cra's windows taking focus closes it")
+    }
+
+    /// "Sign in with a passkey" in a password manager's popup: Chrome presents macOS's passkey sheet on the page's own
+    /// window, which for a popup is its bubble. A sheet is no child window, so it taking focus closed the popup, and
+    /// the sheet and sign-in with it (0.1.69). The popup stays while a sheet on it takes focus or a click, as in Arc;
+    /// another window taking focus still closes it.
+    @MainActor
+    private static func staysOpenForASheetOnIt() async {
+        let anchor = NSPoint(x: -9800, y: -9700)
+        let (page, frame) = presentPopup(anchor: anchor)
+        // The observer leaves the first moments alone (the click that opened the popup can still be making its window key).
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 280, height: 160),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.isReleasedWhenClosed = false
+        page.beginSheet(sheet, completionHandler: nil)
+        expect(sheet.sheetParent === page && sheet.parent == nil, "the stand-in passkey sheet hangs on the bubble as a sheet")
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: sheet)
+        expect(frame.isVisible && page.parent === frame, "a sheet on the popup taking focus keeps it open")
+        NSApp.sendEvent(click(at: NSPoint(x: 40, y: 40), in: sheet))
+        expect(frame.isVisible && page.parent === frame, "a click in a sheet on the popup keeps it open")
+        page.endSheet(sheet)
         let other = NSWindow(contentRect: NSRect(x: -12000, y: -10000, width: 300, height: 200),
                              styleMask: [.titled], backing: .buffered, defer: false)
         other.title = "Cra"
@@ -286,7 +329,13 @@ enum ExtensionPopupWindowTests {
     /// the title bar is dragged, a bubble Chrome moved goes straight back into the frame, the frame staying put.
     @MainActor
     private static func keepsItsPageInTheFrameWhenChromeMovesItMidDrag() {
-        var pointer = NSPoint(x: -9900, y: -9690), held = false
+        // Keep the drag inside the visible screen. With an offscreen anchor the frame opens at
+        // the bottom-left limit, where AppKit can constrain a synthetic window move.
+        guard let screen = NSScreen.main?.visibleFrame else { fatalError("Popup drag needs a display") }
+        let anchor = NSPoint(x: screen.maxX - 24, y: screen.maxY - 24)
+        let pointerStart = NSPoint(x: anchor.x - 150, y: anchor.y - 6)
+        let chromeOrigin = NSPoint(x: screen.minX + 8, y: screen.minY + 8)
+        var pointer = pointerStart, held = false
         ExtensionPopupWindow.pointer = { pointer }
         ExtensionPopupWindow.leftButtonDown = { held }
         defer {
@@ -294,7 +343,6 @@ enum ExtensionPopupWindowTests {
             ExtensionPopupWindow.leftButtonDown = { NSEvent.pressedMouseButtons & 1 != 0 }
             UserDefaults.standard.removeObject(forKey: "extensionPopupWindowOffset")
         }
-        let anchor = NSPoint(x: -9800, y: -9700)
         let (page, frame) = presentPopup(anchor: anchor)
         let inFrame = NSPoint(x: page.frame.minX - frame.frame.minX, y: page.frame.maxY - frame.frame.maxY)
         func offset() -> NSPoint { NSPoint(x: page.frame.minX - frame.frame.minX, y: page.frame.maxY - frame.frame.maxY) }
@@ -306,10 +354,10 @@ enum ExtensionPopupWindowTests {
         let start = frame.frame.origin
         for step in 1...3 {
             let d = NSPoint(x: CGFloat(step) * -40, y: CGFloat(step) * -20)
-            pointer = NSPoint(x: -9900 + d.x, y: -9690 + d.y)
+            pointer = NSPoint(x: pointerStart.x + d.x, y: pointerStart.y + d.y)
             frame.setFrameOrigin(NSPoint(x: start.x + d.x, y: start.y + d.y))
             // Chrome re-anchors its bubble where its own hidden button is.
-            page.setFrameOrigin(NSPoint(x: anchor.x - 2000, y: anchor.y - 1500))
+            page.setFrameOrigin(chromeOrigin)
             expect(offset() == inFrame, "the page stays in its frame while Chrome moves it mid-drag (step \(step): \(NSStringFromPoint(offset())), was \(NSStringFromPoint(inFrame)))")
             expect(frame.frame.origin == NSPoint(x: start.x + d.x, y: start.y + d.y), "the frame stays with the pointer (step \(step))")
         }
@@ -323,17 +371,77 @@ enum ExtensionPopupWindowTests {
             page.parent?.removeChildWindow(page)
             chrome.addChildWindow(page, ordered: .above)
             let d = NSPoint(x: CGFloat(step) * -40, y: CGFloat(step) * -20)
-            pointer = NSPoint(x: -9900 + d.x, y: -9690 + d.y)
+            pointer = NSPoint(x: pointerStart.x + d.x, y: pointerStart.y + d.y)
             frame.setFrameOrigin(NSPoint(x: start.x + d.x, y: start.y + d.y))
             expect(page.parent === frame, "the frame takes its bubble back as it moves (step \(step))")
             expect(offset() == inFrame, "the page moves with its frame though Chrome took it mid-drag (step \(step): \(NSStringFromPoint(offset())), was \(NSStringFromPoint(inFrame)))")
         }
         // Chrome resizes it too (the page grew): the page's top stays under the title bar.
-        page.setFrame(NSRect(x: anchor.x - 2000, y: anchor.y - 1500, width: page.frame.width, height: page.frame.height + 40), display: false)
+        page.setFrame(NSRect(origin: chromeOrigin, size: NSSize(width: page.frame.width, height: page.frame.height + 40)), display: false)
         expect(offset() == inFrame, "a page that grows mid-drag stays under the title bar (\(NSStringFromPoint(offset())))")
         held = false
         makeCurrent(.leftMouseUp, at: titleBar, in: frame)
         NotificationCenter.default.post(name: NSWindow.didMoveNotification, object: frame)
+        frame.performClose(nil)
+    }
+
+    // promise: #786
+    /// Cra drags the frame by its title bar itself and moves the page with it in the same step: on macOS 27.2 the page
+    /// trailed behind the frame in a drag macOS ran, and the click after missed (MotasR, 0.1.58; not on macOS 26). Each
+    /// step of the drag finds the page in its frame, also when Chrome took the bubble in between; the frame follows the
+    /// pointer, and the drop is where later popups hang.
+    @MainActor
+    private static func dragsItsTitleBarWithThePageItself() {
+        var pointer = NSPoint(x: -9900, y: -9690), held = false
+        let saved = ExtensionPopupWindow.nextDragEvent
+        ExtensionPopupWindow.pointer = { pointer }
+        ExtensionPopupWindow.leftButtonDown = { held }
+        defer {
+            ExtensionPopupWindow.pointer = { NSEvent.mouseLocation }
+            ExtensionPopupWindow.leftButtonDown = { NSEvent.pressedMouseButtons & 1 != 0 }
+            ExtensionPopupWindow.nextDragEvent = saved
+            UserDefaults.standard.removeObject(forKey: "extensionPopupWindowOffset")
+        }
+        let chrome = NSWindow(contentRect: NSRect(x: -11000, y: -11000, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+        chrome.isReleasedWhenClosed = false
+        chrome.orderFront(nil)
+        defer { chrome.orderOut(nil) }
+        let anchor = NSPoint(x: -9800, y: -9700)
+        let (page, frame) = presentPopup(anchor: anchor)
+        func offset() -> NSPoint { NSPoint(x: page.frame.minX - frame.frame.minX, y: page.frame.maxY - frame.frame.maxY) }
+        let inFrame = offset(), start = frame.frame.origin, size = frame.frame.size
+        let titleBar = NSPoint(x: frame.frame.width / 2, y: frame.frame.height - 6)
+        let moves = [NSPoint(x: -40, y: -20), NSPoint(x: -80, y: -40), NSPoint(x: -150, y: -10), NSPoint(x: -160, y: -80)]
+        var step = 0, checked = 0
+        ExtensionPopupWindow.nextDragEvent = { window in
+            if step > 0 {
+                let d = moves[step - 1]
+                expect(frame.frame.origin == NSPoint(x: start.x + d.x, y: start.y + d.y),
+                       "the frame follows the pointer (step \(step): \(NSStringFromPoint(frame.frame.origin)))")
+                expect(page.parent === frame && offset() == inFrame,
+                       "the page is in its frame at every step (step \(step): \(NSStringFromPoint(offset())), was \(NSStringFromPoint(inFrame)))")
+                checked += 1
+            }
+            guard step < moves.count else { return nil }
+            // Chrome takes its bubble back in the middle of the drag.
+            if step == 2 { page.parent?.removeChildWindow(page); chrome.addChildWindow(page, ordered: .above) }
+            let d = moves[step]
+            step += 1
+            pointer = NSPoint(x: -9900 + d.x, y: -9690 + d.y)
+            let last = step == moves.count
+            if last { held = false }
+            return NSEvent.mouseEvent(with: last ? .leftMouseUp : .leftMouseDragged, location: titleBar, modifierFlags: [],
+                                      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                      context: nil, eventNumber: 0, clickCount: 1, pressure: last ? 0 : 1)
+        }
+        held = true
+        frame.sendEvent(click(at: titleBar, in: frame, timestamp: ProcessInfo.processInfo.systemUptime))
+        expect(checked == moves.count - 1, "every step of the drag was checked (\(checked) of \(moves.count - 1))")
+        let dropped = NSPoint(x: start.x - 160, y: start.y - 80)
+        expect(frame.frame.origin == dropped, "the frame is where the pointer let go (\(NSStringFromPoint(frame.frame.origin)))")
+        expect(page.parent === frame && offset() == inFrame, "the page is in its frame after the drop (\(NSStringFromPoint(offset())))")
+        let wanted = NSPoint(x: anchor.x - 300 + (dropped.x - (anchor.x - size.width)), y: dropped.y + size.height)
+        expect(ExtensionPopupWindow.placement(anchor: anchor, width: 300) == wanted, "later popups hang where it was dropped")
         frame.performClose(nil)
     }
 
@@ -413,6 +521,38 @@ enum ExtensionPopupWindowTests {
         expect(current?.type == type && NSApp.currentEvent?.window === window, "the \(type) is on the popup's frame")
     }
 
+    // promise: #1379
+    /// Settings ▸ Extensions ▸ Popups ▸ "Attach popups to their icon" (#1379): the popup is a popover, with no title
+    /// bar, lights or drag, its arrow's tip under the middle of its 32 pt button, and Chrome's page filling the body
+    /// under the arrow. A place the user dragged Arc's window to doesn't move it. Off again, it is Arc's window.
+    @MainActor
+    private static func showsAsAPopoverWhenAttachedToItsIcon() {
+        let defaults = UserDefaults.standard
+        defaults.set("{107, -14}", forKey: "extensionPopupWindowOffset")
+        defer { defaults.removeObject(forKey: "extensionPopupWindowOffset") }
+        ExtensionPopupWindow.style = { .popover }
+        let anchor = NSPoint(x: -9800, y: -9700)
+        let (page, frame) = presentPopup(anchor: anchor)
+        expect(!frame.styleMask.contains(.titled) && !frame.isMovable && frame.lights.isEmpty,
+               "a popover has no title bar, lights or drag (#1379)")
+        expect(frame.contentView is ExtensionPopoverBackground && !frame.isOpaque && frame.hasShadow,
+               "a popover draws its own outline and arrow, with a shadow (#1379)")
+        expect(ExtensionPopupWindow.shownTip == NSPoint(x: anchor.x - 16, y: anchor.y),
+               "the arrow points at the middle of the button, not where Arc's window was dragged (#1379)")
+        let inset = ExtensionPopupWindow.bubbleInset
+        let pageOnScreen = page.frame.insetBy(dx: inset, dy: inset)
+        let f = frame.frame
+        expect(pageOnScreen.minX == f.minX && pageOnScreen.maxX == f.maxX && pageOnScreen.minY == f.minY
+               && pageOnScreen.maxY == f.maxY - ExtensionPopover.arrowHeight,
+               "Chrome's page fills the popover's body under the arrow (#1379)")
+        frame.performClose(nil)
+        ExtensionPopupWindow.style = { .window }
+        let (_, window) = presentPopup(anchor: anchor)
+        expect(window.styleMask.contains(.titled) && window.isMovable && window.lights.count == 3
+               && ExtensionPopupWindow.shownTip == nil, "switched off, the popup is Arc's titled window again (#1379)")
+        window.performClose(nil)
+    }
+
     /// A stand-in for Chrome's bubble, framed under `anchor`.
     @MainActor
     private static func presentPopup(anchor: NSPoint) -> (page: NSWindow, frame: ExtensionPopupWindow) {
@@ -459,6 +599,12 @@ final class PopupTestMainWindow {
 
 enum HitchMonitor {
     static func mark(_ message: String) {}
+}
+
+/// cra.log, kept for the checks.
+enum CraLog {
+    static var notes: [String] = []
+    static func note(_ s: String) { notes.append(s) }
 }
 
 enum ChromiumWindowCorners {

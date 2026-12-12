@@ -118,18 +118,25 @@ final class AgentFaceLayer: CALayer {
     }
 }
 
-/// The face on a tab's sidebar row while an agent works in it: blinks and glances about.
+/// The face on a tab's sidebar row while an agent works in it: blinks and glances about. A favorite's
+/// tile wears a smaller one (MCPAgentPresence.tileFaceFrame) that leaves the pointer to the tile, so
+/// the tile keeps its click, its drag, its name and its Preview card.
 @MainActor
 final class AgentFaceView: NSView {
-    static let side: CGFloat = 16
+    nonisolated static let side: CGFloat = 16
     private let face = AgentFaceLayer()
     private var glance: Timer?
+    private let faceSide: CGFloat
+    /// Its own tooltip, and the clicks on it: a row's face, not a tile's.
+    private let ownsPointer: Bool
 
-    init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: 20, height: 20))
+    init(side: CGFloat = AgentFaceView.side, ownsPointer: Bool = true) {
+        faceSide = side
+        self.ownsPointer = ownsPointer
+        super.init(frame: NSRect(x: 0, y: 0, width: side + 4, height: side + 4))
         wantsLayer = true
         layer?.addSublayer(face)
-        _ = ArcTooltipAnchorView.attach(to: self, help: "An agent is working in this tab")
+        if ownsPointer { _ = ArcTooltipAnchorView.attach(to: self, help: "An agent is working in this tab") }
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
         setAccessibilityLabel("Agent working")
@@ -137,9 +144,11 @@ final class AgentFaceView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override func hitTest(_ point: NSPoint) -> NSView? { ownsPointer ? super.hitTest(point) : nil }
+
     func show(fill: NSColor) {
         let dark = (fill.usingColorSpace(.sRGB)?.brightnessComponent ?? 0) < 0.5
-        face.configure(side: Self.side, fill: fill, eyes: dark ? .white : .black, outline: nil, scale: window?.backingScaleFactor ?? 2)
+        face.configure(side: faceSide, fill: fill, eyes: dark ? .white : .black, outline: nil, scale: window?.backingScaleFactor ?? 2)
         needsLayout = true
     }
 
@@ -179,7 +188,7 @@ final class AgentFaceView: NSView {
 /// The agent's cursor: the face over the tab's page, gliding where the agent's pointer goes and
 /// squishing when it clicks, only while the user is on that tab (MCPServer asks isWatched). It
 /// lives in a click-through panel over the page, like the permission card, and fades
-/// MCPAgentPresence.cursorLingers after its last move.
+/// MCPServer.linger after its last move (Settings ▸ Agents).
 @MainActor
 final class AgentCursor {
     static let side: CGFloat = 24
@@ -325,7 +334,7 @@ final class AgentCursor {
         fade?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.hide() }
         fade = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + MCPAgentPresence.cursorLingers, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + MCPServer.shared.linger.seconds, execute: work)
         if watch == nil {
             watch = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {

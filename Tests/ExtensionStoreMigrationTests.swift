@@ -195,6 +195,72 @@ enum ExtensionStoreMigrationTests {
         }
     }
 
+    // promise: #1328
+    /// StopTheMadness Pro ships its Chromium extension inside its app, loaded unpacked with no manifest key, so Chromium
+    /// gives it the ID of that folder's path: the one the app's native messaging host allows. An import from Arc, Dia or
+    /// Chrome (and Add Unpacked Extension…) copied it into Extensions/, where Chromium gave the copy another ID, so the
+    /// extension never reached its app; and the copy stayed behind when the app updated the extension. It links to the
+    /// app's folder now, Chromium loads it from there, and Cra knows it by that folder's ID.
+    static func appBundledExtensionsLoadInPlace() throws {
+        let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CRA_DATA_DIR"]!, isDirectory: true)
+        let fm = FileManager.default
+        func manifest(_ folder: URL, version: String) throws {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try JSONSerialization.data(withJSONObject: ["manifest_version": 3, "name": "StopTheMadness Pro", "version": version])
+                .write(to: folder.appendingPathComponent("manifest.json"))
+        }
+        var bundled = root.appendingPathComponent(
+            "apps/StopTheMadness Pro.app/Contents/MacOS/StopTheMadness Chrome.app/Contents/Resources/chromium", isDirectory: true)
+        try manifest(bundled, version: "28.2")
+        // The path as Chromium resolves it (TMPDIR ends in a slash).
+        bundled = bundled.resolvingSymlinksInPath()
+        let id = ExtensionStore.chromiumID(key: nil, folder: bundled)
+
+        AppPaths.supportDir = root.appendingPathComponent("app-bundled-import", isDirectory: true)
+        CraCEFRuntime.settingsByProfile = [:]
+        try ExtensionStore.importExtension(ImportableExtension(id: id, name: "StopTheMadness Pro", version: "28.2", folder: bundled,
+                                                               isEnabled: true, icon: nil), profiles: nil)
+        check(ExtensionStore.loadList().paths == [bundled.path], "an imported extension an app ships loads from the app's folder")
+        let store = ExtensionStore()
+        check(store.entries.map(\.extensionID) == [id], "Cra knows it by the ID Chromium gives the app's folder")
+        try manifest(bundled, version: "28.3")
+        store.reload()
+        check(store.entries.map(\.version) == ["28.3"], "an update of the app updates the extension Cra loads")
+        try ExtensionStore.importExtension(ImportableExtension(id: id, name: "StopTheMadness Pro", version: "28.3", folder: bundled,
+                                                               isEnabled: true, icon: nil), profiles: nil)
+        check(ExtensionStore.loadList().paths == [bundled.path], "imported again, it still loads from the app's folder")
+        if let entry = store.entries.first { store.remove(entry) }
+        check(ExtensionStore.loadList().paths.isEmpty, "removed in Settings, it no longer loads")
+        check(fm.fileExists(atPath: bundled.appendingPathComponent("manifest.json").path), "removing it leaves the app's folder alone")
+
+        AppPaths.supportDir = root.appendingPathComponent("app-bundled-add", isDirectory: true)
+        let added = ExtensionStore()
+        try added.add(folder: bundled)
+        check(ExtensionStore.loadList().paths == [bundled.path], "Add Unpacked Extension… links a folder in an app's bundle too")
+        check(added.entries.map(\.extensionID) == [id], "added, it has the app's folder's ID")
+        let own = root.appendingPathComponent("code/my-extension", isDirectory: true)
+        try manifest(own, version: "1.0")
+        try added.add(folder: own)
+        let copy = ExtensionStore.directory.appendingPathComponent("my-extension", isDirectory: true)
+        check(Set(ExtensionStore.loadList().paths) == [copy.path, bundled.path], "a folder of one's own is still copied in (#299)")
+        check((try? fm.destinationOfSymbolicLink(atPath: copy.path)) == nil, "the copy of one's own folder is a folder, not a link")
+    }
+
+    // promise: #938
+    static func removedCopyWithEmptyEntry() throws {
+        try run("removed-import-with-empty-settings") { install in
+            try install.liveSettings([install.id: ["location": 8, "path": install.copy.path]])
+            let store = ExtensionStore()
+
+            // After Remove, Chromium kept Windscribe's ID with an empty dictionary in Default.
+            try install.liveSettings([install.id: [String: Any]()])
+            store.reload()
+
+            check(ExtensionStore.loadList().paths.isEmpty,
+                  "an uninstalled imported copy with an empty settings entry stays gone at the next launch")
+        }
+    }
+
     /// An incognito window lists, pins and runs only the extensions its profile allows in incognito
     /// (chrome://extensions ▸ Allow in Incognito, `incognito` in extensions.settings), as Chrome's toolbar
     /// does for an off-the-record profile. Cra listed every turned-on one there, and those did nothing.
@@ -341,6 +407,32 @@ enum ExtensionStoreMigrationTests {
             check(!savedShares().isShared(install.id) && CraCEFRuntime.managed.isEmpty, "and stops sharing it")
         }
 
+        // Discussion #595's follow-up: shared from the profile it was set up in, with the profiles picked.
+        try run("shared-from-a-home") { install in
+            let store = try setUp(install)
+            CraCEFRuntime.storage = [:]
+            CraCEFRuntime.switched = []
+            guard let e = store.entries.first(where: { $0.extensionID == install.id }) else { return check(false, "listed") }
+            store.share(e, from: "Default", with: [work])
+            check(savedShares().home(of: install.id) == "Default", "the share keeps where it was set up")
+            check(CraCEFRuntime.managed == ["Default": [install.id], work: [install.id]], "Chrome keeps it in both picked profiles")
+            check((CraCEFRuntime.storage[install.id]?["home"] as? String) == "Default"
+                  && (CraCEFRuntime.storage[install.id]?["profiles"] as? [String]) == ["Default", work],
+                  "the engine is told whose data both profiles use")
+            check(CraCEFRuntime.installs.map(\.profile) == [workPath()], "Work gets the store's install")
+            store.stopSharing(e)
+            check(savedShares().isShared(install.id), "Stop Sharing waits while two profiles use Default's data")
+            store.setSharedOn(e, false)
+            check(Set(CraCEFRuntime.switched.filter { !$0.on }.map(\.profile)) == ["Default", workPath()],
+                  "one switch: off in both loaded profiles")
+            store.setSharedOn(e, true)
+            try install.liveSettings(install.settings(), profile: work)  // the store installed it there
+            store.setShared(e, profile: work, included: false)
+            check(!liveIDs(workPath()).contains(install.id), "taken out of Work: removed there")
+            store.stopSharing(e)
+            check(!savedShares().isShared(install.id) && CraCEFRuntime.storage.isEmpty, "with Default alone it stops, on its own data")
+        }
+
         try run("stop-sharing-keeps-installs") { install in
             let store = try setUp(install)
             guard let e = store.entries.first(where: { $0.extensionID == install.id }) else { return check(false, "listed") }
@@ -399,6 +491,7 @@ enum ExtensionStoreMigrationTests {
         try await importedIncognitoAccess()
         try sharedExtensions()
         try removedCopiesStayRemoved()
+        try removedCopyWithEmptyEntry()
         try pinnedComeOnlyFromAnImportedBrowser()
 
         try run("live-reload") { install in
@@ -575,6 +668,7 @@ enum ExtensionStoreMigrationTests {
 
         try unpackedCopiesStepAside()
         try incognitoListsOnlyAllowed()
+        try appBundledExtensionsLoadInPlace()
 
         print("ExtensionStoreMigrationTests: \(checks) checks, \(failures.count) failures")
         if !failures.isEmpty { exit(1) }

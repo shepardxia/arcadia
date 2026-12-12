@@ -473,7 +473,10 @@ struct PeekSource {
     var id: UUID?
     var href: String?
     /// How long a Peek waits for Chromium's answers before it opens or closes without them.
-    static let wait: TimeInterval = 0.09
+    static var wait: TimeInterval { forcedWait ?? 0.09 }
+    /// `cra://debug?peekWait=<seconds>` (off: the 90 ms): a scenario on GitHub's slower virtual Mac, where the page's
+    /// answer took longer and the Peek grew from the whole area, checks which link it uses, not how fast it answers.
+    nonisolated(unsafe) static var forcedWait: TimeInterval?
 
     /// A Runtime.evaluate result's value (returnByValue), when it is an object.
     static func value(_ result: String?) -> [String: Any]? {
@@ -529,6 +532,9 @@ final class PeekTransition {
     private let columnFrame: NSRect
     private let source: NSRect
     private let hasLinkPicture: Bool
+    /// The card's and its buttons' pictures, for a close that starts where a swipe left them (#944).
+    let cardPicture: CGImage?
+    let columnPicture: CGImage?
     private var openingBeganAt: CFTimeInterval?
     static let easeOutCubic = CAMediaTimingFunction(controlPoints: 0.215, 0.61, 0.355, 1)
 
@@ -540,6 +546,8 @@ final class PeekTransition {
         columnFrame = column
         self.source = source
         hasLinkPicture = sourceImage != nil
+        cardPicture = cardImage
+        columnPicture = columnImage
         panel = NSPanel(contentRect: window.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -609,7 +617,7 @@ final class PeekTransition {
         let r = min(PeekLayout.cornerRadius, f.width / 2, f.height / 2)
         return Values(frame: f, content: PeekLayout.content(in: f, card: cardFrame),
                       linkFrame: CGRect(origin: .zero, size: f.size),
-                      column: PeekLayout.column(columnFrame, card: cardFrame, frame: f),
+                      column: m.column ?? PeekLayout.column(columnFrame, card: cardFrame, frame: f),
                       shadowPath: CGPath(roundedRect: CGRect(origin: .zero, size: f.size), cornerWidth: r, cornerHeight: r, transform: nil))
     }
 
@@ -721,14 +729,55 @@ final class PeekTransition {
         run(frames, duration: elapsed, begin: now, keepEnd: true, done: done)
     }
 
-    /// Back into the link (or out to the area, fading); `done` once it is gone.
-    func close(done: @escaping () -> Void) {
+    /// Back into the link (or out to the area, fading); `done` once it is gone. `swiped`: where a swipe left
+    /// the card and its buttons (#944): the card closes from there, the buttons fade where they are, under it.
+    func close(swiped: PeekLayout.Moment? = nil, done: @escaping () -> Void) {
         let target = source
         let scale = hasLinkPicture ? PeekLayout.closeScaleDuration : PeekLayout.closeToAreaDuration
         let d = PeekLayout.closeDuration(scale: scale)
+        if swiped != nil { putButtonsUnderCard() }
         // The panel goes at the end, and the real link is under the picture.
-        run(Self.samples(d) { PeekLayout.closing(from: self.cardFrame, to: target, at: $0, duration: scale) },
-            duration: d, begin: CACurrentMediaTime() + Self.lead, keepEnd: true, done: done)
+        run(Self.samples(d) { t in
+            var m = PeekLayout.closing(from: swiped?.frame ?? self.cardFrame, to: target, at: t, duration: scale)
+            m.column = swiped?.column
+            return m
+        }, duration: d, begin: CACurrentMediaTime() + Self.lead, keepEnd: true, done: done)
+    }
+
+    // MARK: Swipe to dismiss (#944)
+
+    /// The buttons under the card: as a swipe shrinks the card and slides it right, it goes over them (Arc).
+    private func putButtonsUnderCard() {
+        guard let root = group.superlayer else { return }
+        buttons.removeFromSuperlayer()
+        root.insertSublayer(buttons, below: group)
+    }
+
+    /// Shows the pictures where a swipe has the card now, at once: the card whole, the buttons beside it.
+    func follow(_ m: PeekLayout.Moment) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if group.superlayer?.sublayers?.last === buttons { putButtonsUnderCard() }
+        for layer in [shadow, clip, card, link, buttons, group] { layer.removeAllAnimations() }
+        place(m)
+        link.opacity = 0
+        group.opacity = 1
+        buttons.opacity = Float(m.buttonsOpacity)
+        CATransaction.commit()
+        swipeMoment = m
+    }
+
+    /// Where the last `follow` put the card and its buttons.
+    private(set) var swipeMoment: PeekLayout.Moment?
+
+
+    /// Back to its place from `progress` on Arc's curve; `done` once it is there.
+    func settle(from progress: Double, done: @escaping () -> Void) {
+        let d = PeekSwipe.settleDuration
+        let rest = columnFrame
+        run(Self.samples(d) { PeekSwipe.moment(card: self.cardFrame, column: rest, at: PeekSwipe.settling(from: progress, at: $0)) },
+            duration: d, begin: CACurrentMediaTime(), keepEnd: true, done: done)
+        swipeMoment = nil
     }
 
     func remove() {

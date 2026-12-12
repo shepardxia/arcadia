@@ -60,6 +60,16 @@ final class PaneCardView: NSView {
         }
     }
     var bottomBarHeight: CGFloat { bottomBar == nil ? 0 : CGFloat(BoostZap.shelfHeight) }
+    /// Reader over the page (#1202, ReaderOverlayView): the page area's frame, under the bar. The tab's, so a card that
+    /// moves to another tab or a split leaves it to the card that shows that tab now.
+    var reader: NSView? {
+        didSet {
+            guard reader !== oldValue else { return }
+            if let oldValue, oldValue.superview === self { oldValue.removeFromSuperview() }
+            if let reader { addSubview(reader, positioned: .above, relativeTo: infoBarStrip) }
+            needsLayout = true
+        }
+    }
     /// Arc's developer bar (PaneToolbarView): its colour behind the bar, and its 40 pt height.
     var developerBar: NSColor? {
         didSet {
@@ -76,12 +86,105 @@ final class PaneCardView: NSView {
             syncShadow()
         }
     }
+    /// The page's fill as the window's blur sees it (#1402): its frame in this card, a corner radius at least the card's
+    /// (the fill sits inside the card's round), and whether it hides what is behind it. A card without a page, a page of
+    /// Cra's own that lets the backdrop through (an Easel), a hidden or fading fill: not opaque.
+    var backdropCover: BackdropCutout.Fill {
+        let fill = pageBackground.layer
+        let opaque = hasPage && !pageBackground.isHidden && pageBackground.alphaValue == 1 && alphaValue == 1
+            && (fill?.opacity ?? 0) == 1 && (fill?.backgroundColor?.alpha ?? 0) >= 1
+        return .init(frame: pageBackground.frame, cornerRadius: Double(max(cornerRadius, fill?.cornerRadius ?? 0)), opaque: opaque)
+    }
+    /// Told when the fill's colour or frame changes, so the window's blur follows it at once.
+    var onBackdropCoverChange: (() -> Void)?
+
     /// White page card, or Arc's tinted translucent empty pane.
     var hasPage = true { didSet { refreshBackground(); syncShadow(); if floatsToolbar, hasPage != oldValue { needsLayout = true } } }
     var isDark = false { didSet { refreshBackground() } }
+    private var swipedNoTabVeil: CGFloat?
+    private static let veilSettleKey = "spaceVeilSettle"
+
+    static func noTabVeil(for ground: (appearance: String, lightness: Double)) -> CGFloat {
+        CGFloat(CardVeil.noTabCard(light: SpaceTheme.isLight(ground.appearance,
+                                                            systemDark: SystemAppearance.shared.isDark,
+                                                            forcedDark: SystemAppearance.shared.forcedDark),
+                                  groundLightness: ground.lightness))
+    }
+
+    /// The empty card rides the same swipe as the gradient under it, not the queued store update.
+    func trackNoTabVeil(_ alpha: CGFloat) {
+        guard swipedNoTabVeil != alpha else { return }
+        layer?.removeAnimation(forKey: Self.veilSettleKey)
+        swipedNoTabVeil = alpha
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        setCardVeil(alpha)
+        CATransaction.commit()
+    }
+
+    func settleNoTabVeil(to ground: (appearance: String, lightness: Double), velocity: Double) {
+        guard let last = swipedNoTabVeil else { return }
+        let target = Self.noTabVeil(for: ground)
+        // Update the ground while the swipe still owns the visible veil. The later window refresh
+        // sees this same ground, so it cannot change the brightness a second time.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.ground = ground
+        swipedNoTabVeil = nil
+        setCardVeil(target)
+        animateNoTabVeil(from: last, to: target, velocity: velocity)
+        CATransaction.commit()
+    }
+
+    /// A keyboard or dock switch can land another Space before the swipe's spring has finished.
+    /// Retarget from what's on screen, rather than finishing at the old tint and then jumping.
+    private func refreshNoTabGround() {
+        guard tabID == ShellView.noTabID, !hasPage, swipedNoTabVeil == nil,
+              let layer, let spring = layer.animation(forKey: Self.veilSettleKey) as? CASpringAnimation,
+              let oldTarget = Self.veilAlpha(spring.toValue),
+              let start = Self.veilAlpha(spring.fromValue) else {
+            refreshBackground()
+            return
+        }
+        let target = Self.noTabVeil(for: ground)
+        let shown = layer.presentation()?.backgroundColor?.alpha ?? start
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        refreshBackground()
+        if target != oldTarget { animateNoTabVeil(from: shown, to: target, velocity: 0) }
+        CATransaction.commit()
+    }
+
+    private func animateNoTabVeil(from: CGFloat, to: CGFloat, velocity: Double) {
+        layer?.removeAnimation(forKey: Self.veilSettleKey)
+        guard from != to else { return }
+        let spring = CASpringAnimation(perceptualDuration: LibrarySwipe.response, bounce: 0)
+        spring.keyPath = "backgroundColor"
+        spring.fromValue = NSColor(white: 1, alpha: from).cgColor
+        spring.toValue = NSColor(white: 1, alpha: to).cgColor
+        spring.initialVelocity = velocity
+        spring.duration = spring.settlingDuration
+        layer?.add(spring, forKey: Self.veilSettleKey)
+    }
+
+    private static func veilAlpha(_ value: Any?) -> CGFloat? {
+        guard let value, CFGetTypeID(value as CFTypeRef) == CGColor.typeID else { return nil }
+        return (value as! CGColor).alpha
+    }
+
+    var debugVeilSettle: String? {
+        guard let spring = layer?.animation(forKey: Self.veilSettleKey) as? CASpringAnimation,
+              let from = Self.veilAlpha(spring.fromValue), let to = Self.veilAlpha(spring.toValue) else { return nil }
+        return String(format: "%.3f to %.3f", from, to)
+    }
+
+    private func setCardVeil(_ alpha: CGFloat) {
+        layer?.backgroundColor = hasPage ? NSColor.clear.cgColor : NSColor(white: 1, alpha: alpha).cgColor
+    }
     var groundLightness = 0.5 {
         didSet { if groundLightness != oldValue { refreshBackground() } }
     }
+
     /// The page's own background ("#RRGGBB"; Arc's canvas until it reports one). The page window
     /// trails the card by a frame or more while the window is resized quickly, and a page that is
     /// loading has not painted yet; in those gaps the page area must look like the page, not
@@ -110,8 +213,19 @@ final class PaneCardView: NSView {
             elsewhereView.layer?.contents = elsewhereSnapshot.flatMap(Self.blurred)
         }
     }
-    var showsElsewhere = false { didSet { elsewhereView.isHidden = !showsElsewhere } }
+    var showsElsewhere = false { didSet { elsewhereView.isHidden = !showsElsewhere && videoAway == nil } }
     private let elsewhereView = PagePlace()
+    /// Settings ▸ Advanced ▸ "Full-screen videos in their own Space": the tab's page is full screen on a Space of its
+    /// own. The card shows its blurred snapshot, as for a page in another window, and this over it (VideoSpaceStandIn).
+    var videoAway: NSView? {
+        didSet {
+            guard videoAway !== oldValue else { return }
+            oldValue?.removeFromSuperview()
+            if let videoAway { addSubview(videoAway, positioned: .above, relativeTo: webArea) }
+            elsewhereView.isHidden = !showsElsewhere && videoAway == nil
+            needsLayout = true
+        }
+    }
     private let spacePreview = CALayer()
 
     /// WindowServer can still sample the shell after Chromium stops presenting its surface.
@@ -189,6 +303,7 @@ final class PaneCardView: NSView {
         tabID = id
         (toolbarHost as? PaneToolbarView)?.paneTabID = id == ShellView.noTabID ? nil : id
         frozenWebBounds = nil
+        videoAway = nil
         showsElsewhere = false
         elsewhereSnapshot = nil
         needsLayout = true
@@ -263,6 +378,7 @@ final class PaneCardView: NSView {
         hairline.isHidden = hasPage || noTab || !showToolbar
         hairline.layer?.backgroundColor = NSColor(white: isDark ? 1 : 0, alpha: 0.08).cgColor
         floatingEdge.layer?.backgroundColor = NSColor(white: 0, alpha: 0.14).cgColor
+        onBackdropCoverChange?()
     }
 
     /// Slides the floating bar out over the page's top, or back out of the card.
@@ -331,8 +447,10 @@ final class PaneCardView: NSView {
         pageBackground.layer?.maskedCorners = th == 0 ? [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
                                                       : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         elsewhereView.frame = fill
+        videoAway?.frame = fill
         elsewhereView.layer?.cornerRadius = pageBackground.layer?.cornerRadius ?? 0
         elsewhereView.layer?.maskedCorners = pageBackground.layer?.maskedCorners ?? []
+        onBackdropCoverChange?()
         let barHeight = min(infoBarStrip.height, webArea.frame.height)
         infoBarStrip.isHidden = barHeight == 0
         infoBarStrip.frame = NSRect(x: webArea.frame.minX, y: webArea.frame.maxY - barHeight, width: webArea.frame.width, height: barHeight)
@@ -353,6 +471,16 @@ final class PaneCardView: NSView {
               let output = filter.outputImage?.cropped(to: input.extent),
               let result = CIContext().createCGImage(output, from: input.extent) else { return nil }
         return result
+    }
+    /// The space's Auto, Light or Dark and how light its colours are: what Arc's card with no tab follows (#669).
+    var ground: (appearance: String, lightness: Double) = ("auto", 0.5) {
+        didSet {
+            guard ground != oldValue else { return }
+            // A Space shown another way (a click, a shortcut, after a swipe that went on into the Library) owns
+            // the card again: a held swipe's veil doesn't outlive it, and a running settle retargets to its tint.
+            swipedNoTabVeil = nil
+            refreshNoTabGround()
+        }
     }
 }
 

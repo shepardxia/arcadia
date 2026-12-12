@@ -18,6 +18,8 @@ final class PageSplitDrop: PageDropTarget {
     private var previewArrangement: SplitArrangement?
     private var previewOrientation: SplitOrientation?
     private var current: SplitDropProposal.Target?
+    /// The drag is a link over a window with no page, which opens it in a new tab there (#1296).
+    private var opensNewTab = false
     /// The dragged tab the press switched to, while the window shows the tab from before the
     /// press in its place (Arc does: the split is made with the page you were on).
     private var swapped: (dragged: UUID, shown: UUID, space: UUID)?
@@ -147,6 +149,11 @@ final class PageSplitDrop: PageDropTarget {
 
     // MARK: Dropping
 
+    /// Links ▸ "Stack panes in a split" is on and the panes aren't a grid: a pane's top and bottom stack.
+    static func stacking(store: SidebarStore, shell: ShellView) -> Bool {
+        store.settings.splitStacks && !shell.showsGrid
+    }
+
     /// Puts the tab or link in the window's split at `target` (a new split with the page shown
     /// when there is one page) and opens it; a replaced pane goes back to the sidebar, right after
     /// the split. Returns the new pane, nil when nothing changed.
@@ -157,6 +164,11 @@ final class PageSplitDrop: PageDropTarget {
         if let split = store.splitContaining(anchor)?.split, split.orientation != splitOrientation { return nil }
         let insert: SplitDropProposal.Insert
         var replaced: UUID?
+        var stackWith: SplitDropProposal.Stack?
+        // The split's stacks (Links ▸ "Stack panes in a split"), and the sizes a first stack starts from. They are kept
+        // in step with the panes with the setting off too, so turning it on again shows each pane where it was.
+        let before = store.splitContaining(anchor)?.split
+        let shownStacks = before?.stacks.map { $0.pruned(to: panes) }.flatMap { $0.isStacked ? $0 : nil }
         switch target {
         case .insert(let i):
             guard panes.count < store.splitPaneLimit else { return nil }
@@ -165,6 +177,10 @@ final class PageSplitDrop: PageDropTarget {
             guard !payload.isLink, panes.indices.contains(index), panes.count > 1 else { return nil }
             insert = .init(index: index, orientation: splitOrientation)
             replaced = panes[index]
+        case .stack(let s):
+            guard panes.count < store.splitPaneLimit, panes.count > 1, panes.indices.contains(s.index) else { return nil }
+            insert = .init(index: s.index + (s.after ? 1 : 0), orientation: splitOrientation)
+            stackWith = s
         }
         let index = min(max(0, insert.index), panes.count)
         let pane: UUID
@@ -187,8 +203,24 @@ final class PageSplitDrop: PageDropTarget {
             store.separateFromSplit(replaced)
             if split.split?.arrangement == nil { store.setSplitWidthFactors(split.id, shares.mapValues(Double.init)) }
         }
+        if let s = stackWith, let split = store.splitContaining(pane) {
+            // In the pane's stack, which shares its place with it; a split without stacks gets one line per pane first.
+            let base = shownStacks ?? SplitStacks.lines(of: panes, widthFactors: before?.widthFactors ?? [:])
+            store.setSplitStacks(split.id, base.stacking(pane, with: panes[s.index], after: s.after))
+        } else if let shownStacks, let split = store.splitContaining(pane) {
+            // A stacked split keeps its stacks: a replaced pane's place, or a line of its own beside the others.
+            store.setSplitStacks(split.id, replaced.map { shownStacks.replacing($0, with: pane) }
+                ?? shownStacks.insertingLine(pane, at: shownStacks.line(startingAt: insert.index)))
+        }
         store.selectTab(pane, window: window)
         return pane
+    }
+
+    /// A link let go on a window with no page: a new tab in that window's space, open (Arc, #1296).
+    @discardableResult
+    static func openInNewTab(_ link: SidebarLinkDrop.Tab, store: SidebarStore, window: UUID?) -> SidebarItem {
+        CraLog.note("splitDrop: new tab for a link on a window with no page")
+        return store.createTab(url: link.url, title: link.title, select: true, window: window)
     }
 
     /// The region for a new pane, or the ring on the pane a drop would replace.
@@ -199,7 +231,8 @@ final class PageSplitDrop: PageDropTarget {
         previewOrientation = shell.splitOrientation
         previewPanes = panes
         current = target
-        shell.setDropPreview(target.insert)
+        shell.dropRegion.label = Self.label(target, store: owner?.store, shell: shell)
+        shell.setDropPreview(target)
         if case .replace(let index) = target {
             shell.dropReplaceID = panes.indices.contains(index) ? panes[index] : nil
         } else {
@@ -207,10 +240,17 @@ final class PageSplitDrop: PageDropTarget {
         }
     }
 
+    /// What the region says: where the page goes, with Links ▸ "Stack panes in a split" on; nothing, as in Arc, off.
+    static func label(_ target: SplitDropProposal.Target, store: SidebarStore?, shell: ShellView) -> String? {
+        guard store?.settings.splitStacks == true else { return nil }
+        return SplitDropProposal.label(for: target, panes: shell.dropLayout.ids.count, orientation: shell.splitOrientation)
+    }
+
     static func describe(_ t: SplitDropProposal.Target) -> String {
         switch t {
         case .insert(let i): "\(i.orientation.rawValue) \(i.index)"
         case .replace(let i): "replace \(i)"
+        case .stack(let s): "stack \(s.after ? "after" : "before") \(s.index)"
         }
     }
 
@@ -243,25 +283,51 @@ final class PageSplitDrop: PageDropTarget {
         }
         let layout = shell.dropLayout
         let point = CGPoint(x: layout.area.minX + layout.area.width * x, y: layout.area.maxY - layout.area.height * y)
+        if SplitDropProposal.opensLinkInNewTab(at: point, ids: layout.ids, area: layout.area, link: payload.isLink), case .link(let l) = payload {
+            let tab = Self.openInNewTab(l, store: store, window: owner.windowID)
+            owner.refresh()
+            let shown = store.selectedTab(window: owner.windowID)?.tab?.url.split(separator: "?").last.map(String.init) ?? "none"
+            let space = owner.focusedSpaceID
+            let today = store.spaces[space].flatMap { store.item($0.todayContainerID)?.children.count } ?? 0
+            CraLog.note("dropSplit: new tab \(tab.tab?.url.split(separator: "?").last.map(String.init) ?? "-") open=\(shown) today=\(today)")
+            return
+        }
         let onScreen: Bool = { if case .tab(let id) = payload { return layout.ids.contains(id) } else { return false } }()
         let proposal = onScreen ? nil : SplitDropProposal.propose(at: point, ids: layout.ids, frames: shell.dropBaseFrames, orientation: layout.orientation,
                                                                     area: layout.area, region: nil, current: nil, sidebarSide: owner.sidebarDocked, sidebarOn: shell.sidebarSide, link: payload.isLink,
-                                                                    paneLimit: store.splitPaneLimit)
+                                                                    paneLimit: store.splitPaneLimit, stacking: Self.stacking(store: store, shell: shell),
+                                                                    lines: shell.shownStackLines)
         guard let proposal else { CraLog.note("dropSplit: none"); return }
+        if let label = Self.label(proposal, store: store, shell: shell) { CraLog.note("dropSplit: label \(label)") }
+        shell.dropRegion.label = Self.label(proposal, store: store, shell: shell)
         switch proposal {
         case .insert(let insert):
-            shell.setDropPreview(insert)
+            shell.setDropPreview(proposal)
             if let r = shell.dropLayout.frames[ShellView.dropRegionID] {
                 let area = layout.area
                 let share = insert.orientation == .horizontal ? r.width / area.width : r.height / area.height
                 let side = insert.orientation == .horizontal ? (r.minX <= area.minX ? "left" : r.maxX >= area.maxX ? "right" : "middle")
                                                              : (r.maxY >= area.maxY ? "top" : r.minY <= area.minY ? "bottom" : "middle")
                 CraLog.note("dropSplit: proposed \(insert.orientation.rawValue) \(insert.index), region \(side) \(String(format: "%.2f", share))")
+                CraLog.note("dropSplit: region label \(shell.dropRegion.labelReadout)")
             }
             shell.setDropPreview(nil)
         case .replace(let index):
             let url = store.item(layout.ids[index])?.tab?.url.split(separator: "?").last.map(String.init) ?? "-"
             CraLog.note("dropSplit: proposed replace \(index) (\(url))")
+        case .stack(let s):
+            // The region shares the pane's place: "below 0.50" is the lower half of it.
+            shell.setDropPreview(proposal, animated: false)
+            shell.layoutSubtreeIfNeeded()
+            let url = store.item(layout.ids[s.index])?.tab?.url.split(separator: "?").last.map(String.init) ?? "-"
+            if let r = shell.dropLayout.frames[ShellView.dropRegionID], let f = shell.dropBaseFrames[layout.ids[s.index]] {
+                let vertical = shell.splitOrientation == .horizontal
+                let side = vertical ? (s.after ? "below" : "above") : (s.after ? "right of" : "left of")
+                let share = vertical ? (r.height + SplitPaneLayout.Constants.gap) / f.height : (r.width + SplitPaneLayout.Constants.gap) / f.width
+                CraLog.note("dropSplit: proposed stack \(side) \(s.index) (\(url)), region \(String(format: "%.2f", share))")
+                CraLog.note("dropSplit: region label \(shell.dropRegion.labelReadout)")
+            }
+            shell.setDropPreview(nil, animated: false)
         }
         guard let pane = Self.drop(payload, at: proposal, panes: layout.ids, splitOrientation: shell.splitOrientation, store: store, window: owner.windowID),
               let split = store.splitContaining(pane) else { CraLog.note("dropSplit: refused"); return }
@@ -270,7 +336,10 @@ final class PageSplitDrop: PageDropTarget {
         let focused = store.item(pane)?.tab?.url.split(separator: "?").last.map(String.init) ?? "-"
         let factors = split.split?.arrangement?.geometry(ids: split.children, size: layout.area.size).layout.factors
             ?? SplitPaneLayout.normalizedFactors(ids: split.children, stored: split.split?.widthFactors ?? [:])
-        CraLog.note("dropSplit: split \(store.item(split.id)?.split?.orientation.rawValue ?? "-") \(urls.joined(separator: " | ")) open=\(focused) shares=\(split.children.map { String(format: "%.2f", factors[$0] ?? 0) }.joined(separator: " "))")
+        let stacks = store.item(split.id)?.split?.stacks.map { st in
+            " stacks=" + st.lines.map { $0.compactMap { store.item($0)?.tab?.url.split(separator: "?").last.map(String.init) }.joined(separator: "+") }.joined(separator: " | ")
+        } ?? ""
+        CraLog.note("dropSplit: split \(store.item(split.id)?.split?.orientation.rawValue ?? "-") \(urls.joined(separator: " | ")) open=\(focused) shares=\(split.children.map { String(format: "%.2f", factors[$0] ?? 0) }.joined(separator: " "))\(stacks)")
     }
 
     // MARK: Leaving
@@ -278,6 +347,7 @@ final class PageSplitDrop: PageDropTarget {
     /// Takes the region and the card away and shows the dragged tab again; nil, for the page.
     @discardableResult
     private func clear(_ info: NSDraggingInfo?) -> NSDragOperation? {
+        opensNewTab = false
         guard let owner else { return nil }
         if current != nil {
             current = nil
@@ -331,8 +401,9 @@ final class PageSplitDrop: PageDropTarget {
             self.savedImages[index] = item.imageComponents ?? []
             self.savedFrames[index] = item.draggingFrame
             let at = item.draggingFrame
+            // Arc's 216 pt card at its size: an `.icon` image would be shrunk to 200 pt (#942).
             item.setDraggingFrame(NSRect(x: at.midX - Self.cardSize.width / 2, y: at.midY - Self.cardSize.height / 2,
-                                         width: Self.cardSize.width, height: Self.cardSize.height), contents: image)
+                                         width: Self.cardSize.width, height: Self.cardSize.height), unscaled: image)
         }
     }
 

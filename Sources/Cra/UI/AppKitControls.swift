@@ -97,16 +97,3 @@ extension NSView {
     }
 }
 
-extension NSImage {
-    static func roundedMask(radius r: CGFloat) -> NSImage {
-        let size = NSSize(width: r * 2 + 1, height: r * 2 + 1)
-        let image = NSImage(size: size, flipped: false) { rect in
-            NSColor.black.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).fill()
-            return true
-        }
-        image.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
-        image.resizingMode = .stretch
-        return image
-    }
-}

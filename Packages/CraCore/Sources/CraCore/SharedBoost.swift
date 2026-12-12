@@ -38,6 +38,8 @@ public struct SharedBoost: Codable, Equatable, Sendable {
     public var preview: String?
     public var hue: Double?
     public var strength: Double?
+    /// Where the small wheel handle sits, when it was moved off Arc's eighth-turn default.
+    public var darkHue: Double?
     public var secondaryHueOffset: Double?
     public var invert: Bool?
     public var contrast: Double?
@@ -67,6 +69,7 @@ public struct SharedBoost: Codable, Equatable, Sendable {
         if boost.strength > 0 {
             hue = boost.hue
             strength = boost.strength
+            darkHue = boost.darkHue == BoostWheel.accentOffset ? nil : boost.darkHue
             secondaryHueOffset = boost.secondaryHueOffset
         }
         if boost.invert { invert = true }
@@ -86,6 +89,7 @@ public struct SharedBoost: Codable, Equatable, Sendable {
         var b = Boost(host: host, name: name)
         b.hue = hue ?? 0
         b.strength = strength ?? 0
+        b.darkHue = darkHue ?? BoostWheel.accentOffset
         b.secondaryHueOffset = secondaryHueOffset
         b.invert = invert ?? false
         b.contrast = contrast ?? 50
@@ -121,6 +125,7 @@ public struct SharedBoost: Codable, Equatable, Sendable {
         range(hue, 0...1, "The hue")
         range(secondaryHueOffset, -0.5...0.5, "The secondary hue offset")
         range(strength, 0...1, "The tint")
+        range(darkHue, 0...1, "The secondary hue")
         range(contrast, 0...100, "Contrast")
         range(brightness, 0...100, "Brightness")
         range(saturation, 0...100, "Saturation")

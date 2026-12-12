@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import ImageIO
 import Observation
 
@@ -17,13 +18,60 @@ final class FaviconCache {
             return true
         }
     }()
-    private static let persistenceQueue = DispatchQueue(label: "dk.kildahl.cra.favicons", qos: .utility)
     private(set) var images: [String: NSImage] = [:]
+
     private var attemptedDiskLoad: Set<String> = []
+
+    private var dominant: [String: String] = [:]
+
+    private var selectionPalettes: [String: [String]] = [:]
+
+    private var mainColors: [String: String] = [:]
+
+    static func selectionColors(in image: NSImage) -> [String]? {
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let size = 16
+        var pixels = [UInt8](repeating: 0, count: size * size * 4)
+        guard let context = CGContext(data: &pixels, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+        else { return nil }
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: size, height: size))
+        return FavoriteSelectionTint.sample(rgba: pixels, width: size, height: size)
+    }
+
+    private var glyphTone: [String: Bool?] = [:]
+
+    /// A fingerprint of what each key holds, so the same icon reported again changes nothing (#1374). Bookkeeping, not
+    /// state anything draws from, so Observation ignores it.
+    @ObservationIgnored fileprivate var storeCheck = FaviconStoreCheck()
+
+    func store(_ image: NSImage, forKeys keys: [String], persist: Bool) {
+        for key in keys {
+            dominant[key] = nil
+            glyphTone[key] = nil
+            images[key] = image
+            selectionPalettes[key] = nil
+        }
+        guard persist else { return }
+        let files = keys.map { AppPaths.favicons.appendingPathComponent(Self.fileName($0)) }
+        Self.persistenceQueue.async {
+            guard let tiff = image.tiffRepresentation,
+                  let rep = NSBitmapImageRep(data: tiff),
+                  let png = rep.representation(using: .png, properties: [:]) else { return }
+            for file in files { try? png.write(to: file, options: .atomic) }
+        }
+    }
+}
+
+extension FaviconCache {
+    private static let persistenceQueue = DispatchQueue(label: "dk.kildahl.cra.favicons", qos: .utility)
 
     /// FaviconKey.key(for:), for code written before it moved to CraCore (#51).
     static func key(for urlString: String) -> String? { FaviconKey.key(for: urlString) }
 
+    /// The icon under `key`, else under what it falls back to: a tab's own icon not on disk (cleared, or
+    /// saved by an incognito page) shows its section's (#909), then its site's (#211).
     func image(forKey key: String?) -> NSImage? {
         guard let key else { return nil }
         if let img = images[key] { return img }
@@ -48,10 +96,24 @@ final class FaviconCache {
         return site == key ? nil : image(forKey: site)
     }
 
-    func image(for urlString: String) -> NSImage? { image(forKey: FaviconKey.key(for: urlString)) }
+    /// Whether the row reading `key` has its own icon, not only its host's, which any page on the host
+    /// overwrites (#909): a row without asks SiteIconLoader for its section's.
+    func hasOwnImage(forKey key: String?) -> Bool {
+        guard let key else { return false }
+        return FaviconKey.ownKeys(of: key).contains { storedImage($0) != nil }
+    }
 
-    private var dominant: [String: String] = [:]
-    private var selectionPalettes: [String: [String]] = [:]
+    /// What is stored under exactly `key`, in memory or on disk.
+    func storedImage(_ key: String) -> NSImage? {
+        if let img = images[key] { return img }
+        guard !attemptedDiskLoad.contains(key) else { return nil }
+        attemptedDiskLoad.insert(key)
+        guard let img = NSImage(contentsOf: AppPaths.favicons.appendingPathComponent(Self.fileName(key))) else { return nil }
+        images[key] = img
+        return img
+    }
+
+    func image(for urlString: String) -> NSImage? { image(forKey: FaviconKey.sectionKey(for: urlString)) }
 
     /// Spatial logo colors for the selected favorite's outline, cached until the icon changes.
     func selectionColors(forKey key: String?) -> [String]? {
@@ -62,16 +124,23 @@ final class FaviconCache {
         return colors
     }
 
-    static func selectionColors(in image: NSImage) -> [String]? {
-        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-        let size = 16
+    /// The icon's main colour for the open favorite's rim (Arc's FaviconDominantColorFetcher, #1048),
+    /// cached until the icon changes; nil for an icon without colour of its own.
+    func mainColor(forKey key: String?) -> String? {
+        guard let key else { return nil }
+        if let c = mainColors[key] { return c.isEmpty ? nil : c }
+        guard let image = image(forKey: key),
+              let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let size = 32
         var pixels = [UInt8](repeating: 0, count: size * size * 4)
         guard let context = CGContext(data: &pixels, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
         else { return nil }
         context.draw(cg, in: CGRect(x: 0, y: 0, width: size, height: size))
-        return FavoriteSelectionTint.sample(rgba: pixels, width: size, height: size)
+        let color = FavoriteSelectionTint.mainColor(rgba: pixels, width: size, height: size)
+        mainColors[key] = color ?? ""
+        return color
     }
 
     /// Average colour of the favicon's opaque pixels as "#RRGGBB" (Arc tints
@@ -96,8 +165,6 @@ final class FaviconCache {
         dominant[key] = hex
         return hex
     }
-
-    private var glyphTone: [String: Bool?] = [:]
 
     /// For a one-color gray glyph on a transparent background (GitHub's
     /// octocat, black or white depending on the page's color scheme): true when
@@ -137,7 +204,9 @@ final class FaviconCache {
         attemptedDiskLoad = []
         dominant = [:]
         selectionPalettes = [:]
+        mainColors = [:]
         glyphTone = [:]
+        storeCheck.forgetAll()
     }
 
     static func isCustom(_ key: String) -> Bool { key.hasPrefix("custom-") }
@@ -171,32 +240,50 @@ final class FaviconCache {
         return key
     }
 
+    /// The picture under `key` stored again under `copy`, for a group's Duplicate (TabGroupEdits.Duplicate.icons): each
+    /// group owns its picture, so a later pick on one throws away only its own.
+    func copyCustomIcon(_ key: String, to copy: String) {
+        guard let image = storedImage(key) else { return }
+        store(image, forKey: copy)
+    }
+
     func removeCustomIcon(_ key: String) {
         guard Self.isCustom(key) else { return }
         images[key] = nil
+        storeCheck.forget(key)
         try? FileManager.default.removeItem(at: AppPaths.favicons.appendingPathComponent(Self.fileName(key)))
     }
 
-    /// `persist` false keeps the icon in memory only (incognito pages).
+    /// `persist` false keeps the icon in memory only (incognito pages). The same pixels again, which Chromium reports on
+    /// every load and for each icon candidate, change nothing: no sidebar list rebuilds and no file is written (#1374).
     func store(_ image: NSImage, forKey key: String, persist: Bool = true) {
         store(image, forKeys: [key], persist: persist)
     }
 
-    func store(_ image: NSImage, forKeys keys: [String], persist: Bool) {
-        for key in keys {
-            dominant[key] = nil
-            glyphTone[key] = nil
-            images[key] = image
-            selectionPalettes[key] = nil
+    /// Returns once the icon files asked for so far are written (tests).
+    static func waitForWrites() { persistenceQueue.sync {} }
+
+    /// A SHA-256 of every bitmap of the image, smallest first, drawn as 8-bit sRGB with premultiplied alpha last: the same
+    /// picture gives the same fingerprint whichever layout it arrived in. Nil when a representation can't be drawn (no
+    /// pixel size, as a PDF's, or a side over `largestSource`).
+    static func fingerprint(of image: NSImage) -> Data? {
+        let reps = image.representations.sorted { ($0.pixelsWide, $0.pixelsHigh) < ($1.pixelsWide, $1.pixelsHigh) }
+        guard !reps.isEmpty, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        var hash = SHA256()
+        for rep in reps {
+            let width = rep.pixelsWide, height = rep.pixelsHigh
+            guard width > 0, height > 0, width <= largestSource, height <= largestSource,
+                  let cg = rep.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+            var bytes = [UInt8](repeating: 0, count: width * height * 4)
+            guard let context = CGContext(data: &bytes, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                          space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+            else { return nil }
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            withUnsafeBytes(of: (Int32(width), Int32(height))) { hash.update(bufferPointer: $0) }
+            hash.update(data: bytes)
         }
-        guard persist else { return }
-        let files = keys.map { AppPaths.favicons.appendingPathComponent(Self.fileName($0)) }
-        Self.persistenceQueue.async {
-            guard let tiff = image.tiffRepresentation,
-                  let rep = NSBitmapImageRep(data: tiff),
-                  let png = rep.representation(using: .png, properties: [:]) else { return }
-            for file in files { try? png.write(to: file, options: .atomic) }
-        }
+        return Data(hash.finalize())
     }
 
     static func fileName(_ key: String) -> String {

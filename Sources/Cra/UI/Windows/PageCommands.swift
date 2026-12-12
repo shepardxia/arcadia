@@ -14,6 +14,8 @@ protocol PageCommandHost: AnyObject {
     var commandWindow: NSWindow? { get }
     /// Where the page sits on screen: Share's list hangs from its top centre.
     var commandPageScreenRect: NSRect? { get }
+    /// The page's colour as its toolbar takes it (a CSS hex), for Capture in Portrait Mode's Use Website Color.
+    var commandPageColor: String? { get }
     func showCommandToast(_ text: String, subtitle: String?, action: ShinyToast.Action?)
 }
 
@@ -139,6 +141,13 @@ enum PageCommands {
         }
     }
 
+    /// Arc's Capture in Portrait Mode (GitHub #1295): the visible page, as laid out in the window, in Arc's popover
+    /// (PortraitCapturePopover), hung off the page's left edge as Arc 1.176.1 does from File ▸ Capture in Portrait
+    /// Mode, or under `anchor` (a button). Its button copies the framed image with the shutter sound and the toast.
+    /// Set by the developer bar's Capture Window button just before it asks for the capture, so the popover hangs
+    /// under that button as Arc's does; File ▸ Capture in Portrait Mode leaves it nil (the page's left edge).
+    static var nextPortraitAnchor: (view: NSView, rect: NSRect, edge: NSRectEdge)?
+
     private static func captureReply(_ browser: CraBrowser, _ method: String, params: String) async -> String? {
         await withCheckedContinuation { done in
             browser.sendDevToolsMethod(method, params: params) { result, _ in done.resume(returning: result) }
@@ -164,9 +173,9 @@ enum PageCommands {
         let generation = host.pageCapture.generation
         let navigation = browser.navigationStarts
         let url = host.commandPage?.url
-        browser.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"png","captureBeyondViewport":false}"#) { [weak browser, weak host, weak window, weak anchor] shot, _ in
+        browser.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"png","captureBeyondViewport":false}"#) { [weak browser, weak host, weak anchor] shot, _ in
             MainActor.assumeIsolated {
-                guard let host, host.pageCapture.generation == generation, let window, window.isVisible,
+                guard let host, host.pageCapture.generation == generation, let window = host.commandWindow, window.isVisible,
                       let browser, browser === host.commandBrowser, browser.navigationStarts == navigation, host.commandPage?.url == url else { return }
                 guard let image = MainWindowController.screenshotImage(shot) else {
                     host.showCommandToast("Capture Failed", action: nil)
@@ -179,6 +188,15 @@ enum PageCommands {
                 }
             }
         }
+    }
+
+    /// The window's screen's desktop picture, for Use Desktop Wallpaper; nil when macOS gives none it can draw.
+    private static func desktopPicture(for window: NSWindow) -> NSImage? {
+        guard let screen = window.screen ?? NSScreen.main, let url = NSWorkspace.shared.desktopImageURL(for: screen) else { return nil }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue,
+              let image = NSImage(contentsOf: url), image.size.width > 0 else { return nil }
+        return image
     }
 
     /// Arc's (and Chrome's) Edit ▸ Find ▸ Jump to Selection (⌘J): the page scrolls its selection into view.
@@ -195,6 +213,7 @@ enum PageCommands {
             saveCapture(png, over: window, host: host)
         })
     }
+
 
     // Full-page captures can be many screens tall. Preserve TIFF for apps that request it
     // without decoding and re-encoding the whole image during every copy.
@@ -222,7 +241,7 @@ enum PageCommands {
         panel.title = "Save Capture Image"
         panel.nameFieldStringValue = captureFileName()
         panel.allowedContentTypes = [.png]
-        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        panel.directoryURL = DownloadsFolder.current
         panel.beginSheetModal(for: window) { [weak host] response in
             guard response == .OK, let url = panel.url else { return }
             Task { @MainActor [weak host] in
@@ -281,6 +300,7 @@ extension MainWindowController: PageCommandHost {
     }
     var commandWindow: NSWindow? { window }
     var commandPageScreenRect: NSRect? { browsers.visibleRuntime.flatMap(pageScreenRect) }
+    var commandPageColor: String? { browsers.visibleRuntime?.themeColor }
     func showCommandToast(_ text: String, subtitle: String?, action: ShinyToast.Action?) { showToast(text, subtitle: subtitle, action: action) }
 }
 
@@ -294,5 +314,6 @@ extension LittleWindowController: PageCommandHost {
         guard let view = browser?.containerView, let w = view.window, w === window, !view.isHiddenOrHasHiddenAncestor else { return nil }
         return w.convertToScreen(view.convert(view.bounds, to: nil))
     }
+    var commandPageColor: String? { state.themeColor }
     func showCommandToast(_ text: String, subtitle: String?, action: ShinyToast.Action?) { showToast(text, subtitle: subtitle, action: action) }
 }

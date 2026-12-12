@@ -123,6 +123,7 @@ public enum SidebarTabPreview: Equatable, Sendable {
     case outlookMail
     case outlookCalendar
     case notionCalendar
+    case pullRequest
 
     public static func kind(for url: String, settings: AppSettings) -> SidebarTabPreview? {
         guard let card = card(for: url), settings[keyPath: card.preference],
@@ -133,6 +134,7 @@ public enum SidebarTabPreview: Equatable, Sendable {
     /// The service preference shared by the Previews sheet and Site Control Center.
     public var preference: WritableKeyPath<AppSettings, Bool> {
         switch self {
+        case .pullRequest: \.pullRequestPreviews
         case .gmail: \.favoritePreviews
         case .calendar: \.calendarHoverPreview
         case .recentPages: \.recentPagesPreviews
@@ -144,6 +146,7 @@ public enum SidebarTabPreview: Equatable, Sendable {
 
     /// Identify the card independently of its preference, so a disabled preview can be enabled again.
     public static func card(for url: String) -> SidebarTabPreview? {
+        if PullRequestPreview.identity(for: url) != nil { return .pullRequest }
         if GmailPreview.feedURL(for: url) != nil { return .gmail }
         if CalendarPreview.isCalendar(url) { return .calendar }
         if let site = RecentPagesPreview.site(for: url) { return .recentPages(site) }

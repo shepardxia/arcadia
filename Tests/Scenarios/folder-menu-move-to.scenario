@@ -12,7 +12,7 @@ cra://debug?folderMenu=1&label=links&run=Copy%20All%20Links
 expect-log folder menu links clipboard: http://127\.0\.0\.1/page\.html\?n=read-1⏎http://127\.0\.0\.1/page\.html\?n=read-2$
 cra://debug?folderMenu=1&label=markdown&run=Copy%20All%20Links%20as%20Markdown
 expect-log folder menu markdown clipboard: - \[Article 1\]\(http://127\.0\.0\.1/page\.html\?n=read-1\)⏎- \[Article 2\]\(http://127\.0\.0\.1/page\.html\?n=read-2\)$
-cra://debug?folderMenu=1&label=move&run=%F0%9F%92%BC%20Work
+cra://debug?folderMenu=1&label=move&run=Work
 expect-log folder menu move ran .*Work: pinned: n=stay +today: .*
 cra://action/space2
 wait 0.5

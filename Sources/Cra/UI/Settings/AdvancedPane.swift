@@ -5,6 +5,7 @@ struct AdvancedPane: View {
     let actions: SettingsActions
     let nav: SettingsNavigation
     @Environment(SidebarStore.self) private var store
+    @State private var showsSiteEngines = false
 
     var body: some View {
         @Bindable var store = store
@@ -14,6 +15,12 @@ struct AdvancedPane: View {
                 SettingsTileRow("Play Arc sound effects", symbol: "speaker.wave.2.fill", tile: .blue, isOn: $store.settings.soundEffects)
                 SettingsCardDivider()
                 SettingsTileRow("Haptic feedback when reordering tabs", symbol: "hand.tap.fill", tile: .blue, isOn: $store.settings.hapticFeedbackOnReorder)
+                SettingsCardDivider()
+                // GitHub #1392, not in Arc: the ticks of a sideways swipe between spaces, and of the new-space ring.
+                SettingsTileRow("Haptic feedback when switching spaces", symbol: "hand.tap.fill", tile: .blue, isOn: $store.settings.hapticFeedbackOnSpaceSwipe)
+                SettingsCardDivider()
+                // GitHub #1003, not in Arc: off, a sideways swipe or wheel over the sidebar (a Magic Mouse's drift) switches nothing.
+                SettingsTileRow("Swipe between spaces in the sidebar", symbol: "hand.draw.fill", tile: .blue, isOn: $store.settings.swipeBetweenSpaces)
             }
             SettingsCard {
                 SettingsTileRow("When opening Arc, restore windows from previous session", symbol: "macwindow", tile: .green, isOn: $store.settings.restoreWindows)
@@ -28,6 +35,12 @@ struct AdvancedPane: View {
             .padding(.top, 9)
             SettingsCard {
                 SettingsTileRow("Enable Picture in Picture when you leave a video tab", symbol: "play.square", tile: .purple, isOn: $store.settings.autoPictureInPicture)
+                // GitHub #1044, not in Arc: the video follows you to another space too.
+                if store.settings.autoPictureInPicture {
+                    SettingsCardDivider()
+                    SettingsTileRow("Also when you switch to another space", symbol: "square.stack", tile: .purple,
+                                    isOn: $store.settings.autoPictureInPictureOnSpaceSwitch)
+                }
                 SettingsCardDivider()
                 SettingsTileRow("Allow websites to get your theme data", symbol: "paintpalette.fill", tile: .purple, isOn: $store.settings.shareThemeWithWebsites)
                 SettingsCardDivider()
@@ -38,6 +51,8 @@ struct AdvancedPane: View {
                 Button("More Settings…") { actions.openURL("chrome://settings") }
                 ResetTranslatedSitesButton(reset: actions.resetTranslatedSitePrompts)
                 Spacer(minLength: 0)
+                // Arc 1.176's Export Data, at the row's trailing edge (GitHub #1200).
+                Button("Export Data") { SidebarExport.runDataExport(store, in: NSApp.keyWindow) }
             }
             .padding(.top, 14)
 

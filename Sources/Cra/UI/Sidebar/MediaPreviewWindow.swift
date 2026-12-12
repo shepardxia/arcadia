@@ -89,7 +89,7 @@ private final class MediaPreviewOverlay: NSWindow {
                   e.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return e }
             return self.handle(e) ? nil : e
         }
-        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let reduce = ReduceMotion.isOn
         let c = MediaPreview.curve
         let timing = CAMediaTimingFunction(controlPoints: c.0, c.1, c.2, c.3)
         let dim = CABasicAnimation(keyPath: "backgroundColor")
@@ -165,7 +165,7 @@ private final class MediaPreviewOverlay: NSWindow {
         let c = MediaPreview.curve
         CATransaction.begin()
         CATransaction.setCompletionBlock(finish)
-        let back = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : startTransform()
+        let back = ReduceMotion.isOn ? nil : startTransform()
         let shrink = CABasicAnimation(keyPath: "transform")
         shrink.toValue = NSValue(caTransform3D: back ?? CATransform3DMakeScale(0.96, 0.96, 1))
         let fade = CABasicAnimation(keyPath: "opacity")

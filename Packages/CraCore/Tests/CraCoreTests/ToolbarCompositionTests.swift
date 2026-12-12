@@ -1,8 +1,34 @@
+import Foundation
 import CraCore
 import Testing
 
 /// The toolbar's buttons (Arc 1.170/1.171). A split pane's bar follows focus and hover (GitHub #178).
 struct ToolbarCompositionTests {
+    /// An empty pane's bar reads "Search or Enter URL…" in medium, as Arc's does, like the sidebar's "Search..."
+    /// (#1400). Measured on the 2x capture in PR #1451: the strokes are 9.8 px wide in Arc, 8.2 in Cra's regular and
+    /// 9.6 in medium, and the line as long as Arc's in medium (537 against 536 px; regular 524).
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1400"))
+    func theEmptyBarsPlaceholderIsMedium() {
+        #expect(ToolbarComposition.placeholder == "Search or Enter URL…")
+        #expect(ToolbarComposition.placeholderIsMedium)
+    }
+
+    /// The bar's ← → and ↻ read a little heavier than its other glyphs: 15.5 pt medium, where Cra drew them 15 pt
+    /// regular, and 16 pt semibold read too big and 17 pt heavy too bold (Victor's eye on 9 Dec 2026, #1400). The
+    /// sidebar's header draws the same, and its toggle and the site's lock stay regular.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1400"))
+    func theNavigationGlyphsAreBiggerAndHeavier() {
+        #expect(ToolbarComposition.navigationGlyphPointSize == 15.5)
+        #expect(ToolbarComposition.navigationGlyphWeight == .medium)
+        // A narrow sidebar's are smaller with their 28 pt boxes, as Arc's are (#1400).
+        #expect(ToolbarComposition.narrowNavigationGlyphPointSize == 13.5)
+        #expect(ToolbarComposition.narrowNavigationGlyphPointSize < ToolbarComposition.navigationGlyphPointSize)
+        // Its ••• take the same size but more weight than its arrows (Victor, 9 Dec 2026).
+        #expect(ToolbarComposition.narrowNavigationGlyphWeight == .semibold)
+        #expect(ToolbarComposition.narrowMoreGlyphWeight == .bold)
+        #expect(ToolbarComposition.navigationGlyphWeight == .medium)
+    }
+
     typealias T = ToolbarComposition
 
     private func bar(_ kind: T.Kind, split: Bool = false, sidebar: Bool = false, focused: Bool = true, hovered: Bool = false,
@@ -104,8 +130,9 @@ struct ToolbarCompositionTests {
         #expect(noTab.right == [.pinnedExtension("a"), .extensions, .addSplit])
     }
 
-    /// The developer bar: Copy, a divider, then Console, Network and Inspect (#88), then Arc's
-    /// Extensions Menu before the pinned extensions and Split View (Arc 1.171, AX read 8 Nov 2026).
+    /// The developer bar: Copy, a divider, Capture Window and Capture (Arc 1.176.1, #1295), a divider, then
+    /// Console, Network and Inspect (#88), then Arc's Extensions Menu before the pinned extensions and Split View
+    /// (Arc 1.171, AX read 8 Nov 2026).
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/88"))
     func theDeveloperBar() {
         // Copy, captures, then Console, Network, Inspect before the right end (Arc 1.170, #88).
@@ -154,5 +181,65 @@ struct ToolbarBlockedPopupsTests {
         let pane = T(kind: .normal, inSplit: true, sidebarVisible: true, focusedPane: false, canGoBack: false, canGoForward: false,
                      isLoading: false, pinnedExtensions: [], blockedPopups: true)
         #expect(pane.right == [.closePane])
+    }
+}
+
+/// Reader's button (#1202, not in Arc): while the page has an article, right after the Extensions button (the sliders)
+/// and before Split View, and last among the sidebar URL field's accessories (#1253), filled while Reader is open;
+/// never on a page without one, an unfocused split pane's essentials, an empty pane or the no-tab bar. It shows only
+/// with Settings ▸ General ▸ "Show the Reader button" on, off by default (#1253).
+struct ToolbarReaderTests {
+    typealias T = ToolbarComposition
+
+    private func bar(_ kind: T.Kind = .normal, split: Bool = false, focused: Bool = true, reader: T.ReaderButton) -> T {
+        T(kind: kind, inSplit: split, sidebarVisible: true, focusedPane: focused, canGoBack: false, canGoForward: false,
+          isLoading: false, pinnedExtensions: ["ublock"], translatable: true, blockedPopups: true, reader: reader)
+    }
+
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1202"), .bug("https://github.com/VictorKildahl/cra/issues/1253"))
+    func anArticlesButtonFollowsTheSliders() {
+        #expect(bar(reader: .offered).right == [.blockedPopups, .translate, .pinnedExtension("ublock"), .extensions, .reader(open: false), .addSplit])
+        #expect(bar(reader: .open).right.suffix(2) == [.reader(open: true), .addSplit])
+        // A split pane has no Split View button: Reader ends the page's buttons, before the split's own.
+        #expect(bar(split: true, reader: .offered).right
+                == [.blockedPopups, .translate, .pinnedExtension("ublock"), .extensions, .reader(open: false), .splitOptions, .closePane])
+        // The developer bar has the sliders first, then the pinned extensions; Reader follows them.
+        #expect(bar(.developer, reader: .offered).right
+                == [.copyURL, .divider, .captureWindow, .capture, .secondDivider, .console, .network, .inspect, .blockedPopups, .translate, .extensions, .pinnedExtension("ublock"),
+                    .reader(open: false), .addSplit])
+        #expect(!bar(reader: .none).right.contains { if case .reader = $0 { true } else { false } })
+    }
+
+    /// Off by default, as Arc has no Reader on the Mac: the button shows only with the setting on (#1253).
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1253"))
+    func theButtonIsASetting() throws {
+        for state in [T.ReaderButton.none, .offered, .open] {
+            #expect(state.shown(false) == .none)
+            #expect(state.shown(true) == state)
+        }
+        let older = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        #expect(!older.showReaderButton)
+        #expect(!AppSettings().showReaderButton)
+        var on = AppSettings()
+        on.showReaderButton = true
+        #expect(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(on)).showReaderButton)
+        #expect(UsageStats.reportedSettings.contains("showReaderButton"))
+        #expect(SettingsIndex.entries.contains { $0.title == "Show the Reader button" && $0.tab == .general })
+    }
+
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1202"))
+    func notWhereThereIsNoPage() {
+        #expect(bar(split: true, focused: false, reader: .offered).right == [.closePane])
+        #expect(!bar(.emptyPane, reader: .offered).right.contains(.reader(open: false)))
+        #expect(!bar(.noTab, reader: .offered).right.contains(.reader(open: false)))
+    }
+
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1202"), .bug("https://github.com/VictorKildahl/cra/issues/1253"))
+    func theSidebarsURLFieldHasItToo() {
+        #expect(T.urlFieldAccessories(pinnedExtensions: [], fieldWidth: 224, reader: .offered) == [.copyURL, .extensions, .reader(open: false)])
+        #expect(T.urlFieldAccessories(pinnedExtensions: [], fieldWidth: 224, reader: .open) == [.copyURL, .extensions, .reader(open: true)])
+        #expect(T.urlFieldAccessories(pinnedExtensions: [], fieldWidth: 224) == [.copyURL, .extensions])
+        // A Peek's field keeps Copy Link alone: Reader is for the tab's own page.
+        #expect(PeekAddress.fieldAccessories(T.urlFieldAccessories(pinnedExtensions: [], fieldWidth: 224, reader: .offered)) == [.copyURL])
     }
 }

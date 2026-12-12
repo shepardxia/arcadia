@@ -4,13 +4,16 @@ shadow DOM, any key and mouse button, dialogs and the console. Uses a temporary 
 two localhost servers (two sites), and keeps Cra behind other apps (CRA_TEST_BACKGROUND)."""
 import argparse
 import base64
+import ctypes
 import http.server
 import json
 import os
 from pathlib import Path
+import sys
 import plistlib
 import shutil
 import socket
+import struct
 import subprocess
 import tempfile
 import threading
@@ -27,6 +30,32 @@ folder = Path(tempfile.mkdtemp(prefix="cra-mcp-agent-", dir="/tmp"))
 profile = folder / "data"
 profile.mkdir()
 (profile / "settings.json").write_text(json.dumps({"hasSeenImportPrompt": True, "toolbarDefaultMigrated": True}))
+def current_launcher():
+    buf = ctypes.create_string_buffer(4096)
+    libproc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    if libproc.proc_pidpath(os.getpid(), buf, len(buf)) > 0:
+        path = buf.value.decode("utf-8", "replace")
+    else:
+        path = os.path.realpath(sys.executable)
+    cs = subprocess.run(["codesign", "-dv", path], capture_output=True, text=True).stderr
+    team = None
+    for line in cs.splitlines():
+        if line.startswith("TeamIdentifier=") and "not set" not in line:
+            team = line.split("=", 1)[1].strip()
+            break
+    return path, (f"team:{team}" if team else f"path:{path}")
+
+launcher_path, launcher_signer = current_launcher()
+mcp_json = profile / "mcp.json"
+mcp_json.write_text(json.dumps({
+    "agents": [{
+        "id": f"preapproved-agent|{launcher_signer}",
+        "name": "preapproved-agent",
+        "via": "",
+        "allowed": True,
+        "decided": "2026-11-21T14:56:36Z",
+    }]
+}))
 commands = folder / "commands"
 commands.touch()
 socket_path = profile / "mcp.sock"
@@ -49,17 +78,225 @@ def eventually(predicate, timeout=15):
 
 class Fixture(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        name = self.path.split("?")[0].lstrip("/") or "agent.html"
+        path = self.path.split("?")[0]
+        if path == "/api/binary":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("X-Custom-Secret", "bin_hdr_secret")
+            self.end_headers()
+            self.wfile.write(b"\x89PNG\r\n\x1a\n\x00\x01\x02\xff")
+            return
+        if path == "/mock.html":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(
+                b'<!doctype html><meta charset="utf-8"><title>Mock targets</title>'
+                b'<button id="mock-fetch-live">Fetch mock-live</button>'
+                b'<button id="mock-fetch-unmocked">Fetch mock-unmocked</button>'
+                b'<button id="mock-post-submit">Post mock-submit</button>'
+                b'<div id="mock-out">idle</div>'
+                b'<script>'
+                b'const mockOut=document.getElementById("mock-out");'
+                b'document.getElementById("mock-fetch-live").addEventListener("click",async()=>{'
+                b'try{const r=await fetch("/api/mock-live");const t=await r.text();'
+                b'mockOut.textContent=`GET:${r.status}:${r.headers.get("content-type")||""}:${r.headers.get("x-mock")||""}:${t}`;'
+                b'}catch(e){mockOut.textContent="ERR:"+(e&&e.message||String(e));}});'
+                b'document.getElementById("mock-fetch-unmocked").addEventListener("click",async()=>{'
+                b'try{const r=await fetch("/api/mock-unmocked");mockOut.textContent=`UNMOCKED:${r.status}:${await r.text()}`;'
+                b'}catch(e){mockOut.textContent="UNMOCKED-ERR:"+(e&&e.message||String(e));}});'
+                b'document.getElementById("mock-post-submit").addEventListener("click",async()=>{'
+                b'try{const r=await fetch("/api/mock-submit",{method:"POST",body:"ok"});mockOut.textContent=`POST:${r.status}:${await r.text()}`;'
+                b'}catch(e){mockOut.textContent="POST-ERR:"+(e&&e.message||String(e));}});'
+                b'</script>'
+            )
+            return
+        if path == "/api/mock-live":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"source":"server","mode":"live"}')
+            return
+        if path == "/api/mock-unmocked":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"source":"server","mode":"unmocked"}')
+            return
+        if path == "/api/mock/exact":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"source":"server","exact":true}')
+            return
+        if path == "/api/mock/other":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"source":"server","other":true}')
+            return
+        if path == "/pre-capture-redirect":
+            self.send_response(302)
+            self.send_header("Location", "/pre-capture-page?token=redir_secret&ok=1")
+            self.send_header("Set-Cookie", "pre_cap=redir_cookie_secret; HttpOnly")
+            self.end_headers()
+            return
+        if path == "/pre-capture-page":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(
+                b'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+                b'<title>Pre-capture</title>'
+                b'<script>window.loadSize=[innerWidth,innerHeight];</script>'
+                b'<div id="sub-status">loading</div>'
+                b'<script src="/pre-capture-sub.js?apiKey=sub_secret"></script>'
+            )
+            return
+        if path == "/pre-capture-sub.js":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(
+                b"fetch('/pre-capture-data.json?secret=fetch_secret')"
+                b".then(r=>r.json())"
+                b".then(d=>{window.subData=d;const e=document.getElementById('sub-status');if(e)e.textContent='sub-loaded';});"
+            )
+            return
+        if path == "/pre-capture-data.json":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({
+                "statusCode": 200,
+                "password": "json_pw_secret",
+                "token": "json_tok_secret",
+                "message": "hello-pre-capture",
+            }).encode())
+            return
+        if path == "/pre-capture-nav-2":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(
+                b'<!doctype html><meta charset="utf-8"><title>Nav 2</title>'
+                b'<div id="sub-status">loading</div>'
+                b'<script src="/pre-capture-sub.js?token=nav2_sub_secret"></script>'
+            )
+            return
+        if path == "/pre-capture-nav-3":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(b'<!doctype html><meta charset="utf-8"><title>Nav 3</title><p id="nav3">Third load</p>')
+            return
+        if path == "/native-screenshot":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(
+                b'<!doctype html><meta charset="utf-8"><title>Native screenshot</title>'
+                b'<style>html,body{margin:0;padding:0;background:#fff}'
+                b'#native-card{position:fixed;left:40px;top:40px;width:200px;height:120px;background:#2563eb}'
+                b'#native-btn{position:fixed;left:420px;top:240px;width:160px;height:80px;background:#00a86b;color:#fff;border:0}</style>'
+                b'<div id="native-card"></div>'
+                b'<button id="native-btn" onclick="window.nativeClicked=(window.nativeClicked||0)+1">Click</button>'
+            )
+            return
+        if path == "/native-clipped":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(
+                b'<!doctype html><meta charset="utf-8"><title>Native clipped</title>'
+                b'<style>html,body{margin:0;padding:0;background:#fff;width:400px;height:820px;position:relative}'
+                b'#clip-vp-btn{position:absolute;left:200px;top:140px;width:120px;height:60px;background:#00a86b;color:#fff;border:0}'
+                b'#tall-below-fold{position:absolute;left:40px;top:360px;width:180px;height:420px;background:#e11d48;color:#fff;border:0}'
+                b'#tall-below-ref{position:absolute;left:240px;top:380px;width:140px;height:360px;background:#2563eb;color:#fff;border:0}</style>'
+                b'<button id="clip-vp-btn" onclick="window.clipVpClicked=(window.clipVpClicked||0)+1">VP Button</button>'
+                b'<div id="tall-below-fold"></div>'
+                b'<button id="tall-below-ref">Beyond Fold Ref</button>'
+            )
+            return
+        if path == "/native-oversize-pixels":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(
+                b'<!doctype html><meta charset="utf-8"><title>Oversize pixels</title>'
+                b'<style>html,body{margin:0;padding:0}#giant{width:9000px;height:500px;background:#111}</style>'
+                b'<div id="giant"></div>'
+            )
+            return
+        if path == "/native-oversize-payload":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(
+                b'<!doctype html><meta charset="utf-8"><title>Oversize payload</title>'
+                b'<style>html,body{margin:0;padding:0}canvas{display:block;width:600px;height:500px}</style>'
+                b'<canvas id="noise" width="1200" height="1000"></canvas>'
+                b'<script>'
+                b'const c=document.getElementById("noise"),x=c.getContext("2d"),img=x.createImageData(1200,1000),d=img.data;'
+                b'let s=0x12345678;'
+                b'for(let i=0;i<d.length;i+=4){s^=s<<13;s^=s>>>17;s^=s<<5;d[i]=s&255;d[i+1]=(s>>>8)&255;d[i+2]=(s>>>16)&255;d[i+3]=255;}'
+                b'x.putImageData(img,0,0);window.noiseReady=true;'
+                b'</script>'
+            )
+            return
+        name = path.lstrip("/") or "agent.html"
         page = fixtures / name
         if not page.is_file():
             self.send_response(404); self.end_headers(); return
         self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        ctype = "text/css; charset=utf-8" if name.endswith(".css") else "text/html; charset=utf-8"
+        self.send_header("Content-Type", ctype)
         self.end_headers()
         self.wfile.write(page.read_bytes())
     def do_POST(self):
+        path = self.path.split("?")[0]
         length = int(self.headers.get("Content-Length") or 0)
-        self.rfile.read(length)
+        body = self.rfile.read(length)
+        if path == "/prg-submit":
+            self.send_response(302)
+            self.send_header("Location", "/index.html?prg=done&code=oauthsecret&page=1")
+            self.send_header("Set-Cookie", "sid=prg_cookie_secret; HttpOnly")
+            self.end_headers()
+            return
+        if path == "/api/detail":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Access-Control-Allow-Credentials", "true")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Set-Cookie", "sid=server_cookie_secret; HttpOnly")
+            self.send_header("X-Custom-Secret", "resp_hdr_secret")
+            self.send_header("Link", f'<{url}/items?page=3&token=link_secret>; rel="next"')
+            self.end_headers()
+            self.wfile.write(json.dumps({
+                "statusCode": 200,
+                "primaryKey": "pk_resp",
+                "state": "active",
+                "password": "resp_pw_secret",
+                "accessToken": "resp_access_tok",
+                "echoBytes": len(body),
+            }).encode())
+            return
+        if path == "/api/large-post":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({
+                "received": len(body),
+                "ok": True,
+                "token": "resp_large_tok_secret",
+            }).encode())
+            return
+        if path == "/api/mock-submit":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"source": "server", "submitted": True, "bytes": len(body)}).encode())
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -143,8 +380,24 @@ def window_titles():
               "for w in l where (w[kCGWindowOwnerPID as String] as? Int32) == " + str(process.pid) + " { print(w[kCGWindowName as String] as? String ?? \"\") }")
     return subprocess.run(["swift", "-e", script], capture_output=True, text=True).stdout
 
+def saved_agent(name):
+    if not mcp_json.is_file():
+        return None
+    try:
+        entries = json.loads(mcp_json.read_text()).get("agents", [])
+    except json.JSONDecodeError:
+        return None
+    return next((a for a in entries if a.get("name") == name), None)
+
 try:
     eventually(listening, timeout=30)
+    preapproved = Client("preapproved-agent")
+    check("a legacy entry without metadata connects and backfills path",
+          not preapproved.tool("tabs_list")["result"]["isError"]
+          and eventually(lambda: (saved_agent("preapproved-agent") or {}).get("path") == launcher_path)
+          and (saved_agent("preapproved-agent") or {}).get("signingID") != "-")
+    preapproved.close()
+
     client = Client()
     # A new agent gets nothing until the user allows it; Cra asks once and remembers.
     asked = client.tool("tabs_list")
@@ -152,6 +405,9 @@ try:
     check("Cra asks the user", eventually(lambda: "Let \u201ccra-agent\u201d use Cra?" in window_titles(), timeout=20))
     command("cra://debug?mcpAnswer=allow")
     eventually(lambda: not client.tool("tabs_list")["result"]["isError"])
+    check("approving an agent persists launcher path without '-' signingID",
+          eventually(lambda: (saved_agent("cra-agent") or {}).get("path") == launcher_path)
+          and (saved_agent("cra-agent") or {}).get("signingID") != "-")
     client.close()
     client = Client()
     check("an allowed agent is remembered", not client.tool("tabs_list")["result"]["isError"])
@@ -161,17 +417,38 @@ try:
     eventually(lambda: "other-agent" in window_titles(), timeout=20)
     command("cra://debug?mcpAnswer=deny")
     check("refusing an agent closes its connection", eventually(lambda: stranger.proc.poll() is not None))
+    check("refusing an agent persists launcher path",
+          eventually(lambda: (saved_agent("other-agent") or {}).get("path") == launcher_path))
     stranger = Client("other-agent")
     check("a refused agent is refused again", "didn't allow other-agent" in failure(stranger.tool("tabs_list")))
     stranger.close()
+    command("cra://debug?mcpApprovesAgents=on")
+    eventually(lambda: mcp_json.is_file() and json.loads(mcp_json.read_text()).get("approvesAgents") is True)
+    auto = Client("auto-agent")
+    check("auto-approval allows an unknown agent without asking", not auto.tool("tabs_list")["result"]["isError"])
+    saved_names = [a["name"] for a in json.loads(mcp_json.read_text()).get("agents", [])]
+    check("auto-approval does not save an approval for the agent", "auto-agent" not in saved_names, saved_names)
+    refused = Client("other-agent")
+    check("auto-approval still blocks an explicitly refused agent", "didn't allow other-agent" in failure(refused.tool("tabs_list")))
+    refused.close()
+    command("cra://debug?mcpApprovesAgents=off")
+    eventually(lambda: json.loads(mcp_json.read_text()).get("approvesAgents") is False)
+    check("turning auto-approval off asks an unsaved agent again", "asking the user to allow auto-agent" in failure(auto.tool("tabs_list")))
+    eventually(lambda: "auto-agent" in window_titles(), timeout=20)
+    command("cra://debug?mcpAnswer=deny")
+    check("dismissing the re-prompted agent closes its connection", eventually(lambda: auto.proc.poll() is not None))
 
     advertised = client.call("tools/list")["result"]["tools"]
-    check("33 tools advertised (history off)", len(advertised) == 33, [tool["name"] for tool in advertised])
+    check("36 tools advertised (history off)", len(advertised) == 36 and any(t["name"] == "page_mock" for t in advertised), [tool["name"] for tool in advertised])
     command("cra://debug?mcpScripts=off")
-    eventually(lambda: len(client.call("tools/list")["result"]["tools"]) == 32)
-    check("page_evaluate is off unless the user turns it on", "page_evaluate is off" in failure(client.tool("page_evaluate", tabId="x", expression="1")))
+    eventually(lambda: len(client.call("tools/list")["result"]["tools"]) == 34)
+    off_names = [t["name"] for t in client.call("tools/list")["result"]["tools"]]
+    check("page_evaluate and page_mock are off unless the user turns scripts on",
+          "page_evaluate" not in off_names and "page_mock" not in off_names
+          and "page_evaluate is off" in failure(client.tool("page_evaluate", tabId="x", expression="1"))
+          and "page_mock is off" in failure(client.tool("page_mock", tabId="x", action="list")))
     command("cra://debug?mcpScripts=on")
-    eventually(lambda: len(client.call("tools/list")["result"]["tools"]) == 33)
+    eventually(lambda: len(client.call("tools/list")["result"]["tools"]) == 36)
     def js(tab, expression):
         return value(client.tool("page_evaluate", tabId=tab, expression=expression))["result"].get("value")
     def events(tab):
@@ -359,6 +636,193 @@ try:
     errors = eventually(lambda: (lambda e: e if any("boom" in x["text"] for x in e) else None)(value(client.tool("page_console", tabId=tab, level="warning"))["entries"]))
     check("console reports warnings and uncaught errors", any(e["level"] == "warning" and "fixture warning" in e["text"] for e in errors) and any(e["level"] == "error" and "fixture boom" in e["text"] for e in errors))
 
+    # Console previews, monotonic IDs, pure-CDP detail expansion (even with scripts off),
+    # navigation fallback, and clear. Uses its own hidden tab so the main fixture tab stays put.
+    console_tab = value(client.tool("tab_open", url=url + "/agent.html?console-details"))["tabId"]
+    value(client.tool("page_wait", tabId=console_tab, selector="#console-details", state="visible"))
+    value(client.tool("page_console", tabId=console_tab))
+    value(client.tool("page_click", tabId=console_tab, selector="#console-details", changes=False))
+    rich_errors = eventually(lambda: (lambda e: e if any("fixture detail" in x["text"] for x in e) and any("fixture stack boom" in x["text"] for x in e) else None)(value(client.tool("page_console", tabId=console_tab, level="error"))["entries"]))
+    rich_ids = [e["id"] for e in rich_errors]
+    detail_entry = next(e for e in rich_errors if "fixture detail" in e["text"])
+    boom_entry = next(e for e in rich_errors if "fixture stack boom" in e["text"])
+    check("console list returns monotonic ids, one-level previews and hasMore",
+          all(isinstance(i, int) and i >= 1 for i in rich_ids) and rich_ids == sorted(rich_ids) and len(set(rich_ids)) == len(rich_ids)
+          and "nested-root" in detail_entry["text"] and "{tag:" in detail_entry["text"] and "[1, 2, 3]" in detail_entry["text"]
+          and detail_entry.get("hasMore") is True and boom_entry.get("hasMore") is True,
+          {"detail": detail_entry, "boom": boom_entry})
+    check("page_console refuses id combined with level or clear",
+          "id doesn't go with level or clear" in failure(client.tool("page_console", tabId=console_tab, id=detail_entry["id"], level="error"))
+          and "id doesn't go with level or clear" in failure(client.tool("page_console", tabId=console_tab, id=detail_entry["id"], clear=True)))
+    # Detail expansion uses Runtime.getProperties without running page JS, so it works with page_evaluate off.
+    command("cra://debug?mcpScripts=off")
+    eventually(lambda: not any(t["name"] == "page_evaluate" for t in client.call("tools/list")["result"]["tools"]))
+    detail = value(client.tool("page_console", tabId=console_tab, id=detail_entry["id"]))
+    boom_detail = value(client.tool("page_console", tabId=console_tab, id=boom_entry["id"]))
+    command("cra://debug?mcpScripts=on")
+    eventually(lambda: any(t["name"] == "page_evaluate" for t in client.call("tools/list")["result"]["tools"]))
+    counters = js(console_tab, "(() => { const c = [window.consoleCounters.getter, window.consoleCounters.proxy, window.consoleCounters.descriptor]; window.restoreConsoleDescriptor(); return c; })()")
+    check("console detail inspection runs no getters, Proxy traps or tampered globals", counters == [0, 0, 0], counters)
+    detail_args = detail.get("args", [])
+    expanded_obj = detail_args[1] if len(detail_args) > 1 and isinstance(detail_args[1], dict) else {}
+    level2 = expanded_obj.get("level1", {}).get("level2", {}) if isinstance(expanded_obj.get("level1"), dict) else {}
+    self_val = expanded_obj.get("self")
+    self_bounded = (self_val == "[Circular]") or (isinstance(self_val, dict) and isinstance(self_val.get("self", {}).get("self"), str))
+    check("console detail expands nested objects to depth 3, skips getters/proxies and bounds cycles",
+          len(detail_args) == 4 and detail_args[0] == "fixture detail"
+          and expanded_obj.get("tag") == "nested-root"
+          and level2.get("leaf") == "ok" and isinstance(level2.get("level3"), str)
+          and expanded_obj.get("items") == [10, {"nested": "in-array"}]
+          and expanded_obj.get("trapped") == "[Getter]"
+          and isinstance(expanded_obj.get("proxy"), str) and "Proxy" in expanded_obj["proxy"]
+          and self_bounded and detail.get("argsTruncated") is True
+          and detail_args[2] == [1, 2, 3]
+          and isinstance(detail_args[3], str) and "Proxy" in detail_args[3],
+          detail)
+    detail_stack = detail.get("stack", [])
+    boom_stack = boom_detail.get("stack", [])
+    check("console detail returns multi-frame stacks with 1-based lines and columns",
+          len(detail_stack) >= 2 and detail_stack[0].get("function") == "innerConsoleDetail"
+          and detail_stack[1].get("function") == "outerConsoleDetail"
+          and all(f.get("line", 0) >= 1 and f.get("column", 0) >= 1 for f in detail_stack[:2])
+          and len(boom_stack) >= 2 and boom_stack[0].get("function") == "innerConsoleBoom"
+          and boom_stack[1].get("function") == "outerConsoleBoom"
+          and all(f.get("line", 0) >= 1 and f.get("column", 0) >= 1 for f in boom_stack[:2]),
+          {"detail_stack": detail_stack[:4], "boom_stack": boom_stack[:4]})
+    value(client.tool("page_navigate", tabId=console_tab, url=url + "/index.html?after-console"))
+    value(client.tool("page_wait", tabId=console_tab, url=url + "/index.html?after-console"))
+    after_nav = value(client.tool("page_console", tabId=console_tab, id=detail_entry["id"]))
+    check("console detail falls back to cached preview with note after navigation",
+          "navigated" in after_nav.get("note", "").lower()
+          and isinstance(after_nav.get("args", [None, None])[1], str)
+          and "nested-root" in after_nav["args"][1]
+          and len(after_nav.get("stack", [])) >= 2,
+          after_nav)
+    cleared = value(client.tool("page_console", tabId=console_tab, clear=True))
+    empty_console = value(client.tool("page_console", tabId=console_tab))
+    cleared_missing = failure(client.tool("page_console", tabId=console_tab, id=detail_entry["id"]))
+    check("console clear empties entries and querying a cleared id returns an error",
+          cleared["count"] >= 2 and empty_console["count"] == 0 and empty_console["entries"] == []
+          and "no longer in the buffer" in cleared_missing,
+          {"cleared_count": cleared["count"], "empty": empty_console, "missing": cleared_missing})
+    value(client.tool("tab_close", tabId=console_tab))
+
+    # CSS styles & cascade inspection: works with page_evaluate off, reads cross-origin stylesheets,
+    # resolves var(), marks overridden declarations, and supports refs in shadow DOM and same-site iframes.
+    styles_tool = next(t for t in client.call("tools/list")["result"]["tools"] if t["name"] == "page_styles")
+    check("page_styles is marked read-only", styles_tool["annotations"]["readOnlyHint"] and not styles_tool["annotations"]["destructiveHint"])
+    command("cra://debug?mcpScripts=off")
+    eventually(lambda: not any(t["name"] == "page_evaluate" for t in client.call("tools/list")["result"]["tools"]))
+    styles = eventually(lambda: (lambda r: r if any("styles.css" in (rule.get("source") or "") for rule in r.get("rules", [])) else None)(
+        value(client.tool("page_styles", tabId=tab, selector="#style-box", includeInherited=True))
+    ))
+    styles_box = value(client.tool("page_styles", tabId=tab, selector="#style-box", properties=["padding-left"], box=True))
+    shadow_styles = value(client.tool("page_styles", tabId=tab, ref=ref("Shadow button"), properties=["letter-spacing"], box=True))
+    frame_styles = value(client.tool("page_styles", tabId=tab, ref=ref("Frame button"), properties=["border-top-left-radius"], box=True))
+    hidden_styles = value(client.tool("page_styles", tabId=tab, selector="#panel", box=True))
+    invalid_sel = failure(client.tool("page_styles", tabId=tab, selector="[="))
+    command("cra://debug?mcpScripts=on")
+    eventually(lambda: any(t["name"] == "page_evaluate" for t in client.call("tools/list")["result"]["tools"]))
+    theme_rule = next((r for r in styles["rules"] if ".style-target.primary" in r["selector"]), {})
+    base_rule = next((r for r in styles["rules"] if r["selector"] == ".style-target"), {})
+    theme_decls = {d["name"]: d for d in theme_rule.get("declarations", [])}
+    base_decls = {d["name"]: d for d in base_rule.get("declarations", [])}
+    inline_decls = {d["name"]: d for d in styles.get("inline", [])}
+    check("page_styles reads cross-origin cascade with page_evaluate off, redacted source, lines, at-rules, var() and overridden flags",
+          styles.get("contentTrust") == "untrusted"
+          and "box" not in styles and "boxUnavailable" not in styles and "note" not in styles
+          and styles.get("element", {}).get("id") == "style-box"
+          and styles.get("computed", {}).get("background-color") == "rgb(16, 128, 64)"
+          and "styles.css?token=…" in (theme_rule.get("source") or "")
+          and "secretcss" not in json.dumps(styles)
+          and theme_rule.get("line") == 13 and base_rule.get("line") == 4
+          and "@layer theme" in theme_rule.get("atRules", [])
+          and any(a.startswith("@media") for a in theme_rule.get("atRules", []))
+          and theme_decls.get("background-color", {}).get("resolved") == "rgb(16, 128, 64)"
+          and theme_decls.get("color", {}).get("important") is True
+          and theme_decls.get("color", {}).get("value") == "rgb(255, 255, 255)"
+          and "overridden" not in theme_decls.get("color", {})
+          and inline_decls.get("color", {}).get("overridden") is True
+          and base_decls.get("background-color", {}).get("overridden") is True
+          and bool(styles.get("inherited")),
+          {"theme": theme_rule, "base": base_rule, "inline": styles.get("inline")})
+    style_box_geo = styles_box.get("box", {})
+    dom_boxes = js(tab, """(() => {
+      const b = document.getElementById('style-box').getBoundingClientRect();
+      const f = document.getElementById('same');
+      const fr = f.getBoundingClientRect();
+      const fc = getComputedStyle(f);
+      const fb = f.contentDocument.getElementById('fb').getBoundingClientRect();
+      const ox = fr.left + f.clientLeft + parseFloat(fc.paddingLeft);
+      const oy = fr.top + f.clientTop + parseFloat(fc.paddingTop);
+      return {
+        styleBox: {x: b.left, y: b.top, width: b.width, height: b.height},
+        frameBtn: {x: ox + fb.left, y: oy + fb.top, width: fb.width, height: fb.height}
+      };
+    })()""")
+    check("page_styles with box=true returns viewport box model without JS and matches getBoundingClientRect()",
+          styles_box.get("computed") == {"padding-left": "20px"}
+          and style_box_geo.get("width", 0) > 0 and style_box_geo.get("height", 0) > 0
+          and style_box_geo.get("padding") == {"top": 4, "right": 8, "bottom": 4, "left": 20}
+          and all(k in style_box_geo.get("border", {}) and isinstance(style_box_geo["border"][k], (int, float)) and not isinstance(style_box_geo["border"][k], bool) and style_box_geo["border"][k] >= 0 for k in ("top", "right", "bottom", "left"))
+          and all(k in style_box_geo.get("margin", {}) and isinstance(style_box_geo["margin"][k], (int, float)) and not isinstance(style_box_geo["margin"][k], bool) for k in ("top", "right", "bottom", "left"))
+          and all(abs(style_box_geo[k] - dom_boxes["styleBox"][k]) <= 1.0 for k in ("x", "y", "width", "height")),
+          {"box": style_box_geo, "dom": dom_boxes["styleBox"]})
+    check("page_styles reaches open shadow root and same-site iframe by ref (including box=true)",
+          shadow_styles.get("computed", {}).get("letter-spacing") == "2px"
+          and any(r["selector"] == "#sb" for r in shadow_styles.get("rules", []))
+          and shadow_styles.get("box", {}).get("width", 0) > 0 and shadow_styles.get("box", {}).get("height", 0) > 0
+          and frame_styles.get("computed", {}).get("border-top-left-radius") == "6px"
+          and any(r["selector"] == "#fb" for r in frame_styles.get("rules", []))
+          and all(abs(frame_styles.get("box", {}).get(k, -99999) - dom_boxes["frameBtn"][k]) <= 1.0 for k in ("x", "y", "width", "height")),
+          {"shadow": shadow_styles, "frame": frame_styles, "domFrame": dom_boxes["frameBtn"]})
+    check("page_styles with box=true on display:none returns styles with boxUnavailable and note",
+          hidden_styles.get("computed", {}).get("display") == "none"
+          and "box" not in hidden_styles
+          and hidden_styles.get("boxUnavailable") is True
+          and bool(hidden_styles.get("note")),
+          hidden_styles)
+    check("page_styles reports invalid CSS selector cleanly", "Invalid CSS selector" in invalid_sel, invalid_sel)
+
+    # Windowless emulation (width, height, deviceScaleFactor, mobile, colorScheme) updates CSS media queries
+    # observed through page_styles even while page_evaluate is turned off.
+    command("cra://debug?mcpScripts=off")
+    eventually(lambda: not any(t["name"] == "page_evaluate" for t in client.call("tools/list")["result"]["tools"]))
+    emulate = value(client.tool("tab_open", url=url + "/emulate.html", windowless=True,
+                                width=390, height=844, deviceScaleFactor=3, mobile=True, colorScheme="dark"))
+    emulate_tab = emulate["tabId"]
+    value(client.tool("page_wait", tabId=emulate_tab, selector="#scheme", state="visible"))
+    dark_styles = value(client.tool("page_styles", tabId=emulate_tab, selector="#scheme", properties=["color", "background-color"]))
+    narrow_styles = value(client.tool("page_styles", tabId=emulate_tab, selector="#layout", properties=["display"]))
+    dense_styles = value(client.tool("page_styles", tabId=emulate_tab, selector="#density", properties=["font-size"]))
+    switched = value(client.tool("page_viewport", tabId=emulate_tab, width=900, height=700, deviceScaleFactor=1, mobile=False, colorScheme="light"))
+    light_styles = value(client.tool("page_styles", tabId=emulate_tab, selector="#scheme", properties=["color", "background-color"]))
+    wide_styles = value(client.tool("page_styles", tabId=emulate_tab, selector="#layout", properties=["display"]))
+    plain_density = value(client.tool("page_styles", tabId=emulate_tab, selector="#density", properties=["font-size"]))
+    command("cra://debug?mcpScripts=on")
+    eventually(lambda: any(t["name"] == "page_evaluate" for t in client.call("tools/list")["result"]["tools"]))
+    check("windowless tab_open + page_viewport drive dark/light, max-width and DPR CSS rules with page_evaluate off",
+          emulate.get("viewport") == {"width": 390, "height": 844, "deviceScaleFactor": 3, "mobile": True}
+          and emulate.get("colorScheme") == "dark"
+          and dark_styles.get("computed", {}).get("color") == "rgb(240, 241, 242)"
+          and dark_styles.get("computed", {}).get("background-color") == "rgb(18, 24, 32)"
+          and any("prefers-color-scheme: dark" in a for r in dark_styles.get("rules", []) for a in r.get("atRules", []))
+          and narrow_styles.get("computed", {}).get("display") == "none"
+          and any("max-width: 450px" in a for r in narrow_styles.get("rules", []) for a in r.get("atRules", []))
+          and dense_styles.get("computed", {}).get("font-size") == "20px"
+          and switched.get("width") == 900 and switched.get("height") == 700
+          and switched.get("deviceScaleFactor") == 1 and switched.get("mobile") is False
+          and switched.get("colorScheme") == "light" and switched.get("layoutWidth") == 900 and switched.get("emulated") is True
+          and light_styles.get("computed", {}).get("color") == "rgb(15, 25, 35)"
+          and light_styles.get("computed", {}).get("background-color") == "rgb(245, 246, 247)"
+          and any("prefers-color-scheme: light" in a for r in light_styles.get("rules", []) for a in r.get("atRules", []))
+          and wide_styles.get("computed", {}).get("display") == "block"
+          and not any("max-width: 450px" in a for r in wide_styles.get("rules", []) for a in r.get("atRules", []))
+          and plain_density.get("computed", {}).get("font-size") == "14px",
+          {"emulate": emulate, "dark": dark_styles, "narrow": narrow_styles, "dense": dense_styles,
+           "switched": switched, "light": light_styles, "wide": wide_styles, "plain_density": plain_density})
+    value(client.tool("tab_close", tabId=emulate_tab))
+
     # Instant input by default; paced like a person only when asked.
     # (changes=false: the report's wait for the page to settle isn't input time.)
     fast = client.tool("page_fill", tabId=tab, selector="#long", text="The quick brown fox jumps over the lazy dog, again and again.", changes=False)
@@ -385,6 +849,9 @@ try:
     value(client.tool("page_click", tabId=tab, selector="#redraw"))
     stale = failure(client.tool("page_click", tabId=tab, ref=old_ref))
     check("a stale ref names its redrawn element", "redrew it" in stale and "e-" in stale.split("redrew it")[1], stale)
+    stale_styles = failure(client.tool("page_styles", tabId=tab, ref=old_ref))
+    check("page_styles refuses a detached stale ref and names its redrawn element",
+          "Stale" in stale_styles and "redrew it" in stale_styles, stale_styles)
 
     # Date, time, colour and range take their value directly.
     value(client.tool("page_fill", tabId=tab, selector="#date", text="2026-11-09"))
@@ -410,11 +877,593 @@ try:
     check("page_batch runs steps in order and stops at a failure", batch["result"]["isError"] and texts[0].startswith("1. page_fill: ")
           and texts[1].startswith("2. page_click failed") and texts[2] == "3. page_read: not run" and js(tab, "document.getElementById('kb').value") == "batched", texts)
 
-    # The network log: writes only, token hidden, no headers.
+    # A step naming another tab is refused, not run on this one (it would type into the wrong page).
+    elsewhere = client.tool("page_batch", tabId=tab, steps=[
+        {"tool": "page_read", "arguments": {"tabId": tab}},
+        {"tool": "page_fill", "arguments": {"tabId": "00000000-0000-0000-0000-000000000000", "selector": "#kb", "text": "wrong page"}}])
+    texts = [c["text"] for c in elsewhere["result"]["content"] if c["type"] == "text"]
+    check("page_batch refuses a step that names another tab", elsewhere["result"]["isError"] and texts[0].startswith("1. page_read: ")
+          and texts[1].startswith("2. page_fill failed: This step names another tab") and js(tab, "document.getElementById('kb').value") == "batched", texts)
+
+    # The network log: writes only, token hidden, monotonic id, detail headers/redirects/timing/bodies, and redaction.
     started = value(client.tool("page_network", tabId=tab))
     value(client.tool("page_click", tabId=tab, selector="#post", changes=False))
     writes = eventually(lambda: value(client.tool("page_network", tabId=tab, writesOnly=True))["requests"])
-    check("page_network logs requests with tokens hidden", "Capture started" in started.get("note", "") and writes[-1]["method"] == "POST" and "token=…" in writes[-1]["url"], writes)
+    check("page_network logs requests with tokens hidden",
+          "Capture started" in started.get("note", "") and writes[-1]["method"] == "POST"
+          and "token=…" in writes[-1]["url"] and isinstance(writes[-1].get("id"), int) and writes[-1].get("hasMore") is True,
+          writes)
+
+    net_tab = value(client.tool("tab_open", url=url + "/agent.html?network-details"))["tabId"]
+    value(client.tool("page_wait", tabId=net_tab, selector="#net-small", state="visible"))
+    value(client.tool("page_network", tabId=net_tab))
+    check("page_network refuses invalid id/body combinations",
+          "id doesn't go with writesOnly, clear or resourceTypes" in failure(client.tool("page_network", tabId=net_tab, id=1, writesOnly=True))
+          and "id doesn't go with writesOnly, clear or resourceTypes" in failure(client.tool("page_network", tabId=net_tab, id=1, clear=True))
+          and "id doesn't go with writesOnly, clear or resourceTypes" in failure(client.tool("page_network", tabId=net_tab, id=1, resourceTypes=["Fetch"]))
+          and "body needs id" in failure(client.tool("page_network", tabId=net_tab, body=True)))
+    value(client.tool("page_click", tabId=net_tab, selector="#net-small", changes=False))
+    value(client.tool("page_click", tabId=net_tab, selector="#net-large", changes=False))
+    value(client.tool("page_click", tabId=net_tab, selector="#net-binary", changes=False))
+    eventually(lambda: (lambda ev: all(x in ev for x in ("net-small 200", "net-large 200", "net-binary 200")))(events(net_tab)))
+    fetch_list = eventually(lambda: (lambda reqs: reqs if len(reqs) >= 3 and all(r.get("state") is None for r in reqs[-3:]) else None)(
+        value(client.tool("page_network", tabId=net_tab, resourceTypes=["fetch"]))["requests"]))
+    check("page_network resourceTypes filters case-insensitively",
+          all(r["type"].lower() == "fetch" for r in fetch_list)
+          and any("/api/detail" in r["url"] for r in fetch_list)
+          and any("/api/large-post" in r["url"] for r in fetch_list)
+          and any("/api/binary" in r["url"] for r in fetch_list),
+          fetch_list)
+    small_req = next(r for r in fetch_list if "/api/detail" in r["url"])
+    large_req = next(r for r in fetch_list if "/api/large-post" in r["url"])
+    bin_req = next(r for r in fetch_list if "/api/binary" in r["url"])
+
+    small_detail = eventually(lambda: (lambda d: d if d.get("timing", {}).get("durationMs", -1) >= 0 else None)(
+        value(client.tool("page_network", tabId=net_tab, id=small_req["id"]))))
+    small_serialized = json.dumps(small_detail)
+    check("page_network(id:) returns redacted headers, timing and initiator without bodies by default",
+          "requestBody" not in small_detail and "responseBody" not in small_detail
+          and small_detail.get("hasRequestBody") is True and small_detail.get("hasResponseBody") is True
+          and small_detail.get("requestHeaders", {}).get("authorization") == "…"
+          and small_detail.get("requestHeaders", {}).get("x-custom-secret") == "…"
+          and small_detail.get("requestHeaders", {}).get("x-request-id") == "req-small-1"
+          and small_detail.get("responseHeaders", {}).get("access-control-allow-credentials") == "true"
+          and small_detail.get("responseHeaders", {}).get("set-cookie") in (None, "…")
+          and small_detail.get("responseHeaders", {}).get("x-custom-secret") == "…"
+          and "token=…" in small_detail.get("responseHeaders", {}).get("link", "")
+          and '; rel="next"' in small_detail.get("responseHeaders", {}).get("link", "")
+          and small_detail.get("timing", {}).get("durationMs", -1) >= 0
+          and small_detail.get("initiator", {}).get("type") in ("script", "other")
+          and all(s not in small_serialized for s in ("client_bearer_secret", "custom_hdr_secret", "resp_hdr_secret", "server_cookie_secret", "url_secret", "link_secret")),
+          small_detail)
+
+    # With page_evaluate on: a Fetch POST body is redacted (also over 16 KB, via Network.getRequestPostData) and a binary
+    # response body is skipped.
+    small_bodies = value(client.tool("page_network", tabId=net_tab, id=small_req["id"], body=True))
+    small_req_body = small_bodies.get("requestBody", "")
+    small_resp_body = small_bodies.get("responseBody", "")
+    check("page_network(id:, body=true) redacts Fetch bodies when page_evaluate is on",
+          all(k in small_req_body for k in ("statusCode", "errorCode", "primaryKey", "state"))
+          and all(s not in small_req_body for s in ("req_pw_secret", "req_api_secret", "req_auth_code", "req_hmac_sig", "embedded_tok_secret"))
+          and "token=…" in small_req_body
+          and all(k in small_resp_body for k in ("statusCode", "primaryKey", "state"))
+          and all(s not in small_resp_body for s in ("resp_pw_secret", "resp_access_tok")),
+          small_bodies)
+
+    large_bodies = value(client.tool("page_network", tabId=net_tab, id=large_req["id"], body=True))
+    large_req_body = large_bodies.get("requestBody", "")
+    large_resp_body = large_bodies.get("responseBody", "")
+    check("page_network fetches >16KB POST via Network.getRequestPostData, redacts, and truncates to 16KB",
+          large_bodies.get("requestBodyTruncated") is True and len(large_req_body.encode("utf-8")) <= 16384
+          and "statusCode" in large_req_body and "large_pw_secret" not in large_req_body
+          and "received" in large_resp_body and "resp_large_tok_secret" not in large_resp_body,
+          {"req_len": len(large_req_body), "resp": large_resp_body, "trunc": large_bodies.get("requestBodyTruncated")})
+
+    bin_bodies = value(client.tool("page_network", tabId=net_tab, id=bin_req["id"], body=True))
+    check("page_network skips binary response body without emitting base64",
+          "responseBody" not in bin_bodies and bin_bodies.get("responseBodySkipped") == "binary",
+          bin_bodies)
+
+    # With page_evaluate off a body is refused: redaction goes by field name and can't know every private field. id
+    # alone still gives headers, redirects and timing.
+    command("cra://debug?mcpScripts=off")
+    eventually(lambda: not any(t["name"] == "page_evaluate" for t in client.call("tools/list")["result"]["tools"]))
+    check("page_network(id:, body=true) is refused while page_evaluate is off",
+          "Let agents run JavaScript in pages" in failure(client.tool("page_network", tabId=net_tab, id=small_req["id"], body=True)))
+    prg_click = value(client.tool("page_click", tabId=net_tab, selector="#net-prg-submit"))
+    value(client.tool("page_wait", tabId=net_tab, url=url + "/index.html?prg=done&code=oauthsecret&page=1"))
+    prg_changes = prg_click.get("changes", {}).get("network", []) if isinstance(prg_click.get("changes"), dict) else []
+    prg_list = eventually(lambda: (lambda reqs: reqs if reqs and reqs[-1].get("status") == "302 → 200" else None)(
+        value(client.tool("page_network", tabId=net_tab, writesOnly=True, resourceTypes=["Document"]))["requests"]))
+    prg_detail = value(client.tool("page_network", tabId=net_tab, id=prg_list[-1]["id"]))
+    command("cra://debug?mcpScripts=on")
+    eventually(lambda: any(t["name"] == "page_evaluate" for t in client.call("tools/list")["result"]["tools"]))
+    check("PRG POST -> 302 -> GET preserves POST and scrubs Location with page_evaluate off",
+          (not prg_changes or any(n["method"] == "POST" and n.get("status") == "302 → 200" and "code=…" in n["url"] and "oauthsecret" not in n["url"] for n in prg_changes))
+          and prg_list[-1]["method"] == "POST" and prg_list[-1]["status"] == "302 → 200"
+          and prg_detail.get("method") == "POST" and prg_detail.get("finalMethod") == "GET"
+          and len(prg_detail.get("redirects", [])) == 1 and prg_detail["redirects"][0].get("status") == 302
+          and "code=…" in prg_detail["redirects"][0].get("toUrl", "") and "oauthsecret" not in json.dumps(prg_detail)
+          and "requestBody" not in prg_detail and "responseBody" not in prg_detail,
+          {"changes": prg_changes, "detail": prg_detail})
+
+    value(client.tool("page_navigate", tabId=net_tab, url=url + "/index.html?after-net"))
+    value(client.tool("page_wait", tabId=net_tab, url=url + "/index.html?after-net"))
+    after_net_nav = value(client.tool("page_network", tabId=net_tab, id=small_req["id"], body=True))
+    check("page_network detail falls back gracefully after navigation",
+          after_net_nav.get("responseBodySkipped") == "unavailable" and "navigated" in after_net_nav.get("note", "").lower(),
+          after_net_nav)
+    cleared_net = value(client.tool("page_network", tabId=net_tab, clear=True))
+    empty_net = value(client.tool("page_network", tabId=net_tab))
+    cleared_net_missing = failure(client.tool("page_network", tabId=net_tab, id=small_req["id"]))
+    check("page_network clear empties entries and querying a cleared id returns an error",
+          cleared_net["count"] >= 4 and empty_net["count"] == 0 and empty_net["requests"] == []
+          and "no longer in the buffer" in cleared_net_missing,
+          {"cleared": cleared_net["count"], "empty": empty_net, "missing": cleared_net_missing})
+    value(client.tool("tab_close", tabId=net_tab))
+
+    # page_mock: loopback same-origin request mocking, status/headers/wildcards/errors,
+    # unmocked passthrough, origin rejections, navigation/scripts-off/disconnect/close cleanup.
+    mock_tab = value(client.tool("tab_open", url=url + "/mock.html?mock=1"))["tabId"]
+    value(client.tool("page_wait", tabId=mock_tab, selector="#mock-fetch-live", state="visible"))
+    value(client.tool("page_click", tabId=mock_tab, selector="#mock-fetch-live", changes=False))
+    check("mock_tab baseline fetch reaches live server",
+          eventually(lambda: '"source":"server"' in js(mock_tab, "document.getElementById('mock-out').textContent")))
+
+    mock_set = value(client.tool("page_mock", tabId=mock_tab, action="set", url="/api/mock-live", body='{"source":"mock","items":[]}'))
+    check("page_mock set returns origin and rule summary",
+          mock_set.get("status") == "set" and mock_set.get("origin") == url and mock_set.get("ruleCount") == 1,
+          mock_set)
+    value(client.tool("page_click", tabId=mock_tab, selector="#mock-fetch-live", changes=False))
+    check("page_mock fulfills JSON 200 with default content-type",
+          eventually(lambda: 'GET:200:application/json; charset=utf-8::{"source":"mock","items":[]}' == js(mock_tab, "document.getElementById('mock-out').textContent")))
+    value(client.tool("page_click", tabId=mock_tab, selector="#mock-fetch-unmocked", changes=False))
+    check("unmocked same-origin endpoint reaches live server",
+          eventually(lambda: 'UNMOCKED:200:{"source":"server","mode":"unmocked"}' == js(mock_tab, "document.getElementById('mock-out').textContent")))
+
+    value(client.tool("page_mock", tabId=mock_tab, action="set", url="/api/mock-live", status=404,
+                      contentType="text/plain; charset=utf-8", headers={"X-Mock": "hit-404"}, body="missing-mock"))
+    value(client.tool("page_click", tabId=mock_tab, selector="#mock-fetch-live", changes=False))
+    check("page_mock fulfills custom status, contentType and headers",
+          eventually(lambda: "GET:404:text/plain; charset=utf-8:hit-404:missing-mock" == js(mock_tab, "document.getElementById('mock-out').textContent")))
+
+    value(client.tool("page_mock", tabId=mock_tab, action="set", url="/api/mock-submit", method="POST", status=201, body='{"source":"mock","created":true}'))
+    value(client.tool("page_click", tabId=mock_tab, selector="#mock-post-submit", changes=False))
+    check("page_mock matches method-scoped POST rule",
+          eventually(lambda: 'POST:201:{"source":"mock","created":true}' == js(mock_tab, "document.getElementById('mock-out').textContent")))
+
+    value(client.tool("page_mock", tabId=mock_tab, action="set", url="/api/mock/*", body='{"source":"wildcard"}'))
+    value(client.tool("page_mock", tabId=mock_tab, action="set", url="/api/mock/exact", body='{"source":"exact"}'))
+    mock_wild_res = js(mock_tab, "Promise.all([fetch('/api/mock/other').then(r=>r.text()), fetch('/api/mock/exact').then(r=>r.text())])")
+    check("page_mock wildcard and exact precedence work while unmocked stays live",
+          mock_wild_res == ['{"source":"wildcard"}', '{"source":"exact"}'], mock_wild_res)
+
+    value(client.tool("page_mock", tabId=mock_tab, action="set", url="/api/mock-live", error="Failed"))
+    value(client.tool("page_click", tabId=mock_tab, selector="#mock-fetch-live", changes=False))
+    check("page_mock simulates network error via Fetch.failRequest",
+          eventually(lambda: js(mock_tab, "document.getElementById('mock-out').textContent").startswith("ERR:")))
+
+    listed_mocks = value(client.tool("page_mock", tabId=mock_tab, action="list"))
+    check("page_mock list summarizes active rules without inline bodies",
+          listed_mocks.get("count") == 4 and listed_mocks.get("origin") == url
+          and all("body" not in r for r in listed_mocks.get("rules", [])),
+          listed_mocks)
+
+    check("page_mock rejects non-loopback, cross-origin, file, and cross-origin Location rules",
+          "loopback" in failure(client.tool("page_mock", tabId=mock_tab, action="set", url="https://example.com/api", body="{}"))
+          and "origin" in failure(client.tool("page_mock", tabId=mock_tab, action="set", url="http://localhost:" + str(servers[0].server_port) + "/api/mock-live", body="{}"))
+          and "origin" in failure(client.tool("page_mock", tabId=mock_tab, action="set", url="http://127.0.0.1:" + str(other_site) + "/api/mock-live", body="{}"))
+          and "loopback" in failure(client.tool("page_mock", tabId=mock_tab, action="set", url="file:///etc/passwd", body="{}"))
+          and "Location" in failure(client.tool("page_mock", tabId=mock_tab, action="set", url="/api/mock-live", status=302, headers={"Location": "https://example.com/steal"}))
+          and "origin" in failure(client.tool("page_mock", tabId=mock_tab, action="set", url="/api/mock-live", status=302, headers={"Location": "http://localhost:" + str(other_site) + "/steal"})))
+
+    # Clearing exact rule falls back to wildcard; clear all restores real server.
+    value(client.tool("page_mock", tabId=mock_tab, action="clear", url="/api/mock/exact"))
+    after_partial_clear = js(mock_tab, "fetch('/api/mock/exact').then(r=>r.text())")
+    check("page_mock clear(url) removes exact rule and leaves wildcard", after_partial_clear == '{"source":"wildcard"}', after_partial_clear)
+    value(client.tool("page_mock", tabId=mock_tab, action="clear"))
+    check("page_mock clear removes all rules", value(client.tool("page_mock", tabId=mock_tab, action="list")).get("count") == 0)
+
+    # Same-origin reload and navigation keep mocks; cross-origin navigation clears them.
+    value(client.tool("page_mock", tabId=mock_tab, action="set", url="/api/mock-live", body='{"source":"persisted"}'))
+    value(client.tool("page_history", tabId=mock_tab, action="reload"))
+    value(client.tool("page_wait", tabId=mock_tab, selector="#mock-fetch-live", state="visible"))
+    value(client.tool("page_click", tabId=mock_tab, selector="#mock-fetch-live", changes=False))
+    check("page_mock persists across same-origin reload",
+          eventually(lambda: '{"source":"persisted"}' in js(mock_tab, "document.getElementById('mock-out').textContent")))
+    value(client.tool("page_navigate", tabId=mock_tab, url=url + "/mock.html?mock=2"))
+    value(client.tool("page_wait", tabId=mock_tab, url=url + "/mock.html?mock=2", selector="#mock-fetch-live", state="visible"))
+    value(client.tool("page_click", tabId=mock_tab, selector="#mock-fetch-live", changes=False))
+    check("page_mock persists across same-origin navigation",
+          eventually(lambda: '{"source":"persisted"}' in js(mock_tab, "document.getElementById('mock-out').textContent")))
+    value(client.tool("page_navigate", tabId=mock_tab, url="http://localhost:" + str(other_site) + "/mock.html?mock-cross=1"))
+    value(client.tool("page_wait", tabId=mock_tab, url="http://localhost:" + str(other_site) + "/mock.html?mock-cross=1", selector="#mock-fetch-live", state="visible"))
+    check("page_mock clears automatically on cross-origin navigation",
+          eventually(lambda: value(client.tool("page_mock", tabId=mock_tab, action="list")).get("count") == 0))
+
+    # Turning mcpScripts=off clears active mocks immediately.
+    value(client.tool("page_navigate", tabId=mock_tab, url=url + "/mock.html?mock=3"))
+    value(client.tool("page_wait", tabId=mock_tab, url=url + "/mock.html?mock=3", selector="#mock-fetch-live", state="visible"))
+    value(client.tool("page_mock", tabId=mock_tab, action="set", url="/api/mock-live", body='{"source":"before-off"}'))
+    command("cra://debug?mcpScripts=off")
+    eventually(lambda: "page_mock" not in [t["name"] for t in client.call("tools/list")["result"]["tools"]])
+    check("page_mock is refused while mcpScripts=off", "page_mock is off" in failure(client.tool("page_mock", tabId=mock_tab, action="list")))
+    value(client.tool("page_click", tabId=mock_tab, selector="#mock-fetch-live", changes=False))
+    check("turning mcpScripts=off immediately restores live responses",
+          eventually(lambda: '"source":"server"' in value(client.tool("page_read", tabId=mock_tab))["text"]))
+    command("cra://debug?mcpScripts=on")
+    eventually(lambda: "page_mock" in [t["name"] for t in client.call("tools/list")["result"]["tools"]])
+    check("turning mcpScripts=off cleared active mocks permanently", value(client.tool("page_mock", tabId=mock_tab, action="list")).get("count") == 0)
+
+    # Disconnecting one MCP client clears only its own rules on a shared tab, keeping other clients' mocks active.
+    client_a = Client()
+    client_b = Client()
+    value(client_a.tool("page_mock", tabId=mock_tab, action="set", url="/api/mock-live", body='{"source":"client-a"}'))
+    value(client_b.tool("page_mock", tabId=mock_tab, action="set", url="/api/mock/other", body='{"source":"client-b"}'))
+    both_mocked = js(mock_tab, "Promise.all([fetch('/api/mock-live').then(r=>r.text()), fetch('/api/mock/other').then(r=>r.text())])")
+    check("two clients mock distinct endpoints on the same tab",
+          both_mocked == ['{"source":"client-a"}', '{"source":"client-b"}'],
+          both_mocked)
+    client_a.close()
+    check("disconnecting client A removes only client A's rule",
+          eventually(lambda: (lambda l: l.get("count") == 1 and len(l.get("rules", [])) == 1 and l["rules"][0]["url"].endswith("/api/mock/other"))(
+              value(client.tool("page_mock", tabId=mock_tab, action="list")))))
+    after_a_disconnect = js(mock_tab, "Promise.all([fetch('/api/mock-live').then(r=>r.text()), fetch('/api/mock/other').then(r=>r.text())])")
+    check("after client A disconnects /api/mock-live hits live server while /api/mock/other stays mocked",
+          after_a_disconnect == ['{"source":"server","mode":"live"}', '{"source":"client-b"}'],
+          after_a_disconnect)
+    client_b.close()
+    check("disconnecting client B clears remaining rules",
+          eventually(lambda: value(client.tool("page_mock", tabId=mock_tab, action="list")).get("count") == 0))
+    after_b_disconnect = js(mock_tab, "Promise.all([fetch('/api/mock-live').then(r=>r.text()), fetch('/api/mock/other').then(r=>r.text())])")
+    check("after client B disconnects live server responds on both endpoints",
+          after_b_disconnect == ['{"source":"server","mode":"live"}', '{"source":"server","other":true}'],
+          after_b_disconnect)
+
+    # Interrupted first-enable setup (cancellation or mid-call dialog) must never leave Fetch paused and hanging subsequent requests.
+    interrupt_tab = value(client.tool("tab_open", url=url + "/mock.html?mock-interrupt"))["tabId"]
+    value(client.tool("page_wait", tabId=interrupt_tab, selector="#mock-fetch-live", state="visible"))
+    client.next_id += 1
+    cancel_mock_id = client.next_id
+    client.proc.stdin.write(
+        json.dumps({"jsonrpc": "2.0", "id": cancel_mock_id, "method": "tools/call",
+                    "params": {"name": "page_mock", "arguments": {"tabId": interrupt_tab, "action": "set", "url": "/api/mock-live", "body": '{"source":"cancelled-setup"}'}}}).encode() + b"\n"
+        + json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                      "params": {"requestId": cancel_mock_id}}).encode() + b"\n"
+    )
+    client.proc.stdin.flush()
+    cancel_reply = json.loads(client.proc.stdout.readline())
+    assert cancel_reply["id"] == cancel_mock_id, cancel_reply
+    after_cancel_count = value(client.tool("page_mock", tabId=interrupt_tab, action="list")).get("count")
+    assert (cancel_reply["result"]["isError"] and after_cancel_count == 0) or (not cancel_reply["result"]["isError"] and after_cancel_count == 1), (cancel_reply, after_cancel_count)
+    js(interrupt_tab, "document.getElementById('mock-out').textContent = 'pending'")
+    value(client.tool("page_click", tabId=interrupt_tab, selector="#mock-fetch-live", changes=False))
+    cancel_started = time.monotonic()
+    expected_after_cancel = '"source":"server"' if after_cancel_count == 0 else '{"source":"cancelled-setup"}'
+    check("fetch finishes promptly after cancelled first page_mock setup",
+          eventually(lambda: expected_after_cancel in js(interrupt_tab, "document.getElementById('mock-out').textContent"), timeout=2)
+          and (time.monotonic() - cancel_started) < 2)
+    value(client.tool("page_mock", tabId=interrupt_tab, action="clear"))
+    check("cancelled setup tab closes cleanly", value(client.tool("tab_close", tabId=interrupt_tab)).get("status") == "closed")
+
+    dialog_tab = value(client.tool("tab_open", url=url + "/mock.html?mock-dialog-interrupt"))["tabId"]
+    value(client.tool("page_wait", tabId=dialog_tab, selector="#mock-fetch-live", state="visible"))
+    value(client.tool("page_evaluate", tabId=dialog_tab, expression="setTimeout(() => alert('mock-interrupt'), 5)"))
+    dialog_reply = client.tool("page_mock", tabId=dialog_tab, action="set", url="/api/mock-live", body='{"source":"dialog-setup"}')
+    eventually(lambda: not client.tool("page_dialog", tabId=dialog_tab, action="dismiss")["result"]["isError"], timeout=2)
+    after_dialog_count = value(client.tool("page_mock", tabId=dialog_tab, action="list")).get("count")
+    assert (dialog_reply["result"]["isError"] and after_dialog_count == 0) or (not dialog_reply["result"]["isError"] and after_dialog_count == 1), (dialog_reply, after_dialog_count)
+    js(dialog_tab, "document.getElementById('mock-out').textContent = 'pending'")
+    value(client.tool("page_click", tabId=dialog_tab, selector="#mock-fetch-live", changes=False))
+    dialog_started = time.monotonic()
+    expected_after_dialog = '"source":"server"' if after_dialog_count == 0 else '{"source":"dialog-setup"}'
+    check("fetch finishes promptly after dialog-interrupted first page_mock setup",
+          eventually(lambda: expected_after_dialog in js(dialog_tab, "document.getElementById('mock-out').textContent"), timeout=2)
+          and (time.monotonic() - dialog_started) < 2)
+    value(client.tool("page_mock", tabId=dialog_tab, action="clear"))
+    check("dialog-interrupted setup tab closes cleanly", value(client.tool("tab_close", tabId=dialog_tab)).get("status") == "closed")
+
+    # Windowless and sidebar tab close clean up cleanly.
+    wl_mock = value(client.tool("tab_open", url=url + "/mock.html?mock-wl", windowless=True))["tabId"]
+    value(client.tool("page_wait", tabId=wl_mock, selector="#mock-fetch-live", state="visible"))
+    value(client.tool("page_mock", tabId=wl_mock, action="set", url="/api/mock-live", body='{"source":"wl-mock"}'))
+    value(client.tool("page_click", tabId=wl_mock, selector="#mock-fetch-live", changes=False))
+    check("windowless tab mocks requests",
+          eventually(lambda: '{"source":"wl-mock"}' in js(wl_mock, "document.getElementById('mock-out').textContent")))
+    check("windowless tab with active mock closes cleanly", value(client.tool("tab_close", tabId=wl_mock)).get("status") == "closed")
+    value(client.tool("page_mock", tabId=mock_tab, action="set", url="/api/mock-live", body='{"source":"sidebar-close"}'))
+    check("sidebar tab with active mock closes cleanly", value(client.tool("tab_close", tabId=mock_tab)).get("status") == "closed")
+    check("closed mocked tab is no longer reachable", "No tab with that tabId" in failure(client.tool("page_mock", tabId=mock_tab, action="list")))
+
+    # Opt-in pre-navigation capture on tab_open (normal, split, and windowless clean+viewport) and page_navigate.
+    cap_open = value(client.tool("tab_open", url=url + "/pre-capture-redirect?token=start_secret", captureNetwork=True))
+    cap_tab = cap_open["tabId"]
+    value(client.tool("page_wait", tabId=cap_tab, selector="#sub-status", text="sub-loaded"))
+    cap_list = eventually(lambda: (lambda r: r if any("/pre-capture-data.json" in x["url"] and x.get("state") is None for x in r["requests"]) else None)(
+        value(client.tool("page_network", tabId=cap_tab))))
+    cap_reqs = cap_list["requests"]
+    doc_req = next((r for r in cap_reqs if r["type"] == "Document" and "/pre-capture-page" in r["url"]), None)
+    sub_req = next((r for r in cap_reqs if "/pre-capture-sub.js" in r["url"]), None)
+    data_req = next((r for r in cap_reqs if "/pre-capture-data.json" in r["url"]), None)
+    cap_serialized = json.dumps(cap_list)
+    check("tab_open(captureNetwork=true) captures initial 302 redirect document and subresources without Capture started note",
+          cap_open.get("captureNetwork") is True and "note" not in cap_list
+          and doc_req is not None and doc_req.get("status") == "302 → 200"
+          and "token=…" in doc_req["url"] and sub_req is not None and data_req is not None
+          and all(s not in cap_serialized for s in ("start_secret", "redir_secret", "sub_secret", "fetch_secret")),
+          cap_list)
+    doc_detail = value(client.tool("page_network", tabId=cap_tab, id=doc_req["id"]))
+    data_detail = value(client.tool("page_network", tabId=cap_tab, id=data_req["id"], body=True))
+    check("tab_open(captureNetwork=true) captures redirect chain and redacted response bodies when scripts allowed",
+          len(doc_detail.get("redirects", [])) == 1 and doc_detail["redirects"][0].get("status") == 302
+          and "redir_cookie_secret" not in json.dumps(doc_detail) and "redir_secret" not in json.dumps(doc_detail)
+          and "hello-pre-capture" in data_detail.get("responseBody", "")
+          and "json_pw_secret" not in data_detail.get("responseBody", "")
+          and "json_tok_secret" not in data_detail.get("responseBody", ""),
+          {"doc": doc_detail, "data": data_detail})
+    command("cra://debug?mcpScripts=off")
+    eventually(lambda: not any(t["name"] == "page_evaluate" for t in client.call("tools/list")["result"]["tools"]))
+    refused_body = failure(client.tool("page_network", tabId=cap_tab, id=data_req["id"], body=True))
+    header_only = value(client.tool("page_network", tabId=cap_tab, id=data_req["id"]))
+    command("cra://debug?mcpScripts=on")
+    eventually(lambda: any(t["name"] == "page_evaluate" for t in client.call("tools/list")["result"]["tools"]))
+    check("pre-captured tab enforces allowsScripts on body=true while keeping header inspection",
+          "Let agents run JavaScript in pages" in refused_body and "responseBody" not in header_only and header_only.get("id") == data_req["id"],
+          {"refused": refused_body, "header_only": header_only})
+
+    split_cap = value(client.tool("tab_open", url=url + "/pre-capture-page?token=split_cap_secret", splitWith=cap_tab, captureNetwork=True))
+    split_cap_tab = split_cap["tabId"]
+    value(client.tool("page_wait", tabId=split_cap_tab, selector="#sub-status", text="sub-loaded"))
+    split_cap_list = eventually(lambda: (lambda r: r if any("/pre-capture-data.json" in x["url"] and x.get("state") is None for x in r["requests"]) else None)(
+        value(client.tool("page_network", tabId=split_cap_tab))))
+    check("splitWith tab_open(captureNetwork=true) captures initial load without Capture started note",
+          split_cap.get("captureNetwork") is True and bool(split_cap.get("splitId"))
+          and "note" not in split_cap_list and any(r["type"] == "Document" for r in split_cap_list["requests"])
+          and "split_cap_secret" not in json.dumps(split_cap_list),
+          {"open": split_cap, "list": split_cap_list})
+    value(client.tool("tab_close", tabId=split_cap_tab))
+    value(client.tool("tab_close", tabId=cap_tab))
+
+    time.sleep(1.3)
+    before_spare_log = len((folder / "browser.log").read_text(errors="replace"))
+    spare_cap = value(client.tool("tab_open", url=url + "/pre-capture-redirect?via=spare&token=spare_secret", select=True, captureNetwork=True))
+    spare_cap_tab = spare_cap["tabId"]
+    value(client.tool("page_wait", tabId=spare_cap_tab, selector="#sub-status", text="sub-loaded"))
+    spare_list = eventually(lambda: (lambda r: r if any("/pre-capture-data.json" in x["url"] and x.get("state") is None for x in r["requests"]) else None)(
+        value(client.tool("page_network", tabId=spare_cap_tab))))
+    spare_doc = next((r for r in spare_list["requests"] if r["type"] == "Document" and r.get("status") == "302 → 200"), None)
+    spare_doc_detail = value(client.tool("page_network", tabId=spare_cap_tab, id=spare_doc["id"])) if spare_doc else {}
+    spare_log_slice = (folder / "browser.log").read_text(errors="replace")[before_spare_log:]
+    check("spare-page select=true tab_open(captureNetwork=true) uses spare and captures initial 302 redirect and subresources without Capture started note",
+          "takes a spare page" in spare_log_slice
+          and spare_cap.get("captureNetwork") is True and spare_cap.get("selected") is True
+          and "note" not in spare_list and spare_doc is not None
+          and any("/pre-capture-redirect?via=spare" in h.get("url", "") for h in spare_doc_detail.get("redirects", []))
+          and any("/pre-capture-sub.js" in r["url"] for r in spare_list["requests"])
+          and any("/pre-capture-data.json" in r["url"] for r in spare_list["requests"])
+          and "spare_secret" not in json.dumps({"list": spare_list, "detail": spare_doc_detail}),
+          {"log": spare_log_slice, "open": spare_cap, "list": spare_list, "detail": spare_doc_detail})
+    value(client.tool("tab_close", tabId=spare_cap_tab))
+
+    wl_cap = value(client.tool("tab_open", url=url + "/pre-capture-page?token=wl_secret",
+                               windowless=True, clean=True, width=390, height=844, deviceScaleFactor=2, mobile=True, captureNetwork=True))
+    wl_tab = wl_cap["tabId"]
+    value(client.tool("page_wait", tabId=wl_tab, selector="#sub-status", text="sub-loaded"))
+    wl_list = eventually(lambda: (lambda r: r if any("/pre-capture-data.json" in x["url"] and x.get("state") is None for x in r["requests"]) else None)(
+        value(client.tool("page_network", tabId=wl_tab))))
+    wl_load_size = js(wl_tab, "window.loadSize")
+    check("windowless clean+viewport tab_open(captureNetwork=true) applies viewport before load and captures initial load",
+          wl_cap.get("windowless") is True and wl_cap.get("clean") is True and wl_cap.get("captureNetwork") is True
+          and wl_cap.get("viewport") == {"width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": True}
+          and wl_load_size == [390, 844]
+          and "note" not in wl_list
+          and any(r["type"] == "Document" and "/pre-capture-page" in r["url"] for r in wl_list["requests"])
+          and any("/pre-capture-data.json" in r["url"] for r in wl_list["requests"])
+          and "wl_secret" not in json.dumps(wl_list),
+          {"open": wl_cap, "loadSize": wl_load_size, "list": wl_list})
+    value(client.tool("tab_close", tabId=wl_tab))
+
+    nav_tab = value(client.tool("tab_open", url=url + "/index.html?initial=1"))["tabId"]
+    value(client.tool("page_wait", tabId=nav_tab, url=url + "/index.html?initial=1"))
+    plain_nav = value(client.tool("page_navigate", tabId=nav_tab, url=url + "/index.html?still-off"))
+    value(client.tool("page_wait", tabId=nav_tab, url=url + "/index.html?still-off"))
+    not_started = failure(client.tool("page_network", tabId=nav_tab, id=1))
+    check("tab_open and page_navigate without captureNetwork preserve zero-overhead not-started state",
+          "captureNetwork" not in plain_nav and "hasn't started" in not_started,
+          {"plain_nav": plain_nav, "not_started": not_started})
+    cap_nav = value(client.tool("page_navigate", tabId=nav_tab, url=url + "/pre-capture-nav-2?token=nav2_secret", captureNetwork=True))
+    value(client.tool("page_wait", tabId=nav_tab, selector="#sub-status", text="sub-loaded"))
+    nav2_list = eventually(lambda: (lambda r: r if any("/pre-capture-data.json" in x["url"] and x.get("state") is None for x in r["requests"]) else None)(
+        value(client.tool("page_network", tabId=nav_tab))))
+    check("page_navigate(captureNetwork=true) starts capture before navigation without Capture started note",
+          cap_nav.get("captureNetwork") is True and "note" not in nav2_list
+          and any(r["type"] == "Document" and "/pre-capture-nav-2" in r["url"] for r in nav2_list["requests"])
+          and any("/pre-capture-sub.js" in r["url"] for r in nav2_list["requests"])
+          and not any("/index.html" in r["url"] for r in nav2_list["requests"])
+          and "nav2_secret" not in json.dumps(nav2_list),
+          {"cap_nav": cap_nav, "list": nav2_list})
+    keep_nav = value(client.tool("page_navigate", tabId=nav_tab, url=url + "/pre-capture-nav-3?token=nav3_secret"))
+    value(client.tool("page_wait", tabId=nav_tab, selector="#nav3"))
+    nav3_list = eventually(lambda: (lambda r: r if any("/pre-capture-nav-3" in x["url"] and x.get("state") is None for x in r["requests"]) else None)(
+        value(client.tool("page_network", tabId=nav_tab))))
+    check("page_navigate without captureNetwork preserves existing capture",
+          "captureNetwork" not in keep_nav and "note" not in nav3_list
+          and any("/pre-capture-nav-2" in r["url"] for r in nav3_list["requests"])
+          and any("/pre-capture-nav-3" in r["url"] for r in nav3_list["requests"])
+          and "nav3_secret" not in json.dumps(nav3_list),
+          {"keep_nav": keep_nav, "list": nav3_list})
+    value(client.tool("tab_close", tabId=nav_tab))
+
+    # Opt-in nativeResolution screenshots: default stays <=1280 JPEG, native captures unscaled Retina
+    # backing pixels with accurate x/y mapping, oversized pixels/payloads refuse cleanly, zero disk writes.
+    def png_size(data):
+        assert data[:8] == b"\x89PNG\r\n\x1a\n", "not a PNG"
+        return struct.unpack(">II", data[16:24])
+
+    def jpeg_size(data):
+        assert data[:2] == b"\xff\xd8", "not a JPEG"
+        i = 2
+        while i < len(data):
+            assert data[i] == 0xFF
+            while i < len(data) and data[i] == 0xFF:
+                i += 1
+            marker = data[i]
+            i += 1
+            if marker == 0x01 or 0xD0 <= marker <= 0xD8:
+                continue
+            length = struct.unpack(">H", data[i:i + 2])[0]
+            if marker in (0xC0, 0xC1, 0xC2):
+                h, w = struct.unpack(">HH", data[i + 3:i + 7])
+                return w, h
+            i += length
+        raise AssertionError("no SOF marker in JPEG")
+
+    native_tab = value(client.tool("tab_open", url=url + "/native-screenshot", windowless=True, width=700, height=400, deviceScaleFactor=2))["tabId"]
+    value(client.tool("page_wait", tabId=native_tab, selector="#native-btn", state="visible"))
+    def_shot = client.tool("page_screenshot", tabId=native_tab)["result"]
+    def_bytes = base64.b64decode(def_shot["content"][0]["data"])
+    def_meta = json.loads(def_shot["content"][1]["text"])
+    check("default page_screenshot stays <= 1280px JPEG",
+          not def_shot["isError"] and def_shot["content"][0]["mimeType"] == "image/jpeg"
+          and jpeg_size(def_bytes) == (700, 400) and def_meta["width"] == 700 and def_meta["height"] == 400
+          and max(jpeg_size(def_bytes)) <= 1280,
+          def_meta)
+
+    wide_tab = value(client.tool("tab_open", url=url + "/native-screenshot", windowless=True, width=1600, height=900, deviceScaleFactor=2))["tabId"]
+    value(client.tool("page_wait", tabId=wide_tab, selector="#native-btn", state="visible"))
+    wide_def = client.tool("page_screenshot", tabId=wide_tab)["result"]
+    wide_def_bytes = base64.b64decode(wide_def["content"][0]["data"])
+    wide_def_meta = json.loads(wide_def["content"][1]["text"])
+    check("wide viewport default page_screenshot stays capped at <= 1280px JPEG",
+          not wide_def["isError"] and wide_def["content"][0]["mimeType"] == "image/jpeg"
+          and jpeg_size(wide_def_bytes) == (1280, 720) and wide_def_meta["width"] == 1280 and wide_def_meta["height"] == 720,
+          wide_def_meta)
+    value(client.tool("tab_close", tabId=wide_tab))
+
+    nat_shot = client.tool("page_screenshot", tabId=native_tab, nativeResolution=True)["result"]
+    nat_bytes = base64.b64decode(nat_shot["content"][0]["data"])
+    nat_meta = json.loads(nat_shot["content"][1]["text"])
+    check("nativeResolution=true returns unscaled 1400x800 PNG on 700x400@2x page",
+          not nat_shot["isError"] and nat_shot["content"][0]["mimeType"] == "image/png"
+          and png_size(nat_bytes) == (1400, 800) and nat_meta["width"] == 1400 and nat_meta["height"] == 800
+          and "0.5" in nat_meta["coordinates"],
+          nat_meta)
+
+    nat_jpg = client.tool("page_screenshot", tabId=native_tab, nativeResolution=True, format="jpeg")["result"]
+    nat_jpg_bytes = base64.b64decode(nat_jpg["content"][0]["data"])
+    nat_jpg_meta = json.loads(nat_jpg["content"][1]["text"])
+    check("nativeResolution=true with format=jpeg returns unscaled 1400x800 JPEG",
+          not nat_jpg["isError"] and nat_jpg["content"][0]["mimeType"] == "image/jpeg"
+          and jpeg_size(nat_jpg_bytes) == (1400, 800) and nat_jpg_meta["width"] == 1400 and nat_jpg_meta["height"] == 800,
+          nat_jpg_meta)
+
+    # Center of #native-btn (left:420, top:240, width:160, height:80) is CSS (500, 280) -> native 2x (1000, 560).
+    value(client.tool("page_click", tabId=native_tab, x=1000, y=560))
+    check("page_click x/y on native viewport screenshot maps accurately",
+          js(native_tab, "window.nativeClicked") == 1)
+
+    nat_elem = client.tool("page_screenshot", tabId=native_tab, selector="#native-card", nativeResolution=True)["result"]
+    nat_elem_bytes = base64.b64decode(nat_elem["content"][0]["data"])
+    nat_elem_meta = json.loads(nat_elem["content"][1]["text"])
+    check("nativeResolution=true element crop returns unscaled 400x240 PNG without overwriting viewport scale",
+          not nat_elem["isError"] and nat_elem["content"][0]["mimeType"] == "image/png"
+          and png_size(nat_elem_bytes) == (400, 240) and nat_elem_meta["width"] == 400 and nat_elem_meta["height"] == 240
+          and "Not for x/y input" in nat_elem_meta["coordinates"],
+          nat_elem_meta)
+    value(client.tool("page_click", tabId=native_tab, x=1000, y=560))
+    check("viewport native scale survives element native screenshot",
+          js(native_tab, "window.nativeClicked") == 2)
+    value(client.tool("tab_close", tabId=native_tab))
+
+    # Succeeding fullPage and beyond-viewport selector/ref native captures via CDP clip (cdpScale=1.0),
+    # confirming viewport screenshotScale / x,y click mapping stays intact after both clipped captures.
+    clip_tab = value(client.tool("tab_open", url=url + "/native-clipped", windowless=True, width=400, height=300, deviceScaleFactor=2))["tabId"]
+    value(client.tool("page_wait", tabId=clip_tab, selector="#clip-vp-btn", state="visible"))
+    clip_vp = client.tool("page_screenshot", tabId=clip_tab, nativeResolution=True)["result"]
+    clip_vp_bytes = base64.b64decode(clip_vp["content"][0]["data"])
+    check("nativeResolution viewport establishes 2x coordinate scale on 400x300@2x clipped fixture",
+          not clip_vp["isError"] and png_size(clip_vp_bytes) == (800, 600))
+
+    full_nat = client.tool("page_screenshot", tabId=clip_tab, fullPage=True, nativeResolution=True)["result"]
+    full_nat_bytes = base64.b64decode(full_nat["content"][0]["data"])
+    full_nat_meta = json.loads(full_nat["content"][1]["text"])
+    check("nativeResolution fullPage succeeds at 800x1640 PNG via CDP clip",
+          not full_nat["isError"] and full_nat["content"][0]["mimeType"] == "image/png"
+          and png_size(full_nat_bytes) == (800, 1640)
+          and full_nat_meta["width"] == 800 and full_nat_meta["height"] == 1640
+          and "Not for x/y input" in full_nat_meta["coordinates"],
+          full_nat_meta)
+
+    sel_beyond = client.tool("page_screenshot", tabId=clip_tab, selector="#tall-below-fold", nativeResolution=True)["result"]
+    sel_beyond_bytes = base64.b64decode(sel_beyond["content"][0]["data"])
+    sel_beyond_meta = json.loads(sel_beyond["content"][1]["text"])
+    check("nativeResolution beyond-viewport selector succeeds at 360x840 PNG via CDP clip",
+          not sel_beyond["isError"] and sel_beyond["content"][0]["mimeType"] == "image/png"
+          and png_size(sel_beyond_bytes) == (360, 840)
+          and sel_beyond_meta["width"] == 360 and sel_beyond_meta["height"] == 840
+          and "Not for x/y input" in sel_beyond_meta["coordinates"],
+          sel_beyond_meta)
+
+    clip_snap = value(client.tool("page_snapshot", tabId=clip_tab))["elements"]
+    beyond_ref = next(e["ref"] for e in clip_snap if e.get("name") == "Beyond Fold Ref" and e.get("ref"))
+    ref_beyond = client.tool("page_screenshot", tabId=clip_tab, ref=beyond_ref, nativeResolution=True)["result"]
+    ref_beyond_bytes = base64.b64decode(ref_beyond["content"][0]["data"])
+    ref_beyond_meta = json.loads(ref_beyond["content"][1]["text"])
+    check("nativeResolution beyond-viewport ref succeeds at 280x720 PNG via CDP clip",
+          not ref_beyond["isError"] and ref_beyond["content"][0]["mimeType"] == "image/png"
+          and png_size(ref_beyond_bytes) == (280, 720)
+          and ref_beyond_meta["width"] == 280 and ref_beyond_meta["height"] == 720
+          and "Not for x/y input" in ref_beyond_meta["coordinates"],
+          ref_beyond_meta)
+
+    # Scroll back to top and click #clip-vp-btn using native 2x coordinates (520, 340) without taking a new viewport screenshot.
+    js(clip_tab, "scrollTo(0, 0); true")
+    eventually(lambda: js(clip_tab, "window.scrollY") == 0)
+    value(client.tool("page_click", tabId=clip_tab, x=520, y=340))
+    check("viewport native screenshotScale stays unchanged after fullPage and beyond-viewport native captures",
+          js(clip_tab, "window.clipVpClicked") == 1)
+    value(client.tool("tab_close", tabId=clip_tab))
+
+    oversize_px_tab = value(client.tool("tab_open", url=url + "/native-oversize-pixels", windowless=True, width=700, height=400, deviceScaleFactor=2))["tabId"]
+    value(client.tool("page_wait", tabId=oversize_px_tab, selector="#giant", state="visible"))
+    over_px = client.tool("page_screenshot", tabId=oversize_px_tab, fullPage=True, nativeResolution=True)["result"]
+    over_px_text = over_px["content"][0]["text"]
+    check("nativeResolution oversized pixel rejection returns actionable isError without crashing",
+          over_px["isError"] is True and "16384" in over_px_text and "nativeResolution" in over_px_text,
+          over_px)
+    value(client.tool("tab_close", tabId=oversize_px_tab))
+
+    oversize_vp_tab = value(client.tool("tab_open", url=url + "/native-screenshot", windowless=True, width=4096, height=4096, deviceScaleFactor=4))["tabId"]
+    value(client.tool("page_wait", tabId=oversize_vp_tab, selector="#native-btn", state="visible"))
+    over_vp = client.tool("page_screenshot", tabId=oversize_vp_tab, nativeResolution=True)["result"]
+    over_vp_text = over_vp["content"][0]["text"]
+    check("nativeResolution viewport precheck rejects 4096x4096@4x before capture",
+          over_vp["isError"] is True and "16384\u00d716384 px" in over_vp_text and "16 MP" in over_vp_text,
+          over_vp)
+    value(client.tool("tab_close", tabId=oversize_vp_tab))
+
+    oversize_bytes_tab = value(client.tool("tab_open", url=url + "/native-oversize-payload", windowless=True, width=600, height=500, deviceScaleFactor=2))["tabId"]
+    eventually(lambda: js(oversize_bytes_tab, "window.noiseReady === true") is True)
+    over_bytes = client.tool("page_screenshot", tabId=oversize_bytes_tab, nativeResolution=True)["result"]
+    over_bytes_text = over_bytes["content"][0]["text"]
+    check("nativeResolution oversized byte payload returns actionable isError",
+          over_bytes["isError"] is True and "inline response limit" in over_bytes_text and "omit nativeResolution" in over_bytes_text,
+          over_bytes)
+    after_over_tabs = value(client.tool("tabs_list"))
+    after_over_default = client.tool("page_screenshot", tabId=oversize_bytes_tab)["result"]
+    check("connection and default screenshot survive oversized nativeResolution payload rejection",
+          isinstance(after_over_tabs, list) and not after_over_default["isError"]
+          and after_over_default["content"][0]["mimeType"] == "image/jpeg"
+          and max(jpeg_size(base64.b64decode(after_over_default["content"][0]["data"]))) <= 1280,
+          after_over_default)
+    value(client.tool("tab_close", tabId=oversize_bytes_tab))
+
+    exports_dir = profile / "mcp-exports"
+    export_refused = client.tool("page_screenshot", tabId=tab, nativeResolution=True, export=True)
+    check("nativeResolution never writes to disk and export=true still returns -32602",
+          export_refused.get("error", {}).get("code") == -32602
+          and not any(exports_dir.glob("*.png")) and not any(exports_dir.glob("*.jpg")) and not any(exports_dir.glob("*.jpeg")),
+          export_refused)
 
     # Site notes: kept per site, shown at the top of snapshots.
     value(client.tool("site_notes", action="set", tabId=tab, text="The fixture's search form submits on Enter."))
@@ -464,12 +1513,33 @@ try:
     value(client.tool("page_click", tabId=probe, selector="#button"))
     value(client.tool("page_fill", tabId=probe, selector="#field", text="hello"))
     value(client.tool("page_read", tabId=probe))
+    value(client.tool("page_styles", tabId=probe, selector="#button", properties=["display"], box=True))
     assert not client.tool("page_screenshot", tabId=probe)["result"]["isError"]
+    before_capture_1 = failure(client.tool("page_console", tabId=probe, id=1))
+    before_capture_2 = failure(client.tool("page_console", tabId=probe, id=1))
+    net_before_capture = failure(client.tool("page_network", tabId=probe, id=1))
+    check("page_console and page_network with id before capture refuse without starting domains",
+          "hasn't started" in before_capture_1 and "hasn't started" in before_capture_2
+          and "hasn't started" in net_before_capture,
+          [before_capture_1, before_capture_2, net_before_capture])
     time.sleep(.5)
     seen = js(probe, "({webdriver: probe.webdriver, mutations: probe.mutations, globals: probe.newGlobals(), clicks: probe.clicks})")
     check("pages see no automation: webdriver, globals or DOM changes", seen["webdriver"] is False and seen["mutations"] == loaded
           and seen["globals"] == [] and seen["clicks"] == 1, seen)
     value(client.tool("tab_close", tabId=probe))
+    w_probe = value(client.tool("tab_open", url=url + "/probe.html", windowless=True))["tabId"]
+    value(client.tool("page_wait", tabId=w_probe, selector="#button", state="visible"))
+    time.sleep(.5)
+    w_loaded = js(w_probe, "probe.mutations")
+    value(client.tool("page_viewport", tabId=w_probe, width=390, height=844, deviceScaleFactor=3, mobile=True, colorScheme="dark"))
+    value(client.tool("page_viewport", tabId=w_probe, colorScheme="light"))
+    value(client.tool("page_viewport", tabId=w_probe, colorScheme="no-preference"))
+    value(client.tool("page_viewport", tabId=w_probe, reset=True))
+    time.sleep(.5)
+    w_seen = js(w_probe, "({webdriver: probe.webdriver, mutations: probe.mutations, globals: probe.newGlobals()})")
+    check("page_viewport on a windowless probe leaves no webdriver, globals or DOM mutations",
+          w_seen["webdriver"] is False and w_seen["mutations"] == w_loaded and w_seen["globals"] == [], w_seen)
+    value(client.tool("tab_close", tabId=w_probe))
 
     # Only web pages: a browser or extension page in the sidebar is listed but out of reach.
     command("cra://open?url=chrome://version&background=1")
@@ -521,6 +1591,17 @@ try:
     steps = [l for l in log.splitlines() if "mcp pill: " in l]
     check("the pill's words change at most once per 0.7 s", len(shows) >= 2 and all(b - a >= 0.68 for a, b in zip(shows, shows[1:])), shows[:20])
     check("quick steps fold into fewer changes of the pill", len(shows) < len(steps), [len(shows), len(steps)])
+    # Discussion #579: in a tab nobody is looking at, the pill is only the agent's face (earlier
+    # steps in a shown tab had the whole pill, so a step out of sight shrinks it). The copy may be on screen by now
+    # (activate=true above brings it forward), and an agent's tab the user watches keeps the whole pill (#1161), so
+    # nobody watches here.
+    command("cra://debug?mcpWatched=never")
+    time.sleep(.5)
+    out_of_sight = value(client.tool("tab_open", url=url + "/agent.html?out-of-sight"))["tabId"]
+    value(client.tool("page_click", tabId=out_of_sight, selector="#bottom"))
+    looks = [l for l in (folder / "browser.log").read_text(errors="replace").splitlines() if "mcp pill look:" in l]
+    check("an agent in a tab out of sight shows only its face", looks and looks[-1].endswith("mcp pill look: face"), looks[-3:])
+    value(client.tool("tab_close", tabId=out_of_sight))
 
     # A tab the user watches: the agent's cursor is on it, a target below the fold comes into view
     # by a smooth scroll the user can follow (not a jump), and a wheel scroll is paced under the
@@ -542,8 +1623,30 @@ try:
     scrolled = client.tool("page_scroll", tabId=tab, dy=-600)
     value(scrolled)
     check("a watched wheel scroll is paced to follow", scrolled["seconds"] >= 0.25)
+    pill_log = lambda: (folder / "browser.log").read_text(errors="replace")
+    check("the tab the user looks at gets the whole pill", "mcp pill look: full" in pill_log())
+    # A step in a tab out of sight: back to the face; a click on the face opens the whole pill.
+    command("cra://debug?mcpWatched=never")
+    time.sleep(.5)
+    faces = pill_log().count("mcp pill look: face")
+    out_of_sight = value(client.tool("tab_open", url=url + "/agent.html?out-of-sight-again"))["tabId"]
+    value(client.tool("page_click", tabId=out_of_sight, selector="#bottom"))
+    check("a step out of sight shrinks the whole pill to its face", eventually(lambda: pill_log().count("mcp pill look: face") > faces))
+    fulls = pill_log().count("mcp pill look: full")
+    command("cra://debug?mcpPill=open")
+    check("a click on the face opens the whole pill",
+          eventually(lambda: "mcp pill: opened from the face" in pill_log() and pill_log().count("mcp pill look: full") > fulls))
     command("cra://debug?mcpWatched=off")
-    command("cra://debug?mcpStop=1")
+    # The ×: the pill stays away while this agent works on, and ⌘. still takes over.
+    command("cra://debug?mcpPill=close")
+    check("the × puts the pill away", eventually(lambda: "mcp pill: closed until the session ends" in pill_log()))
+    looks = pill_log().count("mcp pill look:")
+    value(client.tool("page_click", tabId=tab, selector="#bottom"))
+    check("the agent keeps working after the ×", "bottom clicked" in events(tab)[-1:])
+    time.sleep(.5)
+    check("the pill stays away for the rest of the session", pill_log().count("mcp pill look:") == looks)
+    command("cra://debug?mcpPill=takeover")
+    check("⌘. takes over after the ×", eventually(lambda: "mcp pill: ⌘. took over" in pill_log()))
     check("Take Over ends the acting agent's session", eventually(lambda: client.proc.poll() is not None))
     check("Take Over takes its faces off the sidebar", eventually(lambda: "mcp faces: 0 tabs" in (folder / "browser.log").read_text(errors="replace")))
     check("Take Over leaves MCP on", listening())
@@ -551,6 +1654,10 @@ try:
     again = Client()
     check("the stopped agent can connect again", isinstance(value(again.tool("tabs_list")), list))
     again.close(); bystander.close()
+    command("cra://debug?mcpApprovesAgents=on")
+    command("cra://debug?quit=1")
+    check("Cra quits cleanly after saving MCP settings", process.wait(timeout=20) == 0)
+    check("pending MCP settings flush before exit", json.loads(mcp_json.read_text()).get("approvesAgents") is True)
     print("ALL " + str(len(checks)) + " CHECKS PASSED", flush=True)
 finally:
     if process.poll() is None:

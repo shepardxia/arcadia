@@ -38,4 +38,70 @@ import Testing
         let (name, items, tab) = Self.cases[i]
         #expect(SidebarLinkDrop.tab(from: items) == tab, "\(name)")
     }
+
+    /// A file dragged out of the downloads tray (or the Finder) carries its file URL
+    /// (`public.file-url`); let go on the list, one Chromium shows in a tab (an image, a PDF, a
+    /// page, text, audio or video) opens as a tab there, as in Arc. Others would only download again.
+    static let fileCases: [(String, [Item], SidebarLinkDrop.Tab?)] = [
+        ("downloaded pdf", [Item(file: "file:///Users/me/Downloads/Report.pdf")],
+         .init(url: "file:///Users/me/Downloads/Report.pdf", title: "")),
+        ("upper-case extension", [Item(file: "file:///tmp/SCAN.PDF")], .init(url: "file:///tmp/SCAN.PDF", title: "")),
+        ("png", [Item(file: "file:///tmp/shot.png")], .init(url: "file:///tmp/shot.png", title: "")),
+        ("jpeg", [Item(file: "file:///tmp/a%20photo.JPEG")], .init(url: "file:///tmp/a%20photo.JPEG", title: "")),
+        ("gif", [Item(file: "file:///tmp/a.gif")], .init(url: "file:///tmp/a.gif", title: "")),
+        ("webp", [Item(file: "file:///tmp/a.webp")], .init(url: "file:///tmp/a.webp", title: "")),
+        ("svg", [Item(file: "file:///tmp/a.svg")], .init(url: "file:///tmp/a.svg", title: "")),
+        ("html file", [Item(file: "file:///Users/me/a.html")], .init(url: "file:///Users/me/a.html", title: "")),
+        ("text", [Item(file: "file:///tmp/notes.txt")], .init(url: "file:///tmp/notes.txt", title: "")),
+        ("json", [Item(file: "file:///tmp/data.json")], .init(url: "file:///tmp/data.json", title: "")),
+        ("video", [Item(file: "file:///tmp/clip.mp4")], .init(url: "file:///tmp/clip.mp4", title: "")),
+        ("audio", [Item(file: "file:///tmp/song.mp3")], .init(url: "file:///tmp/song.mp3", title: "")),
+        ("zip", [Item(file: "file:///Users/me/Downloads/a.zip")], nil),
+        ("disk image", [Item(file: "file:///Users/me/Downloads/App.dmg")], nil),
+        ("no extension", [Item(file: "file:///etc/hosts")], nil),
+        ("folder named .png", [Item(file: "file:///tmp/x.png/")], nil),
+        ("not a file url", [Item(file: "/tmp/a.pdf")], nil),
+        // Only a file's own drag: a page's link to a file stays refused (#419, above).
+        ("pdf as a link", [Item(url: "file:///tmp/a.pdf")], nil),
+        ("web link first", [Item(url: "https://a.org"), Item(file: "file:///tmp/a.pdf")], .init(url: "https://a.org", title: "")),
+    ]
+
+    @Test(arguments: fileCases.indices)
+    func aDroppedFileChromiumShowsOpensAsATab(_ i: Int) {
+        let (name, items, tab) = Self.fileCases[i]
+        #expect(SidebarLinkDrop.tab(from: items) == tab, "\(name)")
+    }
+
+    /// Selected text let go on the tab list searches for it with the default engine, as in Arc; an address in
+    /// the text still opens as itself, and nothing else becomes a search.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/926"))
+    func droppedTextSearchesForIt() {
+        let search: (String) -> String = { "https://search.test/?q=" + $0 }
+        func drop(_ items: [SidebarLinkDrop.Item]) -> String? { SidebarLinkDrop.tab(from: items, search: search)?.url }
+        #expect(drop([.init(text: "Lagrange point")]) == "https://search.test/?q=Lagrange point")
+        // Lines and runs of spaces from a page's selection: one search.
+        #expect(drop([.init(text: "  Lagrange\n\tpoint  ")]) == "https://search.test/?q=Lagrange point")
+        // An address in the text opens as itself, with its scheme or without, as the address bar reads it.
+        #expect(drop([.init(text: "https://example.com/news")]) == "https://example.com/news")
+        #expect(drop([.init(text: "example.com/news")]) == "https://example.com/news")
+        // Not a search: blank text, other kinds of address, a file or a URL that isn't a web page's.
+        #expect(drop([.init(text: " \n ")]) == nil)
+        #expect(drop([.init(text: "file:///etc/hosts")]) == nil)
+        #expect(drop([.init(text: "javascript:alert(1)")]) == nil)
+        #expect(drop([.init(text: "notes.zip", file: "file:///Users/me/notes.zip")]) == nil)
+        #expect(drop([.init(url: "mailto:me@example.com", text: "me@example.com")]) == nil)
+        // Without a search engine (the old call), text opens nothing.
+        #expect(SidebarLinkDrop.tab(from: [.init(text: "Lagrange point")]) == nil)
+        // Very long selections are cut to 512 characters.
+        #expect(drop([.init(text: String(repeating: "a ", count: 600))])?.count == "https://search.test/?q=".count + 512)
+    }
+
+    /// A typed path opens its file (#900), but dropped text never opens a file: text that reads as a
+    /// path is searched for, as before.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/900"))
+    func droppedPathTextIsSearchedNotOpened() {
+        let search: (String) -> String = { "https://search.test/?q=" + $0 }
+        #expect(SidebarLinkDrop.tab(from: [.init(text: "/r/swift")], search: search)?.url == "https://search.test/?q=/r/swift")
+        #expect(SidebarLinkDrop.tab(from: [.init(text: "~/notes/a b.html")], search: search)?.url == "https://search.test/?q=~/notes/a b.html")
+    }
 }

@@ -160,6 +160,9 @@ public struct ChromiumSearchEngine: Equatable, Sendable {
         case .kagi:
             self.init(name: "Kagi", keyword: "kagi.com", url: "https://kagi.com/search?q={searchTerms}",
                       suggestURL: "https://kagi.com/api/autosuggest?q={searchTerms}", faviconURL: "https://kagi.com/favicon.ico")
+        case .startpage:
+            self.init(name: "Startpage", keyword: "startpage.com", url: "https://www.startpage.com/sp/search?query={searchTerms}",
+                      suggestURL: "https://www.startpage.com/osuggestions?q={searchTerms}", faviconURL: "https://www.startpage.com/favicon.ico")
         }
     }
 
@@ -181,7 +184,31 @@ extension ChromiumSearchEngine {
     /// pack. Before the profile's Web Data can be read, Cra's own list stands in.
     public static func spaceChoices(among engines: [ChromiumSearchEngine]) -> [ChromiumSearchEngine] {
         let picked = engines.filter { $0.starterPackID == 0 && $0.isActive != 2 && ($0.isBuiltIn || !$0.safeForAutoreplace) }
-        return picked.isEmpty ? SearchEngine.allCases.map { ChromiumSearchEngine($0) } : picked
+        return picked.isEmpty ? SearchEngine.allCases.map { ChromiumSearchEngine($0) } : withCrasOwn(picked)
+    }
+
+    /// Settings ▸ Profiles' Search engine menu: the profile's built-in engines, then the ones Cra adds that Chromium's
+    /// list lacks (Startpage), and the current engine first when it is none of those.
+    public static func settingsChoices(builtIn: [ChromiumSearchEngine], current: ChromiumSearchEngine) -> [ChromiumSearchEngine] {
+        var list = withCrasOwn(builtIn)
+        if !list.contains(where: { $0.keyword == current.keyword }) { list.insert(current, at: 0) }
+        return list
+    }
+
+    /// `engines` and then Cra's own additions (SearchEngine.beyondChromium) that aren't among them already, by keyword
+    /// or by the site they search, so a Startpage the user added on the settings page isn't offered twice.
+    static func withCrasOwn(_ engines: [ChromiumSearchEngine]) -> [ChromiumSearchEngine] {
+        let hosts = Set(engines.compactMap(\.searchHost))
+        let keywords = Set(engines.map { $0.keyword.lowercased() })
+        let extra = SearchEngine.beyondChromium.map { ChromiumSearchEngine($0) }
+            .filter { !keywords.contains($0.keyword) && !hosts.contains($0.searchHost ?? "") }
+        return engines + extra
+    }
+
+    /// The host the engine's results come from, without `www.`.
+    var searchHost: String? {
+        guard let host = URL(string: url.replacingOccurrences(of: "{searchTerms}", with: "q"))?.host?.lowercased() else { return nil }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
     /// The engine typed text searches in a space: the space's own (`keyword`) where its profile
@@ -224,6 +251,13 @@ public struct SiteSearch: Equatable, Sendable {
         self.init(name: engine.name, host: engine.keyword, url: engine.url, color: arc?.color)
     }
 
+    /// The hint at the field's end while Tab offers it: "Search YouTube", or Arc's "Ask ChatGPT" (#828).
+    public var hint: String { self == ChatGPTCommandBar.site ? ChatGPTCommandBar.ask : "Search \(name)" }
+    /// The scoped field's placeholder: "Search…", or ChatGPT's "Send a Message…".
+    public var placeholder: String { self == ChatGPTCommandBar.site ? ChatGPTCommandBar.placeholder : "Search…" }
+    /// The scoped row's caption: "Search YouTube"; ChatGPT's row has none.
+    public var rowCaption: String? { self == ChatGPTCommandBar.site ? nil : "Search \(name)" }
+
     public func searchURL(_ query: String) -> String {
         if url.contains("{") { return ChromiumSearchEngine.expand(url, query: query) }
         let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)?
@@ -235,16 +269,50 @@ public struct SiteSearch: Equatable, Sendable {
     /// wins when it is a site search itself. Chromium's keywords come in around Arc's sites: one
     /// typed out in full wins ("goo" for a Google edited to that), one started only after Arc's
     /// sites have had their turn, and from two letters on.
-    public static func match(_ q: String, completion: String?, keywords: [ChromiumSearchEngine] = []) -> SiteSearch? {
+    public static func match(_ q: String, completion: String?, keywords: [ChromiumSearchEngine] = [], sites: [SiteSearch] = all) -> SiteSearch? {
         var t = q.lowercased()
         if t.hasPrefix("www.") { t.removeFirst(4) }
         guard !t.isEmpty, !t.contains(" "), !t.contains("/") else { return nil }
         let offered = keywords.filter(\.takesTab)
         if let exact = offered.first(where: { $0.keyword.lowercased() == t }) { return SiteSearch(exact) }
-        if let completion, let site = all.first(where: { $0.host == completion && $0.host.hasPrefix(t) }) { return site }
-        if let site = all.first(where: { $0.host.hasPrefix(t) }) { return site }
+        if let completion, let site = sites.first(where: { $0.host == completion && $0.host.hasPrefix(t) }) { return site }
+        if let site = sites.first(where: { $0.host.hasPrefix(t) }) { return site }
         guard t.count >= 2 else { return nil }
         return offered.first { $0.keyword.lowercased().hasPrefix(t) }.map(SiteSearch.init)
+    }
+
+    /// Chromium's pref for "Activate keyword shortcuts with: Space or Tab" on chrome://settings/searchEngines; on until
+    /// the user picks Tab alone.
+    public static let spaceTriggersPref = "omnibox.keyword_space_triggering_enabled"
+
+    /// Space typed at the end of a keyword typed out in full scopes the bar to its engine, as Chromium's omnibox
+    /// does (OmniboxEditModel::ShouldAcceptKeywordAfterInsertingSpaceAtEnd): "yt" then Space searches YouTube with
+    /// a `yt` shortcut, "duckduckgo.com" then Space DuckDuckGo (giladgd, #944: Cra took only Tab). Only Chromium's
+    /// keywords that take Tab do, not a keyword only started, and not a pasted space. Backspace then gives back
+    /// the keyword with its space, so the next Space types one (Chromium's ClearKeyword).
+    public static func spaceMatch(before: String, after: String, typed: Bool, keywords: [ChromiumSearchEngine],
+                                  spaceTriggers: Bool) -> SiteSearch? {
+        guard spaceTriggers, typed, after == before + " " else { return nil }
+        var t = before.lowercased()
+        if t.hasPrefix("www.") { t.removeFirst(4) }
+        guard !t.isEmpty, !t.contains(" ") else { return nil }
+        return keywords.first { $0.takesTab && $0.keyword.lowercased() == t }.map(SiteSearch.init)
+    }
+
+    /// Arc ships its keyword shortcuts on Tab alone (#854); Chromium's default is Space or Tab. A loaded profile whose
+    /// Preferences file holds no choice (`preferencesFile`, as Chromium last wrote it) is set to Arc's, so the settings
+    /// page shows Tab and "Space or Tab" picked there is a choice Cra keeps (#944). False once the file has one, while
+    /// the profile hasn't loaded (`livePrefJSON` nil), or when the file can't be read.
+    public static func takesArcSpaceDefault(livePrefJSON: String?, preferencesFile: Data?) -> Bool {
+        guard livePrefJSON != nil, let preferencesFile,
+              let root = (try? JSONSerialization.jsonObject(with: preferencesFile)) as? [String: Any] else { return false }
+        let omnibox = root["omnibox"] as? [String: Any]
+        return omnibox?["keyword_space_triggering_enabled"] == nil && root["omnibox.keyword_space_triggering_enabled"] == nil
+    }
+
+    /// The pref as Chromium hands it over (JSON, nil until the profile has loaded): on unless it says false.
+    public static func spaceTriggers(prefJSON: String?) -> Bool {
+        prefJSON?.trimmingCharacters(in: .whitespacesAndNewlines) != "false"
     }
 
     /// Arc 1.170's list, in its order; colours measured off its pills.

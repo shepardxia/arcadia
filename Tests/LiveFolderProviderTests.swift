@@ -10,15 +10,19 @@ enum LiveFolderProviderTests {
         let github = try LiveFolderPluginPackage(directory: URL(fileURLWithPath: "resources/live-folder-plugins/github"))
         let gitlab = try LiveFolderPluginPackage(directory: URL(fileURLWithPath: "resources/live-folder-plugins/gitlab"))
         try gitHub(github, executable: executable)
+        try gitHubPreview(github, executable: executable)
         try gitHubOpenOnly(github, executable: executable)
         try gitHubOpenOnlyEdges(github, executable: executable)
         try gitHubMergedSinceLastRefresh(github, executable: executable)
         try gitHubSSOKey(github, executable: executable)
         try gitHubSSOBesideOtherPullRequests(github, executable: executable)
+        try gitHubSSOSwitchedOff(github, executable: executable)
         try gitLab(gitlab, executable: executable)
         let azure = try LiveFolderPluginPackage(directory: URL(fileURLWithPath: "resources/live-folder-plugins/azure-devops"))
         try azureDevOps(azure, executable: executable)
-        print("Bundled providers: GitHub, GitLab and Azure DevOps cases passed")
+        let rss = try LiveFolderPluginPackage(directory: URL(fileURLWithPath: "resources/live-folder-plugins/rss"))
+        try rssFeed(rss, executable: executable)
+        print("Bundled providers: GitHub, GitLab, Azure DevOps and RSS cases passed")
     }
 
     // MARK: Helpers
@@ -32,10 +36,10 @@ enum LiveFolderProviderTests {
 
     /// A refresh's snapshot, or the error code it threw and the state it kept.
     private static func refresh(_ package: LiveFolderPluginPackage, executable: URL, origins: [String], filters: [String],
-                                settings: [String: String] = [:], groups: [String] = [],
+                                settings: [String: String] = [:], state: [String: String] = [:], groups: [String] = [],
                                 respond: @escaping Respond) throws -> Result<LiveFolderPluginSnapshot, Failure> {
         do {
-            let data = try invoke(package, "refresh", input: ["settings": settings, "filters": filters, "state": [String: String](),
+            let data = try invoke(package, "refresh", input: ["settings": settings, "filters": filters, "state": state,
                                                              "groups": groups], origins: origins, executable: executable, respond: respond)
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .secondsSince1970
@@ -63,6 +67,90 @@ enum LiveFolderProviderTests {
     }
 
     // MARK: GitHub
+
+    private static func gitHubPreview(_ github: LiveFolderPluginPackage, executable: URL) throws {
+        func fixture(_ name: String) throws -> String {
+            try String(contentsOfFile: "Tests/Fixtures/LiveFolders/" + name, encoding: .utf8)
+        }
+        let dashboard = try fixture("github-dashboard.json")
+        let origins = ["https://github.com"]
+        var requests: [LiveFolderPluginRequest] = []
+        let snapshot = try refresh(github, executable: executable, origins: origins, filters: ["authored"]) { request in
+            requests.append(request)
+            return LiveFolderPluginResponse(status: 200, url: request.url, body: request.headers?["Accept"] == "application/json" ? dashboard : "<html></html>")
+        }.get()
+        check(requests.count == 2 && !requests.contains { $0.url.contains("/checks") }, "refresh adds no checks request")
+        let draft = snapshot.items[0], open = snapshot.items[1]
+        check(draft.updatedAt?.timeIntervalSince1970 == 1795510800 && draft.revision == String(repeating: "a", count: 40), "dashboard date and head")
+        check(draft.details == .init(draft: true, commentCount: 2, labels: [.init(name: "ui", color: "D97757"), .init(name: "tests", color: "00AA00")],
+                                     tasks: .init(done: 2, total: 4)), "confirmed dashboard details")
+        check(open.details == .init(draft: false, commentCount: 0, labels: []) && open.details?.tasks == nil, "zero comments, labels and tasks")
+        let plain = #"{"payload":{"pullsDashboardSurfaceContentRoute":{"results":[{"number":3,"title":"Plain","permalink":"https://github.com/example/widget/pull/3"}]}}}"#
+        let without = try refresh(github, executable: executable, origins: origins, filters: ["authored"]) { request in
+            LiveFolderPluginResponse(status: 200, url: request.url, body: request.headers?["Accept"] == "application/json" ? plain : "<html></html>")
+        }.get().items[0]
+        check(without.updatedAt == nil && without.revision == nil && without.details == nil, "absent dashboard fields stay absent")
+        var filter = 0
+        let merged = try refresh(github, executable: executable, origins: origins, filters: ["authored", "review"]) { request in
+            if request.headers?["Accept"] != "application/json" { return LiveFolderPluginResponse(status: 200, url: request.url, body: "<html></html>") }
+            filter += 1
+            return LiveFolderPluginResponse(status: 200, url: request.url, body: filter == 1 ? dashboard : dashboard.replacingOccurrences(of: "D97757", with: "ffffff"))
+        }.get()
+        check(filter == 2 && merged.items[0].details == draft.details, "first known details win across filters")
+        let url = "https://github.com/example/widget/pull/3"
+        func read(_ body: String, status: Int = 200, finalURL: String? = nil) throws -> [String: Any] {
+            var count = 0
+            let result = try invoke(github, "checks", input: ["url": url, "revision": "a", "settings": [:], "state": ["keep": "me"]],
+                                    origins: origins, executable: executable) { request in
+                count += 1
+                check(request.url == url + "/checks", "checks use the PR route")
+                check(request.headers == ["Accept": "application/json", "X-Requested-With": "XMLHttpRequest", "GitHub-Verified-Fetch": "true"], "checks JSON headers")
+                return LiveFolderPluginResponse(status: status, url: finalURL ?? request.url, body: body)
+            }
+            check(count == 1, "exactly one session GET")
+            return json(result)
+        }
+        let passed = try read(fixture("github-checks-passed.json"))["checks"] as? [String: Any]
+        check(passed?["passed"] as? Int == 2 && passed?["failed"] as? Int == 0 && passed?["pending"] as? Int == 0 && passed?["skipped"] as? Int == 0,
+              "job and standalone check successes, suites excluded")
+        let reruns = try read(fixture("github-checks-reruns.json"))["checks"] as? [String: Any]
+        check(reruns?["passed"] as? Int == 2 && reruns?["failed"] as? Int == 1 && reruns?["pending"] as? Int == 0 && reruns?["skipped"] as? Int == 0,
+              "only the newest run of each check name counts, including standalone checks")
+        check(reruns?["failing"] as? [String] == ["Regressed"], "newest failed run supplies the failing name")
+        let events = try read(fixture("github-checks-events.json"))["checks"] as? [String: Any]
+        check(events?["passed"] as? Int == 3 && events?["failed"] as? Int == 0 && events?["pending"] as? Int == 0 && events?["skipped"] as? Int == 1,
+              "separate events count twice, reruns keep the newest result, skipped and app checks count")
+        check(events?["failing"] as? [String] == [], "recovered workflow has no failing name")
+        for invalidURL in ["https://github.com/example/widget/pull/3/files", "https://github.com/example/widget/pull/3/../../../x",
+                           "https://github.com/example/widget/pull/3?x=1", "https://github.com/example/widget/pull/3#x",
+                           "http://github.com/example/widget/pull/3", "https://other.example/example/widget/pull/3"] {
+            var requests = 0
+            let result = try invoke(github, "checks", input: ["url": invalidURL], origins: origins, executable: executable) { request in
+                requests += 1
+                return LiveFolderPluginResponse(status: 200, url: request.url, body: dashboard)
+            }
+            check(json(result).isEmpty && requests == 0, "noncanonical PR URL returns no checks without fetching: \(invalidURL)")
+        }
+        let failing = try read(fixture("github-checks-failing.json"))["checks"] as? [String: Any]
+        check(failing?["passed"] as? Int == 0 && failing?["failed"] as? Int == 2 && failing?["pending"] as? Int == 1 && failing?["skipped"] as? Int == 1,
+              "failed, queued and skipped jobs")
+        check(failing?["failing"] as? [String] == ["Build & test", "Lint"], "failed names in page order")
+        let fourFailures = try fixture("github-checks-failing.json").replacingOccurrences(of: "This job is queued", with: "This job failed")
+            .replacingOccurrences(of: "This job was skipped", with: "This job failed")
+        let capped = try read(fourFailures)["checks"] as? [String: Any]
+        check(capped?["failed"] as? Int == 4 && capped?["failing"] as? [String] == ["Build & test", "Lint", "Package"], "all failures counted, only three named")
+        for name in ["github-checks-unknown.json", "github-checks-empty.json", "github-checks-signin.html"] {
+            check(try read(fixture(name)).isEmpty, "unreadable checks fail soft: \(name)")
+        }
+        for status in [401, 500] { check(try read(fixture("github-checks-passed.json"), status: status).isEmpty, "HTTP failure is no checks") }
+        check(try read(fixture("github-checks-passed.json"), finalURL: "https://github.com/login").isEmpty, "login redirect is no checks")
+        check(try read(fixture("github-checks-passed.json"), finalURL: "https://github.com/orgs/example/sso").isEmpty, "SSO redirect is no checks")
+        check(try read("{}").isEmpty, "JSON without HTML is no checks")
+        let unknown = try fixture("github-checks-unknown.json")
+        check(try read(unknown.replacingOccurrences(of: "A new state", with: "toString")).isEmpty, "object property names are not states")
+        let missingName = unknown.replacingOccurrences(of: "SideNav-subItem", with: "new-job-link")
+        check(try read(missingName).isEmpty, "job-like entries without recognised names never yield partial counts")
+    }
 
     private static func gitHub(_ github: LiveFolderPluginPackage, executable: URL) throws {
         let origins = ["https://github.com"]
@@ -364,6 +452,31 @@ enum LiveFolderProviderTests {
         check(healthy.warning == nil && healthy.actions.isEmpty, "no organisation waiting, no key")
     }
 
+    // promise: #1279
+    /// Arc's Pull Requests ▸ Single Sign-On ▸ Required (requireSSO): switched off, an organisation behind
+    /// SAML SSO no longer puts the key on the folder or keeps its old rows, and the folder doesn't read
+    /// the pulls page again to find such organisations. Members of big organisations had to sign in
+    /// every day to get the key off (#1279). The plug-in offers the switch in its presentation.
+    private static func gitHubSSOSwitchedOff(_ github: LiveFolderPluginPackage, executable: URL) throws {
+        let presentation = try JSONDecoder().decode(LiveFolderPluginPresentation.self, from: invoke(github, "describe", input: [:],
+                                                                                                   origins: [], executable: executable))
+        check(presentation.signInSwitch == .init(title: "Single Sign-On", item: "Required",
+                                                        note: "SSO ensures all of your organizations’ PRs appear"),
+              "the folder's menu offers Arc's Single Sign-On ▸ Required")
+        let answer = #"{"protected_org_logins":["protected"],"results":[],"x":"/orgs/second/sso"}"#
+        let off = try refresh(github, executable: executable, origins: ["https://github.com"], filters: ["authored"],
+                              settings: ["signInRequired": "false"], groups: ["protected/app", "other/app"]) { request in
+            LiveFolderPluginResponse(status: 200, url: request.url, body: answer)
+        }.get()
+        check(off.warning == nil && off.actions.isEmpty && off.actionMessage == nil, "switched off: no key, no SSO sign-ins")
+        check(off.preservedGroups.isEmpty, "and the protected organisation's old rows aren't kept")
+        let on = try refresh(github, executable: executable, origins: ["https://github.com"], filters: ["authored"],
+                             settings: ["signInRequired": "true"], groups: ["protected/app"]) { request in
+            LiveFolderPluginResponse(status: 200, url: request.url, body: answer)
+        }.get()
+        check(on.warning != nil && on.actions.count == 2, "any other value leaves SSO required")
+    }
+
     // MARK: GitLab
 
     private static func gitLab(_ gitlab: LiveFolderPluginPackage, executable: URL) throws {
@@ -576,5 +689,183 @@ enum LiveFolderProviderTests {
                                           origins: [], executable: executable))
             check((changed["refreshAfter"] as? [Int] ?? []).isEmpty != refreshes && (changed["checkSignIn"] as? Bool) == refreshes, "page \(url)")
         }
+    }
+
+    // MARK: RSS / Atom
+
+    private static func rssFeed(_ rss: LiveFolderPluginPackage, executable: URL) throws {
+        let origins = ["https://example.test"]
+        let presentation = try JSONDecoder().decode(LiveFolderPluginPresentation.self,
+            from: invoke(rss, "describe", input: [:], origins: [], executable: executable))
+        try presentation.validate()
+        check(presentation.setup?.key == rss.manifest.sessionSetting && presentation.setup?.allowQuery == true,
+              "RSS setup allows feed URLs with query strings")
+        check(presentation.defaultRefreshInterval == 900 && presentation.refreshIntervals?.contains(3600) == true,
+              "RSS defaults to 15 minutes and exposes fetch intervals")
+        check(presentation.optionGroups?.map(\.id) == ["limit", "range"],
+              "RSS exposes Item Limit and Time Range option groups")
+
+        // Auto-discovery from a standard site URL, RSS 2.0 parsing, and reusing the discovered feed URL via state.
+        let siteHTML = #"<html><head><link rel="alternate" type="application/rss+xml" title="Blog" href="/feed.xml"></head></html>"#
+        let rssXML = #"""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <channel>
+            <title>Example Blog</title>
+            <item>
+              <title>First &amp; Oldest</title>
+              <link>https://example.test/posts/1</link>
+              <dc:creator>Alice</dc:creator>
+              <pubDate>Tue, 03 Nov 2026 10:00:00 GMT</pubDate>
+            </item>
+            <item>
+              <title><![CDATA[Second <b>Newest</b>]]></title>
+              <link>/posts/2</link>
+              <author>Bob</author>
+              <pubDate>Fri, 06 Nov 2026 12:00:00 GMT</pubDate>
+            </item>
+          </channel>
+        </rss>
+        """#
+        var requestedURLs: [String] = []
+        let discovered = try refresh(rss, executable: executable, origins: origins, filters: [],
+                                     settings: ["feed": "https://example.test"]) { request in
+            requestedURLs.append(request.url)
+            if request.url == "https://example.test" {
+                return LiveFolderPluginResponse(status: 200, url: "https://example.test/", body: siteHTML)
+            }
+            return LiveFolderPluginResponse(status: 200, url: request.url, body: rssXML)
+        }.get()
+        check(requestedURLs == ["https://example.test", "https://example.test/feed.xml"], "discovers feed from HTML link")
+        check(discovered.folderTitle == "Example Blog", "uses discovered feed title")
+        check(discovered.items.map(\.title) == ["Second Newest", "First & Oldest"], "parses RSS newest first")
+        check(discovered.items.map(\.url) == ["https://example.test/posts/2", "https://example.test/posts/1"], "resolves relative item URLs")
+        check(discovered.state?["feedURL"] == "https://example.test/feed.xml" && discovered.state?["feedTitle"] == "Example Blog",
+              "saves discovered feed URL and title")
+
+        // Subsequent poll fetches the discovered feed URL directly.
+        var followUpURLs: [String] = []
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        _ = try refresh(rss, executable: executable, origins: origins, filters: [],
+                        settings: ["feed": "https://example.test"], state: discovered.state ?? [:]) { request in
+            followUpURLs.append(request.url)
+            return LiveFolderPluginResponse(status: 200, url: request.url, body: rssXML)
+        }.get()
+        check(followUpURLs == ["https://example.test/feed.xml"], "subsequent polls fetch discovered feed URL directly")
+
+        // RSS 1.0 / RDF feeds place <item> elements outside <channel>.
+        let rdfXML = #"""
+        <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/">
+          <channel><title>RDF News</title></channel>
+          <item rdf:about="https://example.test/rdf/1">
+            <title>RDF Story</title>
+            <link>https://example.test/rdf/1</link>
+          </item>
+        </rdf:RDF>
+        """#
+        let rdf = try refresh(rss, executable: executable, origins: origins, filters: [],
+                              settings: ["feed": "https://example.test/rdf.xml"]) {
+            LiveFolderPluginResponse(status: 200, url: $0.url, body: rdfXML)
+        }.get()
+        check(rdf.folderTitle == "RDF News" && rdf.items.map(\.url) == ["https://example.test/rdf/1"], "parses RSS 1.0/RDF feeds")
+
+        // Item Limit and Time Range filtering.
+        let now24h = 1_793_995_200.0 // 2026-11-06T20:00:00Z
+        let limitedData = try invoke(rss, "refresh", input: [
+            "settings": ["feed": "https://example.test/feed.xml", "limit": "5", "range": "24h"],
+            "filters": [],
+            "state": [:],
+            "groups": [],
+            "now": now24h
+        ], origins: origins, executable: executable) { request in
+            LiveFolderPluginResponse(status: 200, url: request.url, body: rssXML)
+        }
+        let limited = try decoder.decode(LiveFolderPluginSnapshot.self, from: limitedData)
+        check(limited.items.map(\.title) == ["Second Newest"], "Time Range 24h filters out older posts")
+
+        // Atom feed support.
+        let atomXML = #"""
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <title>Atom Feed</title>
+          <entry>
+            <title>Atom Entry</title>
+            <link rel="alternate" href="/atom/1"/>
+            <id>atom-1</id>
+            <published>2026-11-06T09:00:00Z</published>
+            <author><name>Carol</name></author>
+          </entry>
+        </feed>
+        """#
+        let atom = try refresh(rss, executable: executable, origins: origins, filters: [],
+                               settings: ["feed": "https://example.test/atom.xml"]) { request in
+            LiveFolderPluginResponse(status: 200, url: request.url, body: atomXML)
+        }.get()
+        check(atom.folderTitle == "Atom Feed" && atom.items.map(\.url) == ["https://example.test/atom/1"] && atom.items.first?.subtitle == "Carol",
+              "parses Atom entries")
+
+        // Errors and truncated XML reject cleanly without wiping saved items.
+        for (status, expected) in [(0, "network"), (401, "notSignedIn"), (403, "notSignedIn"), (429, "rateLimited"), (404, "unexpectedPage")] {
+            check(code(try refresh(rss, executable: executable, origins: origins, filters: [],
+                                   settings: ["feed": "https://example.test/feed.xml"]) {
+                LiveFolderPluginResponse(status: status, url: $0.url, body: "")
+            }) == expected, "RSS status \(status)")
+        }
+        for truncated in [
+            "<rss><channel><item>",
+            "<rss version=\"2.0\"><channel><title>Half</title><item><title>Partial</title><link>/x</link>",
+            "<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry><title>Half</title>",
+            "<html><body>No feed link here</body></html>"
+        ] {
+            check(code(try refresh(rss, executable: executable, origins: origins, filters: [],
+                                   settings: ["feed": "https://example.test/feed.xml"]) {
+                LiveFolderPluginResponse(status: 200, url: $0.url, body: truncated)
+            }) == "unexpectedPage", "incomplete feed \(truncated.prefix(24)) fails cleanly")
+        }
+
+        // Fragment links stay distinct, path/query case is preserved, and xml:base + prefixed Atom feeds resolve.
+        let fragmentsAndCaseRSS = #"""
+        <rss version="2.0" xml:base="https://example.test/blog/">
+          <channel>
+            <title>Section Feed</title>
+            <item><title>First Section</title><link>/news#first</link></item>
+            <item><title>Second Section</title><link>/news#second</link></item>
+            <item><title>Upper Case</title><link>posts/CaseTest</link></item>
+            <item><title>Lower Case</title><link>posts/casetest</link></item>
+            <item><title>Same Upper Path Different Host Case</title><link>HTTPS://EXAMPLE.TEST/blog/posts/CaseTest</link></item>
+          </channel>
+        </rss>
+        """#
+        let fragmentResult = try refresh(rss, executable: executable, origins: origins, filters: [],
+                                         settings: ["feed": "https://example.test/feeds/rss.xml"]) {
+            LiveFolderPluginResponse(status: 200, url: $0.url, body: fragmentsAndCaseRSS)
+        }.get()
+        check(fragmentResult.items.map(\.url) == [
+            "https://example.test/news#first",
+            "https://example.test/news#second",
+            "https://example.test/blog/posts/CaseTest",
+            "https://example.test/blog/posts/casetest"
+        ], "fragments and case-sensitive paths stay distinct while host case deduplicates")
+
+        let prefixedAtom = #"""
+        <atom:feed xmlns:atom="http://www.w3.org/2005/Atom" xml:base="https://example.test/stream/">
+          <atom:title>Prefixed Feed</atom:title>
+          <atom:entry xml:base="2026/">
+            <atom:title>Prefixed Entry</atom:title>
+            <atom:link rel="alternate" href="article#intro"/>
+            <atom:id>urn:atom:1</atom:id>
+            <atom:published>2026-11-08T10:00:00Z</atom:published>
+            <atom:author><atom:name>Dana</atom:name></atom:author>
+          </atom:entry>
+        </atom:feed>
+        """#
+        let prefixedResult = try refresh(rss, executable: executable, origins: origins, filters: [],
+                                         settings: ["feed": "https://example.test/feeds/atom.xml"]) {
+            LiveFolderPluginResponse(status: 200, url: $0.url, body: prefixedAtom)
+        }.get()
+        check(prefixedResult.folderTitle == "Prefixed Feed"
+              && prefixedResult.items.map(\.url) == ["https://example.test/stream/2026/article#intro"]
+              && prefixedResult.items.first?.subtitle == "Dana",
+              "prefixed Atom elements and inherited xml:base parse cleanly")
     }
 }

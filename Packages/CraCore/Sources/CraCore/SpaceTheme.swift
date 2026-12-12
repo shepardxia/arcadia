@@ -100,7 +100,20 @@ public struct SpaceTheme: Codable, Equatable {
     public var intensity: Double
     /// 0...1 grain overlay (Arc: noiseFactor).
     public var noise: Double
-    public var texture: SpaceThemeTexture = .grain
+    private var storedTexture: SpaceThemeTexture?
+    public var texture: SpaceThemeTexture {
+        get { storedTexture ?? overlay ?? .grain }
+        set {
+            storedTexture = newValue == .grain ? nil : newValue
+            overlay = storedTexture
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case savedPalette, colors, intensity, noise, background, appearance, vibrant, accent, solid, dark, key, wheel, overlay
+        case storedTexture = "texture"
+    }
+
     public var background: SpaceThemeBackdrop? = nil
     /// "auto" | "light" | "dark" (Arc: contentOverBackgroundAppearance).
     public var appearance: String
@@ -125,6 +138,9 @@ public struct SpaceTheme: Codable, Equatable {
     /// and a drag place them on (#632); nil for one colour, a preset or an import, and for a theme
     /// saved before 0.1.53 (SpaceColorPresets.wheel(of:) then picks it).
     public var wheel: SpaceThemeWheel? = nil
+    /// The grain's texture as saved (Arc's `overlay`): nil is grain, so a theme from before #1293, or with grain, saves
+    /// as it did. Read and set it as `texture`.
+    public private(set) var overlay: ThemeOverlay? = nil
 
     /// One half of an Auto theme: everything but the appearance, which is the half's own.
     public struct Variant: Codable, Equatable {
@@ -176,7 +192,8 @@ public struct SpaceTheme: Codable, Equatable {
         self.key = key
         self.wheel = wheel
         self.background = background
-        self.texture = texture
+        self.storedTexture = texture == .grain ? nil : texture
+        self.overlay = texture == .grain ? nil : texture
     }
 
     /// Imported backgrounds store the first two handles as base stops and the third in the overlay.
@@ -229,7 +246,8 @@ public struct SpaceTheme: Codable, Equatable {
         intensity = try c.decodeIfPresent(Double.self, forKey: .intensity) ?? 0.8
         noise = try c.decodeIfPresent(Double.self, forKey: .noise) ?? 0.15
         background = try c.decodeIfPresent(SpaceThemeBackdrop.self, forKey: .background)
-        texture = (try? c.decode(SpaceThemeTexture.self, forKey: .texture)) ?? .grain
+        storedTexture = (try? c.decode(SpaceThemeTexture.self, forKey: .storedTexture)).flatMap { $0 == .grain ? nil : $0 }
+        overlay = try? c.decode(SpaceThemeTexture.self, forKey: .overlay)
         appearance = try c.decodeIfPresent(String.self, forKey: .appearance) ?? "auto"
         vibrant = try c.decodeIfPresent(Bool.self, forKey: .vibrant) ?? false
         accent = try c.decodeIfPresent(String.self, forKey: .accent)
@@ -280,6 +298,13 @@ public struct SpaceTheme: Codable, Equatable {
     /// one-colour material and the theme editor's card (light card, black controls) alike (#455).
     /// View ▸ Appearance set to Light or Dark (`forcedDark`) is that setting for every space, as in Arc,
     /// where it is one for the whole browser (#700).
+    /// Which of the sun, moon and Auto the theme editor opens on for a space whose appearance is `appearance`: View ▸
+    /// Appearance while it is Light or Dark (`forcedDark`), which the sidebar shows whatever the space says (#700), else
+    /// the space's own (#1144).
+    public static func themeEditorAppearance(_ appearance: String, forcedDark: Bool?) -> String {
+        forcedDark.map { $0 ? "dark" : "light" } ?? appearance
+    }
+
     public static func isLight(_ appearance: String, systemDark: Bool, forcedDark: Bool? = nil) -> Bool {
         if let forcedDark { return !forcedDark }
         switch appearance {
@@ -331,7 +356,7 @@ public struct SpaceTheme: Codable, Equatable {
     public var isDark: Bool {
         // Light and Dark from the theme editor keep a picked colour as it is, as Arc does, so its own
         // lightness picks the text (#392). Presets, imports and Auto's dark half have no pad colours;
-        // Auto's light half has them lifted, so it still reads light.
+        // Auto's light half has them as they are, as Light does (#677).
         if appearance == "dark" || appearance == "light", let key, !key.isEmpty {
             return (colors.first.flatMap(HexColor.luminance) ?? 1) < 0.45
         }

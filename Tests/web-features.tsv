@@ -4,7 +4,7 @@ delegate	OpenURLFromTab	scenarios new-tab-link-shows,middle-click-page,page-wind
 delegate	ShouldAllowRendererInitiatedCrossProcessNavigation	n/a: Chrome's own navigation policy, nothing shown	a page navigating itself to another site
 delegate	NavigationStateChanged	scenarios page-console,back-forward-menu	the title, address and loading state Cra shows for a page
 delegate	VisibleSecurityStateChanged	n/a: Cra shows no padlock of Chrome's; HTTPS-only is https-only-toggle's	a page's security state
-delegate	AddNewContents	scenarios page-windows-open-on-cra,blocked-popups,page-popup-closes	window.open and a page's popups, as Cra tabs
+delegate	AddNewContents	scenarios page-windows-open-on-cra,blocked-popups,page-popup-closes,little-window-opener-kept,pinned-popup-peek	window.open and a page's popups, as Cra tabs (a pinned tab's in a Peek)
 delegate	ActivateContents	scenarios extension-window-focus,page-popup-closes	window.focus() and a notification click bringing a page forward
 delegate	IsContentsActive	n/a: only Chrome's own tab strip asks	whether a page is its window's active tab
 delegate	LoadingStateChanged	scenarios background-tab-shows,page-console	a page starting and finishing a load
@@ -17,7 +17,7 @@ delegate	CanOverscrollContent	n/a: Aura only; a Mac's swipe is swipe-back's	over
 delegate	ShouldSuppressDialogs	scenarios page-dialogs	whether a page may show alert, confirm and prompt
 delegate	ShouldPreserveAbortedURLs	n/a: Chrome's address bar only	a stopped load's address
 delegate	DidAddMessageToConsole	scenarios page-console	a page's console messages
-delegate	BeforeUnloadFired	scenarios page-dialog-leave-site,site-saves-on-close	"Leave site?" and "Reload site?" (beforeunload); a closed tab's beforeunload and unload run, never asking (#705)
+delegate	BeforeUnloadFired	scenarios page-dialog-leave-site,site-saves-on-close,tab-leave-site	"Leave site?" and "Reload site?" (beforeunload); a closed tab's beforeunload and unload run (#705), and one that asks is asked first (#944)
 delegate	ShouldFocusLocationBarByDefault	n/a: Cra's command bar decides focus	focus after a new tab
 delegate	SetFocusToLocationBar	n/a: Cra's command bar decides focus	focus to the address bar
 delegate	ShouldFocusPageAfterCrash	n/a: Chrome's sad tab only	focus after a page crash
@@ -42,7 +42,7 @@ delegate	PrerenderWebContentsCreated	n/a: Chrome's preloading, no UI	a prerender
 delegate	PrerenderWebContentsReleased	n/a: Chrome's preloading, no UI	a prerendered page let go
 delegate	RendererUnresponsive	scenarios page-hung	"Page Unresponsive": a page whose script never ends
 delegate	RendererResponsive	scenarios page-hung	a hung page answering again
-delegate	GetJavaScriptDialogManager	scenarios page-dialogs,page-dialog-split	alert, confirm, prompt
+delegate	GetJavaScriptDialogManager	scenarios page-dialogs,page-dialog-split,dialog-closed-frame-gone	alert, confirm, prompt; an iframe's alert answered after its page removed the iframe
 delegate	OpenColorChooser	scenarios page-pickers	<input type=color> (macOS's colour panel)
 delegate	OpenEyeDropper	scenarios page-eyedropper	new EyeDropper().open()
 delegate	RunFileChooser	scenarios upload-picker,upload-picker-after-focus	<input type=file>
@@ -66,7 +66,7 @@ delegate	GetFullscreenState	scenarios page-fullscreen-keyboard-lock	a page's ful
 delegate	GetDisplayMode	n/a: installed web apps only (display-mode media query)	@media (display-mode)
 delegate	GetApplicationContext	n/a: installed web apps only	an app's context
 delegate	GetProtocolHandlerSecurityLevel	scenarios page-permission-prompts	registerProtocolHandler's allowed schemes
-delegate	RegisterProtocolHandler	scenarios page-permission-prompts	navigator.registerProtocolHandler
+delegate	RegisterProtocolHandler	scenarios page-permission-prompts,link-handler-sites	navigator.registerProtocolHandler
 delegate	UnregisterProtocolHandler	n/a: no prompt: it only forgets a handler	navigator.unregisterProtocolHandler
 delegate	FindMatchRectsReply	n/a: Android only	find-in-page match rectangles
 delegate	UpdatePreferredSize	scenarios extension-popup-shown	an extension popup sizing itself
@@ -86,7 +86,7 @@ delegate	ShouldBlockMediaRequest	n/a: Chrome's preloading, no UI	media in a prer
 delegate	SetOverlayMode	n/a: Android only	video overlays
 delegate	GetSizeForNewRenderView	n/a: Chrome's own sizing, no UI	a new page's first size
 delegate	GuestSaveFrame	n/a: guest views only	saving a guest's frame
-delegate	SaveFrame	checklist	the PDF viewer's Save button (an unchanged PDF), and Save Page As
+delegate	SaveFrame	checklist	the PDF viewer's Save button (an unchanged PDF)
 delegate	OnDidBlockNavigation	scenarios blocked-popups	a blocked popup or redirect
 delegate	PassiveInsecureContentFound	n/a: Chrome's own policy: http images on https pages load, no UI	mixed content
 delegate	ShouldAllowRunningInsecureContent	n/a: Chrome's own policy: blocked, no UI	mixed scripts
@@ -133,6 +133,7 @@ delegate	RequestImmersivePlaybackConfirmation	n/a: XR headsets only	immersive pl
 delegate	OnAttached	n/a: Chrome's own tab strip bookkeeping	a page joining a Browser
 delegate	OnDetaching	n/a: Chrome's own tab strip bookkeeping	a page leaving a Browser
 feature	notification permission	scenarios page-permission-prompts	Notification.requestPermission
+feature	page notification after Allow	scenarios page-notification-center,page-notification-delivered	new Notification(), shown through Cra's own notification center and kept by macOS
 feature	location permission	scenarios page-permission-prompts	navigator.geolocation
 feature	camera and microphone permission	scenarios permission-doubled-request,permission-element-system-denied	getUserMedia, <permission> element
 feature	MIDI permission	scenarios permission-card	navigator.requestMIDIAccess
@@ -143,14 +144,16 @@ feature	password save	scenarios page-save-password	"Save password?" after a sign
 feature	select menu	scenarios page-pickers	<select>
 feature	date picker	scenarios page-pickers	<input type=date>
 feature	print preview	scenarios page-print-button,page-print-frame	window.print()
-feature	USB chooser	scenarios page-device-chooser	navigator.usb.requestDevice
+feature	HTML-only page export	scenarios save-page-as-html	File ▸ Save Page As ▸ Web Page, HTML Only
+feature	USB chooser	scenarios page-device-chooser,extension-window-tab-chooser	navigator.usb.requestDevice
 feature	HID chooser	scenarios page-device-choosers	navigator.hid.requestDevice
 feature	serial chooser	scenarios page-device-choosers	navigator.serial.requestPort
 feature	Bluetooth chooser	checklist	navigator.bluetooth.requestDevice (asks macOS for Bluetooth first)
-feature	screen share picker	checklist	getDisplayMedia for a screen or a window (macOS's picker and Screen Recording)
+feature	screen share picker	scenarios page-share-screen-native-picker	getDisplayMedia for a screen or a window (macOS's own picker, no Screen Recording permission: #1194)
 feature	tab share prompt	scenarios page-share-tab	getDisplayMedia({preferCurrentTab: true})
 feature	shared tab marks	scenarios page-shared-tab-marks	a call sharing a tab: Arc's yellow ring on its row and page, "Share this tab instead" on the others
 feature	recording dot	scenarios recording-dot	a page using the camera or microphone: Arc's pulsing red dot leading its tab's row
+feature	call controls	scenarios player-call-buttons	a call (getUserMedia + navigator.mediaSession togglemicrophone/togglecamera, setMicrophoneActive/setCameraActive): Arc's call card in the sidebar player, its microphone and camera running the page's handlers (#1054)
 feature	payment sheet	scenarios page-payment	PaymentRequest.show()
 feature	security key dialog	scenarios page-webauthn	navigator.credentials.get with a security key
 feature	passkey with Touch ID	checklist	navigator.credentials.create/get with a platform passkey (macOS's own sheet)
@@ -158,13 +161,14 @@ feature	client certificate	checklist	a site asking for a TLS client certificate
 feature	share picker	scenarios page-share-picker	navigator.share
 feature	Cast dialog	scenarios page-cast-dialog,tab-menu-cast	View ▸ Cast…, the page menu's Cast… and PresentationRequest.start(): Chrome's Cast dialog, on the page's top edge as in Arc
 feature	FedCM sign-in	scenarios fedcm-sign-in-dialog	navigator.credentials.get({identity})
-feature	external app link	scenarios external-app-links,app-link-blank-window	mailto:, zoommtg: and other apps' links
-feature	downloads	scenarios download-actions,download-history-quiet,download-stuck-bin,download-arrow-off-primary	a link that downloads, <a download>
+feature	external app link	scenarios external-app-links,app-link-blank-window,app-link-first-load-redirect	mailto:, zoommtg: and other apps' links
+feature	downloads	scenarios download-actions,download-history-quiet,download-stuck-bin,download-arrow-off-primary,download-erased-by-extension	a link that downloads, <a download>
 feature	translate	scenarios translate	a page in another language
 feature	infobars	scenarios debugger-infobar	Chrome's bars over a page
 feature	extension dialogs	scenarios extension-popup-shown,extension-window-focus	an extension's popup and windows
-feature	extension popup from the extension	scenarios extension-open-popup	chrome.action.openPopup(): an extension opening its own popup (1Password's inline menu)
+feature	extension popup from the extension	scenarios extension-open-popup,extension-popup-after-unlock	chrome.action.openPopup(): an extension opening its own popup (1Password's inline menu, and after it unlocks)
 feature	extension options from its popup	scenarios extension-popup-opens-options	a popup's Settings opening the options page as a tab (chrome.runtime.openOptionsPage, tabs.create)
 feature	full screen and pointer notices	scenarios page-fullscreen-keyboard-lock,page-pointer-lock,little-window-fullscreen	Chrome's exclusive-access notice for a page's full screen, pointer lock and keyboard lock, as Arc's toast
 feature	file drop	scenarios extension-crx-drop	a file from the Finder let go on a page (a .crx on chrome://extensions)
 feature	page canvas before the first frame	scenarios page-pre-frame-canvas	a new page, a Peek or a site moving to another process before it draws: Arc's black (websites dark) or white, never Chromium's white or Chrome's grey
+feature	Leave site? on close	scenarios tab-leave-site,tab-leave-site-handoff,peek-leave-site,quit-leave-site,site-saves-on-close	a page with a beforeunload that asks, closed by the user: a tab asks "Leave site?" before it closes and Cancel keeps it, a Peek asks once it has closed and Cancel brings it back, as in Arc; quitting asks and Cancel stops the quit (#944); its beforeunload and unload run either way (#705)

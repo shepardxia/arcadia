@@ -20,7 +20,7 @@ window. Chrome's code for what a page asks often reads that `Browser` window, an
 | `chrome.action.openPopup()` always failed ("inactive window") | whether the window is active (never) | `cra-extension-popup-window.patch` |
 | Chrome's pointer-lock bubble at the top of Cra's window, none for a page's full screen (Arc: its toasts only) | the window's bubble; full screen is Cra's | Arc's toast: the pointer's from `cra-exclusive-access-notice.patch` (Chrome's bubble gets NONE), full screen's from Cra's own |
 | The Cast dialog (View ▸ Cast…, the page menu's Cast…) at the window's top left, over the sidebar; a page's `PresentationRequest.start()` got Chrome 159's media controls dialog, not Arc's Cast dialog | the Browser's top container, in the strip | `cra-cast-dialog.patch`: Chrome's own placement for a page without a Browser, centred on the page's top edge, and the Cast dialog for a page's request, as in Arc |
-| Closing a tab signed Discord out (#705): it writes its token back on `beforeunload`, and takes it out while it thinks DevTools are open (`outerWidth - innerWidth` > 160, which Cra's sidebar is) | nothing: Cra's close deleted the page without running its `beforeunload` or unload | engine -21, `cra-close-without-asking.patch`: Chrome's own tab close, its "Leave site?" answered Leave without showing, as Arc never asks |
+| Closing a tab signed Discord out (#705): it writes its token back on `beforeunload`, and takes it out while it thinks DevTools are open (`outerWidth - innerWidth` > 160, which Cra's sidebar is) | nothing: Cra's close deleted the page without running its `beforeunload` or unload | engine -21, `cra-close-without-asking.patch`: Chrome's own tab close, its "Leave site?" answered Leave without showing. Since #944 a tab the user closes asks its page first (`Page.close`, `PageCloseAsk`), as Arc 1.174 does |
 
 Chromium's own suites (`browser_tests`, `interactive_ui_tests`) and other browsers' tests (CEF's `ceftests`,
 Electron's specs, Brave's filtered upstream suites, Web Platform Tests) were looked at on 19 Nov 2026. None would
@@ -60,8 +60,9 @@ installed web apps only, no UI).
   `CRA_PROMOTE_UNTESTED="<why>"` for a release from before the check.
 - **Nightly**: every scenario, these among them, the screen ones too.
 
-`scripts/scenario.sh web-features` runs the scenarios that need no screen three at a time (`CRA_LANES`), then the
-screen ones one by one (`CRA_SCENARIO_SCREEN=1`); without it they're listed as skipped.
+`scripts/scenario.sh web-features` runs the scenarios that need no screen six at a time (`CRA_LANES`), at most three
+of them starting at once (`CRA_LAUNCH_SLOTS`: more stall each other's start-up past its budget), then the screen ones
+one by one (`CRA_SCENARIO_SCREEN=1`); without it they're listed as skipped.
 `build/scenarios/web-features.txt` says how it went.
 
 ## Adding a feature or changing the seam
@@ -97,8 +98,8 @@ never-seen strip, so only the callers that matter get Cra's answer (`cra::g_page
 
 Chrome decides the notice for a page's locks and hands it over (`cra-exclusive-access-notice.patch`); a page's
 full screen is Cra's own (`cra-fullscreen-status.patch`), so Cra says that one itself as it takes the window full
-screen. Either way it is Arc's toast (CraCore `ExclusiveAccessNotice`): "To exit full screen, press ⎋." in a browser window (none in a Little Window, as in
-Little Arc), "Your cursor is hidden. Press 'esc' to show cursor." for a pointer lock. Under a page's keyboard lock
+screen. Either way it is Arc's toast (CraCore `ExclusiveAccessNotice`): "To exit full screen, press ⎋." in a browser window when the page takes it full screen (none
+when the window was already full screen, #1373; none in a Little Window, as in Little Arc), "Your cursor is hidden. Press 'esc' to show cursor." for a pointer lock. Under a page's keyboard lock
 Arc shows the same full-screen toast; a press of Esc is the page's and Arc offers the next ("[⎋] again to exit
 fullscreen"), which leaves full screen (`KeyboardLockEscape`). Arc's toast has "Edit the shortcut" there; Cra's Esc
 isn't a shortcut you can change, so it has no button.

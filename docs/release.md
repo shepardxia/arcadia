@@ -9,6 +9,10 @@ Everything is scripted; the only manual part is obtaining the certificate once.
 ## One-time setup
 
 1. **Apple Developer Program** membership for the account that will sign.
+1. **Xcode 27**, on the Mac that builds a release and on the runners (`runs-on: xcode-27`). Cra's icon
+   (`resources/AppIcon.icon`, Gilad's Icon Composer icon) uses macOS 27 features only Xcode 27's actool and
+   ictool read; `scripts/compile-app-icon.sh` stops a release (`CRA_RELEASE=1`) on an older Xcode. Day-to-day
+   builds on Xcode 26 still work, with the icon flattened and a warning.
 2. **Developer ID Application certificate.** In Xcode → Settings → Accounts → Manage
    Certificates, add "Developer ID Application". Export it from Keychain Access as a
    `.p12` with a password. Note the identity string, for example
@@ -97,6 +101,26 @@ Credentials, the first that is set: `NOTARY_KEYCHAIN_PROFILE`; an App Store Conn
 `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`); or the Apple ID with an
 app-specific password. Prefer the API key, with the Developer role only: an app-specific
 password can be revoked and an Apple ID locked, which stopped 0.1.47's rerun with HTTP 401.
+
+### Discord
+
+The Cra bot announces every release in the Discord server's #announcements by itself:
+`.github/workflows/discord-release.yml` runs `scripts/discord-release.py` when a release is
+published (release.yml's own publish job dispatches it). The post takes the GitHub notes' `## `
+title, the paragraph under it and the first three **Highlights**, and links the release notes
+page, which the post waits for (three hours at most), so the website can go up after the GitHub
+release as usual. A version the channel already announced is skipped, and pre-releases and
+`engine-*` tags post nothing. It needs the repository secret `DISCORD_BOT_TOKEN` (and optionally
+the variable `DISCORD_ANNOUNCE_CHANNEL_ID`); without it the workflow does nothing. To post one by
+hand: `gh workflow run discord-release.yml -f version=0.1.65`, or try the words with
+`scripts/discord-release.py 0.1.65 --dry-run`.
+
+Cra for iPhone's App Store releases announce themselves too: `.github/workflows/discord-release-ios.yml`
+runs `scripts/discord-release.py ios` every 30 minutes, which asks Apple's public lookup for the
+live version and posts "Cra for iPhone <version> is out" with its What's New and the App Store
+link, once, for a version newer than every one the channel announced. TestFlight builds post
+nothing. Try the words with `scripts/discord-release.py ios --dry-run`, or
+`gh workflow run discord-release-ios.yml -f dry_run=true`.
 
 ### Sponsors in the release notes
 
@@ -240,10 +264,16 @@ One-time setup, as the Account Holder:
 3. Locally: `CRA_PROVISIONING_PROFILE=Cra.provisionprofile` next to `CRA_SIGN_IDENTITY`.
    In CI: the `MACOS_PROVISIONING_PROFILE` secret, `base64 -i Cra.provisionprofile | pbcopy`.
 
+Apple approved the entitlement for `dk.kildahl.cra` on 8 Dec 2026 (request H543AX456N): ticked under
+the App ID's Capabilities, and the "Cra Developer ID" profile regenerated the same day.
+
 `build.sh` embeds the profile as `Contents/embedded.provisionprofile` and adds to
 `Cra.entitlements` only what the profile grants (application and team identifier,
-the keychain group, iCloud Keychain once approved), because macOS refuses to launch an
+the keychain group, iCloud Keychain), because macOS refuses to launch an
 app that claims an entitlement its profile lacks. Ad-hoc builds never get them.
+`release.sh` then runs `scripts/check-entitlements.sh`, which stops a signed release that lacks
+any of them (Touch ID and iCloud Keychain passkeys, the iCloud container) or whose profile expires
+within 30 days; `CRA_SKIP_ENTITLEMENTS="<why>"` releases anyway.
 
 ## iCloud sync
 
@@ -265,8 +295,9 @@ macOS). One-time setup, as the Account Holder:
 `build.sh` copies the container identifiers the profile grants into `Cra.entitlements`
 (`ubiquity-container-identifiers`, `icloud-container-identifiers`, `icloud-services` =
 CloudDocuments, `icloud-container-environment` = Production as Xcode's Developer ID export
-claims it) and names the first in Info.plist (`NSUbiquitousContainers`), so the bundle
-shows in iCloud Drive as a "Cra" folder. Without them the switch in Settings is off with a note.
+claims it) and names the first in Info.plist (`NSUbiquitousContainers`), as app data that iCloud
+Drive doesn't show (`NSUbiquitousContainerIsDocumentScopePublic` false, #1368; System Settings ▸
+iCloud ▸ Manage lists it as Cra). Without them the switch in Settings is off with a note.
 
 To try it before the release profile has the entitlement, with an Apple Developer account of
 your own: register an App ID in your namespace (say `io.example.cra.sync`) with iCloud
@@ -295,13 +326,17 @@ without a warning.
 
 The key lives in the Google Cloud project `cra-browser`, restricted to the Safe Browsing
 API. Every install shares its quota: 10,000 list updates and 10,000 lookups a day. A
-running Cra fetches list updates 1–5 minutes after launch and then once a day
+running Cra fetches list updates once a day
 (`engine/chromium/patches/safe-browsing-update-interval.patch`; Chrome uses Google's ~30
-minutes), plus a full-hash lookup when a URL matches a list: about 1–3 updates per
-install per day. An alert policy in the project emails at 7,000 a day; ask for more on
-the API's Quotas page in the Cloud console (the Cloud Quotas API can't). Once the quota
-allows it, shorten the interval in the patch. A client over quota backs off (up to 24
-hours) and its lists go stale until an update succeeds.
+minutes), plus a full-hash lookup when a URL matches a list. A launch fetches 1–5 minutes
+in only when the lists are a day old; otherwise its first update waits until a day after
+the last one (`safe-browsing-launch-update.patch`, #1444: the time is kept as the
+modification time of `CraListsUpdated` in the Chromium folder's `Safe Browsing`), so an
+install costs about one update a day however often Cra restarts. An alert policy in the
+project emails at 7,000 a day; ask for more on the API's Quotas page in the Cloud console
+(the Cloud Quotas API can't). Once the quota allows it, shorten the interval in the
+patches. A client over quota backs off (up to 24 hours) and its lists go stale until an
+update succeeds.
 
 The Safe Browsing API is for non-commercial use. Google's commercial service, Web Risk,
 is not a drop-in: it has its own endpoints and request format, so Chromium would need
@@ -334,6 +369,13 @@ are the controls. Details and Arc's original are in `docs/arc-reverse-engineerin
   `CRA_UPDATE_FEED=http://127.0.0.1:8889/appcast.xml` (and `CRA_UPDATE_IDLE_SECONDS=0` for
   the automatic restart) against a local appcast made with `CRA_UPDATE_URL=… scripts/appcast.sh`.
 - Copies from before the updater (0.1.0, 0.1.1) update once by hand: rerun the install line.
+- **Deltas (opt-in, off).** With `CRA_DELTA_PREV_APPS` (earlier `Cra.app` copies, one path a line) `appcast.sh`
+  writes a signed Sparkle binary delta from each to this build beside the zip and lists them in the item's
+  `<sparkle:deltas>`. No release sets it yet: the `.delta` files would have to be uploaded with the release too
+  (`appcast-feeds.py` copies items as they are, deltas included). `scripts/test-appcast-deltas.sh` covers both feeds.
+- **Fetching Sparkle** takes a kernel lock (`lockf` on `vendor/.sparkle.lock`), so the test suites `scripts/test.sh`
+  runs side by side don't replace the folder under each other, and a killed fetch leaves no lock behind
+  (`scripts/test-fetch-sparkle.sh`).
 
 ### Channels: New and Stable
 
@@ -351,7 +393,7 @@ default `updateChannel`, CraCore `UpdateChannel`); a Mac starts on New. Stable i
 - **Promote** with `scripts/promote.sh <version>` (`--dry-run` first): it rewrites both feeds on the latest release
   from the two releases' own appcasts, sets `scripts/stable-version` and commits it with `scripts/feed-counts.tsv`
   (those two files only); push main before the next release, which reads it. The site's download links
-  and the Homebrew tap still follow the latest release.
+  and Homebrew (its cask and Cra's tap) still follow the latest release.
 - **Feed counts.** Each download of a feed is one update check, which is how daily users are estimated. Uploading over
   a feed starts its GitHub download count over, so `scripts/promote.sh` first appends the latest release's feed counts
   to `scripts/feed-counts.tsv` (`scripts/feed-counts.sh <tag>`), committed with `stable-version`. The promotions of
@@ -401,28 +443,25 @@ pin. `build-chromium.sh apply` and `publish-engine.sh` stop when the new Chrome 
 ## Homebrew
 
 ```sh
-brew install --cask victorkildahl/tap/cra
+brew install --cask cra
 ```
 
-The cask lives in [VictorKildahl/homebrew-tap](https://github.com/VictorKildahl/homebrew-tap)
-(`Casks/cra.rb`). It installs `Cra.dmg` or `Cra-Intel.dmg` from the tagged release, so it
-depends on the asset names in [Cutting a release](#cutting-a-release) and on
-`SHA256SUMS.txt` listing both DMGs. Naming the tap in full makes Homebrew trust it, so
-there's no `brew trust` step.
-
-A release needs nothing extra. The tap's `bump-cra.yml` runs every hour, and when
-`releases/latest` has a newer tag it reads that release's `SHA256SUMS.txt`, rewrites the
-version and both checksums and commits. Run it at once with
-`gh workflow run bump-cra.yml -R VictorKildahl/homebrew-tap`. The cask says
-`auto_updates true`, so `brew upgrade` leaves installed copies to Sparkle. Check a cask edit
-with `brew style` and `brew audit --cask --strict --online victorkildahl/tap/cra`.
+The cask is Homebrew's own, `Casks/c/cra.rb` in
+[Homebrew/homebrew-cask](https://github.com/Homebrew/homebrew-cask), merged 5 December 2026
+([#308358](https://github.com/Homebrew/homebrew-cask/pull/308358)). It installs `Cra.dmg` or
+`Cra-Intel.dmg` from the tagged release, so it depends on the asset names in
+[Cutting a release](#cutting-a-release). Its `livecheck` reads the repository's version tags
+(`v0.1.64`), and Homebrew's autobump moves the cask to a new tag: a release needs nothing extra.
+The cask says `auto_updates true`, so `brew upgrade` leaves installed copies to Sparkle. A change
+to the cask itself is a pull request to Homebrew/homebrew-cask, which a maintainer reviews.
 
 Someone who installed from the DMG first gets "there is already an App at
 '/Applications/Cra.app'"; `--adopt` takes that copy over when it's the same version.
 
-**Homebrew's own list.** `brew install --cask cra` needs the cask in
-[Homebrew/homebrew-cask](https://github.com/Homebrew/homebrew-cask). Its audit
-(`brew audit --cask --new --online`) wants the repository to be 30 days old, which
-VictorKildahl/cra is from 23 November 2026. It meets the star bar for a cask its own author
-sends (225). Once that's merged, Homebrew's autobump follows the `livecheck` block, the
-tap's workflow can go, and the docs switch to `brew install --cask cra`.
+**Cra's own tap.** Before the cask was merged, Cra came from
+[VictorKildahl/homebrew-tap](https://github.com/VictorKildahl/homebrew-tap)
+(`brew install --cask victorkildahl/tap/cra`), and that still works. Its `bump-cra.yml` runs
+every hour and, when `releases/latest` has a newer tag, rewrites the version and both checksums
+from that release's `SHA256SUMS.txt`; `gh workflow run bump-cra.yml -R VictorKildahl/homebrew-tap`
+runs it at once. Check a tap edit with `brew style` and
+`brew audit --cask --strict --online victorkildahl/tap/cra`.

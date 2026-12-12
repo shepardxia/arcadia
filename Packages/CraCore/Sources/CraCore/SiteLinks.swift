@@ -15,6 +15,8 @@ public enum SiteLinks {
     public enum Origin: String, CaseIterable, Sendable {
         /// What's new on the "Cra updated!" card.
         case whatsNew = "whats-new"
+        /// Sponsor Cra and Star on GitHub on the "Cra updated!" card (crabrowser.app/go/…).
+        case updatedCard = "updated-card"
         /// The Help menu's links.
         case helpMenu = "help-menu"
         /// "Learn more" on the site control center's protected-media card.
@@ -25,7 +27,7 @@ public enum SiteLinks {
         case commandBarNotice = "command-bar-notice"
         /// "What’s sent" on the sidebar's "Help improve Cra" card.
         case sharingCard = "sharing-card"
-        /// The link a user sends from Settings' first tab ▸ Share Cra with a Friend.
+        /// The link a user sends from Share Cra with a Friend (Cra ▸ Share Cra, Settings' first tab, the Library's gift).
         case share
     }
 
@@ -40,4 +42,26 @@ public enum SiteLinks {
         parts.queryItems = kept + [URLQueryItem(name: "utm_source", value: source), URLQueryItem(name: "utm_campaign", value: origin.rawValue)]
         return parts.string ?? url
     }
+}
+
+/// Help's links, in the order the menu shows them. A link with no URL is a command the app adds
+/// itself (Release Notes, so the ⌘T bar finds it too, #1025). crabrowser.app links carry the
+/// Help menu's tag; GitHub and Discord are left as they are.
+public enum HelpMenuLinks {
+    public struct Link: Equatable, Sendable {
+        public let title: String
+        public let url: String?
+    }
+
+    /// The Cra Discord server's permanent invite (lands in #general).
+    public static let discord = "https://discord.gg/nQMSBTgFRy"
+
+    public static let all: [Link] = [
+        Link(title: "Cra Help", url: SiteLinks.tagged("https://crabrowser.app/help", from: .helpMenu)),
+        Link(title: "Release Notes", url: nil),
+        Link(title: "Report an Issue…", url: "https://github.com/VictorKildahl/cra/issues"),
+        Link(title: "Join the Cra Discord…", url: discord),
+        Link(title: "Star Cra on GitHub", url: SiteLinks.tagged(UpdatedCardRow.starLink, from: .helpMenu)),
+        Link(title: "Support Cra…", url: SiteLinks.tagged("https://crabrowser.app/support", from: .helpMenu)),
+    ]
 }

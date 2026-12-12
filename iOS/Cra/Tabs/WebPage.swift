@@ -59,8 +59,18 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
     /// Pinning the content offset calls this delegate again; this stops the recursion.
     private var isPinningScroll = false
 
-    /// Hosts whose unverifiable certificate the user chose to go on with, for this run of the app.
+    /// Hosts whose unverifiable certificate the user chose to go on with in a normal tab, for this run of the app.
     static var certificateExceptions = MobileCertificateExceptions()
+    /// A private tab's own, gone with it (`MobileCertificateExceptions.keeper`, #1210).
+    private var ownCertificateExceptions = MobileCertificateExceptions()
+    /// The list this tab's choice goes in and its loads read.
+    var certificateExceptions: MobileCertificateExceptions {
+        get { MobileCertificateExceptions.keeper(incognito: isIncognito) == .app ? Self.certificateExceptions : ownCertificateExceptions }
+        set {
+            if MobileCertificateExceptions.keeper(incognito: isIncognito) == .app { Self.certificateExceptions = newValue }
+            else { ownCertificateExceptions = newValue }
+        }
+    }
     /// Browse for Me is making this tab's page.
     var isBrowsing = false
     /// The page's saved history is being restored and the saved scroll is small: put it at the
@@ -69,12 +79,37 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
     /// Called when the main frame's document has drawn (`drawnScript`): what a new tab from the search sheet waits
     /// for under its cover (`MobileSheetLeave`).
     var onDrawn: (() -> Void)?
+    /// Whether the page has drawn once (`drawnScript`, or loaded, for a document no script runs in, such as a PDF).
+    /// From then on the view is opaque, so WebKit paints the page's canvas as Safari does: white for a page that sets
+    /// no colours and doesn't opt into dark, dark for one that does. See-through, a plain page's black text sat on the
+    /// app's black background in dark mode.
+    private(set) var hasDrawn = false
+    /// What shows under a page that hasn't drawn yet, and stands in for a tab with no page: black, so a tab switched
+    /// to never flashes white (asked for on Nov 28).
+    static let undrawnCanvas: UIColor = .black
+
+    /// The colour under and around the page: its own canvas once it has drawn, `undrawnCanvas` before.
+    var canvas: UIColor {
+        hasDrawn ? webView.underPageBackgroundColor ?? .systemBackground : Self.undrawnCanvas
+    }
     private(set) var isLoading = false
     private(set) var progress: Double = 0
     /// "Request Desktop Site": applied to every navigation of this tab while it is on.
     var wantsDesktopSite = false
     /// App Settings ▸ Open App Links in...
     var appLinks: () -> MobileAppLinks = { .nativeApp }
+    /// App Settings ▸ Dark Websites (`MobileDarkWebsites`): its script runs in every page this tab loads from now on,
+    /// and the page showing turns dark or back at once.
+    var darkWebsites = false {
+        didSet {
+            guard darkWebsites != oldValue else { return }
+            installScripts()
+            webView.evaluateJavaScript(darkWebsites ? MobileDarkWebsites.script : MobileDarkWebsites.offScript)
+        }
+    }
+    /// The page showing is drawn dark by Dark Websites: the colours read from its style are drawn turned round
+    /// (`MobileDarkWebsites.drawn`).
+    private(set) var isDrawnDark = false
     /// The page shows Translate's words (MobileTranslate); a new page starts untranslated.
     var isTranslated = false
     /// What applies on a site: the app's settings, asked at every navigation.
@@ -91,6 +126,29 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
     var errorPageAddress: URL?
     /// Captured before WebKit opens the link menu; its interaction location is no longer reliable afterwards.
     var linkPressPoint: CGPoint?
+    /// Page Zoom from the page menu, 1 at the page's own size. The page is laid out again at the screen's width divided
+    /// by it, through WebKit's view scale (Safari's page zoom, reached by key as Firefox for iOS does), not `pageZoom`,
+    /// which shrinks the page without laying it out again (`MobilePageZoom.laysPageOutAgain`, #1002).
+    var zoom: Double = 1 {
+        didSet {
+            guard zoom != oldValue else { return }
+            if MobilePageZoom.laysPageOutAgain, webView.responds(to: NSSelectorFromString("_setViewScale:")) {
+                webView.setValue(CGFloat(zoom), forKey: "viewScale")
+            } else {
+                webView.pageZoom = CGFloat(zoom)
+            }
+        }
+    }
+    /// The colours the page shows under the bar and under the status icons, as hex, where no
+    /// status band shows (`MobilePageColor`); nil elsewhere, or with nothing opaque there.
+    private(set) var shownUnderBar: String?
+    private(set) var shownUnderStatus: String?
+    private var lastColourRead: CFTimeInterval = 0
+    /// Where the bar stands over this page, in the web view's coordinates: its colour is read
+    /// there (`MobilePageColor.barReadPoint`). nil: the bar runs along the bottom.
+    var barMiddle: CGPoint? {
+        didSet { if barMiddle != oldValue { readShownColours(now: true) } }
+    }
 
     init(tab: MobileTab, configuration supplied: WKWebViewConfiguration? = nil, opener: WebPage? = nil) {
         tabID = tab.id
@@ -105,14 +163,16 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = .all
         configuration.defaultWebpagePreferences.preferredContentMode = .mobile
+        // Safari's user agent, not an in-app web view's: x.com sent that to Safari (#1071).
+        configuration.applicationNameForUserAgent = MobileUserAgent.applicationName(systemVersion: UIDevice.current.systemVersion)
+        // A pinch zooms every page, one whose viewport forbids it too, as in Safari and Arc Search (#939).
+        configuration.ignoresViewportScaleLimits = MobilePageZoom.ignoresPageScaleLimits
         webView = WKWebView(frame: .zero, configuration: configuration)
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsLinkPreview = true
-        // Opaque, so WebKit paints the page's canvas as Safari does: white for a page that sets no
-        // colours and doesn't opt into dark, dark for one that does. See-through, a plain page's
-        // black text sat on the app's black background in dark mode.
-        webView.isOpaque = true
-        webView.backgroundColor = .systemBackground
+        // See-through over `undrawnCanvas` until its page first draws (`hasDrawn`), not WebKit's white canvas.
+        webView.isOpaque = false
+        webView.backgroundColor = Self.undrawnCanvas
         // The app sets the page's scroll insets itself (the bar and the safe areas), so the
         // viewport does not change when the page is transformed behind the search sheet.
         webView.scrollView.contentInsetAdjustmentBehavior = .never
@@ -121,6 +181,7 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
             siteOptions = opener.siteOptions
             appLinks = opener.appLinks
             wantsDesktopSite = opener.wantsDesktopSite
+            darkWebsites = opener.darkWebsites
         }
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -136,9 +197,9 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
         webView.scrollView.panGestureRecognizer.addTarget(self, action: #selector(panChanged(_:)))
         let controller = webView.configuration.userContentController
         controller.add(WeakScriptHandler(self), name: "craBlocked")
-        controller.addUserScript(WKUserScript(source: Self.failedRequestScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         controller.add(WeakScriptHandler(self), name: "craDrawn")
-        controller.addUserScript(WKUserScript(source: Self.drawnScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        controller.add(WeakScriptHandler(self), name: MobileDarkWebsites.messageName)
+        installScripts()
         observations = [
             webView.observe(\.title) { [weak self] _, _ in self?.changed() },
             webView.observe(\.url) { [weak self] _, _ in self?.changed() },
@@ -151,16 +212,36 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
                 self?.changed()
             },
             // The band behind the status bar takes these colours (MobileStatusBand, #657).
-            webView.observe(\.themeColor) { [weak self] _, _ in self?.changed() },
-            webView.observe(\.underPageBackgroundColor) { [weak self] _, _ in self?.changed() },
+            webView.observe(\.themeColor) { [weak self] _, _ in
+                self?.changed()
+                self?.readShownColours(now: true)
+            },
+            webView.observe(\.underPageBackgroundColor) { [weak self] _, _ in
+                self?.changed()
+                self?.readShownColours(now: true)
+            },
             // A page whose content shrinks until it fits its screen has nothing behind the bar
             // to hide, so its bar comes back (`MobileBarCollapse.contentChanged`).
             webView.scrollView.observe(\.contentSize) { [weak self] _, _ in
                 guard let self else { return }
                 self.delegate?.webPageDidResizeContent(self)
+                // A page laid out again, or the screen turned: what sits under the bar may have changed.
+                self.readShownColours()
             },
         ]
         applyBlocking(for: URL(string: tab.url))
+    }
+
+    /// The scripts every page of this tab starts with. WebKit removes user scripts only all at once, so a change to
+    /// Dark Websites puts them all back.
+    private func installScripts() {
+        let controller = webView.configuration.userContentController
+        controller.removeAllUserScripts()
+        controller.addUserScript(WKUserScript(source: Self.failedRequestScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        controller.addUserScript(WKUserScript(source: Self.drawnScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        if darkWebsites {
+            controller.addUserScript(WKUserScript(source: MobileDarkWebsites.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
     }
 
     func load(_ address: String) {
@@ -207,6 +288,8 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
 
     /// Tells the app once the document has been parsed and two frames have gone by, so its first paint is on screen:
     /// before that a committed page shows its bare canvas, white for one that hasn't yet said it is dark.
+    /// A page Back or Forward restores from WebKit's back-forward cache is drawn again without being parsed again,
+    /// so its `pageshow` tells the app as well, and the page swipe's picture comes off it then.
     private static let drawnScript = """
     (() => {
       const drawn = () => requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -214,18 +297,39 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
       }));
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', drawn, { once: true });
       else drawn();
+      // A page brought back from the back-forward cache runs no script again, only this.
+      addEventListener('pageshow', e => { if (e.persisted) drawn(); });
     })();
     """
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "craDrawn" {
+            markDrawn()
             onDrawn?()
+            return
+        }
+        if message.name == MobileDarkWebsites.messageName {
+            // Past the page's ends (pulled down, or a page shorter than the screen) the colour is the page's
+            // new one, not the white WebKit takes from the page's own background.
+            isDrawnDark = (message.body as? Bool) == true
+            webView.underPageBackgroundColor = isDrawnDark ? .black : nil
+            changed()
+            readShownColours(now: true)
             return
         }
         guard unblockedSite == nil, let address = message.body as? String,
               ContentBlocker.shared.stops(url: address, onPage: webView.url?.host, with: siteOptions(webView.url?.host)),
               countedHosts.insert(address).inserted else { return }
         blockedCount += 1
+        changed()
+    }
+
+    /// The page drew for the first time: the view turns opaque, its canvas WebKit's own from now on (`hasDrawn`).
+    private func markDrawn() {
+        guard !hasDrawn else { return }
+        hasDrawn = true
+        webView.isOpaque = true
+        webView.backgroundColor = .systemBackground
         changed()
     }
 
@@ -247,9 +351,75 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
         guard webView.window != nil, webView.bounds.width > 0 else { return done(nil) }
         let configuration = WKSnapshotConfiguration()
         configuration.snapshotWidth = NSNumber(value: Double(webView.bounds.width))
-        configuration.rect = CGRect(x: 0, y: 0, width: webView.bounds.width,
-                                    height: min(max(0, height), webView.bounds.height))
-        webView.takeSnapshot(with: configuration) { image, _ in done(image) }
+        let shown = min(max(0, height), webView.bounds.height)
+        configuration.rect = CGRect(x: 0, y: 0, width: webView.bounds.width, height: shown)
+        // A page laid out above the bar has a view shorter than a tab's picture: the picture
+        // keeps the tab's shape, the strip the bar covers in the page's own background.
+        let fill: UIColor = webView.underPageBackgroundColor ?? .systemBackground
+        webView.takeSnapshot(with: configuration) { image, _ in
+            guard let image, shown > 0, height > shown + 0.5 else { return done(image) }
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = image.scale
+            let size = CGSize(width: image.size.width, height: (image.size.height * height / shown).rounded())
+            done(UIGraphicsImageRenderer(size: size, format: format).image { context in
+                fill.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+                image.draw(at: .zero)
+            })
+        }
+    }
+
+    /// The picture kept of a history item, for the page swipe to show under the page and over the
+    /// web view until the page it goes to has drawn (`HistoryPictures`).
+    func historyPicture(for item: WKBackForwardListItem) -> UIImage? {
+        HistoryPictures.shared.picture(for: item)
+    }
+
+    /// Keeps the page as it is on screen as the picture of the current history item. It draws what
+    /// is already on screen, at 2× at most, without asking for a redraw, so it costs next to nothing
+    /// as the page is left. It draws the page's container, the band the app puts behind the status
+    /// bar included, as the page looks when it comes back; only while that container is at rest, not
+    /// pushed back behind the search sheet or carried by a swipe, where the picture would be of
+    /// something else. A web view that isn't on screen draws black or nothing, and that capture is
+    /// dropped rather than shown as the page.
+    func keepPictureOfCurrentItem() {
+        var view: UIView? = webView
+        while let current = view {
+            if current.isHidden || current.alpha < 0.01 { return }
+            view = current.superview
+        }
+        let page: UIView = webView.superview ?? webView
+        let bounds = page.bounds
+        guard webView.window != nil, bounds.width >= 1, bounds.height >= 1, page.transform == .identity else { return }
+        let format = UIGraphicsImageRendererFormat.preferred()
+        format.scale = min(format.scale, 2)
+        format.opaque = true
+        let picture = UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
+            page.drawHierarchy(in: bounds, afterScreenUpdates: false)
+        }
+        keepPicture(picture)
+    }
+
+    /// Keeps `picture`, the page as it is on screen now, for the current history item.
+    func keepPicture(_ picture: UIImage) {
+        guard let item = webView.backForwardList.currentItem, !picture.looksBlank else { return }
+        HistoryPictures.shared.keep(picture, for: item)
+    }
+
+    /// Lets a main-frame navigation go ahead, then keeps the picture of the page it leaves: that
+    /// page stays on screen until the new one commits, and deciding first keeps the navigation from
+    /// waiting on the capture. A jump to a fragment of the same page leaves nothing behind.
+    private func allowMainFrame(_ navigationAction: WKNavigationAction, preferences: WKWebpagePreferences,
+                                decisionHandler: (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        decisionHandler(.allow, preferences)
+        // Back and Forward are left out: WebKit may already count the page gone to as the current item, which would
+        // file this page's picture under it, and the swipe keeps the page's picture as it starts anyway. So is a
+        // reload, which leaves the page where it is (and a pull to refresh has it pulled down as it starts).
+        guard navigationAction.targetFrame?.isMainFrame == true,
+              navigationAction.navigationType != .backForward, navigationAction.navigationType != .reload,
+              let target = navigationAction.request.url,
+              !MobileHistoryPictures.isFragmentJump(from: webView.url?.absoluteString, to: target.absoluteString) else { return }
+        keepPictureOfCurrentItem()
     }
 
     /// The icons the page names for itself, best first (`MobileFavicons.bestFirst`): its own
@@ -330,13 +500,14 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
             let answer: (Bool) -> Void = { opened in
                 guard !answered else { return }
                 answered = true
-                decisionHandler(opened ? .cancel : .allow, preferences)
+                if opened { return decisionHandler(.cancel, preferences) }
+                self.allowMainFrame(navigationAction, preferences: preferences, decisionHandler: decisionHandler)
             }
             UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { opened in answer(opened) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { answer(false) }
             return
         }
-        decisionHandler(.allow, preferences)
+        allowMainFrame(navigationAction, preferences: preferences, decisionHandler: decisionHandler)
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -348,6 +519,8 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        markDrawn()
+        readShownColours(now: true)
         delegate?.webPage(self, didFinishLoading: true)
     }
 
@@ -419,6 +592,7 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { readShownColours(now: true) }
         guard isPulling else { return }
         // A slow pull's last scroll event can be short of where the finger actually let go.
         pull = max(0, max(pull, dragTranslation(of: scrollView) - pullStartTranslation))
@@ -442,7 +616,41 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
         delegate?.webPageDidEndPull(self, full: full)
     }
 
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        readShownColours(now: true)
+    }
+
+    /// Reads the colours the page shows under the bar and the status icons, where no status band
+    /// shows (`MobilePageColor`), and tells the delegate when they change. While the page scrolls,
+    /// at most every `MobilePageColor.readInterval`; `now` reads at once.
+    func readShownColours(now: Bool = false) {
+        guard MobilePageColor.readsShownColours(safeTop: webView.window?.safeAreaInsets.top ?? 1) else {
+            if shownUnderBar != nil || shownUnderStatus != nil {
+                shownUnderBar = nil
+                shownUnderStatus = nil
+                changed()
+            }
+            return
+        }
+        let time = CACurrentMediaTime()
+        guard now || time - lastColourRead >= MobilePageColor.readInterval else { return }
+        lastColourRead = time
+        let at = MobilePageColor.barReadPoint(at: barMiddle, in: webView.bounds.size)
+        webView.callAsyncJavaScript(MobilePageColor.readScript, arguments: ["barX": at.x, "barY": at.y],
+                                    in: nil, in: .defaultClient) { [weak self] result in
+            guard let self, case .success(let value) = result, let colours = value as? [Any], colours.count == 2 else { return }
+            let drawn: (String) -> String? = { self.isDrawnDark ? MobileDarkWebsites.drawn(hex: $0) : $0 }
+            let bar = (colours[0] as? String).flatMap(MobilePageColor.hex(css:)).flatMap(drawn)
+            let status = (colours[1] as? String).flatMap(MobilePageColor.hex(css:)).flatMap(drawn)
+            guard bar != self.shownUnderBar || status != self.shownUnderStatus else { return }
+            self.shownUnderBar = bar
+            self.shownUnderStatus = status
+            self.changed()
+        }
+    }
+
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        readShownColours()
         let offset = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
         // A page being put back reports places that are not its saved one on the way (the empty
         // page's own bounce, the load's jumps). The saved place is a small positive scroll, and

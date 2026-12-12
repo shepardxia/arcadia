@@ -37,6 +37,13 @@ public struct LittleChromeTones: Equatable, Sendable {
     public var spaceName: RGB
     public let padlock = RGB(233 / 255, 55 / 255, 0)
 
+    /// A Little Window's strip: Little Arc's own for the appearance the window opened in (`openedDark`: the browser's,
+    /// View ▸ Appearance included), never the page's colour. Arc takes the appearance as Little Arc opens and keeps it if
+    /// it changes while open; a white page under Dark gave Cra a light strip (#1178, undoing #810's page colour).
+    public init(openedDark: Bool, target theme: SpaceTheme) {
+        self.init(target: theme, systemDark: openedDark)
+    }
+
     public init(target theme: SpaceTheme, systemDark: Bool) {
         let dark = LittleStripTones(target: theme, systemDark: systemDark)
         light = !systemDark

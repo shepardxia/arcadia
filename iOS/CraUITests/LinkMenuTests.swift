@@ -60,7 +60,8 @@ final class LinkMenuTests: BrowserTestCase {
         XCTAssertTrue(offered, "the image menu offers Save to Photos: \(app.buttons.allElementsBoundByIndex.map(\.label))")
         save.tap()
         for title in ["Allow Access to All Photos", "Allow", "OK"] {
-            let allow = springboard.buttons[title]
+            // iOS 27's prompt can list a title twice; any one of them answers it.
+            let allow = springboard.buttons[title].firstMatch
             if allow.waitForExistence(timeout: 3) { allow.tap(); break }
         }
         sleep(2)
@@ -101,14 +102,14 @@ final class LinkMenuTests: BrowserTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 5), "the background tab is in the row")
         XCTAssertEqual(card.label, "Later")
         XCTAssertEqual(app.buttons["tab-card-0"].label, "First")
-        sleep(1)
         keep("tab-row-with-background-tab")
     }
 
     // promise: #572
-    /// "Open in Incognito" opens the link in a new private tab and shows it; it stays out of the row.
+    /// "Open in Incognito" opens the link in a new private tab and shows it; it is in the row as a frosted card, no
+    /// picture of its page.
     func testALinkOpensInIncognito() {
-        launch(["-CraOpenURL", Self.pageLinking(to: "Private"), "-CraSearch", "NO"])
+        launch(["-CraOpenURL", Self.pageLinking(to: "Private"), "-CraSearch", "NO", "-CraReadCardTitles", "YES"])
         waitForPage("First")
         let link = app.webViews.links["Read later"]
         XCTAssertTrue(link.waitForExistence(timeout: 10))
@@ -120,13 +121,15 @@ final class LinkMenuTests: BrowserTestCase {
         app.buttons["bar-tabs"].tap()
         XCTAssertTrue(app.buttons["tab-card-0"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["tab-card-0"].label, "First")
-        XCTAssertFalse(app.buttons["tab-card-1"].exists, "the link's tab is incognito")
+        XCTAssertEqual(app.buttons["tab-card-1"].label, "Private", "the link's private tab is in the row")
+        XCTAssertTrue((app.buttons["tab-card-1"].value as? String ?? "").contains("frosted"), "with no picture of its page")
+        XCTAssertFalse((app.buttons["tab-card-0"].value as? String ?? "").contains("frosted"))
     }
 
     // promise: #572
     /// A private tab is the eyes in the search field away (Arc Search's incognito toggle), and a
     /// link on it opens privately too: no "Open in Incognito" (it is already), and its new tab
-    /// stays out of the row.
+    /// is a private card in the row, after the private page's own.
     func testAPrivateTabsLinksStayPrivate() {
         launch(["-CraOpenURL", Self.page("First"), "-CraSearch", "NO"])
         waitForPage("First")
@@ -144,12 +147,13 @@ final class LinkMenuTests: BrowserTestCase {
         app.buttons["bar-tabs"].tap()
         XCTAssertTrue(app.buttons["tab-card-0"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["tab-card-0"].label, "First")
-        XCTAssertFalse(app.buttons["tab-card-1"].exists, "the link's tab is incognito too")
+        XCTAssertEqual(app.buttons["tab-card-1"].label, "Secret")
+        XCTAssertEqual(app.buttons["tab-card-2"].label, "Hidden", "the link's tab, private too")
     }
 
     // promise: #572
-    /// From a private page, "Open in Background Tab" makes a private tab that waits, unseen, as a
-    /// card in the tab row while the private page is on screen; a tap opens it.
+    /// From a private page, "Open in Background Tab" makes a private tab, a card in the tab row after the private
+    /// page's own; a tap opens it.
     func testAPrivateBackgroundTabWaitsInTheRow() {
         launch(["-CraOpenURL", Self.page("First"), "-CraSearch", "NO"])
         waitForPage("First")
@@ -164,11 +168,11 @@ final class LinkMenuTests: BrowserTestCase {
         XCTAssertTrue(app.webViews.links["Secret"].exists, "the private page stays on screen")
         sleep(2)
         app.buttons["bar-tabs"].tap()
-        let card = app.buttons["tab-card-1"]
-        XCTAssertTrue(card.waitForExistence(timeout: 5), "the private background tab waits in the row")
+        let card = app.buttons["tab-card-2"]
+        XCTAssertTrue(card.waitForExistence(timeout: 5), "the private background tab is in the row")
         XCTAssertEqual(card.label, "Waiting")
         XCTAssertEqual(app.buttons["tab-card-0"].label, "First")
-        sleep(1)
+        XCTAssertEqual(app.buttons["tab-card-1"].label, "Secret")
         keep("tab-row-with-private-background-tab")
         card.tap()
         waitForPage("Waiting")
@@ -190,7 +194,6 @@ final class LinkMenuTests: BrowserTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         let value = field.value as? String ?? ""
         XCTAssertTrue(value.hasPrefix("data:text/html,") && value.contains("First"), "the page's address is in the field: \(value)")
-        sleep(1)
         keep("address-editing")
         // Selected, so what is typed replaces it.
         field.typeText(Self.page("Second") + "\n")

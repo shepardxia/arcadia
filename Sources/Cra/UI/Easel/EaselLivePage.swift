@@ -23,6 +23,8 @@ final class EaselLivePage {
 
     /// How often the card is redrawn from the page.
     static let interval: TimeInterval = 1
+    /// Live pages made this session, for cra://debug?easelLives=.
+    private(set) static var made = 0
     static let giveUp: TimeInterval = 30
 
     init?(capture: Easel.Capture, profilePath: String?, incognito: Bool) {
@@ -105,7 +107,7 @@ final class EaselLivePage {
         let s = restoredScroll
         let clip: [String: Any] = ["x": s.x + area.x, "y": s.y + area.y, "width": area.width, "height": area.height, "scale": 1]
         let previous = last
-        b.sendDevToolsMethod("Page.captureScreenshot", params: Self.json(["format": "png", "optimizeForSpeed": true, "clip": clip])) { [weak self] result, _ in
+        b.captureScreenshot(params: Self.json(["format": "png", "optimizeForSpeed": true, "clip": clip])) { [weak self] result, _ in
             // Decoding a page-sized PNG takes tens of milliseconds: off the main thread, and only
             // when the page looks different from last time.
             Self.decoder.async {

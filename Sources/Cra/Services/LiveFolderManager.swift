@@ -10,31 +10,98 @@ import Observation
 @MainActor
 @Observable
 final class LiveFolderManager {
-    static let shared = LiveFolderManager()
     @ObservationIgnored private weak var store: SidebarStore?
+
     /// Folders with a refresh in flight; their refresh button spins.
     private(set) var refreshing: Set<UUID> = []
+
     /// Groups (repositories, projects) in each folder's last results plus the hidden ones: the folder
     /// menu's list (Arc: "This list is generated based on your currently active pull requests.").
     private(set) var repositories: [UUID: [String]] = [:]
+
     /// Why each folder's last plugin call failed, also written to cra.log (and so to Export Diagnostics).
     private(set) var diagnostics: [UUID: String] = [:]
+
     /// Folders whose filters, profile or server changed while a refresh was out: they refresh again
     /// once it's back (its answer is for the old settings and is dropped).
     @ObservationIgnored private var pendingRefresh: Set<UUID> = []
+
     @ObservationIgnored private var timer: ScheduledWork?
+
     /// The last address each tab reported, to tell what a page came from.
     @ObservationIgnored private var lastURL: [UUID: String] = [:]
+
     /// A page on a folder's service loaded while it waits for a sign-in: refresh once pages have settled.
     @ObservationIgnored private var signInChecks: [UUID: DispatchWorkItem] = [:]
 
+    @ObservationIgnored private var checksCaches: [String: PullRequestChecksCache] = [:]
+}
+
+extension LiveFolderManager {
+    static let shared = LiveFolderManager()
+
+    static let checksChanged = Notification.Name("LiveFolderChecksChanged")
+
+    func pullRequestItem(for tab: UUID) -> LiveFolderPluginItem? {
+        guard let store, let url = store.item(tab)?.tab?.liveItemURL,
+              PullRequestPreview.identity(for: url) != nil,
+              let folder = store.liveFolder(containing: tab) else { return nil }
+        return folder.liveFolder?.plugin?.snapshot?.items.first { $0.url == url }
+    }
+
+    func checks(for item: LiveFolderPluginItem, tab: UUID) -> PullRequestChecks? {
+        let profile = store?.profilePath(item: tab) ?? ""
+        return checksCaches[profile]?.checks(for: .init(item))
+    }
+
+    func reservesChecksSlot(for item: LiveFolderPluginItem, tab: UUID) -> Bool {
+        let profile = store?.profilePath(item: tab) ?? ""
+        return checksCaches[profile]?.reservesSlot(for: .init(item)) ?? true
+    }
+
+    /// Best effort, entirely separate from refresh: no folder state or error is written.
+    func fetchChecks(for item: LiveFolderPluginItem, tab: UUID) {
+        guard let store, let folder = store.liveFolder(containing: tab), let configuration = folder.liveFolder?.plugin,
+              let context = store.liveRequestContext(folder.id),
+              LiveFolderPluginStore.shared.isEnabled(configuration.id),
+              let entry = LiveFolderPluginStore.shared.entries[configuration.id] else { return }
+        let profile = store.profilePath(item: tab)
+        let scope = profile ?? ""
+        let key = PullRequestChecksCache.Key(item)
+        if checksCaches[scope] == nil { checksCaches[scope] = PullRequestChecksCache() }
+        guard checksCaches[scope]!.begin(key) else { return }
+        Task {
+            var checks: PullRequestChecks?
+            do {
+                struct Input: Encodable {
+                    var url: String
+                    var revision: String?
+                    var settings: [String: String]
+                    var state: [String: String]
+                }
+                struct Output: Decodable { var checks: PullRequestChecks? }
+                let input = Input(url: item.url, revision: item.revision, settings: configuration.settings, state: configuration.state)
+                let data = try await LiveFolderPluginStore.shared.invoke(entry.package, method: "checks", input: JSONEncoder().encode(input),
+                    origins: configuration.sessionOrigins.map { try LiveFolderSessionOrigin($0) }, profile: profile,
+                    isCurrent: { store.liveRequestContext(folder.id) == context })
+                checks = try JSONDecoder().decode(Output.self, from: data).checks
+            } catch { checks = nil }
+            checksCaches[scope]?.finish(key, checks: checks)
+            CraLog.note("pull request checks: \(checks == nil ? "empty" : "loaded")")
+            NotificationCenter.default.post(name: Self.checksChanged, object: nil)
+        }
+    }
+
     /// Dia's github-live-folder-min-refresh-interval-seconds (120 in its flag cache, 27 Oct 2026).
     nonisolated static let refreshInterval: TimeInterval = 120
+
     /// Dia's github-live-folder-post-merge/-post-review-retention-seconds (120 each): an item
     /// that left the results stays this long before its tab goes.
     nonisolated static let retention: TimeInterval = 120
+
     /// Arc's requestedTooSoon: clicks on refresh closer together than this do nothing.
     static let minimumInterval: TimeInterval = 10
+
     /// A folder that failed or waits for a sign-in tries again this often (a Mac waking up has no
     /// network for a moment; an SSO session renews as soon as a GitHub page is opened).
     nonisolated static let retryInterval: TimeInterval = 30
@@ -65,17 +132,17 @@ final class LiveFolderManager {
     func refreshStale(olderThan age: TimeInterval = refreshInterval) {
         guard NSApp.isActive, LiveFolderPluginStore.shared.loaded, let store else { return }
         for folder in store.liveFolders {
-            let last = folder.liveFolder?.lastFetch ?? .distantPast
-            let failing = folder.liveFolder.map { $0.lastError != nil || Self.needsSignIn($0) } ?? false
-            if store.clock.now.timeIntervalSince(last) >= (failing ? min(age, Self.retryInterval) : age) { refresh(folder.id) }
+            guard let live = folder.liveFolder else { continue }
+            let defaultInterval = live.plugin.flatMap { LiveFolderPluginStore.shared.entries[$0.id]?.presentation.defaultRefreshInterval } ?? age
+            if live.isRefreshDue(now: store.clock.now, defaultInterval: defaultInterval, retryInterval: Self.retryInterval) {
+                refresh(folder.id)
+            }
         }
     }
 
     /// The service asked for a sign-in, or the plugin's last answer holds some items back until one
-    /// (GitHub: SSO for an organization).
-    nonisolated static func needsSignIn(_ live: LiveFolderData) -> Bool {
-        live.lastError == .notSignedIn || live.plugin?.snapshot?.warning != nil
-    }
+    /// (GitHub: SSO for an organization, unless its switch is off).
+    nonisolated static func needsSignIn(_ live: LiveFolderData) -> Bool { live.waitsForSignIn }
 
     private struct Migration: Decodable {
         var settings: [String: String]
@@ -194,6 +261,28 @@ final class LiveFolderManager {
                 repositories[id] = store.liveRepositories(id, fetched: snapshot.items.compactMap(\.group))
                 diagnostics[id] = nil
                 store.applyPluginResults(snapshot, to: id, context: context)
+                if let state = snapshot.state, state != configuration.state {
+                    var updated = configuration
+                    updated.state = state
+                    if let updatedContext = store.liveRequestContext(id) {
+                        try? await updateSignIn(&updated, entry: entry)
+                        if store.liveRequestContext(id) == updatedContext {
+                            store.updateLiveFolder(id) {
+                                $0.plugin?.signIn = updated.signIn
+                                $0.plugin?.signInWarning = updated.signInWarning
+                                $0.plugin?.emptyText = updated.emptyText
+                                $0.plugin?.failureText = updated.failureText
+                                $0.plugin?.failureURL = updated.failureURL
+                                $0.plugin?.instanceLabel = updated.instanceLabel
+                                $0.plugin?.detailLabel = updated.detailLabel
+                            }
+                        }
+                    }
+                }
+                if let title = snapshot.folderTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !title.isEmpty, store.item(id)?.title == entry.presentation.folderTitle {
+                    store.rename(id, to: title)
+                }
             } catch {
                 guard acceptsResponse(id, context: context) else { return }
                 note(error, folder: id)

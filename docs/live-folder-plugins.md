@@ -1,8 +1,8 @@
 # Live folder plugins
 
-Live folders use JavaScript providers and native sidebar rows. GitHub, GitLab, Jira and Azure DevOps ship in
-`resources/live-folder-plugins`; they use the same execution and presentation API as installed
-packages. Service-specific requests, parsing, filters, icons, labels and navigation triggers belong
+Live folders use JavaScript providers and native sidebar rows. GitHub, GitLab, Jira, Azure DevOps and
+RSS Feed ship in `resources/live-folder-plugins`; they use the same execution and presentation API as
+installed packages. Service-specific requests, parsing, filters, icons, labels and navigation triggers belong
 to the package. Cra owns tabs, persistence, scheduling, profile selection and permission checks.
 
 ## Installing a package
@@ -54,6 +54,19 @@ Arc's GitHub review requests do. Reviews requested from a team you're in aren't 
 by id only. Rows show the title and the author; **Repositories** groups them by `project/repository`, or by the
 repository alone when it has the project's name. Opening a page in the organization refreshes the folder 2 s later.
 
+## RSS Feed
+
+Add **Live Folders → RSS Feed…** (or **New RSS Live Folder** in the command bar) and enter either a
+direct feed address (including query-string feeds such as `https://example.com/?feed=rss2`) or a normal
+website URL whose HTML advertises `<link rel="alternate" type="application/rss+xml">` or
+`application/atom+xml` on the same origin. Cra parses RSS 2.0, RSS 1.0/RDF and Atom feeds, decodes CDATA
+and HTML entities, resolves relative item URLs, and renames newly created folders to the feed’s `<title>`.
+
+New RSS folders default to a 15-minute **Fetch Interval** (`5 minutes` to `8 hours` in the folder menu),
+**Item Limit** (`5`, `10`, `25` or `50 items`), and **Time Range** (`Last 24 hours`, `Last 7 days`,
+`Last 30 days` or `All time`). Lowering **Item Limit** or narrowing **Time Range** trims excluded items
+immediately without waiting for the 120 s retention window.
+
 ## Saved folders
 
 A folder from GitHub or GitLab keeps `liveFolder` in `sidebar.json`, with the plugin’s
@@ -103,6 +116,7 @@ imports, filesystem access and browser globals are not exposed. Promise results 
 | `describe()` | Empty object | Native presentation description |
 | `refresh(input)` | `settings`, `filters`, `state`, `groups`, session grants and cached metadata | Complete snapshot |
 | `signIn(input)` | Folder configuration | Sign-in action and instance-specific strings |
+| `checks(input)` (optional) | `url`, `revision`, `settings`, `state` | Hover-card `{checks: {passed, failed, pending, skipped, failing}}`, or `{}` |
 | `pageChanged(input)` | `url`, `previousURL`, `settings`, `state` | `{state, refreshAfter, checkSignIn}` |
 
 `pageChanged` runs only when a tab in the folder’s profile moves to or from one of the folder’s
@@ -110,15 +124,29 @@ session origins; other addresses never start the helper. `checkSignIn` refreshes
 for a sign-in 2 s after such pages stop loading (at most once per 10 s).
 
 `describe()` returns `folderTitle`, `menuTitle`, `icon`, `filters` and `statusMessages`. Each filter
-has `id`, `title` and `enabledByDefault`. Optional `groups: {title, description}` controls the group
-exclusion submenu. Optional `setup` has `key`, `title`, `message`, `placeholder`, `defaultValue`,
-`invalidTitle` and `invalidMessage`; the native address dialog retains Cra’s normal layout.
+has `id`, `title` and `enabledByDefault`. Optional `optionGroups` defines exclusive radio-style submenus
+(`id`, `title`, and `choices` of `{id, title, enabledByDefault}`) stored in `settings[group.id]`.
+Optional `defaultRefreshInterval` and `refreshIntervals` (seconds) configure a per-folder **Fetch Interval**
+submenu. Optional `groups: {title, description}` controls the group exclusion submenu. Optional `setup` has
+`key`, `title`, `message`, `placeholder`, `defaultValue`, `invalidTitle`, `invalidMessage` and optional
+`allowQuery`; the native address dialog retains Cra’s normal layout.
+Optional `signInSwitch: {title, item, note}` adds a submenu (GitHub: Arc's **Single Sign-On**) with
+the `note` and one ticked row (**Required**). Unticking it stores `settings.signInRequired = "false"`:
+Cra then ignores the snapshot's `warning` and `actions` (no key, no sign-in rows, no 30-second retries),
+and the plug-in should stop reporting them. Cra shows the submenu only while a snapshot has a warning or
+actions, or while the switch is off (#1279).
 
 `signIn()` returns `title`, `url` and `warning`. Optional `emptyText`, `failureText`, `failureURL`,
 `instanceLabel` and `detailLabel` supply the folder’s empty/error rows and instance menu labels.
 
-A snapshot contains `items`, `actions` and `preservedGroups`. Each item has a unique `id` and `url`,
-`title`, optional `subtitle`, `group` and `createdAt` (Unix seconds). Actions have `title` and `url`;
+A snapshot contains `items`, `actions` and `preservedGroups`, plus optional `state` (persisted on
+success) and `folderTitle` (used when the folder still has its default title). Each item has a unique `id` and `url`,
+`title`, optional `subtitle`, `group`, `createdAt` and `updatedAt` (Unix seconds), `revision`
+(the head commit), and `details: {draft?, commentCount?, labels?: [{name, color?}], tasks?: {done, total}}`.
+The new fields decode independently and fail soft: wrong types are omitted, negative counts and
+`done > total` drop that part, and labels with no nonempty name are dropped. A malformed details
+object never fails the snapshot or sidebar file. Old snapshots need none of these keys.
+Actions have `title` and `url`;
 optional `actionMessage` and `warning` describe additional sign-in requirements; while a snapshot has a
 `warning`, the folder row shows a key (Arc's single sign-on glyph) with it as the tip, and a click opens
 the first action. A sign-in or refresh error shows a warning triangle instead and wins over it. `preservedGroups`
@@ -167,3 +195,19 @@ migration (`Tests/LiveFolderProviderTests.swift`). The store harness checks nati
 The helper uses an explicit `(deny default)` profile: macOS terminates binaries built with SDK 27 or
 newer that select a legacy named profile such as `pure-computation` (see `sandbox_init(3)`).
 The dev build uses `build/CraDev.app` and `build/dev-data` by default.
+
+## Pull request hover checks
+
+`checks({url, revision, settings, state})` is optional and used only on hover of a live PR row.
+The GitHub plugin makes one GET to `<url>/checks` with the same JSON headers as refresh, through
+`cra.session.fetch` and the folder's exact session origins and profile. It reads labelled job SVGs
+and the names in `a.SideNav-subItem` from the JSON-wrapped HTML, excluding suite headings.
+Unknown job icons, sign-in/SSO, non-2xx and malformed answers return `{}`. Failed names are in
+page order, limited to three. Skipped jobs are separate from passed/failed/pending totals.
+
+The app invokes this method off the main thread through the usual plugin host. Missing methods
+(`Unknown plugin method`) and every other error mean no checks, without changing folder state,
+items, alerts or `lastError`. Snapshot content shows first and the card updates in place.
+A per-run, in-memory cache (separate per profile) fetches once per URL and revision, falling back
+to updatedAt without a revision; even an empty or failed answer finishes that key. It is never
+persisted and refresh does not request checks.

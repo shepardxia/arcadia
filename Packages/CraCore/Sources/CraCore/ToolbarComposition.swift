@@ -20,15 +20,55 @@ import Foundation
 public struct ToolbarComposition: Equatable, Sendable {
     public enum Kind: Equatable, Sendable { case noTab, emptyPane, normal, developer }
 
+    /// What an empty pane's bar reads (`noTab`, `emptyPane`), centred, in 13 pt. Arc sets it in medium, as it does the
+    /// sidebar's "Search..." (`SidebarAddressField.textIsMedium`, PR #1451, measured on Arc's bar).
+    public static let placeholder = "Search or Enter URL…"
+    public static let placeholderIsMedium = true
+
+    /// The bar's ← → and ↻ are 15.5 pt medium, where Cra drew them 15 pt regular: 16 pt semibold read a little too big
+    /// and too bold, and 17 pt heavy much too bold (Victor's eye on 9 Dec 2026, #1400). The sidebar's header draws its
+    /// ← → ↻ the same; the toggle stays regular, already as heavy as Arc's, and so does the site's lock.
+    public static let navigationGlyphPointSize: Double = 15.5
+    /// A narrow sidebar's ← → ••• shrink with their 28 pt boxes, as Arc's do: on Victor's capture of both (9 Dec 2026,
+    /// #1400) Arc's ← is 57 px wide beside the toggle and 50 px in the narrowest sidebar, 0.88 of it.
+    public static let narrowNavigationGlyphPointSize: Double = 13.5
+    public static let navigationGlyphWeight: GlyphWeight = .medium
+    /// A narrow sidebar's arrows are semibold, where its regular views keep them medium: bold read too heavy on them
+    /// (Victor's eye, 9 Dec 2026, #1400). Its ••• take bold.
+    public static let narrowNavigationGlyphWeight: GlyphWeight = .semibold
+    public static let narrowMoreGlyphWeight: GlyphWeight = .bold
+
+    /// An SF Symbol weight, so the app decides the drawing from CraCore without importing AppKit.
+    public enum GlyphWeight: String, Equatable, Sendable { case regular, medium, semibold, bold, heavy }
+
+    /// Reader (#1202, not in Arc): its button while the page has an article (ReaderArticle.offersReader), filled
+    /// while Reader is open, and only with Settings' "Show the Reader button" on (#1253).
+    public enum ReaderButton: Equatable, Sendable {
+        case none, offered, open
+
+        var item: Item? { self == .none ? nil : .reader(open: self == .open) }
+
+        /// The button only with Settings ▸ General ▸ "Show the Reader button" on (#1253), off by default.
+        public func shown(_ setting: Bool) -> ReaderButton { setting ? self : .none }
+    }
+
     public enum Item: Equatable, Sendable {
         case toggleSidebar
+        /// Reader's button (ReaderButton): after the Extensions button and the pinned extensions, before Split View (#1253).
+        case reader(open: Bool)
         case back(enabled: Bool)
         case forward(enabled: Bool)
         /// An ✕ while the page loads.
         case reload(loading: Bool, enabled: Bool)
         case copyURL
+        /// A rule between the developer bar's groups: the first after Copy, the second before Console.
         case divider
-        case portraitCapture, capture, captureDivider
+        /// The developer bar's Capture Window (Arc's picture glyph): Capture in Portrait Mode (#1295).
+        case captureWindow
+        /// The developer bar's Capture (Arc's camera): Capture… (⇧⌘2).
+        case capture
+        case secondDivider
+        case portraitCapture, captureDivider
         case console
         case network
         case inspect
@@ -54,9 +94,10 @@ public struct ToolbarComposition: Equatable, Sendable {
     /// `hovered`: the pointer is over this bar, which reveals an unfocused pane's controls.
     /// `translatable`: the page offers translation (PageTranslation.offersTranslation).
     /// `blockedPopups`: Chromium holds back pop-ups the page opened (BlockedPopups.waiting).
+    /// `reader`: Reader's button (#1202).
     public init(kind: Kind, inSplit: Bool, sidebarVisible: Bool, sidebarSide: SidebarSide = .left, focusedPane: Bool,
                 hovered: Bool = false, canGoBack: Bool, canGoForward: Bool, isLoading: Bool, pinnedExtensions: [String],
-                translatable: Bool = false, blockedPopups: Bool = false) {
+                translatable: Bool = false, blockedPopups: Bool = false, reader: ReaderButton = .none) {
         // Arc's essential controls only: a split pane that neither has the focus nor the pointer.
         let essentialOnly = inSplit && !focusedPane && !hovered
         // Never in a split pane or an empty one.
@@ -82,6 +123,8 @@ public struct ToolbarComposition: Equatable, Sendable {
             if translatable, kind == .normal || kind == .developer { right.append(.translate) }
             let pins = pinnedExtensions.map(Item.pinnedExtension)
             right += kind == .developer ? [.extensions] + pins : pins + [.extensions]
+            // Reader, Cra's own: between the Extensions button and Split View (#1253), so Arc's buttons keep their places.
+            if let item = reader.item, kind == .normal || kind == .developer { right.append(item) }
             if !inSplit { right.append(.addSplit) }
         }
         reloadMenu = left.contains { if case .reload(_, true) = $0 { true } else { false } }
@@ -95,8 +138,9 @@ public struct ToolbarComposition: Equatable, Sendable {
     /// The sidebar's URL field while the toolbar is hidden, shown on hover over the header: the
     /// pinned extensions while they leave the address its room (else they go in the grid over the
     /// favorites), Copy Link, then the Site Control Center's sliders (Arc 1.171, GitHub #226).
-    public static func urlFieldAccessories(pinnedExtensions: [String], fieldWidth: CGFloat) -> [Item] {
+    /// Reader's button (#1202, not in Arc) comes last while the page has an article (#1253).
+    public static func urlFieldAccessories(pinnedExtensions: [String], fieldWidth: CGFloat, reader: ReaderButton = .none) -> [Item] {
         let pins = PinnedExtensionGrid.fitsInURLField(count: pinnedExtensions.count, fieldWidth: fieldWidth) ? pinnedExtensions : []
-        return pins.map(Item.pinnedExtension) + [.copyURL, .extensions]
+        return pins.map(Item.pinnedExtension) + [.copyURL, .extensions] + (reader.item.map { [$0] } ?? [])
     }
 }

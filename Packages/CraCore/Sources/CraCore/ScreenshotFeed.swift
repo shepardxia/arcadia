@@ -41,15 +41,14 @@ public enum ScreenshotFeed {
         guard enabled else { return [] }
         let downloaded = Set(downloads.map(\.path))
         var seen = Set<String>()
-        return shots
-            .filter { shot in
+        let recent = shots.filter { shot in
                 let name = (shot.path as NSString).lastPathComponent
                 let age = now.timeIntervalSince(shot.date)
                 return (extensions.contains((name as NSString).pathExtension.lowercased()) || MediaLibrary.isMedia(shot.path)) && !name.hasPrefix(".")
                     && age >= -60 && age <= window && !hidden.contains(shot.path) && !downloaded.contains(shot.path)
                     && seen.insert(shot.path).inserted
             }
-            .sorted { $0.date != $1.date ? $0.date < $1.date : $0.path < $1.path }
+        return recent.sorted { $0.date != $1.date ? $0.date < $1.date : $0.path < $1.path }
             .map { DownloadList.Entry(id: id(for: $0.path), path: $0.path, date: $0.date) }
     }
 

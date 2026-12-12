@@ -10,6 +10,84 @@ import SwiftUI
 @MainActor
 @Observable
 final class TabSwitcher {
+    private(set) var items: [Item] = []
+
+    var selectedIndex = 0
+
+    private(set) var isOpen = false
+
+    /// The space's selection colour and appearance, set before opening.
+    var highlight: Color = .clear
+
+    var isDark = true
+
+    var palette: SpacePalette?
+
+    @ObservationIgnored var onShow: () -> Void = {}
+
+    @ObservationIgnored var onHide: () -> Void = {}
+    @ObservationIgnored var onCommit: (Item) -> Void = { _ in }
+
+
+    /// The direction a key press cycles in when it is one of the switcher's own shortcuts.
+    @ObservationIgnored var direction: (NSEvent) -> Int? = { _ in nil }
+
+    @ObservationIgnored private var hold: NSEvent.ModifierFlags = []
+
+    @ObservationIgnored private var monitor: Any?
+
+    @ObservationIgnored private var showWork: DispatchWorkItem?
+
+    @ObservationIgnored private var pointerAtShow: NSPoint?
+
+    @ObservationIgnored private var deactivationObserver: NSObjectProtocol?
+
+    init() {
+        deactivationObserver = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.cancel() }
+        }
+    }
+
+    deinit {
+        if let deactivationObserver { NotificationCenter.default.removeObserver(deactivationObserver) }
+    }
+
+    /// A closed card leaves the list without disturbing the current keyboard selection.
+    func removeClosedCards(isTabOpen: (UUID) -> Bool) {
+        guard isOpen else { return }
+        var remaining: [Item] = []
+        var selection: Int?
+        var changed = false
+        for (index, item) in items.enumerated() {
+            var card = item
+            if item.panes.isEmpty {
+                guard isTabOpen(item.id) else { changed = true; continue }
+            } else {
+                let panes = item.panes.filter { isTabOpen($0.id) }
+                guard let first = panes.first else { changed = true; continue }
+                if panes.count != item.panes.count {
+                    changed = true
+                    let active = panes.first { $0.id == item.id } ?? first
+                    var arrangement = item.arrangement
+                    let kept = Set(panes.map(\.id))
+                    for i in item.panes.indices.reversed() where !kept.contains(item.panes[i].id) {
+                        arrangement = arrangement?.removing(i)
+                    }
+                    card = Item(id: active.id, title: active.title, iconKey: active.iconKey, snapshot: active.snapshot,
+                                space: item.space, panes: panes.count == 1 ? [] : panes, arrangement: arrangement, orientation: arrangement?.axis ?? item.orientation)
+                }
+            }
+            if index == selectedIndex { selection = remaining.count }
+            remaining.append(card)
+        }
+        guard changed else { return }
+        guard !remaining.isEmpty else { cancel(); return }
+        selectedIndex = selection ?? min(selectedIndex, remaining.count - 1)
+        items = remaining
+    }
+}
+
+extension TabSwitcher {
     struct Item: Identifiable {
         /// The tab picking the card goes to (a split's pane on screen or used last).
         let id: UUID
@@ -39,46 +117,15 @@ final class TabSwitcher {
         var icon: NSImage?
     }
 
-    private(set) var items: [Item] = []
-    var selectedIndex = 0
-    private(set) var isOpen = false
-    /// The space's selection colour and appearance, set before opening.
-    var highlight: Color = .clear
-    var isDark = true
-    var palette: SpacePalette?
-
-    @ObservationIgnored var onShow: () -> Void = {}
-    @ObservationIgnored var onHide: () -> Void = {}
-    @ObservationIgnored var onCommit: (Item) -> Void = { _ in }
-    /// The direction a key press cycles in when it is one of the switcher's own shortcuts.
-    @ObservationIgnored var direction: (NSEvent) -> Int? = { _ in nil }
-
-    @ObservationIgnored private var hold: NSEvent.ModifierFlags = []
-    @ObservationIgnored private var monitor: Any?
-    @ObservationIgnored private var showWork: DispatchWorkItem?
-    @ObservationIgnored private var pointerAtShow: NSPoint?
-
-    @ObservationIgnored private var deactivationObserver: NSObjectProtocol?
-
-    init() {
-        deactivationObserver = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.cancel() }
-        }
-    }
-
-    deinit {
-        if let deactivationObserver { NotificationCenter.default.removeObserver(deactivationObserver) }
-    }
-
     /// The switcher's shortcut (⌃Tab forward, ⌃⇧Tab back). The first press opens it on the
     /// next (or last) card; the shortcut's modifiers are what holds it open.
-    func cycle(_ delta: Int, event: NSEvent?, items make: () -> [Item]) {
+    func cycle(_ delta: Int, current: UUID?, event: NSEvent?, items make: () -> [Item]) {
         if isOpen { move(delta); return }
         let list = make()
         // Arc 1.171 shows the switcher with one open tab too (its only card); with none, nothing.
         guard !list.isEmpty else { return }
         items = list
-        selectedIndex = list.count == 1 ? 0 : delta > 0 ? 1 : list.count - 1
+        selectedIndex = delta > 0 ? (list[0].id == current ? 1 % list.count : 0) : list.count - 1
         isOpen = true
         // From a menu or the command bar nothing is held: switch straight away.
         let pressed = event.flatMap { $0.type == .keyDown ? $0.modifierFlags : nil } ?? []
@@ -138,40 +185,6 @@ final class TabSwitcher {
     func click(_ index: Int) {
         selectedIndex = index
         commit()
-    }
-
-    /// A closed card leaves the list without disturbing the current keyboard selection.
-    func removeClosedCards(isTabOpen: (UUID) -> Bool) {
-        guard isOpen else { return }
-        var remaining: [Item] = []
-        var selection: Int?
-        var changed = false
-        for (index, item) in items.enumerated() {
-            var card = item
-            if item.panes.isEmpty {
-                guard isTabOpen(item.id) else { changed = true; continue }
-            } else {
-                let panes = item.panes.filter { isTabOpen($0.id) }
-                guard let first = panes.first else { changed = true; continue }
-                if panes.count != item.panes.count {
-                    changed = true
-                    let active = panes.first { $0.id == item.id } ?? first
-                    var arrangement = item.arrangement
-                    let kept = Set(panes.map(\.id))
-                    for i in item.panes.indices.reversed() where !kept.contains(item.panes[i].id) {
-                        arrangement = arrangement?.removing(i)
-                    }
-                    card = Item(id: active.id, title: active.title, iconKey: active.iconKey, snapshot: active.snapshot,
-                                space: item.space, panes: panes.count == 1 ? [] : panes, arrangement: arrangement, orientation: arrangement?.axis ?? item.orientation)
-                }
-            }
-            if index == selectedIndex { selection = remaining.count }
-            remaining.append(card)
-        }
-        guard changed else { return }
-        guard !remaining.isEmpty else { cancel(); return }
-        selectedIndex = selection ?? min(selectedIndex, remaining.count - 1)
-        items = remaining
     }
 
     func updateSnapshot(_ id: UUID, _ image: NSImage?) {

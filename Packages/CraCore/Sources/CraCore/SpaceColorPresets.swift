@@ -228,9 +228,25 @@ public enum SpaceColorWheel {
     /// top: centre and radius), else the main one (0), which then comes to the press, as Arc's pad does.
     /// Each knob had a drag of its own over the pad's, and a knob just placed often wouldn't move.
     public static func grabbedKnob(at point: CGPoint, knobs: [(centre: CGPoint, radius: CGFloat)]) -> Int {
+        knobUnder(point, knobs: knobs) ?? 0
+    }
+
+    /// The topmost knob under `point`, nil off every knob.
+    public static func knobUnder(_ point: CGPoint, knobs: [(centre: CGPoint, radius: CGFloat)]) -> Int? {
         knobs.indices.reversed().first { i in
             hypot(point.x - knobs[i].centre.x, point.y - knobs[i].centre.y) <= knobs[i].radius
-        } ?? 0
+        }
+    }
+
+    /// How far the pointer goes from a press on a knob before the colours move, in points.
+    public static let pressSlop = 3.0
+
+    /// Whether a press at `start`, now at `point`, moves the pad's colours yet (#1330). A press on the empty pad
+    /// brings the main knob to it at once (#754). A press on a knob only takes it, as in Arc's editor, until the
+    /// pointer moves: placing the knob under a press a few points off its centre turned the whole set, and on a pad
+    /// whose colours aren't where the wheel puts them (an Arc import's) a click on a small dot moved the big one.
+    public static func pressMoves(onKnob: Bool, from start: CGPoint, to point: CGPoint) -> Bool {
+        !onKnob || hypot(point.x - start.x, point.y - start.y) >= pressSlop
     }
 
     public typealias Stop = SpaceThemeBackdrop.Stop
@@ -255,21 +271,78 @@ public enum SpaceColorWheel {
         return turns.map { padStop(hue: primary + $0, saturation: saturation, brightness: brightness) }
     }
 
+    static func set(hue: Double, saturation: Double, brightness: Double, count: Int, wheel: Wheel) -> [String] {
+        offsets(wheel, count: max(1, count)).map { padHex(hue: hue + $0, saturation: saturation, brightness: brightness) }
+    }
+
     public static func placed(_ key: [String], handle: Int, hue: Double, saturation: Double, wheel: Wheel) -> [String] {
         placing(stops: key.compactMap(Stop.init(hex:)), handle: handle, hue: hue, saturation: saturation, wheel: wheel).map(\.hex)
     }
 
-    public static func adding(to key: [String], wheel: Wheel) -> (key: [String], wheel: Wheel) {
-        guard canAdd(key), let first = key.first else { return (key, wheel) }
-        let next: Wheel = key.count == 1 ? .complimentary : wheel
-        let stops = resized(stops: key.compactMap(Stop.init(hex:)), count: key.count + 1, wheel: next)
-        return ([first] + stops.dropFirst().map(\.hex), next)
+    /// Where the pointer put the pad's first colour: its Display P3 hue (degrees), saturation and
+    /// brightness. The saved hex can't always hold it (#1196): near the centre most full colours are
+    /// past sRGB and come back from the hex clipped, at another hue and paler.
+    public struct Place: Equatable, Sendable {
+        public var hue: Double
+        public var saturation: Double
+        public var brightness: Double
+        public init(hue: Double, saturation: Double, brightness: Double) {
+            self.hue = hue; self.saturation = saturation; self.brightness = brightness
+        }
     }
 
-    public static func removing(from key: [String], wheel: Wheel) -> [String] {
-        guard key.count > 1, let first = key.first else { return [] }
-        let stops = resized(stops: key.compactMap(Stop.init(hex:)), count: key.count - 1, wheel: wheel)
-        return [first] + stops.dropFirst().map(\.hex)
+    /// `held` while the first colour is still the one it gives, else nil: a swatch, + on another
+    /// colour or an editor opened on a saved theme starts again from the hex.
+    static func holds(_ key: [String], _ held: Place?) -> Place? {
+        guard let held, let first = key.first,
+              padHex(hue: held.hue, saturation: held.saturation, brightness: held.brightness) == first else { return nil }
+        return held
+    }
+
+    /// The first colour's place: the held one, else read from its hex.
+    static func place(of first: String, _ key: [String], held: Place?) -> Place {
+        if let h = holds(key, held) { return h }
+        let p = padHSB(first)
+        return Place(hue: p.hue, saturation: p.saturation, brightness: p.brightness)
+    }
+
+    /// Where the pad draws its knobs, first colour first: each one's angle (its P3 hue, degrees) and
+    /// distance from the centre (points).
+    public static func knobs(_ key: [String], wheel: Wheel, held: Place?) -> [(hue: Double, distance: Double)] {
+        guard let h = holds(key, held) else { return key.prefix(3).map { (padHSB($0).hue, padDistance($0)) } }
+        let distance = (1 - min(1, h.saturation)) * padFade
+        return offsets(wheel, count: key.count).map { (h.hue + $0, distance) }
+    }
+
+    /// A drag of handle `handle` to `hue` and `saturation`: the colours, as `placed`, and where the
+    /// drag put the first one, which the next frame of the drag goes on from.
+    public static func dragged(_ key: [String], handle: Int, hue: Double, saturation: Double, wheel: Wheel,
+                               held: Place?) -> (key: [String], held: Place) {
+        let brightness = holds(key, held)?.brightness ?? key.first.map { first in
+            let b = padHSB(first).brightness
+            return isGreyscale(first) ? max(b, darkestDrag) : b
+        } ?? padBrightness
+        let count = max(1, key.count)
+        let turn = offsets(wheel, count: count)[min(max(0, handle), count - 1)]
+        return (set(hue: hue - turn, saturation: saturation, brightness: brightness, count: count, wheel: wheel),
+                Place(hue: hue - turn, saturation: saturation, brightness: brightness))
+    }
+
+    /// The pad after +: one colour more on the wheel, from the first one's hue, saturation and
+    /// brightness (a dark colour gets dark companions, #455). + on one colour turns to the
+    /// complimentary wheel whatever page the colour came from, as Arc's does; + on two keeps the
+    /// wheel. Unchanged when + is off.
+    public static func adding(to key: [String], wheel: Wheel, held: Place? = nil) -> (key: [String], wheel: Wheel) {
+        guard canAdd(key), let first = key.first else { return (key, wheel) }
+        let w = key.count == 1 ? Wheel.complimentary : wheel
+        let p = place(of: first, key, held: held)
+        return ([first] + set(hue: p.hue, saturation: p.saturation, brightness: p.brightness, count: key.count + 1, wheel: w).dropFirst(), w)
+    }
+
+    public static func removing(from key: [String], wheel: Wheel, held: Place? = nil) -> [String] {
+        guard let first = key.first, key.count > 1 else { return [] }
+        let p = place(of: first, key, held: held)
+        return [first] + set(hue: p.hue, saturation: p.saturation, brightness: p.brightness, count: key.count - 1, wheel: wheel).dropFirst()
     }
 
     public static func padHSB(_ hex: String) -> (hue: Double, saturation: Double, brightness: Double) {
@@ -357,5 +430,22 @@ public enum SpaceColorWheel {
     private static func hex(r: Double, g: Double, b: Double) -> String {
         func byte(_ v: Double) -> Int { Int((max(0, min(1, v)) * 255).rounded()) }
         return String(format: "#%02X%02X%02X", byte(r), byte(g), byte(b))
+    }
+}
+
+/// The theme editor's pad: its colours, first one first, and the wheel + , − and a drag place them on.
+public struct ThemePad: Equatable, Sendable {
+    public var key: [String]
+    public var wheel: SpaceThemeWheel
+    public init(key: [String], wheel: SpaceThemeWheel) { self.key = key; self.wheel = wheel }
+}
+
+public extension SpaceTheme {
+    /// What the theme editor's pad opens with: the colours the theme was built from on their wheel. A theme
+    /// without them (a preset, an import, a space from before 0.1.53) puts its own colours there, one handle for
+    /// a flat fill, which stores its colour twice.
+    var pad: ThemePad {
+        let key = self.key ?? (solid || Set(colors).count == 1 ? Array(colors.prefix(1)) : colors)
+        return ThemePad(key: key, wheel: wheel ?? SpaceColorPresets.wheel(of: key))
     }
 }

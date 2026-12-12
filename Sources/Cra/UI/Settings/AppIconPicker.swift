@@ -11,6 +11,7 @@ struct IconPane: View {
     var body: some View {
         let options = additional ? AppIconManager.additionalPresets : AppIconManager.presets
         SettingsCardPane {
+            // The preview beside the two rows that make it, so the whole pane fits Settings' window without scrolling.
             SettingsCard {
                 ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
                     if index > 0 { divider }
@@ -44,8 +45,30 @@ struct IconPane: View {
         }
     }
 
-    private var divider: some View {
-        SettingsCardDivider().padding(.horizontal, 30)
+    private func preview(_ current: String, parts: (mark: String, background: String)?) -> some View {
+        let name = AppIconManager.name(of: current) ?? AppIconManager.name(of: AppIconManager.defaultID) ?? ""
+        let detail: String = if let parts,
+            let mark = AppIconComposition.marks.first(where: { $0.id == parts.mark }),
+            let background = AppIconComposition.backgrounds.first(where: { $0.id == parts.background }) {
+            "\(mark.name) mark on \(background.name)"
+        } else if current == AppIconManager.customID {
+            "An image of your own"
+        } else {
+            "Ready-made"
+        }
+        return VStack(spacing: 2) {
+            IconArt(image: icons.dockLook(for: current), canvas: previewCanvas)
+            Text("CURRENT ICON").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.settingsBlue)
+            Text(name).font(.system(size: 14, weight: .semibold))
+            Text(detail).font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        .multilineTextAlignment(.center)
+        .lineLimit(2)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 8)
+        .frame(width: previewWidth)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Current icon: \(name), \(detail)")
     }
 
     private func chooseImage() {
@@ -67,14 +90,155 @@ struct IconPane: View {
             self.error = "“\(url.lastPathComponent)” isn’t an image Arcadia can read."
         }
     }
+
+    private var divider: some View {
+        SettingsCardDivider().padding(.horizontal, 30)
+    }
 }
 
-/// The icon on its row: the images carry Apple's grid margin around the tile, as in the Dock.
-private let iconRowSize: CGFloat = 64
-private let iconRowCanvas = iconRowSize / AppIconManager.gridBody
-private let iconRowCorner = iconRowSize * 14.3 / 64
+/// Every picture carries Apple's grid margin round the tile, as in the Dock, so a size here is the whole canvas and the
+/// tile is gridBody of it, as Finder's and the Dock's icon sizes are.
+private let previewCanvas: CGFloat = 112
+private let previewWidth: CGFloat = 164
+/// Eight ready-made tiles fit a card's 556 pt at this width.
+private let tileCanvas: CGFloat = 56
+private let tileWidth: CGFloat = 66
 
-/// One row of the list: the radio, the 64 pt icon, its name (14 pt semibold) and "CURRENT ICON" under the chosen one.
+/// An icon at a canvas size, or a dashed tile with a plus where there is no picture (the user's own, not chosen yet).
+private struct IconArt: View {
+    let image: NSImage?
+    let canvas: CGFloat
+
+    var body: some View {
+        let tile = canvas * AppIconManager.gridBody
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+            } else {
+                RoundedRectangle(cornerRadius: tile * 14.3 / 64, style: .continuous)
+                    .strokeBorder(Color.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                    .overlay(Image(systemName: "plus").font(.system(size: tile * 0.28, weight: .medium)).foregroundStyle(.secondary))
+                    .frame(width: tile, height: tile)
+            }
+        }
+        .frame(width: canvas, height: canvas)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A card's tiles, from the left and onto a new line when the next doesn't fit: every tile shows, where a row scrolling
+/// sideways hid the backgrounds past the card's edge with nothing to say there were more (PR #1410).
+private struct IconTileRow<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        TileFlow { content }
+            .padding(.horizontal, 8)
+            .padding(.top, 4)
+            .padding(.bottom, 10)
+    }
+}
+
+/// Lays its tiles out left to right, wrapping at the width it is offered, 8 pt between lines.
+private struct TileFlow: Layout {
+    private let lineSpacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let frames = place(subviews, width: proposal.width ?? .infinity)
+        return CGSize(width: frames.map(\.maxX).max() ?? 0, height: frames.map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (subview, frame) in zip(subviews, place(subviews, width: bounds.width)) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: .unspecified)
+        }
+    }
+
+    private func place(_ subviews: Subviews, width: CGFloat) -> [CGRect] {
+        var frames: [CGRect] = [], x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > width {
+                x = 0
+                y += lineHeight + lineSpacing
+                lineHeight = 0
+            }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            x += size.width
+            lineHeight = max(lineHeight, size.height)
+        }
+        return frames
+    }
+}
+
+/// For cra://debug?settingsIconTiles=<label>: how many mark, background and ready-made tiles Settings ▸ Icon lays out,
+/// and how many lie past the edge of the Settings window, where nobody can see or click them (PR #1410). Each tile
+/// records its frame in the window as it is laid out, before any scroll view clips it.
+@MainActor
+enum AppIconPickerLayout {
+    static var tiles: [String: CGRect] = [:]
+
+    static func readout(_ label: String, window: NSWindow?) -> String {
+        guard let size = window?.contentView?.bounds.size else { return "settings icon tiles \(label): no window" }
+        let shown = CGRect(origin: .zero, size: size)
+        func count(_ suffix: String) -> Int { tiles.keys.filter { $0.hasSuffix(suffix) }.count }
+        let outside = tiles.values.filter { !shown.contains($0) }.count
+        return "settings icon tiles \(label): marks=\(count(" mark")) backgrounds=\(count(" background")) "
+            + "ready-made=\(count(" app icon")) outside=\(outside)"
+    }
+}
+
+/// An icon at the tiles' size with the ring in Settings' blue round it when it is the one in use.
+private struct PickableIconArt: View {
+    let image: NSImage?
+    let selected: Bool
+
+    var body: some View {
+        let tile = tileCanvas * AppIconManager.gridBody
+        IconArt(image: image, canvas: tileCanvas)
+            .overlay {
+                RoundedRectangle(cornerRadius: tile * 14.3 / 64 + 4, style: .continuous)
+                    .strokeBorder(Color.settingsBlue, lineWidth: 2.5)
+                    .frame(width: tile + 9, height: tile + 9)
+                    .opacity(selected ? 1 : 0)
+            }
+    }
+}
+
+/// One icon to pick: the picture, a ring in Settings' blue round the chosen one's tile, its name under it.
+private struct IconTile: View {
+    let name: String
+    let label: String
+    let image: NSImage?
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                PickableIconArt(image: image, selected: selected)
+                Text(name)
+                    .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Color.settingsBlue : Color.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    // "Fluted Glass" is a tile wide: a gap keeps it off its neighbour's name.
+                    .frame(width: tileWidth - 8)
+            }
+            .frame(width: tileWidth)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { AppIconPickerLayout.tiles[label] = $0 }
+        .onDisappear { AppIconPickerLayout.tiles[label] = nil }
+        .help(name)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// The user's own icon as a row: its picture where the rows above have their first tile, ringed like a tile when it's
+/// in use, its name (14 pt semibold) with "CURRENT ICON" under it, then its buttons.
 private struct IconRow<Trailing: View>: View {
     let name: String
     var credit: String? = nil
@@ -87,8 +251,8 @@ private struct IconRow<Trailing: View>: View {
         HStack(spacing: 0) {
             Button(action: action) {
                 HStack(spacing: 0) {
-                    radio.padding(.leading, 16)
-                    icon.frame(width: iconRowCanvas, height: iconRowCanvas).frame(width: iconRowSize, height: iconRowSize).padding(.leading, 20)
+                    // IconTileRow's inset, and a tile's art centred in its width.
+                    PickableIconArt(image: image, selected: selected).padding(.leading, 8 + (tileWidth - tileCanvas) / 2)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(name).font(.system(size: 14, weight: .semibold))
                         if let credit { Text(credit).font(.system(size: 11)).foregroundStyle(.secondary) }
@@ -104,28 +268,9 @@ private struct IconRow<Trailing: View>: View {
             .buttonStyle(.plain)
             HStack(spacing: 8) { trailing }.padding(.trailing, 16)
         }
-        .frame(height: 81)
+        .frame(height: tileCanvas + 14)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(name) app icon")
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private var radio: some View {
-        Circle()
-            .fill(selected ? Color.settingsBlue : Color.white)
-            .overlay(Circle().strokeBorder(selected ? Color.white : Color.clear, lineWidth: 2).padding(1.5))
-            .overlay(Circle().strokeBorder(Color.settingsBlue.opacity(selected ? 1 : 0), lineWidth: 1))
-            .frame(width: 22, height: 22)
-    }
-
-    @ViewBuilder private var icon: some View {
-        if let image {
-            Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-        } else {
-            RoundedRectangle(cornerRadius: iconRowCorner, style: .continuous)
-                .strokeBorder(Color.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
-                .overlay(Image(systemName: "plus").font(.system(size: 18, weight: .medium)).foregroundStyle(.secondary))
-                .frame(width: iconRowSize, height: iconRowSize)
-        }
     }
 }

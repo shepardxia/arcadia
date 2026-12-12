@@ -34,7 +34,9 @@
 #include "extensions/browser/install_approval.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/mojom/manifest.mojom-shared.h"
+#include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.h"
+#include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/translate/chrome_translate_client.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
@@ -261,6 +263,22 @@ void AutoPictureInPicture(content::WebContents* contents,
     *error = "tab must be hidden or shown";
     return;
   }
+  // Cra asked its own switch before it hid the tab (Settings and the site controls' Automatic Picture-in-Picture):
+  // Chrome's own "Allow this time / Allow on every visit / Don't allow" over the Picture in Picture window would ask
+  // again, and Arc asks nothing (#943). A site Chrome still asks about is allowed; one blocked in chrome://settings
+  // stays blocked.
+  const GURL url = contents->GetLastCommittedURL();
+  HostContentSettingsMap* settings =
+      HostContentSettingsMapFactory::GetForProfile(contents->GetBrowserContext());
+  if (settings && url.is_valid() &&
+      settings->GetContentSetting(url, url, ContentSettingsType::AUTO_PICTURE_IN_PICTURE) == CONTENT_SETTING_ASK) {
+    settings->SetContentSettingDefaultScope(url, url, ContentSettingsType::AUTO_PICTURE_IN_PICTURE,
+                                            CONTENT_SETTING_ALLOW);
+  }
+  if (settings && url.is_valid()) {
+    ContentSetting now = settings->GetContentSetting(url, url, ContentSettingsType::AUTO_PICTURE_IN_PICTURE);
+    result->Set("chromeSetting", now == CONTENT_SETTING_ALLOW ? "allow" : now == CONTENT_SETTING_BLOCK ? "block" : "ask");
+  }
   result->Set("pictureInPicture", PictureInPictureWindowManager::GetInstance()->GetWebContents() == contents);
   result->Set("asked", helper->CraOnTabHidden());
 }
@@ -276,6 +294,15 @@ class MediaSessionWatch : public content::WebContentsUserData<MediaSessionWatch>
   void MediaSessionInfoChanged(media_session::mojom::MediaSessionInfoPtr info) override {
     if (!info || !changed_) {
       return;
+    }
+    // The call's microphone and camera (#1054), as the page's media session says them: Chrome sends them in the
+    // same info, whichever frame's session is routed.
+    if (info->microphone_state != microphone_ || info->camera_state != camera_) {
+      microphone_ = info->microphone_state;
+      camera_ = info->camera_state;
+      if (call_) {
+        call_();
+      }
     }
     using SessionState = media_session::mojom::MediaSessionInfo::SessionState;
     NSInteger state = 0;
@@ -305,7 +332,12 @@ class MediaSessionWatch : public content::WebContentsUserData<MediaSessionWatch>
   }
   void MediaSessionMetadataChanged(const std::optional<media_session::MediaMetadata>& metadata) override {}
   void MediaSessionActionsChanged(const std::vector<media_session::mojom::MediaSessionAction>& actions) override {
-    actions_ = std::set<media_session::mojom::MediaSessionAction>(actions.begin(), actions.end());
+    std::set<media_session::mojom::MediaSessionAction> now(actions.begin(), actions.end());
+    bool call_changed = CallActions(now) != CallActions(actions_);
+    actions_ = std::move(now);
+    if (call_changed && call_) {
+      call_();
+    }
   }
   void MediaSessionImagesChanged(
       const base::flat_map<media_session::mojom::MediaSessionImageType, std::vector<media_session::MediaImage>>&
@@ -316,17 +348,29 @@ class MediaSessionWatch : public content::WebContentsUserData<MediaSessionWatch>
   const std::optional<media_session::MediaPosition>& position() const { return position_; }
   // Something plays through the session (active, or ducked under another tab's sound).
   bool Playing() const { return state_ == 1 || state_ == 2; }
+  media_session::mojom::MicrophoneState microphone() const { return microphone_; }
+  media_session::mojom::CameraState camera() const { return camera_; }
 
  private:
   friend class content::WebContentsUserData<MediaSessionWatch>;
-  MediaSessionWatch(content::WebContents* contents, MediaSessionChanged changed)
-      : content::WebContentsUserData<MediaSessionWatch>(*contents), changed_(changed) {
+  MediaSessionWatch(content::WebContents* contents, MediaSessionChanged changed, MediaSessionCallChanged call)
+      : content::WebContentsUserData<MediaSessionWatch>(*contents), changed_(changed), call_(call) {
     content::MediaSession::Get(contents)->AddObserver(receiver_.BindNewPipeAndPassRemote());
   }
 
   std::set<media_session::mojom::MediaSessionAction> actions_;
   std::optional<media_session::MediaPosition> position_;
+  // The call actions among `actions`, as one value to compare.
+  static int CallActions(const std::set<media_session::mojom::MediaSessionAction>& actions) {
+    using Action = media_session::mojom::MediaSessionAction;
+    return (actions.count(Action::kToggleMicrophone) ? 1 : 0) | (actions.count(Action::kToggleCamera) ? 2 : 0) |
+           (actions.count(Action::kHangUp) ? 4 : 0);
+  }
+
   MediaSessionChanged changed_;
+  MediaSessionCallChanged call_;
+  media_session::mojom::MicrophoneState microphone_ = media_session::mojom::MicrophoneState::kUnknown;
+  media_session::mojom::CameraState camera_ = media_session::mojom::CameraState::kUnknown;
   bool reported_ = false;
   NSInteger state_ = 0;
   bool controllable_ = false;
@@ -356,8 +400,9 @@ constexpr MediaActionName kMediaActions[] = {
     {media_session::mojom::MediaSessionAction::kNextSlide, "nextslide"},
 };
 
-// Cra.mediaSession: {"actions":[names],"pictureInPicture":bool}; with params.action, runs the page's handler for
-// it, as media keys do ({"handled":false} when the page has none).
+// Cra.mediaSession: {"actions":[names],"pictureInPicture":bool,"microphone":"on"|"off","camera":"on"|"off"} (the
+// last two only when the page said them, #1054); with params.action, runs the page's handler for it, as media keys
+// do ({"handled":false} when the page has none).
 void MediaSessionMethod(content::WebContents* contents,
                         const base::DictValue* params,
                         base::DictValue* result,
@@ -373,6 +418,12 @@ void MediaSessionMethod(content::WebContents* contents,
       }
     }
     result->Set("actions", std::move(actions));
+    if (watch && watch->microphone() != media_session::mojom::MicrophoneState::kUnknown) {
+      result->Set("microphone", watch->microphone() == media_session::mojom::MicrophoneState::kUnmuted ? "on" : "off");
+    }
+    if (watch && watch->camera() != media_session::mojom::CameraState::kUnknown) {
+      result->Set("camera", watch->camera() == media_session::mojom::CameraState::kTurnedOn ? "on" : "off");
+    }
     return;
   }
   const MediaActionName* found = nullptr;
@@ -716,8 +767,8 @@ bool MediaPositionNow(content::WebContents* contents, double* position, double* 
   return true;
 }
 
-void WatchMediaSession(content::WebContents* contents, MediaSessionChanged changed) {
-  MediaSessionWatch::CreateForWebContents(contents, changed);
+void WatchMediaSession(content::WebContents* contents, MediaSessionChanged changed, MediaSessionCallChanged call) {
+  MediaSessionWatch::CreateForWebContents(contents, changed, call);
 }
 
 int RestorePageHistory(content::WebContents* contents, const std::string& history, int index, std::string* error) {
@@ -747,6 +798,13 @@ PageSession::~PageSession() {
 }
 
 void PageSession::Send(const std::string& method, const std::string& params_json, ProtocolReply reply) {
+  // The page's host moved (a prerendered page shown in the tab): what waits on the old one gets no answer, and the
+  // call goes to the page's host (crash-page-enable-no-host).
+  if (LostItsPage()) {
+    scoped_refptr<content::DevToolsAgentHost> old = host_;
+    AgentHostClosed(old.get());
+    old->DetachClient(this);
+  }
   const int id = ++next_id_;
   pending_[@(id)] = [reply copy];
   if (method == "Cra.installFromWebStore") {
@@ -797,6 +855,84 @@ void PageSession::Send(const std::string& method, const std::string& params_json
   std::string message = "{\"id\":" + std::to_string(id) + ",\"method\":\"" + method +
                         "\",\"params\":" + (params_json.empty() ? std::string("{}") : params_json) + "}";
   host_->DispatchProtocolMessage(this, base::as_byte_span(message));
+}
+
+namespace {
+
+// The new client of DisconnectPageHost: one Page.enable, its answer, then it leaves. Enabled on no page, Chrome passes
+// the call to a renderer that is no longer there, so no answer comes: that's the end too.
+class DisconnectedHostClient : public content::DevToolsAgentHostClient {
+ public:
+  DisconnectedHostClient(scoped_refptr<content::DevToolsAgentHost> host, void (^done)(NSString*))
+      : host_(std::move(host)), done_([done copy]) {}
+
+  void Start() {
+    if (!host_->AttachClient(this)) {
+      Finish(@"not attached");
+      return;
+    }
+    constexpr std::string_view kEnable = R"({"id":1,"method":"Page.enable","params":{}})";
+    base::WeakPtr<DisconnectedHostClient> alive = weak_factory_.GetWeakPtr();
+    host_->DispatchProtocolMessage(this, base::as_byte_span(kEnable));
+    if (alive) {
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+          FROM_HERE,
+          base::BindOnce(
+              [](base::WeakPtr<DisconnectedHostClient> client) {
+                if (client) {
+                  client->Finish(@"no answer");
+                }
+              },
+              alive),
+          base::Seconds(2));
+    }
+  }
+
+  void DispatchProtocolMessage(content::DevToolsAgentHost* host, base::span<const uint8_t> message) override {
+    std::string_view text(reinterpret_cast<const char*>(message.data()), message.size());
+    std::optional<base::DictValue> dict = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
+    if (dict && dict->FindInt("id") == 1) {
+      const base::Value* error = dict->Find("error");
+      const base::Value* result = dict->Find("result");
+      Finish(error ? JSON(*error) : (result ? JSON(*result) : @"{}"));
+    }
+  }
+  void AgentHostClosed(content::DevToolsAgentHost* host) override { Finish(@"host closed"); }
+
+  ~DisconnectedHostClient() override { host_->DetachClient(this); }
+
+ private:
+  void Finish(NSString* answer) {
+    if (!done_) {
+      return;
+    }
+    void (^done)(NSString*) = done_;
+    done_ = nil;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      done(answer);
+    });
+    base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, this);
+  }
+
+  scoped_refptr<content::DevToolsAgentHost> host_;
+  void (^done_)(NSString*);
+  base::WeakPtrFactory<DisconnectedHostClient> weak_factory_{this};
+};
+
+}  // namespace
+
+void DisconnectPageHost(content::WebContents* contents, void (^done)(NSString* answer)) {
+  scoped_refptr<content::DevToolsAgentHost> host = content::DevToolsAgentHost::GetOrCreateFor(contents);
+  if (!host) {
+    done(@"no host");
+    return;
+  }
+  host->DisconnectWebContents();
+  (new DisconnectedHostClient(std::move(host), done))->Start();
+}
+
+bool PageSession::LostItsPage() const {
+  return host_ && contents_ && host_ != content::DevToolsAgentHost::GetOrCreateFor(contents_);
 }
 
 void PageSession::Answer(int id, NSString* result, NSString* error) {

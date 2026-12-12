@@ -27,6 +27,76 @@ public enum SpaceStyleControls {
         return false
     }
 
+    // MARK: The dial (#1304)
+
+    /// What the dial's 41 pt centre shows. Arc's dial at no grain is an empty ring; its grain disc only comes with
+    /// some grain (#1293's Arc 1.175 captures, 6 Dec 2026). Cra drew the disc at 15 % grain even at none (#1304).
+    public enum DialCentre: Equatable, Sendable { case grain, emptyRing }
+    public static func dialCentre(noise: Double) -> DialCentre { noise > 0 ? .grain : .emptyRing }
+
+    /// The ink opacities round the dial (white on the dark card, black on the light one). In the same captures a lit
+    /// dot is white at 59 % on the dark card's 42 and an unlit one 19 %; the empty ring is the unlit dots' tone.
+    public static let litDotTone = 0.55
+    public static let unlitDotTone = 0.18
+    public static let emptyRingTone = unlitDotTone
+
+    /// Whether dot `i` of `count`, from twelve o'clock clockwise, is lit: the dots up to the knob are, and none at no grain.
+    public static func dotLit(_ i: Int, of count: Int, noise: Double) -> Bool {
+        noise > 0 && count > 0 && Double(i) / Double(count) <= noise
+    }
+
+    // MARK: No colour
+
+    /// Whether the slider and the dial take a drag. With no colour on the pad, Arc's colourless theme (#300), Arc
+    /// disables both under Light, Dark and Auto: no thumb, no knob, and the window keeps one fixed tint
+    /// (`SpaceThemeVariants.colourless`, #1214). Cra let both move, giving that theme a see-through or grainy look.
+    public static func enabled(key: [String]) -> Bool { !key.isEmpty }
+    /// What a disabled slider and dial draw, as ink opacities (black on a light card, white on a dark one). Arc's look
+    /// empty: the whole wave in one light tone on its track, the dial an empty ring of dots all the same tone, no thumb
+    /// and no knob. Cra 0.1.66–0.1.68 faded the enabled drawing instead, which kept the wave dark up to the theme's
+    /// intensity and the dial's grain disc and lit dot, so the controls still looked set (#1214).
+    public struct DisabledLook: Equatable, Sendable {
+        /// The track under the wave.
+        public let track: Double
+        /// The whole wave: nothing is lit up to where the thumb was.
+        public let wave: Double
+        /// Every dot round the dial: none is lit.
+        public let dots: Double
+        /// The dial's ring; inside it is empty, no grain.
+        public let ring: Double
+
+        public init(track: Double, wave: Double, dots: Double, ring: Double) {
+            self.track = track; self.wave = wave; self.dots = dots; self.ring = ring
+        }
+    }
+
+    /// Measured on Arc 1.175's colourless theme on a light card (manonstreet, 8 Dec 2026): the wave 211 and the track
+    /// 229 on the card's 248 (15 % and 8 % black), the dial's dots and ring 212–216 (15 %). The dark card wasn't
+    /// measured: it keeps Cra's own unlit tones.
+    public static func disabledLook(lightCard: Bool) -> DisabledLook {
+        lightCard ? DisabledLook(track: 0.08, wave: 0.15, dots: 0.15, ring: 0.15)
+            : DisabledLook(track: 0.1, wave: 0.25, dots: 0.18, ring: 0.12)
+    }
+
+    // MARK: Hover on the pad (#1220)
+
+    /// Arc's pad knobs grow together: with the pointer on any one of them every knob is a tenth larger (a 2x recording
+    /// of Arc 1.175's editor, 5 Dec 2026: the main knob 45 → 49 pt, a small one 27 → 30 pt, in about 0.1 s, back in about
+    /// 0.12 s). Cra grew only the knob under the pointer. A dragged knob shrinks while it is held, as before.
+    public static let knobHoverScale: CGFloat = 1.1
+    public static let knobPressedScale: CGFloat = 0.92
+    public static func knobScale(_ knob: Int, hovered: Int?, dragging: Int?) -> CGFloat {
+        if dragging == knob { return knobPressedScale }
+        return hovered != nil || dragging != nil ? knobHoverScale : 1
+    }
+
+    /// Arc's Auto, Light and Dark under the pointer (same recording): the chosen one's tile comes up behind the one
+    /// under the pointer, in the same fill, and its glyph grows (the sun 16.7 → 17.8 pt across, the moon 16 → 16.8)
+    /// while its ink stays as it was. Cra brightened the ink instead.
+    public static let toggleHoverGlyphScale: CGFloat = 1.06
+    public static func toggleTileShown(chosen: Bool, hovered: Bool) -> Bool { chosen || hovered }
+    public static func toggleGlyphScale(chosen: Bool, hovered: Bool) -> CGFloat { hovered && !chosen ? toggleHoverGlyphScale : 1 }
+
     // MARK: The slider
 
     /// The wave's height is its most times the value (Arc: strength = maxAmplitude × value), so it

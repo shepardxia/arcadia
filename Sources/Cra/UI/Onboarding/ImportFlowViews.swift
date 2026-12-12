@@ -1,23 +1,5 @@
 import SwiftUI
 
-// Metrics measured from Dia 1.54's import window at 2x (window 928×544 pt, left
-// column inset 32, art panel from x 451); colours from its asset catalogs
-// (BoostBrowser_UnboxingUI / BoostBrowser_Onboarding), dark values checked
-// against pixels. See docs/arc-reverse-engineering.md, "Dia import onboarding".
-enum ImportMetrics {
-    static let inset: CGFloat = 32
-    static let columnWidth: CGFloat = 440
-    static let titleTop: CGFloat = 56
-    static let subtitleTop: CGFloat = 104
-    static let listTop: CGFloat = 174
-    static let listHeight: CGFloat = 280
-    static let buttonTop: CGFloat = 470
-    static let buttonHeight: CGFloat = 42
-    static let artX: CGFloat = 451
-    static let card = CGSize(width: 215, height: 80)
-    static let gap: CGFloat = 10
-}
-
 struct ImportFlowView: View {
     @Bindable var model: ImportFlowModel
     @Environment(\.colorScheme) private var scheme
@@ -122,18 +104,13 @@ private struct SourceStep: View {
             let cols = [GridItem(.fixed(ImportMetrics.card.width), spacing: ImportMetrics.gap),
                         GridItem(.fixed(ImportMetrics.card.width))]
             // Three rows of cards fit; more browsers scroll under a soft edge.
-            ScrollView {
+            ImportList(bottom: 8) {
                 LazyVGrid(columns: cols, alignment: .leading, spacing: ImportMetrics.gap) {
                     ForEach(model.listedSources) { s in
                         BrowserCard(source: s, model: model, c: c)
                     }
                 }
-                .padding(.vertical, 8)
             }
-            .scrollIndicators(.never)
-            .frame(width: ImportMetrics.columnWidth, height: ImportMetrics.listHeight + 8, alignment: .topLeading)
-            .mask(ScrollFade())
-            .offset(y: ImportMetrics.listTop - 8)
             if model.needsFullDiskAccess, let name = model.source?.rawValue {
                 Text("macOS keeps \(name)'s data from other apps. Turn on Cra in Full Disk Access, then come back here. If Cra is already on, quit and reopen Cra.")
                     .font(.system(size: 12)).foregroundStyle(c.body)
@@ -164,8 +141,9 @@ private struct SpacesStep: View {
         ZStack(alignment: .topLeading) {
             BackLink(c: c) { model.go(.source) }
             StepHeader(title: "Select spaces to import",
-                       subtitle: "We'll import your \(name) spaces, tabs, and folders to Cra.", c: c)
-            ScrollView {
+                       subtitle: model.source?.kind == .bookmarksFile ? "Your bookmarks come over as one space, with their folders."
+                           : "We'll import your \(name) spaces, tabs, and folders to Cra.", c: c)
+            ImportList {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(Array((plan?.spaces ?? []).enumerated()), id: \.offset) { i, sp in
                         SelectableRow(c: c, checked: model.selectedSpaces.contains(i),
@@ -204,12 +182,7 @@ private struct SpacesStep: View {
                         }
                     }
                 }
-                .padding(.bottom, 12)
             }
-            .scrollIndicators(.never)
-            .frame(width: ImportMetrics.columnWidth, height: ImportMetrics.listHeight + 12)
-            .mask(ScrollFade())
-            .offset(y: ImportMetrics.listTop - 8)
             PrimaryButton(title: "Continue", c: c, enabled: model.hasAnythingSelected) { model.continueFromSpaces() }
                 .offset(x: -1, y: ImportMetrics.buttonTop)
         }
@@ -225,7 +198,7 @@ private struct ExtensionsStep: View {
             BackLink(c: c) { model.go(.spaces) }
             StepHeader(title: "Import your extensions",
                        subtitle: "Pick your essentials. You can always add more extensions later as you settle in with Cra.", c: c)
-            ScrollView {
+            ImportList {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(model.extensions) { e in
                         let installed = ExtensionStore.isInstalled(id: e.id)
@@ -240,12 +213,7 @@ private struct ExtensionsStep: View {
                         }
                     }
                 }
-                .padding(.bottom, 12)
             }
-            .scrollIndicators(.never)
-            .frame(width: ImportMetrics.columnWidth, height: ImportMetrics.listHeight + 12)
-            .mask(ScrollFade())
-            .offset(y: ImportMetrics.listTop - 8)
             HStack(spacing: 6) {
                 SecondaryButton(title: "Skip", c: c) { model.startImport(withExtensions: false) }
                     .frame(width: 146)
@@ -311,17 +279,6 @@ private struct ProgressStep: View {
 
 // MARK: - Controls
 
-/// Soft top and bottom edges on the scrolling lists.
-struct ScrollFade: View {
-    var body: some View {
-        VStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 8)
-            Color.black
-            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 16)
-        }
-    }
-}
-
 /// Dia's ImportBrowserItemView: logo, name, radio; the selected card shows how
 /// many spaces will come over, which opens the space picker.
 private struct BrowserCard: View {
@@ -332,6 +289,8 @@ private struct BrowserCard: View {
 
     /// The picked browser only: asking means reading inside its folder, which waits for the pick (#757).
     private var blocked: Bool { model.source == source && model.needsFullDiskAccess }
+    /// The bookmarks .html of any browser (#928): no browser's name, so its tile says what it takes.
+    private var isBookmarksFile: Bool { source.kind == .bookmarksFile }
 
     var body: some View {
         let selected = model.source == source
@@ -348,9 +307,15 @@ private struct BrowserCard: View {
                 .opacity(available ? 1 : 0.45)
                 .offset(x: 19, y: 14)
             VStack(alignment: .leading, spacing: 2) {
-                Text(source.rawValue).font(.system(size: 16, weight: .medium)).foregroundStyle(c.title)
+                // One line, a little smaller if it must: 80 pt beside the dot broke "Bookmarks File" mid-word, and
+                // "Bookmarks" alone ran into the dot (#928).
+                Text(isBookmarksFile ? "Bookmarks" : source.rawValue).font(.system(size: 16, weight: .medium)).foregroundStyle(c.title)
+                    .lineLimit(1).minimumScaleFactor(0.85)
+                    .frame(maxWidth: isBookmarksFile ? 72 : nil, alignment: .leading)
                     .opacity(available ? 1 : 0.45)
-                if !available {
+                if isBookmarksFile && available {
+                    Text("An HTML file").font(.system(size: 11)).foregroundStyle(c.caption).lineLimit(1)
+                } else if !available {
                     Text(source.isInstalled ? "Nothing to import" : "Not on this Mac")
                         .font(.system(size: 11)).foregroundStyle(c.caption).lineLimit(1)
                 } else if blocked {

@@ -44,7 +44,8 @@ public struct SidebarBackdrop: Equatable, Sendable {
 
     /// Solid themes: Arc's material is grey 66 passing 52 % of the backdrop, flat 212 while inactive.
     /// That is its dark material, the one under View ▸ Appearance ▸ Dark (re-fitted 17 Nov 2026: 63 +
-    /// 0.529 · backdrop), and Cra's for a space on Dark.
+    /// 0.529 · backdrop), and Cra's for a space on Dark, with macOS on Light. On macOS Dark a one-colour space
+    /// takes `solidActiveDarkOneColour` instead (#876).
     public static let solidActive = SidebarBackdrop(source: .blur, dim: 0.30, liftTop: 0.26, liftBottom: 0.26)
     /// Arc's light material, under View ▸ Appearance ▸ Light: grey 166 passing 31.5 % of the backdrop
     /// (offline Arc 1.172, 17 Nov 2026, navy, red and pastel over white and black, within 1/255), for a
@@ -56,10 +57,22 @@ public struct SidebarBackdrop: Equatable, Sendable {
     /// #7F6589 at 0.8: 112/112/134 over white, 79/78/100 over black at the top, every channel within 2/255 of
     /// solidAlpha(0.8) of the colour over it; #643).
     public static let solidActiveDarkGradient = SidebarBackdrop(source: .blur, dim: 0.585, liftTop: 0.157, liftBottom: 0.157)
+    /// Arc's material under a one-colour space while macOS shows Dark: grey 35 passing 35 % of the backdrop, a little
+    /// darker than the dark gradient's (Arc 1.174 on a fake home, 28 Nov 2026, View ▸ Appearance on Automatic, a white
+    /// or black window behind: black at full intensity 9 over black and 32 over white, at 0.5 18 and 68, navy #26456B at
+    /// full 42/60/86 and 66/83/110; #876). Cra had macOS Light's 63 + 0.529 · backdrop there: 19 and 51 for that black.
+    public static let solidActiveDarkOneColour = SidebarBackdrop(source: .blur, dim: 0.5955, liftTop: 0.137, liftBottom: 0.137)
     /// Its inactive look, flat 252 (Light) where the dark one is 212 (same run: 252 over navy, red and
     /// pastel, 207 under Dark).
     public static let solidInactiveLight = SidebarBackdrop(source: .none, dim: 1, liftTop: 0.99, liftBottom: 0.99)
     public static let solidInactive = SidebarBackdrop(source: .none, dim: 1, liftTop: 0.83, liftBottom: 0.83)
+    /// The inactive look on macOS Dark (#876). Arc 1.174.3 offline, 27 Nov 2026, macOS 26.7 on Dark, View ▸ Appearance
+    /// on Automatic and on Dark alike, another app in front: a one-colour space sits on a flat 25 (navy #26456B at 0.8
+    /// read 33/53/77, with dark or light content alike), so it goes darker when the window loses focus, not lighter.
+    public static let solidInactiveDark = SidebarBackdrop(source: .none, dim: 1, liftTop: 0.10, liftBottom: 0.10)
+    /// The same for a gradient whose colours read dark: a flat 27.5 (#666789 / #7F6589 read 75/75/96 at 0.8 and 54/54/67
+    /// at 0.3). A light gradient stays on about 210 there (#6CBAD9 / #7F7EDC: 146/193/215), as `solidInactive`.
+    public static let solidInactiveDarkGradient = SidebarBackdrop(source: .none, dim: 1, liftTop: 0.108, liftBottom: 0.108)
     /// Solid themes with Reduce Transparency: Arc's flat grey under the space colour, active or not
     /// (GitHub #156: 160 in both of the reporter's solid spaces, windowed and fullscreen, and the
     /// same through a Space swipe, where the app is inactive until it lands).
@@ -67,12 +80,22 @@ public struct SidebarBackdrop: Equatable, Sendable {
 
     public static func resolve(
         solid: Bool, active: Bool, fullscreen: Bool, reduceTransparency: Bool,
-        tintAvailable: Bool, vibrant: Vibrant, lightMaterial: Bool = false, darkGradient: Bool = false
+        tintAvailable: Bool, vibrant: Vibrant, lightMaterial: Bool = false, darkGradient: Bool = false,
+        oneColour: Bool = false, macOSDark: Bool = false
     ) -> SidebarBackdrop {
         if solid {
             if reduceTransparency { return solidReduced }
-            guard active else { return lightMaterial ? solidInactiveLight : solidInactive }
-            var b = lightMaterial ? solidActiveLight : darkGradient ? solidActiveDarkGradient : solidActive
+            // On macOS Light, Arc's inactive fills are the 252 and 207 measured on 17 Nov; on macOS Dark a one-colour
+            // space and a dark gradient go to a dark grey instead, whatever Arc's own appearance says (#876).
+            guard active else {
+                if lightMaterial { return solidInactiveLight }
+                if macOSDark && darkGradient { return solidInactiveDarkGradient }
+                return macOSDark && oneColour ? solidInactiveDark : solidInactive
+            }
+            // On macOS Dark a one-colour space is drawn over a darker material (Arc 1.174, 28 Nov 2026, #876); the
+            // 63 + 0.529 · backdrop one is macOS Light's.
+            var b = lightMaterial ? solidActiveLight : darkGradient ? solidActiveDarkGradient
+                : macOSDark && oneColour ? solidActiveDarkOneColour : solidActive
             if fullscreen && tintAvailable { b.source = .desktopTint }
             return b
         }
@@ -104,11 +127,58 @@ public struct SidebarBackdrop: Equatable, Sendable {
         !miniaturized && (appActive && holdsKeyOrMain || activeAppearance)
     }
 
+    /// Whether the floating sidebar's panel lays its theme over the dark material. A theme drawn over the material (one
+    /// colour, a gradient made in the editor, the translucent sidebar) takes the material the docked sidebar takes:
+    /// light on Light, dark on Dark, whatever the colour (`lightMaterial`, #455). The panel judged by the colour
+    /// alone, so the editor's sun and moon changed the docked sidebar but never the floating one (GitHub #1144). Any
+    /// other theme is opaque or vibrant over a material picked by its own darkness, as before.
+    public static func floatingMaterialDark(paletteDark: Bool, overMaterial: Bool, lightMaterial: Bool) -> Bool {
+        overMaterial ? !lightMaterial : paletteDark
+    }
+
+    /// The ground under the floating sidebar's theme where the docked sidebar lays it on Arc's macOS Dark grey: a
+    /// one-colour space or a gradient whose colours read dark, on macOS Dark, over the dark material (#876). The panel
+    /// takes the docked sidebar's own backdrop there, a flat 25 or 27.5 while the window is inactive and Arc's 35 + 0.35
+    /// · backdrop while it is active. It drew those themes over the dark material, kept active, under 15 % white, about
+    /// 72 under the colour: #1A1A1A at full intensity read 38 inactive and 39 active over a dark page on the reporter's
+    /// Mac, where Arc's floating sidebar reads 28 and 29–33 (ikoshura, #1304). nil keeps the panel's own material: other
+    /// themes, the light material, macOS Light, Reduce transparency and the translucent sidebar.
+    public static func floatingGround(
+        solid: Bool, glass: Bool, active: Bool, reduceTransparency: Bool, lightMaterial: Bool,
+        darkGradient: Bool, oneColour: Bool, macOSDark: Bool
+    ) -> SidebarBackdrop? {
+        guard solid, !glass, !reduceTransparency, !lightMaterial, macOSDark, oneColour || darkGradient else { return nil }
+        let unused = Vibrant(dim: 1, liftTop: 0, liftBottom: 0, dimInactive: 1, liftInactive: 0)
+        return resolve(solid: true, active: active, fullscreen: false, reduceTransparency: false, tintAvailable: false,
+                       vibrant: unused, darkGradient: darkGradient, oneColour: oneColour, macOSDark: true)
+    }
+
     /// The white lift over the floating sidebar's material (dark hudWindow), light themes. Under
     /// Reduce transparency that material is its opaque dark fill, 38, which is Arc's floating panel
     /// under the space colour (GitHub #156: 156/64/72 at #F25E6B 0.8), so the lift goes.
     public static func floatingLift(dark: Bool, reduceTransparency: Bool, lift: Double) -> Double {
         dark ? 0.15 : reduceTransparency ? 0 : lift
+    }
+
+    /// The white line just inside the floating sidebar's rounded edge (GitHub #1219). Arc's dark floating sidebar
+    /// draws one, 1 pt, measured at #696773 over a white page and #5d5864 over black: white at about 30 %. Without
+    /// it Cra's dark panel ran into the page with no outline. Arc's light one isn't measured, so light draws none.
+    /// GitHub #1277: some people find the line distracting, so it can be turned off in Settings.
+    public static func floatingEdgeAlpha(dark: Bool, enabled: Bool = true) -> Double {
+        enabled ? (dark ? 0.30 : 0) : 0
+    }
+
+    /// The width of that line, in points.
+    public static let floatingEdgeWidth: Double = 1
+
+    /// The floating sidebar has a solid base unless the user enables glass and macOS allows it.
+    /// In glass mode the tinted floor limits bleed-through if the material briefly loses its capture.
+    public static func floatingCover(dark: Bool, glass: Bool, reduced: Bool, lift: Double) -> (white: Double, alpha: Double) {
+        let coverage = glass && !reduced ? 0.48 : 1
+        let ground = dark ? 0.20 : 0.72
+        let base = coverage * (1 - lift)
+        let alpha = base + lift
+        return ((ground * base + lift) / alpha, alpha)
     }
 
     /// One cra.log line per change, so a report of a sharp or off-colour sidebar can be matched to

@@ -8,11 +8,13 @@ import os.path
 
 app = defines["app"]  # noqa: F821 (injected by dmgbuild)
 
-format = "UDZO"
+# ULMO (LZMA, macOS 10.15+; Cra requires macOS 14+) compresses the Chromium bundle ~30-40% smaller than UDZO (zlib).
+format = "ULMO"
 filesystem = "HFS+"
 files = [app]
 symlinks = {"Applications": "/Applications"}
-icon = "resources/AppIcon.icns"
+# The volume icon is the app's own .icns, which actool renders from resources/AppIcon.icon (scripts/build.sh).
+icon = os.path.join(app, "Contents", "Resources", "AppIcon.icns")
 background = "resources/dmg/background.png"
 
 window_rect = ((110, 110), (800, 400))

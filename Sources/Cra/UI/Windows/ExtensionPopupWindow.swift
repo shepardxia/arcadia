@@ -13,7 +13,8 @@ import CraCEF
 final class ExtensionPopupWindow: NSWindow {
     /// Chrome's bubble draws a transparent margin around the page.
     static let bubbleInset: CGFloat = 7
-    static let titleBarHeight: CGFloat = 28
+    /// Arc's 34 pt, taller than AppKit's (#944).
+    static let titleBarHeight = ExtensionPopupFrame.titleBarHeight
     /// Where the user dragged a popup to, relative to its anchor, kept across updates. (Cra ≤ 0.1.17 kept an
     /// absolute screen point under "extensionPopupWindowTopLeft"; that one is dropped. 0.1.52 kept it under
     /// "extensionPopupWindowDragOffset" and dropped older ones; that key is moved back.)
@@ -28,6 +29,10 @@ final class ExtensionPopupWindow: NSWindow {
     /// Posted when Cra told a Chrome window it gained or lost focus (ChromiumPageFocus): Chrome then orders that
     /// window's children, and takes a popup's bubble back from its frame (#786).
     static let chromeFocusMayHaveChanged = Notification.Name("craChromeFocusMayHaveChanged")
+
+    /// How popups show: Arc's titled window, or a popover attached to the button (Settings ▸ Extensions ▸ Popups,
+    /// #1379). Read when a popup opens; the app points it at its settings.
+    static var style: () -> ExtensionPopupStyle = { .window }
 
     private static var current: ExtensionPopupWindow?
     /// When the mouse-down that closed the last popup happened (event time), if one did.
@@ -52,13 +57,41 @@ final class ExtensionPopupWindow: NSWindow {
     /// A title-bar drag is under way (willMove is only posted for those, not when the main
     /// window carries this child along).
     private var dragging = false
+    /// The title-bar drag is Cra's own (dragTitleBar), not one macOS runs.
+    private var ownDrag = false
+    /// The traffic lights Cra draws in place of AppKit's.
+    private(set) var lights: [NSView] = []
+    /// The mask on the layer Chrome draws the popup in, rounding the page's bottom corners.
+    private let pageMask = CAShapeLayer()
+
+    /// Arc's titled window, or a popover with an arrow at the button (#1379).
+    private let style: ExtensionPopupStyle
+    /// The popover's ground and arrow; nil for Arc's window.
+    private let popoverBackground: ExtensionPopoverBackground?
+    /// Where the popover's arrow points (screen), nil for Arc's window.
+    private var popoverTip: NSPoint?
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    private init() {
+    private init(style: ExtensionPopupStyle) {
+        self.style = style
+        popoverBackground = style == .popover ? ExtensionPopoverBackground() : nil
         super.init(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
-                   styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+                   styleMask: style == .popover ? [.borderless] : [.titled, .closable, .fullSizeContentView],
+                   backing: .buffered, defer: false)
+        if let popoverBackground {
+            // A popover: no title bar or lights, its outline drawn by its background, and it stays where it opened.
+            isReleasedWhenClosed = false
+            animationBehavior = .none
+            collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
+            isOpaque = false
+            backgroundColor = .clear
+            hasShadow = true
+            isMovable = false
+            contentView = popoverBackground
+            return
+        }
         titlebarAppearsTransparent = true
         titleVisibility = .hidden
         titlebarSeparatorStyle = .none
@@ -66,13 +99,20 @@ final class ExtensionPopupWindow: NSWindow {
         animationBehavior = .none
         collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
         // The frame is never key, so AppKit would draw all three buttons inactive (grey).
-        // Arc shows a live red close button next to two disabled ones: draw those in place.
-        for kind: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+        // Arc shows a live red close button next to two disabled ones: draw those, where and
+        // as large as Arc has them in its taller title bar (#944), pinned to the top left.
+        for (index, kind) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
             guard let button = standardWindowButton(kind), let superview = button.superview else { continue }
             let light = TrafficLight(close: kind == .closeButton) { [weak self] in self?.performClose(nil) }
-            light.frame = button.frame
-            light.autoresizingMask = button.autoresizingMask
+            let centre = ExtensionPopupFrame.lightCentre(index)
+            let side = ExtensionPopupFrame.lightDiameter + 2
+            let fromTop = superview.convert(NSPoint(x: 0, y: superview.isFlipped ? 0 : superview.bounds.height), to: nil)
+            let top = frame.height - fromTop.y   // the superview's top, down from the window's
+            let y = superview.isFlipped ? centre.y - top - side / 2 : superview.bounds.height - (centre.y - top) - side / 2
+            light.frame = NSRect(x: centre.x - side / 2 - superview.convert(NSPoint.zero, to: nil).x, y: y, width: side, height: side)
+            light.autoresizingMask = superview.isFlipped ? [.maxXMargin, .maxYMargin] : [.maxXMargin, .minYMargin]
             superview.addSubview(light)
+            lights.append(light)
             button.isHidden = true
         }
     }
@@ -81,7 +121,7 @@ final class ExtensionPopupWindow: NSWindow {
     /// (its right edge stays there as Chrome resizes the page), moved by the user's last drag.
     static func present(_ bubble: NSWindow, anchor: NSPoint) {
         current?.dismiss(closingBubble: false)
-        let w = ExtensionPopupWindow()
+        let w = ExtensionPopupWindow(style: style())
         w.bubble = bubble
         w.anchor = anchor
         let defaults = UserDefaults.standard
@@ -90,9 +130,10 @@ final class ExtensionPopupWindow: NSWindow {
             if defaults.string(forKey: savedOffsetKey) == nil { defaults.set(interim, forKey: savedOffsetKey) }
             defaults.removeObject(forKey: interimKey)
         }
-        w.offset = savedOffset ?? .zero
+        // A popover stays on its button: no drag to remember.
+        w.offset = w.style == .window ? savedOffset ?? .zero : .zero
         w.appearance = bubble.parent?.effectiveAppearance ?? NSApp.effectiveAppearance
-        w.backgroundColor = .windowBackgroundColor
+        if w.style == .window { w.backgroundColor = .windowBackgroundColor }
         current = w
 
         // Above the page (and the main window), below the popup.
@@ -123,9 +164,10 @@ final class ExtensionPopupWindow: NSWindow {
         w.observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak w] note in
             MainActor.assumeIsolated {
                 // The click that opened the popup can still be making its window key.
-                // The popup's own DevTools (Inspect in its menu) leave it open, as in Chrome (#701).
-                guard let w, let bubble = w.bubble, let key = note.object as? NSWindow, key !== bubble, key.parent !== bubble,
-                      !ExtensionPopupFocus.isDevTools(title: key.title),
+                // The popup's own DevTools (Inspect in its menu) leave it open, as in Chrome (#701), and so does its
+                // page's alert, a sheet on the popup (crash-extension-popup-alert).
+                guard let w, w.bubble != nil, let key = note.object as? NSWindow,
+                      !ExtensionPopupFocus.keepsPopup(for: w.focus(key)),
                       Date().timeIntervalSince(shownAt) > 0.3 else { return }
                 w.dismiss(closingBubble: true)
             }
@@ -178,10 +220,62 @@ final class ExtensionPopupWindow: NSWindow {
         HitchMonitor.mark("extension popup: bubble taken back from Chrome's window (\(bubbleTakenBack))")
     }
 
-    /// The press that may start a title-bar drag: AppKit carries the bubble along only while it is the frame's child.
+    /// The press that may start a title-bar drag. Cra drags the frame itself (#786): in a drag macOS runs, the page
+    /// (Chrome's bubble, a child window) moved with the frame only as far as macOS carries child windows, and on macOS
+    /// 27.2 it trailed behind the frame and missed the click after (MotasR, 0.1.56 to 0.1.58), though not on 26.
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown { keepBubble() }
+        if event.type == .leftMouseDown, event.clickCount == 1, Self.leftButtonDown(), pressesTitleBar(event) {
+            dragTitleBar()
+            return
+        }
         super.sendEvent(event)
+    }
+
+    /// The events of a title-bar drag after its press, as AppKit's own tracking takes them; a test stands in.
+    static var nextDragEvent: (NSWindow) -> NSEvent? = { window in
+        window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .distantFuture, inMode: .eventTracking, dequeue: true)
+    }
+
+    /// A press on the frame's title bar that drags it, not on a traffic light.
+    private func pressesTitleBar(_ event: NSEvent) -> Bool {
+        guard event.window === self, isMovable else { return false }
+        let titleHeight = max(Self.titleBarHeight, frame.height - contentLayoutRect.maxY)
+        guard event.locationInWindow.y >= frame.height - titleHeight else { return false }
+        guard let root = contentView?.superview else { return true }
+        var hit = root.hitTest(root.convert(event.locationInWindow, from: nil))
+        while let view = hit {
+            if view is TrafficLight { return false }
+            hit = view.superview
+        }
+        return true
+    }
+
+    /// Moves the frame with the pointer until the button comes up, and the page with it in the same step: taken back
+    /// from Chrome if Chrome took it, and put under the title bar. The drop is where later popups hang (#634).
+    private func dragTitleBar() {
+        let startPointer = Self.pointer(), startOrigin = frame.origin
+        dragging = true
+        ownDrag = true
+        dragStart = NSPoint(x: frame.minX, y: frame.maxY)
+        dragPointer = startPointer
+        defer { ownDrag = false; dragging = false }
+        while let event = Self.nextDragEvent(self) {
+            let p = Self.pointer()
+            var target = NSRect(origin: NSPoint(x: startOrigin.x + p.x - startPointer.x, y: startOrigin.y + p.y - startPointer.y),
+                                size: frame.size)
+            // As a drag macOS runs keeps the title bar below the menu bar.
+            if let screen = NSScreen.screens.first(where: { $0.frame.contains(p) }) { target = constrainFrameRect(target, to: screen) }
+            keepBubble()
+            // One screen update for both windows, so no frame shows the frame moved and the page not yet.
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                if frame.origin != target.origin { setFrameOrigin(target.origin) }
+                pinBubbleInFrame()
+            }
+            if event.type == .leftMouseUp { break }
+        }
+        keepDrop()
     }
 
     /// Sizes the frame to the popup page and puts the bubble in it (Chrome re-anchors the
@@ -189,6 +283,12 @@ final class ExtensionPopupWindow: NSWindow {
     private func layout() {
         guard let bubble, !placing else { return }
         keepBubble()
+        if style == .popover { return layoutPopover(bubble) }
+        // Cra's own drag places the frame until its drop, the button already up on its last step (#786).
+        if ownDrag {
+            pinBubbleInFrame()
+            return
+        }
         // While the title bar is dragged AppKit carries the bubble along; afterwards the
         // frame stays where it was dropped.
         if dragging {
@@ -230,9 +330,27 @@ final class ExtensionPopupWindow: NSWindow {
         roundPageCorners()
     }
 
+    /// The popover around the page, its arrow at the button (#1379): the page fills its body, which grows as Chrome
+    /// resizes the page, centred under the arrow.
+    private func layoutPopover(_ bubble: NSWindow) {
+        placing = true
+        defer { placing = false }
+        let inset = Self.bubbleInset
+        let page = pageRectInBubble ?? NSRect(x: inset, y: inset, width: bubble.frame.width - 2 * inset, height: bubble.frame.height - 2 * inset)
+        let visible = (Self.screen(at: anchor) ?? bubble.screen ?? NSScreen.main)?.visibleFrame
+        let l = ExtensionPopover.layout(page: page.size, anchor: anchor, visible: visible)
+        if frame != l.frame { setFrame(l.frame, display: true) }
+        popoverBackground?.arrowX = l.arrowX
+        popoverTip = l.tip
+        invalidateShadow()
+        let origin = NSPoint(x: l.frame.minX + l.body.minX - page.minX, y: l.frame.minY + l.body.minY - page.minY)
+        if bubble.frame.origin != origin { bubble.setFrameOrigin(origin) }
+        roundPageCorners()
+    }
+
     /// The bubble back under the frame's title bar, the frame where it is (in a drag the pointer has it).
     private func pinBubbleInFrame() {
-        guard let bubble, !placing else { return }
+        guard let bubble, !placing, style == .window else { return }
         placing = true
         defer { placing = false }
         let inset = Self.bubbleInset
@@ -260,18 +378,38 @@ final class ExtensionPopupWindow: NSWindow {
     }
 
     /// The page's bottom corners follow the frame's, which macOS rounds (16 pt on macOS 26): Chrome's
-    /// square page covered them (#701).
+    /// square page covered them (#701). Chrome draws the page in its compositor's layer (a
+    /// ViewsCompositorSuperview in the bubble), not in RenderWidgetHostViewCocoa, which only takes input: the
+    /// 0.1.55 mask on that view's layer cut nothing on screen (giladgd, #944). The mask goes on the compositor's.
     private func roundPageCorners() {
-        guard let page = pageView else { return }
-        page.wantsLayer = true
-        guard let layer = page.layer else { return }
-        let radius = ExtensionPopupFrame.pageCornerRadius(windowRadius: windowCornerRadius)
-        if layer.cornerRadius != radius { layer.cornerRadius = radius }
-        // A layer's minY is the view's bottom (AppKit's layers aren't flipped for an unflipped view).
-        let bottom: CACornerMask = page.isFlipped ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner] : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        if layer.maskedCorners != bottom { layer.maskedCorners = bottom }
-        if !layer.masksToBounds { layer.masksToBounds = true }
-        layer.cornerCurve = .continuous
+        guard let view = compositorView, let layer = view.layer, let rectInBubble = pageRectInBubble else { return }
+        let inView = view.convert(rectInBubble, from: nil)
+        let rect = view.convertToLayer(inView)
+        let radius: CGFloat
+        let path: CGPath
+        if style == .popover {
+            // All four corners, as the popover's body has them.
+            radius = min(ExtensionPopover.cornerRadius, rect.width / 2, rect.height / 2)
+            path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        } else {
+            radius = ExtensionPopupFrame.pageCornerRadius(windowRadius: windowCornerRadius)
+            let bottomInLayer = view.convertToLayer(NSPoint(x: inView.midX, y: view.isFlipped ? inView.maxY : inView.minY))
+            path = ExtensionPopupFrame.pageOutline(rect, radius: radius, bottomAtMinY: abs(bottomInLayer.y - rect.minY) < 0.5)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pageMask.frame = layer.bounds
+        pageMask.path = path
+        if layer.mask !== pageMask { layer.mask = pageMask }
+        CATransaction.commit()
+        pageMaskRadius = radius
+    }
+
+    private var pageMaskRadius: CGFloat?
+
+    /// The view Chrome's compositor draws the bubble's contents in.
+    private var compositorView: NSView? {
+        bubble?.contentView?.subviews.first { NSStringFromClass(type(of: $0)).hasSuffix("ViewsCompositorSuperview") }
     }
 
     /// The radius macOS gives this titled window's corners; macOS 26's 16 pt if it doesn't say.
@@ -282,7 +420,7 @@ final class ExtensionPopupWindow: NSWindow {
     }
 
     private func userMoved() {
-        guard dragging, !placing, bubble != nil else { return }
+        guard dragging, !ownDrag, !placing, bubble != nil else { return }
         // Chrome may have taken the bubble mid-drag, leaving it behind while the frame went on: take it back now and
         // put it under the title bar, or it follows at the offset it was left at until the drop (#786, 0.1.57).
         if bubble?.parent !== self, Self.leftButtonDown() { keepBubble() }
@@ -369,12 +507,23 @@ final class ExtensionPopupWindow: NSWindow {
     /// A press in one of Cra's windows other than this popup (its frame, Chrome's bubble or a window the
     /// bubble opened): it closes the popup, as a click that takes the popup's focus does.
     private func mouseDown(elsewhere event: NSEvent) {
-        guard let bubble, let target = event.window, target !== self, target !== bubble, target.parent !== bubble,
-              !ExtensionPopupFocus.isDevTools(title: target.title) else { return }
+        guard bubble != nil, let target = event.window, !ExtensionPopupFocus.keepsPopup(for: focus(target)) else { return }
         if event.type == .leftMouseDown { Self.closingClick = event.timestamp }
         dismiss(closingBubble: true)
     }
 
+    /// How `window` stands to this popup, for ExtensionPopupFocus: the popup (this frame or Chrome's bubble), a child
+    /// window of the bubble, a sheet on it (macOS's passkey sheet for the popup's page), or the app-modal dialog in
+    /// front (the page's alert, confirm or prompt).
+    private func focus(_ window: NSWindow) -> ExtensionPopupFocus.Window {
+        let onPopup = { (other: NSWindow?) in other != nil && (other === self.bubble || other === self) }
+        return .init(isPopup: onPopup(window), isChildOfPopup: onPopup(window.parent),
+                     isModalDialog: NSApp.modalWindow === window, isSheetOnPopup: onPopup(window.sheetParent),
+                     title: window.title)
+    }
+
+    /// Where the popover on screen points its arrow (screen), nil while none is (#1379).
+    static var shownTip: NSPoint? { current?.popoverTip }
     /// The point (screen) the popup on screen hangs from, nil while none is.
     static var shownAnchor: NSPoint? { current.map { $0.anchor } }
     /// Close Tab or Close Window (⌘W, ⇧⌘W, or what they are bound to) pressed in an extension's popup closes the popup,
@@ -412,13 +561,32 @@ final class ExtensionPopupWindow: NSWindow {
         guard let w = current, let bubble = w.bubble else { return "closed" }
         guard let page = w.pageFrameOnScreen else { return "no page" }
         let f = w.frame
+        if w.style == .popover, let tip = w.popoverTip, let arrowX = w.popoverBackground?.arrowX {
+            // #1379: the arrow's tip on the anchor's button, the page filling the body under the arrow.
+            return "popover tip=\(Int((f.minX + arrowX - tip.x).rounded())),\(Int((f.maxY - tip.y).rounded())) "
+                + "left=\(Int((page.minX - f.minX).rounded())) right=\(Int((f.maxX - page.maxX).rounded())) "
+                + "bottom=\(Int((page.minY - f.minY).rounded())) top=\(Int((f.maxY - ExtensionPopover.arrowHeight - page.maxY).rounded())) "
+                + "corners=\(w.compositorView?.layer?.mask === w.pageMask ? w.pageMaskRadius.map { "\(Int($0))" } ?? "-" : "-") "
+                + "lights=\(w.lights.count) movable=\(w.isMovable ? 1 : 0)"
+        }
         return "left=\(Int((page.minX - f.minX).rounded())) right=\(Int((f.maxX - page.maxX).rounded())) "
             + "bottom=\(Int((page.minY - f.minY).rounded())) top=\(Int((f.maxY - page.maxY).rounded())) "
             + "margin=\(Int((page.minX - bubble.frame.minX).rounded())) page=\(Int(page.width))x\(Int(page.height)) "
-            + "corners=\(w.pageView?.layer.map { "\(Int($0.cornerRadius))" + ($0.masksToBounds ? "" : "-unmasked") } ?? "-")"
+            + "corners=\(w.compositorView?.layer?.mask === w.pageMask ? w.pageMaskRadius.map { "\(Int($0))" } ?? "-" : "-") in Chrome's compositor "
+            + "lights=\(w.lights.map { let c = w.lightCentreInWindow($0); return "\(Int(c.x.rounded())),\(Int(c.y.rounded()))" }.joined(separator: " ")) "
+            + "d=\(w.lights.first.map { "\(Int($0.frame.width) - 2)" } ?? "-")"
+    }
+
+    /// A light's centre from the window's top left.
+    private func lightCentreInWindow(_ light: NSView) -> NSPoint {
+        let c = light.convert(NSPoint(x: light.bounds.midX, y: light.bounds.midY), to: nil)
+        return NSPoint(x: c.x, y: frame.height - c.y)
     }
 
     private func dismiss(closingBubble: Bool) {
+        // Not under the page's alert, confirm or prompt: closing the popup there closes its page while the dialog
+        // goes, and Chrome focuses that page on its way out (crash-extension-popup-alert). It closes once answered.
+        if closingBubble, bubble != nil, !ExtensionPopupFocus.closes(whileModalDialogUp: NSApp.modalWindow != nil) { return }
         if let e = NSApp.currentEvent, e.type == .leftMouseDown { Self.closingClick = e.timestamp }
         for o in observers { NotificationCenter.default.removeObserver(o) }
         observers = []
@@ -512,6 +680,13 @@ final class ExtensionPageWindow: NSWindow, NSWindowDelegate, @preconcurrency Cra
 
     private unowned let app: AppDelegate
     private var browser: CraBrowser?
+    /// Arc's titled window, or a popover with an arrow at the button (#1379).
+    private let style: ExtensionPopupStyle
+    private let popoverBackground: ExtensionPopoverBackground?
+    /// The point the popup hangs from (screen): the right edge of its button, under the bar.
+    private let anchor: NSPoint
+    /// Where the popover points its arrow (screen), nil for Arc's window.
+    private(set) var popoverTip: NSPoint?
     /// The frame's top-right (screen): the page grows to the left, away from its button.
     private var topRight: NSPoint
     private var pageSize: NSSize?
@@ -536,22 +711,35 @@ final class ExtensionPageWindow: NSWindow, NSWindowDelegate, @preconcurrency Cra
 
     private init(url: String, anchor: NSPoint, app: AppDelegate, profilePath: String?) {
         self.app = app
+        self.anchor = anchor
+        style = ExtensionPopupWindow.style()
+        popoverBackground = style == .popover ? ExtensionPopoverBackground() : nil
         let start = NSSize(width: 360, height: 240)
         let tl = ExtensionPopupWindow.placement(anchor: anchor, width: start.width)
         topRight = NSPoint(x: tl.x + start.width, y: tl.y)
-        super.init(contentRect: NSRect(origin: .zero, size: start), styleMask: [.titled, .closable, .fullSizeContentView],
+        super.init(contentRect: NSRect(origin: .zero, size: start),
+                   styleMask: style == .popover ? [.borderless] : [.titled, .closable, .fullSizeContentView],
                    backing: .buffered, defer: false)
-        titlebarAppearsTransparent = true
-        titleVisibility = .hidden
-        titlebarSeparatorStyle = .none
         isReleasedWhenClosed = false
         animationBehavior = .none
         collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
-        standardWindowButton(.miniaturizeButton)?.isEnabled = false
-        standardWindowButton(.zoomButton)?.isEnabled = false
+        if let popoverBackground {
+            // A popover (#1379): no title bar, its outline drawn by its background, and it stays where it opened.
+            isOpaque = false
+            backgroundColor = .clear
+            hasShadow = true
+            isMovable = false
+            contentView = popoverBackground
+        } else {
+            titlebarAppearsTransparent = true
+            titleVisibility = .hidden
+            titlebarSeparatorStyle = .none
+            standardWindowButton(.miniaturizeButton)?.isEnabled = false
+            standardWindowButton(.zoomButton)?.isEnabled = false
+        }
         delegate = self
         alphaValue = 0   // shown once the page has a size
-        setFrame(frame(for: start), display: false)
+        place(start, display: false)
 
         let b = CraBrowser(frame: pageRect, url: url, delegate: self, incognito: false, profilePath: profilePath)
         browser = b
@@ -568,9 +756,24 @@ final class ExtensionPageWindow: NSWindow, NSWindowDelegate, @preconcurrency Cra
         }
     }
 
-    /// The area under the title bar, in window coordinates.
+    /// A borderless popover still takes the keyboard, as the titled window does: its page has it.
+    override var canBecomeKey: Bool { true }
+
+    /// The area under the title bar (or the popover's arrow), in window coordinates.
     private var pageRect: NSRect {
-        NSRect(x: 0, y: 0, width: frame.width, height: max(0, frame.height - ExtensionPopupWindow.titleBarHeight))
+        let top = style == .popover ? ExtensionPopover.arrowHeight : ExtensionPopupWindow.titleBarHeight
+        return NSRect(x: 0, y: 0, width: frame.width, height: max(0, frame.height - top))
+    }
+
+    /// The window around a page of `page` size: Arc's hanging from its top-right, or the popover on its button.
+    private func place(_ page: NSSize, display: Bool) {
+        guard style == .popover else { return setFrame(frame(for: page), display: display) }
+        let visible = (ExtensionPopupWindow.screen(at: anchor) ?? screen ?? NSScreen.main)?.visibleFrame
+        let l = ExtensionPopover.layout(page: page, anchor: anchor, visible: visible)
+        setFrame(l.frame, display: display)
+        popoverBackground?.arrowX = l.arrowX
+        popoverTip = l.tip
+        invalidateShadow()
     }
 
     private func frame(for page: NSSize) -> NSRect {
@@ -599,7 +802,9 @@ final class ExtensionPageWindow: NSWindow, NSWindowDelegate, @preconcurrency Cra
         guard !closing else { return }
         if let old = pageSize, abs(old.width - size.width) < 1, abs(old.height - size.height) < 1 { return }
         pageSize = size
-        setFrame(frame(for: size), display: true)
+        // For scenarios (#1378): the page's size as the window takes it.
+        CraLog.note("extension page window: \(Int(size.width))x\(Int(size.height))")
+        place(size, display: true)
         positionHost()
         alphaValue = 1
     }
@@ -621,9 +826,11 @@ final class ExtensionPageWindow: NSWindow, NSWindowDelegate, @preconcurrency Cra
         if let cv = host.contentView {
             cv.isHidden = false
             cv.wantsLayer = true
-            cv.layer?.cornerRadius = 12
+            cv.layer?.cornerRadius = style == .popover ? ExtensionPopover.cornerRadius : 12
             cv.layer?.cornerCurve = .continuous
-            cv.layer?.maskedCorners = cv.isFlipped ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner] : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+            // A popover's page has all four corners round, as its body; Arc's window's meets the title bar at the top.
+            cv.layer?.maskedCorners = style == .popover ? [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+                : cv.isFlipped ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner] : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
             cv.layer?.masksToBounds = true
         }
         addChildWindow(host, ordered: .above)
@@ -645,6 +852,7 @@ final class ExtensionPageWindow: NSWindow, NSWindowDelegate, @preconcurrency Cra
     // MARK: Window
 
     func windowDidMove(_ notification: Notification) {
+        guard style == .window else { return }
         topRight = NSPoint(x: frame.maxX, y: frame.maxY)
     }
 
@@ -709,8 +917,41 @@ final class ExtensionPageWindow: NSWindow, NSWindowDelegate, @preconcurrency Cra
     func browser(_ browser: CraBrowser, requestsPermissionForOrigin origin: String, kinds: UInt, completion: @escaping (Bool) -> Void) { completion(false) }
     func browserDidReceiveFocus(_ browser: CraBrowser) {}
     func browserDidClose(_ browser: CraBrowser) {
-        // window.close() from the popup page.
+        // window.close() from the popup page (Bitwarden's, once it has filled a login).
+        CraLog.note("extension page window: its page closed it")
         browser.containerView.removeFromSuperview()
         if !closing { close() }
+    }
+}
+
+/// A popover's ground (#1379): the system's popover material, cut to the body and the arrow pointing at the button.
+@MainActor
+final class ExtensionPopoverBackground: NSVisualEffectView {
+    /// The middle of the arrow's base, from the left edge.
+    var arrowX: CGFloat = 0 { didSet { if arrowX != oldValue { updateMask() } } }
+
+    init() {
+        super.init(frame: .zero)
+        material = .popover
+        blendingMode = .behindWindow
+        state = .active
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        updateMask()
+    }
+
+    private func updateMask() {
+        let size = bounds.size, arrowX = arrowX
+        guard size.width > 0, size.height > 0 else { return }
+        maskImage = NSImage(size: size, flipped: false) { _ in
+            NSColor.black.setFill()
+            NSBezierPath(cgPath: ExtensionPopover.outline(size: size, arrowX: arrowX)).fill()
+            return true
+        }
+        window?.invalidateShadow()
     }
 }

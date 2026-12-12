@@ -1,4 +1,7 @@
 import AppKit
+#if canImport(CraCEF)
+import CraCEF
+#endif
 import ObjectiveC
 
 /// Cra's page, DevTools, floating sidebar and overlays are child windows docked over the main
@@ -15,14 +18,20 @@ import ObjectiveC
 /// window. Moving or resizing a docked window through accessibility moves or resizes the
 /// top-level window by as much. Sheets and popovers keep their own roles; a window taken off its
 /// parent is a window again.
+///
+/// A window Cra keeps on screen but never seen (Chrome's window for a page's DevTools once Cra has
+/// its frontend: alpha 0, no mouse, docked nowhere) answers AXUnknown as its subrole, so window
+/// managers leave it out. yabai set that window's opacity through the window server and the empty
+/// Chrome window showed behind Cra's (#1008).
 @MainActor
 enum DockedWindowAccessibility {
     private static var installed = false
     private static var patchedClasses = Set<ObjectIdentifier>()
+    /// A window the app answers as its focused one instead of AppKit's, when it returns one: Picture in Picture's
+    /// while Cra is in front for it only (set by AppDelegate).
+    static var focusedWindowOverride: (@MainActor () -> NSWindow?)?
     private typealias ObjectIMP = @convention(c) (NSObject, Selector) -> AnyObject?
-    /// The child is optional: other code in the process passes nil (Safari's AutoFill list does),
-    /// and a non-optional parameter would crash on it before AppKit could ignore it.
-    private typealias AttachIMP = @convention(c) (NSWindow, Selector, NSWindow?, Int) -> Void
+    private typealias AlphaIMP = @convention(c) (NSWindow, Selector, CGFloat) -> Void
 
     /// Patches NSWindow's addChildWindow so every window that gets docked (and its parent)
     /// answers as above from then on, and the application's window list.
@@ -30,6 +39,7 @@ enum DockedWindowAccessibility {
         guard !installed else { return }
         installed = true
         patchAttach()
+        patchHiding()
         patchApplication(type(of: NSApplication.shared))
     }
 
@@ -46,17 +56,73 @@ enum DockedWindowAccessibility {
             && role as? String == NSAccessibility.Role.window.rawValue
     }
 
+    /// AppKit's own addChildWindow runs inside an Objective-C @try (craCallAttachChildWindow): AppKit orders the
+    /// parent's whole group again on every attach, and on macOS 27.0 a sheet's remote view threw there and quit Cra,
+    /// whichever child was going on (crash-child-window-attach-exception: the ⌘T bar's shadow; the tooltip and Picture
+    /// in Picture before). Installed before anything else patches addChildWindow (PageHostWindows chains on it), so
+    /// this is the call next to AppKit's and every attach in the process, Chrome's included, goes through it. A caught
+    /// attach leaves the child the parent's but not on screen; craAttachChildWindow still answers what was thrown.
+    /// The child is optional: other code in the process passes nil (Safari's AutoFill list does), and a non-optional
+    /// parameter would crash on it before AppKit could ignore it.
     private static func patchAttach() {
         let sel = #selector(NSWindow.addChildWindow(_:ordered:))
         guard let method = class_getInstanceMethod(NSWindow.self, sel) else { return }
-        let original = unsafeBitCast(method_getImplementation(method), to: AttachIMP.self)
+        let original = method_getImplementation(method)
         let block: @convention(block) (NSWindow, NSWindow?, Int) -> Void = { parent, child, place in
-            original(parent, sel, child, place)
+            attaching += 1
+            let thrown = craCallAttachChildWindow(original, parent, child, place)
+            attaching -= 1
+            if let thrown {
+                NSLog("Cra window: AppKit threw attaching %@ to %@: %@", child.map { "\(type(of: $0))" } ?? "nil",
+                      "\(type(of: parent))", thrown)
+            }
             guard let child else { return }
             MainActor.assumeIsolated {
                 patchWindow(type(of: parent))
                 patchWindow(type(of: child))
             }
+        }
+        method_setImplementation(method, imp_implementationWithBlock(block))
+    }
+
+    /// How many `addChildWindow(_:ordered:)` calls are under way, for `debugAttachThrows`.
+    nonisolated(unsafe) private static var attaching = 0
+    nonisolated(unsafe) private static var attachThrows = 0
+    nonisolated(unsafe) private static var attachThrowsFor: String?
+    private static var attachThrowObserver: NSObjectProtocol?
+
+    /// `cra://debug?attachThrows=<n>` (crash-child-window-attach-exception): the next `n` windows AppKit orders on
+    /// screen inside an `addChildWindow(_:ordered:)` throw there. On macOS 27.0 ViewBridge's NSRemoteView did: a sheet
+    /// holding a remote view (an open or save panel) is in the parent's group, AppKit orders the whole group again on
+    /// every attach, and the remote view raised from the notification AppKit posts as the sheet comes on screen.
+    /// `windowClass` (`&window=<class>`) throws only as a window of that class comes on.
+    static func debugAttachThrows(_ count: Int, windowClass: String? = nil) {
+        attachThrows = max(count, 0)
+        attachThrowsFor = windowClass
+        guard attachThrowObserver == nil else { return }
+        attachThrowObserver = NotificationCenter.default.addObserver(forName: NSNotification.Name("_NSWindowWillBecomeVisible"),
+                                                                     object: nil, queue: nil) { note in
+            guard attaching > 0, attachThrows > 0 else { return }
+            if let only = attachThrowsFor, note.object.map({ "\(type(of: $0))" }) != only { return }
+            attachThrows -= 1
+            NSException(name: .internalInconsistencyException, reason: "attachThrows: a view threw as its window showed",
+                        userInfo: nil).raise()
+        }
+    }
+
+    /// Patches NSWindow's setAlphaValue so a window that goes to alpha 0 (Chrome's windows Cra keeps
+    /// out of sight, whatever their class) answers as above from then on.
+    private static func patchHiding() {
+        let sel = #selector(setter: NSWindow.alphaValue)
+        guard let method = class_getInstanceMethod(NSWindow.self, sel) else { return }
+        let original = unsafeBitCast(method_getImplementation(method), to: AlphaIMP.self)
+        let block: @convention(block) (NSWindow, CGFloat) -> Void = { window, alpha in
+            original(window, sel, alpha)
+            guard alpha == 0 else { return }
+            let cls: AnyClass = type(of: window)
+            // AppKit sets it on the main thread; code that doesn't gets its class patched there, never a trap.
+            guard Thread.isMainThread else { return DispatchQueue.main.async { patchWindow(cls) } }
+            MainActor.assumeIsolated { patchWindow(cls) }
         }
         method_setImplementation(method, imp_implementationWithBlock(block))
     }
@@ -132,7 +198,12 @@ enum DockedWindowAccessibility {
             let children = (answer as? [AnyObject]) ?? []
             return (children + inside.filter { d in !children.contains { $0 === d } }) as NSArray
         }
-        guard isDocked(w, role: role) else { return answer }
+        let docked = isDocked(w, role: role)
+        if attribute == .subrole, role as? String == NSAccessibility.Role.window.rawValue,
+           WindowManagers.keepsOutOfSight(alpha: Double(w.alphaValue), ignoresMouse: w.ignoresMouseEvents, docked: docked) {
+            return WindowManagers.unseenSubrole as NSString
+        }
+        guard docked else { return answer }
         switch attribute {
         case .role: return NSAccessibility.Role.group.rawValue as NSString
         case .roleDescription: return NSAccessibility.Role.group.description(with: nil) as NSString?
@@ -160,6 +231,7 @@ enum DockedWindowAccessibility {
                 } as NSArray
             }
             guard attributes.contains(where: { $0.0 == attribute }) else { return appKit }
+            if attribute == .focusedWindow, let window = focusedWindowOverride?() { return window }
             return (appKit as? NSWindow).map(topLevel) ?? appKit
         }
         replaceByName(cls) { _, name, appKit in answer(name, appKit) }

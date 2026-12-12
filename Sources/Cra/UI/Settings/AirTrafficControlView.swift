@@ -154,8 +154,7 @@ struct AirTrafficControlView: View {
                 Section("Open in Space") {
                     Text("Most Recent Space").tag(LinkDestination.mostRecentSpace)
                     ForEach(spaces) { space in
-                        let title = SpaceMenuTitle.plain(space.labeled)
-                        Text(title.title).help(title.fullTitle).tag(LinkDestination.space(space.id))
+                        spaceChoice(space).tag(LinkDestination.space(space.id))
                     }
                 }
                 Divider()
@@ -169,8 +168,7 @@ struct AirTrafficControlView: View {
                     Section("Little Arc in") {
                         Text("Most Recent Space").tag(UUID?.none)
                         ForEach(spaces) { space in
-                            let title = SpaceMenuTitle.plain(space.labeled)
-                            Text(title.title).help(title.fullTitle).tag(UUID?.some(space.id))
+                            spaceChoice(space).tag(UUID?.some(space.id))
                         }
                     }
                 }
@@ -178,6 +176,17 @@ struct AirTrafficControlView: View {
                 .frame(width: 165)
                 .help("The space the Little Window opens in: the page loads with its sign-ins, and ⌘O moves it there")
             }
+        }
+    }
+
+    @ViewBuilder
+    private func spaceChoice(_ space: Space) -> some View {
+        let title = SpaceMenuTitle.plain(space.title)
+        if let image = SpaceMenuIcon.image(for: space) {
+            Label { Text(title.title) } icon: { Image(nsImage: image) }
+                .help(title.fullTitle)
+        } else {
+            Text(title.title).help(title.fullTitle)
         }
     }
 

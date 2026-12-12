@@ -1,12 +1,12 @@
 import Foundation
 
 public struct LiveFolderPluginConfiguration: Codable, Equatable {
-    public static func normalizedAddress(_ input: String) -> String? {
+    public static func normalizedAddress(_ input: String, allowQuery: Bool = false) -> String? {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, var url = URLComponents(string: text.contains("://") ? text : "https://\(text)"),
               ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
               let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
-              url.query == nil, url.fragment == nil else { return nil }
+              allowQuery || url.query == nil, url.fragment == nil else { return nil }
         url.scheme = url.scheme?.lowercased()
         url.host = host.lowercased()
         if (url.scheme == "https" && url.port == 443) || (url.scheme == "http" && url.port == 80) { url.port = nil }
@@ -21,6 +21,7 @@ public struct LiveFolderPluginConfiguration: Codable, Equatable {
     public var sessionOrigins: [String]
     public var snapshot: LiveFolderPluginSnapshot?
     public var snapshotFilters: [String]?
+    public var snapshotSettings: [String: String]?
     public var signIn: LiveFolderPluginSnapshot.Action?
     public var signInWarning: String?
     public var emptyText: String?
@@ -36,5 +37,25 @@ public struct LiveFolderPluginConfiguration: Codable, Equatable {
         self.filters = filters
         self.state = state
         self.sessionOrigins = sessionOrigins
+    }
+
+    /// The presentation's sign-in switch, kept in `settings` (the plug-in reads it too): only "off" is
+    /// stored, so folders from before it read as required.
+    public static let signInRequiredKey = "signInRequired"
+
+    public var signInRequired: Bool {
+        get { settings[Self.signInRequiredKey] != "false" }
+        set { settings[Self.signInRequiredKey] = newValue ? nil : "false" }
+    }
+
+    /// The last answer's warning and sign-in rows, unless the sign-in switch is off (#1279).
+    public var heldBackWarning: String? { signInRequired ? snapshot?.warning : nil }
+    public var heldBackActions: [LiveFolderPluginSnapshot.Action] { signInRequired ? snapshot?.actions ?? [] : [] }
+
+    public func selectedOption(for group: LiveFolderPluginPresentation.OptionGroup) -> String? {
+        if let value = settings[group.id], group.choices.contains(where: { $0.id == value }) {
+            return value
+        }
+        return group.choices.first(where: { $0.enabledByDefault == true })?.id ?? group.choices.first?.id
     }
 }

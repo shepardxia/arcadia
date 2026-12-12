@@ -33,10 +33,63 @@ struct DownloadLocationTests {
         #expect(s.downloadLocations.isEmpty)
     }
 
+    /// Test runs (scripts/scenario.sh) name a Downloads folder of their own, so a test copy never saves into the real
+    /// ~/Downloads (away.bin and here.bin landed there, 9 Dec 2026). Anything but an absolute path is ignored.
+    @Test func aTestRunsDownloadsFolderReplacesTheUsers() {
+        let key = DownloadsFolder.environmentKey
+        #expect(key == "CRA_TEST_DOWNLOADS_DIR")
+        #expect(DownloadsFolder.url(environment: [:], system: downloads) == downloads)
+        #expect(DownloadsFolder.url(environment: [key: "/private/tmp/run/home/Downloads"], system: downloads).path == "/private/tmp/run/home/Downloads")
+        #expect(DownloadsFolder.url(environment: [key: ""], system: downloads) == downloads)
+        #expect(DownloadsFolder.url(environment: [key: "relative/Downloads"], system: downloads) == downloads)
+        // A profile without a folder of its own saves there.
+        let run = DownloadsFolder.url(environment: [key: "/private/tmp/run/home/Downloads"], system: downloads)
+        #expect(DownloadLocation().folderURL(downloads: run) { _ in true } == run)
+        // This process's reads its own environment.
+        let system = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        #expect(DownloadsFolder.current == DownloadsFolder.url(environment: ProcessInfo.processInfo.environment, system: system))
+    }
+
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/190")) func aMissingFolderFallsBackToDownloads() {
         let l = DownloadLocation(folder: "/Volumes/Unplugged")
         #expect(l.folderURL(downloads: downloads) { _ in false } == downloads)
         #expect(l.folderURL(downloads: downloads) { _ in true }.path == "/Volumes/Unplugged")
+    }
+
+    /// Chrome and Arc open the save panel where the last download was saved (#1091): batch
+    /// downloads for one project land together without browsing back each time.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1091")) func theSavePanelOpensWhereTheLastFileWasSaved() throws {
+        var s = AppSettings()
+        let work = UUID()
+        s.setDownloadLocation(DownloadLocation(folder: "/Volumes/Work", askWhereToSave: true), profileID: work)
+        // Nothing saved yet: the profile's folder.
+        #expect(s.downloadLocation(profileID: work).savePanelFolder(downloads: downloads) { _ in true }.path == "/Volumes/Work")
+        s.rememberSave(URL(fileURLWithPath: "/Users/me/Projects/Acme/invoice.pdf"), profileID: work)
+        #expect(s.downloadLocation(profileID: work).savePanelFolder(downloads: downloads) { _ in true }.path == "/Users/me/Projects/Acme")
+        // Each profile remembers its own; the profile's download folder itself is unchanged.
+        #expect(s.downloadLocation(profileID: nil).savePanelFolder(downloads: downloads) { _ in true } == downloads)
+        #expect(s.downloadLocation(profileID: work).folder == "/Volumes/Work")
+        // Kept across launches.
+        let back = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(s))
+        #expect(back.downloadLocation(profileID: work).savePanelFolder(downloads: downloads) { _ in true }.path == "/Users/me/Projects/Acme")
+    }
+
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1091")) func aRemovedLastFolderFallsBackToTheProfilesFolder() {
+        var l = DownloadLocation(folder: "/Volumes/Work", askWhereToSave: true)
+        l.lastSaveFolder = "/Volumes/Unplugged/Acme"
+        #expect(l.savePanelFolder(downloads: downloads) { $0 == "/Volumes/Work" }.path == "/Volumes/Work")
+        #expect(l.savePanelFolder(downloads: downloads) { _ in false } == downloads)
+    }
+
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1091")) func aFileWithoutALastFolderSavesAsBefore() throws {
+        // settings.json from before #1091 loads the same and is written back without the new key.
+        let old = #"{"folder":"/Volumes/Work","askWhereToSave":true}"#
+        let l = try JSONDecoder().decode(DownloadLocation.self, from: Data(old.utf8))
+        #expect(l.lastSaveFolder == nil)
+        #expect(!String(decoding: try JSONEncoder().encode(l), as: UTF8.self).contains("lastSaveFolder"))
+        // A relative path in the file is not a folder to open.
+        let relative = try JSONDecoder().decode(DownloadLocation.self, from: Data(#"{"askWhereToSave":true,"lastSaveFolder":"Acme"}"#.utf8))
+        #expect(relative.lastSaveFolder == nil)
     }
 
     @Test func aRelativeFolderInTheFileIsIgnored() throws {

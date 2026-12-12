@@ -10,7 +10,21 @@ enum FloatingSidebarTests {
         revealsOverAFullscreenPage()
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
-        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 1400, height: 880),
+        // The ground is for macOS with transparency on (SidebarBackdrop.floatingGround), and the harness reads the
+        // Mac's own Reduce transparency: on GitHub's macOS runner it is on, so the check failed there on every run
+        // (8 Dec 2026) while passing here. Run it with the switch off, as the readout's scenario does, then hand
+        // the switch back to the Mac.
+        ReduceTransparency.shared.force(false)
+        groundFollowsTheWindow()
+        groundKeepsItsBlurWhileTheGroupResolves()
+        opaqueCoverSurvivesPaletteChanges()
+        backdropReconcilesAfterPageHandoff()
+        sharedGroundFollowsAndSettles()
+        mixedGroundFinishesAndCancels()
+        hiddenSidebarForgetsTheSwipe()
+        tintHandoffAndColourProbe()
+        ReduceTransparency.shared.force(nil)
+        let window = ButtonWindow(contentRect: NSRect(x: -10000, y: -10000, width: 1400, height: 880),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let shell = ShellView(frame: NSRect(origin: .zero, size: window.frame.size))
@@ -26,6 +40,9 @@ enum FloatingSidebarTests {
         sidebar.show()
         expect(sidebar.isShown && shell.sidebarDetached, "show attaches the sidebar to its panel")
         let panel = window.childWindows!.first { $0 is FloatingSidebarPanel }!
+        windowButtonGroup(panel: panel, window: window, sidebar: sidebar)
+        lightsFollowTheBrowserWindow(panel: panel, window: window)
+        buttonsOutliveTheirWindow()
         arcsReveal(window: window, sidebar: sidebar, panel: panel)
 
         sidebar.hide(animated: true)
@@ -143,6 +160,7 @@ enum FloatingSidebarTests {
         sidebar.reduceMotion = { false }
 
         onlyTheKeyWindowReveals(window: window, sidebar: sidebar, panel: panel)
+        recognizesTheKeyWindow(window: window, sidebar: sidebar, panel: panel)
         pointerPastTheLeftEdge(window: window, sidebar: sidebar)
         theRevealSwingsPastItsEdge(window: window, sidebar: sidebar, panel: panel)
         thePanelsStayInsideTheWindow(window: window, sidebar: sidebar, panel: panel)
@@ -162,16 +180,20 @@ enum FloatingSidebarTests {
         sidebar.hide(animated: false)
         shell.sidebarSide = .left
         comesOutOnTheRight(window: window, sidebar: sidebar, shell: shell)
+        restsOnTheCardsEdgeAtANarrowMargin(window: window, sidebar: sidebar, shell: shell)
         aStillPointerWaitsToMove(window: window, sidebar: sidebar)
         aPointerInsideTheSidebarBringsNothingOut(window: window, sidebar: sidebar)
 
-        // #136: the pointer is sampled only while Cra is the active app.
+        // #136: the background timer runs only during an edge dwell.
+        sidebar.keyWindow = { nil }
         sidebar.install()
         expect(!sidebar.isPolling, "an inactive app installs no pointer timer")
+        anExposedEdgeRevealsWithoutFocus(sidebar: sidebar)
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         expect(sidebar.isPolling, "becoming active starts the pointer timer")
         NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
         expect(!sidebar.isPolling, "leaving the app stops it")
+        theWaitEndsOnTime(window: window, sidebar: sidebar)
 
         // With the sidebar anchored there is nothing to float: no timer, so an idle Cra in front
         // doesn't wake 30 times a second for it.
@@ -194,6 +216,76 @@ enum FloatingSidebarTests {
         NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
         window.close()
         print("Floating sidebar: \(checks) checks passed")
+    }
+
+
+    /// GitHub #82: like Arc, only the key window's hidden sidebar comes out on hover, so a window
+    /// behind another can't reveal over it. The key window may be one of its own children (the
+    /// page, DevTools, the floating panel); with Cra inactive, none reveals.
+    // promise: #82
+    @MainActor
+    private static func onlyTheKeyWindowReveals(window: NSWindow, sidebar: FloatingSidebarController, panel: NSWindow) {
+        let page = NSWindow(contentRect: NSRect(x: -9990, y: -9990, width: 1380, height: 860),
+                            styleMask: [.borderless], backing: .buffered, defer: false)
+        page.isReleasedWhenClosed = false
+        window.addChildWindow(page, ordered: .above)
+        let front = NSWindow(contentRect: window.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        front.isReleasedWhenClosed = false
+        var key: NSWindow? = window
+        sidebar.keyWindow = { key }
+        expect(sidebar.isKey, "the key window reveals")
+        key = page
+        expect(sidebar.isKey, "its page being key counts as the window")
+        sidebar.show()
+        key = panel
+        expect(sidebar.isKey, "its floating panel being key counts as the window")
+        sidebar.hide(animated: false)
+        key = front
+        expect(!sidebar.isKey, "a window behind the key window does not reveal")
+        key = nil
+        expect(!sidebar.isKey, "no key window (Cra inactive) does not reveal")
+        window.removeChildWindow(page)
+        page.close()
+        front.close()
+    }
+
+    /// At a page margin narrower than Arc's 5 pt (Ideas #366) the sidebar rests on the page card's edge, with
+    /// the corner radius the shell gives it, and its shadow's round follows. It rested 5 pt in with 12 pt
+    /// corners whatever the margin: a strip of the page showed between the window's rim and the sidebar, and
+    /// a wedge of it in each corner.
+    @MainActor
+    private static func restsOnTheCardsEdgeAtANarrowMargin(window: NSWindow, sidebar: FloatingSidebarController, shell: ShellView) {
+        func out(margin: Double) -> (left: CGFloat, top: CGFloat, bottom: CGFloat, corner: CGFloat) {
+            shell.pageMargin = margin
+            sidebar.show()
+            drainAnimations()
+            let panel = window.childWindows!.first { $0 is FloatingSidebarPanel }!
+            let slider = shell_slider(panel)!, w = window.frame
+            let body = panel.convertToScreen(slider.convert(slider.bounds, to: nil))
+            return (body.minX - w.minX, w.maxY - body.maxY, body.minY - w.minY, slider.layer!.cornerRadius)
+        }
+        let narrow = out(margin: 4)
+        expect(abs(narrow.left - 4) < 0.5 && abs(narrow.top - 4) < 0.5 && abs(narrow.bottom - 4) < 0.5,
+               "at a 4 pt page margin the floating sidebar rests 4 pt in, on the card's edge: no strip of the page beside it (\(narrow))")
+        expect(sidebar.edgeReadout == "left 4" && sidebar.shadowReadout == "0,0,0,0 top 4 r12",
+               "the readout says so, and the shadow lies under it (\(sidebar.edgeReadout) \(sidebar.shadowReadout))")
+        sidebar.hide(animated: false)
+        // At 5 pt the card's corners are 11 pt (a 16 pt window corner less the margin) and the sidebar stands on them.
+        let five = out(margin: 5)
+        expect(abs(five.left - 5) < 0.5 && five.corner == 11,
+               "its corners are the card's where it stands on the card's edge, not 12 pt cut inside them (\(five))")
+        expect(sidebar.shadowReadout == "0,0,0,0 top 5 r11", "the readout says so (\(sidebar.shadowReadout))")
+        sidebar.hide(animated: false)
+        // At 1 pt the card's corners are 15 pt, rounder than Arc's 12: a 12 pt corner reached past them into the
+        // rim and past the window's own outline, which cut it off.
+        let one = out(margin: 1)
+        expect(abs(one.left - 1) < 0.5 && one.corner == 15,
+               "on the card's edge its corners are the card's also where those are rounder than 12 pt (\(one))")
+        expect(sidebar.shadowReadout == "0,0,0,0 top 1 r15", "the readout says so (\(sidebar.shadowReadout))")
+        sidebar.hide(animated: false)
+        let arc = out(margin: PageMargin.arc)
+        expect(abs(arc.left - 5) < 0.5 && abs(arc.top - 5) < 0.5 && arc.corner == 12, "at Arc's 10 pt it rests Arc's 5 pt in with Arc's 12 pt corners (\(arc))")
+        sidebar.hide(animated: false)
     }
 
     /// GitHub #464: with the sidebar on the right, its panel stands on the window's right edge, the
@@ -285,12 +377,10 @@ enum FloatingSidebarTests {
         shell.sidebarSide = .left
     }
 
-    /// GitHub #82: like Arc, only the key window's hidden sidebar comes out on hover, so a window
-    /// behind another can't reveal over it. The key window may be one of its own children (the
-    /// page, DevTools, the floating panel); with Cra inactive, none reveals.
+    /// The key window may be one of the browser window's children (the page, DevTools or the panel).
     // promise: #82
     @MainActor
-    private static func onlyTheKeyWindowReveals(window: NSWindow, sidebar: FloatingSidebarController, panel: NSWindow) {
+    private static func recognizesTheKeyWindow(window: NSWindow, sidebar: FloatingSidebarController, panel: NSWindow) {
         let page = NSWindow(contentRect: NSRect(x: -9990, y: -9990, width: 1380, height: 860),
                             styleMask: [.borderless], backing: .buffered, defer: false)
         page.isReleasedWhenClosed = false
@@ -299,7 +389,10 @@ enum FloatingSidebarTests {
         front.isReleasedWhenClosed = false
         var key: NSWindow? = window
         sidebar.keyWindow = { key }
-        expect(sidebar.isKey, "the key window reveals")
+        expect(sidebar.isKey, "the browser window can be key directly")
+        let bounds = sidebar.shell.bounds
+        sidebar.pointerSample(at: CGPoint(x: bounds.minX + 2, y: bounds.midY), isOverWindow: false)
+        expect(!sidebar.staged, "a covered edge cannot stage even when the browser window is key")
         key = page
         expect(sidebar.isKey, "its page being key counts as the window")
         sidebar.show()
@@ -307,12 +400,129 @@ enum FloatingSidebarTests {
         expect(sidebar.isKey, "its floating panel being key counts as the window")
         sidebar.hide(animated: false)
         key = front
-        expect(!sidebar.isKey, "a window behind the key window does not reveal")
+        expect(!sidebar.isKey, "another window being key does not count as the browser window")
         key = nil
-        expect(!sidebar.isKey, "no key window (Cra inactive) does not reveal")
+        expect(!sidebar.isKey, "Cra has no key window while inactive")
         window.removeChildWindow(page)
         page.close()
         front.close()
+    }
+
+    // promise: #1229
+    /// The edge's wait ends on time: in front, the sidebar comes out 0.1 s after the pointer reached the strip and
+    /// rested there, not at the 30 Hz timer's next look after that, which came up to ~43 ms late with its tolerance.
+    /// The reporter measured Cra ~0.13 s behind Arc from the edge to the first move on the same Mac.
+    @MainActor
+    private static func theWaitEndsOnTime(window: NSWindow, sidebar: FloatingSidebarController) {
+        let bounds = sidebar.shell.bounds
+        let edge = CGPoint(x: bounds.minX + 2, y: bounds.midY), middle = CGPoint(x: bounds.midX, y: bounds.midY)
+        let onScreen = { (p: CGPoint) in window.convertPoint(toScreen: sidebar.shell.convert(p, to: nil)) }
+        sidebar.shell.sidebarSide = .left
+        sidebar.pointerOverWindow = { _ in true }
+        // This harness has no Dock icon, so macOS treats it as a background app and lets its timers fire late.
+        let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "timing")
+        defer { ProcessInfo.processInfo.endActivity(activity) }
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        expect(sidebar.isPolling, "in front the timer looks at the pointer")
+        var late: [TimeInterval] = [], behind: [TimeInterval] = []
+        for run in 0..<16 {
+            sidebar.debugRestingPointer = onScreen(middle)
+            sidebar.pointerSample(at: middle)
+            // Each run starts at a different point of the timer's beat.
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.011 * Double(run + 1)))
+            sidebar.debugRestingPointer = onScreen(edge)
+            let start = ProcessInfo.processInfo.systemUptime, startDate = Date()
+            sidebar.pointerSample(at: edge)
+            let arrived = Date()
+            expect(!sidebar.isShown, "arriving at the edge starts the wait")
+            // What the timing below measures, without its noise: one look, due when the wait ends, with no tolerance
+            // (bracketed by the clock before and after the arrival, which a stalled CI runner can hold up).
+            let look = sidebar.debugDwellEnd, dwell = FloatingSidebarGeometry.revealDwell
+            expect(look.map { $0.tolerance == 0 && $0.fire >= startDate.addingTimeInterval(dwell - 0.002)
+                              && $0.fire <= arrived.addingTimeInterval(dwell + 0.005) } == true,
+                   "arriving at the edge schedules a look when the wait ends: \(String(describing: look)), arrived \(arrived)")
+            // A timer of its own for the same moment, with no tolerance: what this run loop gives any timer due then. A
+            // stalled run loop holds both up alike; the timer's next look would come up to ~43 ms after it.
+            let reference = NSMutableArray()
+            let referenceTimer = Timer(fire: startDate.addingTimeInterval(dwell), interval: 0, repeats: false) { _ in
+                reference.add(ProcessInfo.processInfo.systemUptime)
+            }
+            referenceTimer.tolerance = 0
+            RunLoop.main.add(referenceTimer, forMode: .common)
+            var shown: TimeInterval?
+            while shown == nil || reference.count == 0, ProcessInfo.processInfo.systemUptime - start < 0.5 {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.0005))
+                if shown == nil, sidebar.isShown { shown = ProcessInfo.processInfo.systemUptime }
+            }
+            referenceTimer.invalidate()
+            let shownAt = shown ?? ProcessInfo.processInfo.systemUptime
+            late.append(shownAt - start - dwell)
+            behind.append(shownAt - ((reference.firstObject as? TimeInterval) ?? shownAt))
+            sidebar.hide(animated: false)
+        }
+        if ProcessInfo.processInfo.environment["CRA_SIDEBAR_TIMING"] != nil { print("reveal late by \(late), behind by \(behind)") }
+        expect(late.allSatisfy { $0 >= 0 }, "the wait is never cut short: \(late)")
+        // The timer's next look comes ~20 ms after the wait in the middle run (half its beat, plus its tolerance); the
+        // look at the wait's end comes with the timer due then. Measured against that timer, not the clock: CI's coverage
+        // run held every timer ~50 ms (a median of 49 ms late, 6 Dec 2026), and a clock can't tell that from a late look.
+        // The median of sixteen: eight runs at the timer's beat came out early a quarter of the time without the look.
+        let median = behind.sorted()[behind.count / 2]
+        expect(median < 0.010, "the sidebar comes out when the wait ends, not at the timer's next look: \(behind) behind a timer due then, \(late) late")
+        sidebar.debugRestingPointer = nil
+        sidebar.pointerOverWindow = nil
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+    }
+
+    // promise: #82
+    @MainActor
+    private static func anExposedEdgeRevealsWithoutFocus(sidebar: FloatingSidebarController) {
+        let bounds = sidebar.shell.bounds
+        var clock: TimeInterval = 1000
+        sidebar.now = { clock }
+        for side in [SidebarSide.left, .right] {
+            sidebar.shell.sidebarSide = side
+            let edge = CGPoint(x: side == .left ? bounds.minX + 2 : bounds.maxX - 2, y: bounds.midY)
+            let outside = CGPoint(x: side == .left ? bounds.minX - 2 : bounds.maxX + 2, y: bounds.midY)
+            sidebar.pointerSample(at: outside, isOverWindow: false)
+            expect(!sidebar.staged && !sidebar.isPolling, "an inactive window waits for an inside edge")
+            sidebar.pointerSample(at: edge, isOverWindow: false)
+            expect(!sidebar.staged && !sidebar.isPolling, "a covered edge cannot start a reveal behind another window (#82)")
+
+            sidebar.pointerSample(at: edge, isOverWindow: true)
+            expect(sidebar.staged && sidebar.isPolling && !sidebar.isShown, "an exposed edge starts the wait without focus")
+            clock += 0.05
+            sidebar.pointerSample(at: edge, isOverWindow: false)
+            expect(!sidebar.staged && !sidebar.isPolling, "covering the edge cancels the wait and stops the timer")
+
+            sidebar.pointerSample(at: edge, isOverWindow: true)
+            clock += 0.05
+            sidebar.pointerSample(at: edge, isOverWindow: true)
+            expect(!sidebar.isShown, "returning to an exposed edge starts a new wait")
+            clock += FloatingSidebarGeometry.revealDwell
+            sidebar.pointerSample(at: edge, isOverWindow: true)
+            expect(sidebar.isShown && !sidebar.isPolling, "the background sidebar reveals after the dwell and stops polling")
+            sidebar.pointerSample(at: CGPoint(x: bounds.midX, y: bounds.midY), isOverWindow: true)
+            expect(!sidebar.isShown, "moving toward the middle of the page retracts the background sidebar")
+            sidebar.hide(animated: false)
+        }
+        // Back at the edge while the background hide still slides: the panel is still out, so nothing stages, but the
+        // wait runs and a pointer that comes to rest there still brings the sidebar out (#936 review).
+        sidebar.shell.sidebarSide = .left
+        let edge = CGPoint(x: bounds.minX + 2, y: bounds.midY)
+        sidebar.show()
+        sidebar.hide(animated: true)
+        expect(sidebar.shell.sidebarDetached && !sidebar.isPolling, "the background hide is in flight")
+        sidebar.pointerSample(at: edge, isOverWindow: true)
+        expect(sidebar.isPolling, "a wait started during the hide keeps the timer running")
+        // The timer's next look, with the pointer resting at the edge.
+        clock += 0.05 + FloatingSidebarGeometry.revealDwell
+        sidebar.pointerSample(at: edge, isOverWindow: true)
+        expect(sidebar.isShown && !sidebar.isPolling, "the resting pointer brings it out once its wait is over")
+        sidebar.hide(animated: false)
+        drainAnimations()
+        sidebar.pointerSample(at: CGPoint(x: bounds.midX, y: bounds.midY), isOverWindow: true)
+        expect(!sidebar.isPolling, "away from the edge the timer stops")
+        sidebar.now = { ProcessInfo.processInfo.systemUptime }
     }
 
     // promise: #24
@@ -637,6 +847,100 @@ enum FloatingSidebarTests {
         expect(sidebar.isShown && shadow?.parent === window, "the shadow comes back with the sidebar")
     }
 
+    private final class ButtonWindow: NSWindow {
+        var pressed: NSWindow.ButtonType?
+        override func performClose(_ sender: Any?) { pressed = .closeButton }
+        override func performMiniaturize(_ sender: Any?) { pressed = .miniaturizeButton }
+        override func toggleFullScreen(_ sender: Any?) { pressed = .zoomButton }
+        /// Stands in for AppKit's answer: whether the browser window has its active look (key or main in the active app).
+        var activeLook = false
+        @objc(_hasActiveAppearanceIgnoringKeyFocus)
+        func hasActiveAppearanceIgnoringKeyFocus() -> Bool { activeLook }
+    }
+
+    /// What a window's traffic lights ask it before drawing in colour: macOS 26's glass buttons ask
+    /// _hasActiveAppearanceIgnoringKeyFocus and, on screen in a window that isn't key, hasKeyAppearance; macOS 14 and
+    /// 15's ask _hasActiveAppearanceForStandardWindowButton:.
+    @MainActor
+    private static func lightsInColour(_ window: NSWindow) -> Bool {
+        let glass = NSSelectorFromString("_hasActiveAppearanceIgnoringKeyFocus")
+        let key = NSSelectorFromString("hasKeyAppearance")
+        let perButton = NSSelectorFromString("_hasActiveAppearanceForStandardWindowButton:")
+        if #available(macOS 26, *), window.responds(to: glass) {
+            typealias Ask = @convention(c) (AnyObject, Selector) -> Bool
+            return unsafeBitCast(window.method(for: glass), to: Ask.self)(window, glass)
+                && unsafeBitCast(window.method(for: key), to: Ask.self)(window, key)
+        }
+        guard window.responds(to: perButton) else { return false }
+        typealias AskButton = @convention(c) (AnyObject, Selector, UInt) -> Bool
+        return unsafeBitCast(window.method(for: perButton), to: AskButton.self)(window, perButton, 0)
+    }
+
+    // promise: #1321
+    /// Apple's apps keep a window's traffic lights in colour while it is the window in use and grey while it isn't
+    /// (Victor, 7 Dec 2026: not Arc's grey-until-hover). The floating sidebar carries the browser window's lights, so
+    /// they follow the browser window, not whether the sidebar's panel has the keyboard: they stayed grey until an empty
+    /// click in the sidebar made the panel key and turned them red.
+    @MainActor
+    private static func lightsFollowTheBrowserWindow(panel: NSWindow, window: ButtonWindow) {
+        window.activeLook = true
+        expect(!panel.isKeyWindow && lightsInColour(panel),
+               "the floating sidebar's lights are in colour while the browser window is in use, whoever has the keyboard")
+        window.activeLook = false
+        expect(!lightsInColour(panel), "and grey while the browser window isn't")
+    }
+
+    /// The window buttons the floating sidebar carries can outlive the window they act on. Holding it unowned, a press
+    /// on the red button then quit Cra (swift_abortRetainUnowned in FloatingTrafficLights.closeWindow, a 0.1.63 crash
+    /// report). Now the press does nothing.
+    // promise: crash-floating-lights-window-gone
+    @MainActor
+    private static func buttonsOutliveTheirWindow() {
+        let panel = NSPanel(contentRect: NSRect(x: -10000, y: -10000, width: 300, height: 300),
+                            styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
+        panel.isReleasedWhenClosed = false
+        var lights: FloatingTrafficLights?
+        weak var gone: NSWindow?
+        autoreleasepool {
+            let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 100, height: 100),
+                                  styleMask: [.titled], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            gone = window
+            lights = FloatingTrafficLights(panel: panel, browserWindow: window)
+        }
+        expect(gone == nil, "the window the buttons act on is gone")
+        var acted = 0
+        lights?.willAct = { acted += 1 }
+        let close = lights?.subviews.compactMap { $0 as? NSButton }.first { $0.action == NSSelectorFromString("closeWindow") }
+        expect(close != nil, "the group has its red button")
+        if let close, let action = close.action { NSApp.sendAction(action, to: close.target, from: close) }
+        expect(acted == 1, "the red button of a gone window is pressed and does nothing")
+    }
+
+    // promise: #1107
+    /// AppKit gives the window's own buttons their shared hover state and chooses the green
+    /// button's arrows when the window supports full screen. Detached copies showed only a plus.
+    @MainActor
+    private static func windowButtonGroup(panel: NSWindow, window: ButtonWindow, sidebar: FloatingSidebarController) {
+        guard let slider = shell_slider(panel) else { fatalError("missing sidebar") }
+        panel.layoutIfNeeded()
+        guard let close = panel.standardWindowButton(.closeButton) else { fatalError("missing native close button") }
+        let frame = close.convert(close.bounds, to: slider)
+        expect(frame.minX == TrafficLightLayout.leading && frame.midY == slider.bounds.maxY - CraMetrics.titleRowCenter,
+               "the lights line up with the docked sidebar after the window lays out its title bar")
+        expect(!panel.styleMask.contains(.resizable), "only the sidebar's resize handle changes its width")
+        for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            let button = panel.standardWindowButton(type)
+            expect(button?.isDescendant(of: slider) == true,
+                   "the sidebar slides with the native window button for \(type)")
+            button?.performClick(nil)
+            expect(window.pressed == type && !sidebar.isShown, "clicking \(type) hides the sidebar and acts on the browser")
+            sidebar.show()
+        }
+        expect(panel.collectionBehavior.contains(.fullScreenPrimary),
+               "the green button shows the full-screen arrows on hover")
+    }
+
     // promise: #315
     /// GitHub #315: in full screen Arc's floating sidebar has no traffic lights (Arc 1.172.1, offline
     /// copy, 10 Nov 2026: the toggle 20 pt into the panel, as in the docked full-screen sidebar); in a
@@ -842,13 +1146,341 @@ enum FloatingSidebarTests {
         panel.contentView?.subviews.first
     }
 
+    /// Lets the slide and spring play out: 0.6 s, then on a loaded machine (CI's runner, where Core Animation ran late and a
+    /// check read the panel mid-slide, 7 Dec 2026) as long as any window's layers still animate, up to 5 s more, and a turn
+    /// of the run loop for the completion that follows.
     private static func drainAnimations() {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.6))
+        func animating(_ layer: CALayer?) -> Bool {
+            guard let layer else { return false }
+            return !(layer.animationKeys() ?? []).isEmpty || (layer.sublayers ?? []).contains { animating($0) }
+        }
+        let deadline = Date(timeIntervalSinceNow: 5)
+        var waited = false
+        while NSApp.windows.contains(where: { animating($0.contentView?.superview?.layer ?? $0.contentView?.layer) }), Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+            waited = true
+        }
+        if waited { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
+    }
+
+    // promise: #1461
+    /// The ground's capture shares the window's backdrop group. When the window's blur changed shape as a swipe settled
+    /// (4 strips around a page card to 1), the window server re-resolved the group and the ground drew AppKit's flat
+    /// substitute grey meanwhile: on a busy Mac the floating sidebar went from 3E3B3A to 636261 for seconds. Its capture
+    /// keeps the blur instead (the window's own capture, ShellView's, still swaps the colour in while it isn't live, #83).
+    @MainActor
+    static func groundKeepsItsBlurWhileTheGroupResolves() {
+        let ground = FloatingSidebarGround(frame: NSRect(x: 0, y: 0, width: 300, height: 800))
+        expect(ground.substitutesWhileResolving == false,
+               "the floating sidebar's ground keeps its blur while the group resolves (\(String(describing: ground.substitutesWhileResolving)))")
     }
 
     private static func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
         guard condition() else { fatalError(message) }
         checks += 1
+    }
+}
+
+extension FloatingSidebarTests {
+    // promise: #1404
+    @MainActor
+    static func opaqueCoverSurvivesPaletteChanges() {
+        let window = ButtonWindow(contentRect: NSRect(x: -10000, y: -10000, width: 1400, height: 880),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let shell = ShellView(frame: NSRect(origin: .zero, size: window.frame.size))
+        window.contentView = shell
+        var palette = SpacePalette(vibrant: true, isDark: true, solid: true, oneColour: true, macOSDark: true)
+        let sidebar = FloatingSidebarController(shell: shell, window: window, palette: { palette }, makeBackground: { NSView() })
+        sidebar.pressedMouseButtons = { 0 }
+        sidebar.sidebarHidden = { true }
+        sidebar.show()
+        let opaque = "cover 1.00, page blur off"
+        let darkGround = palette
+        let lightGround = SpacePalette(vibrant: true)
+        let resting = "cover 0.00, page blur off"
+        expect(sidebar.backdropOpacityReadout == resting, "at rest the calibrated ground has no extra backing")
+        for (from, to) in [(darkGround, lightGround), (lightGround, darkGround)] {
+            palette = from
+            sidebar.followSpaceGround(from: from, to: to, progress: 0.5, tracking: true, settling: false, velocity: 0)
+            expect(sidebar.backdropOpacityReadout == opaque, "the cover is opaque when the calibrated ground is mixed")
+            palette = darkGround
+            sidebar.followSpaceGround(from: darkGround, to: darkGround, progress: 0, tracking: true, settling: false, velocity: 0)
+            expect(sidebar.backdropOpacityReadout == resting, "the calibrated ground is alone after the swipe ends")
+        }
+        let darkMaterial = SpacePalette(vibrant: true, isDark: true)
+        let flatTint = SpacePalette()
+        palette = darkMaterial
+        sidebar.refreshBackdrop()
+        expect(sidebar.backdropOpacityReadout == resting, "a vibrant dark palette without a calibrated ground keeps its native material at rest")
+        let blur = sidebar.panelWindow.flatMap { FloatingSidebarTests.shell_slider($0) }?
+            .subviews.compactMap { $0 as? NSVisualEffectView }.first
+        expect(blur?.isHidden == false && blur?.material == .underWindowBackground, "the native dark material draws instead of a flat cover")
+        for (from, to) in [(darkMaterial, flatTint), (flatTint, darkMaterial)] {
+            palette = from
+            sidebar.followSpaceGround(from: from, to: to, progress: 0.5, tracking: true, settling: false, velocity: 0)
+            expect(sidebar.backdropOpacityReadout == opaque, "two uncalibrated grounds still have an opaque cover while swiping")
+            palette = darkMaterial
+            sidebar.followSpaceGround(from: darkMaterial, to: darkMaterial, progress: 0, tracking: false, settling: true, velocity: 0)
+            expect(sidebar.backdropOpacityReadout == opaque, "the cover survives release until the tint has settled")
+            let deadline = Date(timeIntervalSinceNow: 2)
+            while sidebar.backdropOpacityReadout != resting, Date() < deadline {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.025))
+            }
+            expect(sidebar.backdropOpacityReadout == resting, "the native dark material returns after the settle")
+            let panelLayers = sidebar.panelWindow.flatMap { FloatingSidebarTests.shell_slider($0) }?.layer?.sublayers ?? []
+            expect(panelLayers.contains { $0.animation(forKey: "spaceCoverFade") != nil },
+                   "the outgoing opaque backing fades instead of disappearing in one frame")
+        }
+        palette = flatTint
+        sidebar.refreshBackdrop()
+        expect(sidebar.backdropOpacityReadout == opaque, "the non-vibrant palette still needs the opaque cover at rest")
+        palette = lightGround
+        sidebar.refreshBackdrop()
+        expect(sidebar.backdropOpacityReadout == resting, "the vibrant light palette keeps its native material at rest")
+        palette.glass = true
+        sidebar.refreshBackdrop()
+        expect(sidebar.backdropOpacityReadout.hasPrefix("cover 0.") && sidebar.backdropOpacityReadout.hasSuffix("page blur on"),
+               "glass explicitly lets the page through")
+        ReduceTransparency.shared.force(true)
+        sidebar.refreshBackdrop()
+        expect(sidebar.backdropOpacityReadout == opaque, "Reduce Transparency restores the opaque cover")
+        ReduceTransparency.shared.force(false)
+        sidebar.hide(animated: false)
+        expect(sidebar.backdropOpacityReadout == "no visible cover", "a hidden sidebar does not report a cover")
+        window.close()
+    }
+
+    // promise: #1304
+    /// #1304: a one-colour space on macOS Dark lies on the docked sidebar's ground in the floating panel, flat while the
+    /// window is inactive and through the capture while it is active, instead of the panel's material under 15 % white.
+    /// Other themes keep the material.
+    @MainActor
+    static func groundFollowsTheWindow() {
+        let window = ButtonWindow(contentRect: NSRect(x: -10000, y: -10000, width: 1400, height: 880),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let shell = ShellView(frame: NSRect(origin: .zero, size: window.frame.size))
+        window.contentView = shell
+        var palette = SpacePalette(vibrant: true, isDark: true, solid: true, oneColour: true, macOSDark: true)
+        let sidebar = FloatingSidebarController(shell: shell, window: window, palette: { palette }, makeBackground: { NSView() })
+        sidebar.pressedMouseButtons = { 0 }
+        sidebar.sidebarHidden = { true }
+        sidebar.show()
+        func last() -> String { CraLog.notes.last { $0.hasPrefix("floating sidebar backdrop:") } ?? "none" }
+        shell.windowActive = false
+        sidebar.refreshBackdrop()
+        expect(last().hasSuffix("ground flat, inactive, dim 1.00"), "inactive, the panel lies on the docked flat ground (\(last()))")
+        expect(sidebar.colourReadout.hasSuffix("ground=flat 26"), "the readout names the flat 25.5 grey (\(sidebar.colourReadout))")
+        shell.windowActive = true
+        sidebar.refreshBackdrop()
+        expect(last().hasSuffix("ground blur, active, dim 0.60"), "active, it blurs through the docked material (\(last()))")
+        palette.macOSDark = false
+        sidebar.refreshBackdrop()
+        expect(!last().contains("ground"), "on macOS Light it keeps the panel's material (\(last()))")
+        expect(sidebar.colourReadout.hasSuffix("ground=material"), "and the readout says so (\(sidebar.colourReadout))")
+        sidebar.hide(animated: false)
+        window.close()
+    }
+}
+
+extension FloatingSidebarTests {
+    /// The offscreen panel uses the real controller and its actual backing layers. Only the palette and
+    /// the capture source are supplied by the harness, not the blend or the hide animation.
+    @MainActor
+    private final class SwipeFixture {
+        let solid = SpacePalette(vibrant: true, isDark: true, solid: true, oneColour: true, macOSDark: true)
+        let dark = SpacePalette(vibrant: true, isDark: true, macOSDark: true)
+        let light = SpacePalette(vibrant: true, lightMaterial: true, macOSDark: true)
+        let opaque = SpacePalette()
+        var palette: SpacePalette
+        let window: ButtonWindow
+        let shell: ShellView
+        let tint = TintProbe(frame: .zero)
+        lazy var sidebar = FloatingSidebarController(shell: shell, window: window, palette: { [unowned self] in palette },
+                                                     makeBackground: { [unowned self] in tint })
+
+        init() {
+            palette = solid
+            window = ButtonWindow(contentRect: NSRect(x: -10000, y: -10000, width: 1400, height: 880),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            shell = ShellView(frame: NSRect(origin: .zero, size: window.frame.size))
+            window.isReleasedWhenClosed = false
+            window.contentView = shell
+            sidebar.pressedMouseButtons = { 0 }
+            sidebar.sidebarHidden = { true }
+            sidebar.show()
+        }
+
+        var ground: FloatingSidebarGround {
+            let slider = sidebar.panelWindow.flatMap { FloatingSidebarTests.shell_slider($0) }
+            return slider!.subviews.compactMap { $0 as? FloatingSidebarGround }.first!
+        }
+
+        func track(_ from: SpacePalette, _ to: SpacePalette, at progress: Double) {
+            sidebar.followSpaceGround(from: from, to: to, progress: progress, tracking: true, settling: false, velocity: 0)
+        }
+
+        func land(on palette: SpacePalette) {
+            self.palette = palette
+            sidebar.followSpaceGround(from: palette, to: palette, progress: 0, tracking: false, settling: true, velocity: 0)
+        }
+
+        func close() {
+            sidebar.hide(animated: false)
+            window.close()
+        }
+    }
+
+    private final class TintProbe: NSView, FloatingSidebarTint {
+        let tintCoverage = "fixture"
+        var handedOff: UUID?
+        func finishMaterialHandoff(to spaceID: UUID) { handedOff = spaceID }
+    }
+
+    // promise: #1404
+    @MainActor
+    private static func backdropReconcilesAfterPageHandoff() {
+        let f = SwipeFixture()
+        defer { f.close() }
+        // The synthetic destination uses the calibrated ground with no vibrant material.
+        var directPalette = f.solid
+        directPalette.vibrant = false
+        f.palette = directPalette
+        f.sidebar.refreshBackdrop()
+        let direct = f.ground.drawn
+        // Model the colour/material being updated by the destination after the release, not while tracking.
+        f.palette = f.opaque
+        f.sidebar.refreshBackdrop()
+        f.track(f.opaque, f.dark, at: 0.6)
+        expect(f.ground.layer?.opacity == 1 && f.sidebar.backdropOpacityReadout == "cover 0.00, page blur off",
+               "a full-strength capture stays on the same backing tree as direct opening, without a second cover beneath it")
+        f.land(on: f.dark)
+        expect(f.ground.drawn != direct, "the release initially uses the pre-handoff shade")
+        f.palette = directPalette
+        f.sidebar.finishMaterialHandoff(to: UUID())
+        expect(f.ground.drawn == direct && f.sidebar.backdropOpacityReadout == "cover 0.00, page blur off",
+               "the real page handoff selects the same ground as opening the destination directly")
+
+        // A late timer must not make a second material selection after the page handoff.
+        // Model the transient vibrant/ground selection from the macOS 26 review.
+        let landed = f.ground.drawn
+        f.palette = f.dark
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.25))
+        expect(f.ground.drawn == landed && f.sidebar.backdropOpacityReadout == "cover 0.00, page blur off",
+               "the old gesture cannot replace the resting ground after handing off the page")
+    }
+
+    // promise: #1420
+    @MainActor
+    private static func sharedGroundFollowsAndSettles() {
+        let f = SwipeFixture()
+        defer { f.close() }
+        let start = f.ground.drawn!
+        expect(start == .solidActiveDarkOneColour, "a solid dark Space starts on its calibrated ground")
+        f.sidebar.tintTransmission = { $0.solid ? 0.25 : 0.75 }
+        f.track(f.solid, f.dark, at: 0.5)
+        let held = f.ground.drawn!
+        expect(f.sidebar.spaceGroundReadout == "mixing" && held.source == start.source,
+               "two dark backgrounds keep one capture under the fingers")
+        expect(abs(held.liftTop - (0.25 * start.liftTop + 0.75 * 0.287)) < 0.001,
+               "the more opaque tint contributes less to the visible shade")
+        f.land(on: f.dark)
+        let arrived = f.ground.drawn!
+        expect(f.sidebar.spaceGroundReadout == "resting" && abs(arrived.dim - 0.804) < 0.001
+               && abs(arrived.liftTop - 0.287) < 0.001, "release restores the selected Space's native dark shade")
+        expect(f.ground.layer!.sublayers!.filter { !($0.animationKeys() ?? []).isEmpty }.count == 2,
+               "the darkening and white lift both settle without replacing the capture")
+        f.track(f.dark, f.solid, at: 0.3)
+        f.track(f.dark, f.dark, at: 0)
+        expect(f.sidebar.spaceGroundReadout == "resting" && f.ground.drawn == arrived,
+               "pulling the gesture back to zero drops its shade immediately")
+    }
+
+    // promise: #1420
+    @MainActor
+    private static func mixedGroundFinishesAndCancels() {
+        let f = SwipeFixture()
+        defer { f.close() }
+        let resting = f.ground.drawn!
+        f.track(f.solid, f.light, at: 0.4)
+        expect(f.ground.drawn == resting && abs(f.ground.layer!.opacity - 0.6) < 0.001,
+               "the outgoing calibrated ground recedes as an uncalibrated theme comes in")
+        f.land(on: f.light)
+        expect(f.sidebar.spaceGroundReadout == "mixing" && f.ground.layer!.opacity == 0
+               && f.ground.layer!.animationKeys()?.contains("spaceGround") == true,
+               "release starts the final fade to the incoming native material")
+        let deadline = Date(timeIntervalSinceNow: 3)
+        while f.sidebar.spaceGroundReadout == "mixing", Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.025))
+        }
+        expect(f.sidebar.spaceGroundReadout == "resting" && f.ground.drawn == nil && f.ground.layer!.opacity == 1,
+               "settle retires the captured ground and resets its layer for the next Space")
+
+        f.track(f.light, f.solid, at: 0.25)
+        expect(f.ground.drawn == resting && abs(f.ground.layer!.opacity - 0.25) < 0.001,
+               "the calibrated ground installs early in the reverse direction")
+        f.land(on: f.solid)
+        f.sidebar.hide(animated: false)
+        f.sidebar.show()
+        expect(f.sidebar.spaceGroundReadout == "resting" && f.ground.drawn == resting && f.ground.layer!.opacity == 1,
+               "a pending settle cannot keep running after an old panel hides")
+        drainAnimations()
+        expect(f.ground.drawn == resting, "the retired spring cannot alter the newly revealed Space")
+
+        f.track(f.solid, f.opaque, at: 0.5)
+        expect(f.sidebar.spaceGroundReadout == "mixing" && f.ground.layer!.opacity == 1,
+               "the ground stays under a non-vibrant tint until that tint finishes covering it")
+        f.land(on: f.solid)
+        expect(f.sidebar.spaceGroundReadout == "resting" && f.ground.drawn == resting,
+               "cancelling an already calibrated blend does not start a pointless fade")
+    }
+
+    // promise: #1420
+    @MainActor
+    private static func hiddenSidebarForgetsTheSwipe() {
+        let f = SwipeFixture()
+        defer { f.close() }
+        let original = f.ground.drawn!
+        for reopenDuringHide in [false, true] {
+            f.track(f.solid, f.dark, at: 0.5)
+            expect(f.sidebar.spaceGroundReadout == "mixing" && f.ground.drawn != original,
+                   "the sidebar really holds a different mid-swipe shade")
+            f.sidebar.hide(animated: true)
+            if !reopenDuringHide { drainAnimations() }
+            expect(f.shell.sidebarDetached == reopenDuringHide,
+                   "exercise both a detached panel and a reveal that reverses a hide in flight")
+            f.land(on: f.solid)
+            f.sidebar.show()
+            expect(f.sidebar.spaceGroundReadout == "resting" && f.ground.drawn == original,
+                   "both ways of reopening discard the old Space blend and restore the selected Space's model")
+            drainAnimations()
+            expect(f.sidebar.isShown && f.ground.drawn == original, "the old hide cannot affect the new reveal")
+        }
+    }
+
+    // promise: #1420
+    @MainActor
+    private static func tintHandoffAndColourProbe() {
+        let f = SwipeFixture()
+        defer { f.close() }
+        let spaceID = UUID()
+        expect(f.sidebar.tintCoverageReadout == f.tint.tintCoverage, "the floating controller exposes the hosted tint's coverage")
+        f.sidebar.finishMaterialHandoff(to: spaceID)
+        expect(f.tint.handedOff == spaceID, "the page's handoff reaches the floating tint for the same Space")
+        expect(WindowColourProbe.channelDistance("39546E", "36586F") == 4, "a gradual tint step is small")
+        expect(WindowColourProbe.channelDistance("365870", "60798F") == 42, "a visible jump is not averaged away")
+        expect(WindowColourProbe.channelDistance("none", "60798F") == 255, "a missing sample cannot look like a colour match")
+        f.sidebar.captureColourReference()
+        f.sidebar.recordColour("static-fixture", seconds: 0.25, verifyTransition: true)
+        let line = "floating sidebar transition static-fixture: "
+        let deadline = Date(timeIntervalSinceNow: 3)
+        while !CraLog.notes.contains(where: { $0.hasPrefix(line) }), Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.025))
+        }
+        expect(CraLog.notes.contains(where: { $0.hasPrefix(line + "fail") }),
+               "a stationary or unavailable window sample must never pass as a crossfade")
     }
 }
 
@@ -865,12 +1497,11 @@ struct SpacePalette {
     var vibrant = false
     var isDark = false
     var glass = false
-}
-
-final class PaletteBackgroundView: NSView {
-    var palette: SpacePalette
-    init(palette: SpacePalette) { self.palette = palette; super.init(frame: .zero) }
-    required init?(coder: NSCoder) { fatalError() }
+    var solid = false
+    var lightMaterial = false
+    var darkGradient = false
+    var oneColour = false
+    var macOSDark = false
 }
 
 enum LittleWindow {
@@ -901,6 +1532,15 @@ final class ResizeHandleView: NSView {
 }
 
 final class ShellView: NSView {
+    /// A stand-in for the behind-window capture, so the floating ground can draw its active look (#1304).
+    /// As ShellView's: a CABackdropLayer that allows the substitute colour (#83), so the ground's own choice shows (#1461).
+    static func makeBehindWindowCapture() -> CALayer? {
+        guard let backdrop = NSClassFromString("CABackdropLayer") as? CALayer.Type else { return CALayer() }
+        let b = backdrop.init()
+        b.setValue(true, forKey: "allowsSubstituteColor")
+        return b
+    }
+    var windowActive = true
     let sidebarHost = NSView()
     let resizeHandle = ResizeHandleView()
     var sidebarWidth: CGFloat = 328
@@ -913,7 +1553,10 @@ final class ShellView: NSView {
     var sidebarDetached = false
     var floatingSidebar = false
     var sidebarSide: SidebarSide = .left
-    struct Frames { let sidebar: NSRect }
+    struct Frames {
+        let sidebar: NSRect
+        let sidebarCorner: CGFloat
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -924,8 +1567,12 @@ final class ShellView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     func frames(sidebarVisible: Bool, floating: Bool, fullscreen: Bool, width: CGFloat) -> Frames {
-        let margin = FloatingSidebarGeometry.margin
+        let margin = FloatingSidebarGeometry.rest(pageMargin: pageMargin, fillsWindow: fillsWindow)
         let left = NSRect(x: margin, y: margin, width: width, height: bounds.height - 2 * margin)
-        return Frames(sidebar: sidebarSide.place(left, in: bounds))
+        let inset = CGFloat(PageMargin.inset(margin: pageMargin, fillsWindow: fillsWindow))
+        // The card's corners follow the window's 16 pt ones (LittleWindow below), as the app's shell has them.
+        let card = fillsWindow ? 0 : CGFloat(PageMargin.cardRadius(margin: pageMargin, windowRadius: 16, base: 6))
+        return Frames(sidebar: sidebarSide.place(left, in: bounds),
+                      sidebarCorner: FloatingSidebarGeometry.cornerRadius(rest: margin, cardInset: inset, cardRadius: card))
     }
 }

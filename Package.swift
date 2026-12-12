@@ -37,10 +37,10 @@ let engineTargets: [Target] = chromiumEngine ? [
         name: "CraCEF",
         path: "Sources/CraCEF",
         exclude: ["CraCEF.mm", "CraContentBlocker.h"],
-        sources: ["ChromiumEngine.m"],
+        sources: ["ChromiumEngine.m", "ChildWindowAttach.m"],
         publicHeadersPath: "include",
         linkerSettings: [
-            .unsafeFlags(["-F", engineFrameworks, "-Xlinker", "-needed_framework", "-Xlinker", "Cra Framework"]),
+            .unsafeFlags(["-F", engineFrameworks, "-Xlinker", "-weak_framework", "-Xlinker", "Cra Framework"]),
             .linkedFramework("AppKit"),
         ]
     ),
@@ -113,7 +113,8 @@ let package = Package(
             path: "Sources/Cra",
             exclude: ["Services/SettingsSyncService.swift", "UI/Settings/SyncSection.swift"],
             swiftSettings: [.unsafeFlags(["-F", sparkleRoot]), .unsafeFlags(["-Onone"], .when(configuration: .debug))],
-            linkerSettings: [.unsafeFlags(["-F", sparkleRoot, "-framework", "Sparkle",
+            linkerSettings: [.unsafeFlags(["-F", sparkleRoot, "-Xlinker", "-weak_framework", "-Xlinker", "Sparkle",
+                                           "-Xlinker", "-weak_framework", "-Xlinker", "Lottie",
                                            "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
     ],

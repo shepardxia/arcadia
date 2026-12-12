@@ -16,9 +16,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
         self.window = window
         self.browser = browser
-        let opened = connectionOptions.urlContexts.first?.url
+        let context = connectionOptions.urlContexts.first
+        let opened = context?.url
         if let action = opened.flatMap(LaunchAction.init(link:)) {
-            LaunchAction.pending = action
+            // A link that launches Cra gets the same check as one while it runs (#1242).
+            LaunchAction.pending = action.fromLink(sourceApplication: context?.options.sourceApplication)
         } else if let url = LaunchOptions.openURL ?? opened?.absoluteString {
             browser.loadViewIfNeeded()
             browser.open(url)
@@ -40,12 +42,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let context = URLContexts.first else { return }
         let url = context.url
         if url.scheme == "cra" {
-            guard var action = LaunchAction(link: url) else { return }
-            // Another app may bring the search sheet up, but not start the microphone: only
-            // Cra's own widget does that.
-            let fromElsewhere = context.options.sourceApplication.map { !$0.hasPrefix("dk.kildahl.cra") } ?? false
-            if fromElsewhere, action == .voiceSearch { action = .search(nil) }
-            LaunchAction.perform(action)
+            guard let action = LaunchAction(link: url) else { return }
+            LaunchAction.perform(action.fromLink(sourceApplication: context.options.sourceApplication))
             return
         }
         browser?.open(url.absoluteString)
@@ -89,7 +87,15 @@ enum LaunchOptions {
     static var openURL: String? { LaunchOptions.value("CraOpenURL") }
     static var typedText: String? { LaunchOptions.value("CraType") }
     static var skipsSearch: Bool { LaunchOptions.value("CraSearch") == "NO" }
-    static var fakeModel: Bool { LaunchOptions.value("CraFakeModel") == "YES" }
+    static var fakeModel: Bool { fakeModelMode != nil }
+    /// `-CraFakeModel YES` answers from the page's own sentences; `REFUSES` refuses Summarize's typed
+    /// answer and writes the plain one (#1294); `DECLINES` refuses both.
+    static var fakeModelMode: FakeModel? { LaunchOptions.value("CraFakeModel").flatMap(FakeModel.init(rawValue:)) }
+    enum FakeModel: String {
+        case answers = "YES"
+        case refusesTyped = "REFUSES"
+        case declines = "DECLINES"
+    }
     /// First launch shows onboarding; a test's own data folder skips it unless `-CraOnboarding YES`.
     static func showsOnboarding(seen: Bool) -> Bool {
         if let asked = LaunchOptions.value("CraOnboarding") { return asked == "YES" }

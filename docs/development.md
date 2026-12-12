@@ -25,7 +25,8 @@ Cra runs on Chrome's own framework with a thin layer of Cra's code built into it
 ([chromium-engine.md](chromium-engine.md)). `scripts/fetch-engine.sh` pins its version and downloads it into
 `vendor/engine` (not committed), from an `engine-*` release that `scripts/publish-engine.sh` publishes.
 `scripts/build-chromium.sh` builds it from a Chrome stable tag (~45 GB, 2–4 h a CPU) with the layer, Cra's
-patches and ungoogled-chromium's in `engine/chromium` (`apply.sh` puts them in the tree);
+patches and ungoogled-chromium's in `engine/chromium` (`apply.sh` puts them in the tree, each file it changes
+rebuilt from Chrome's own copy, so it runs again on a tree it already patched);
 `CRA_ENGINE_OUT=<out dir> scripts/build.sh` builds the app on such a local build. `scripts/check-engine-update.sh`
 says when the engine lacks a security fix Chrome stable has shipped (each CVE in Chrome's release posts, traced
 through Chromium's commits) or stable is newer; a release needs every fix.
@@ -59,12 +60,13 @@ through Chromium's commits) or stable is newer; a release needs every fix.
 - `vendor/engine` — the engine (fetched, not committed); `vendor/cef` for CEF builds
 
 Data lives in `~/Library/Application Support/Cra`: the sidebar and archive as JSON,
-`keybindings.json`, each tab's back and forward list in `PageHistory/`, cached favicons, the logs
+`keybindings.json`, `page-watches.json` (Max ▸ Notify Me's watched pages and their last snapshots, not synced), each tab's
+back and forward list in `PageHistory/`, cached favicons, the logs
 and a Chromium profile folder. Delete it to
 start over.
 
 Settings ▸ General ▸ Sync keeps `sidebar.json`, `settings.json` (minus each Mac's own fields,
-`AppSettings.forSync`) and `keybindings.json` the same on the user's Macs, through iCloud
+`AppSettings.forSync`), `keybindings.json` and the easels the same on the user's Macs, through iCloud
 (`Documents/Cra` in the app's iCloud Documents container; docs/release.md says how the signed
 build gets the entitlement) or through a folder a file provider syncs: `SettingsSyncService`
 writes them with a `manifest.json` into a `Cra` folder there and applies a newer bundle another
@@ -75,13 +77,38 @@ is gone with no placeholder is put right the same way, after one minute on the M
 manifest and ten on another. A Mac that hasn't synced in the folder yet never writes over another
 Mac's bundle: it waits for that Mac, then asks. A newer Cra's bundle is never written over. Each
 bundle's manifest names the bundles its Mac had written or applied, newest first (`parentIDs`); a
-Mac that has one of them (`sync-history.json`, the last eight written or applied, `SyncHistory`)
+Mac that has one of them (`sync-history.json`, the last eight written or applied, plus the last one applied from each
+other Mac and the newest of its own that each other Mac's manifest names, `SyncHistory`)
 merges the bundle with what changed here since the newest it has (`SidebarMerge` in CraCore: a tab closed on either Mac stays
-closed, a tab opened on either is on both, an item both changed takes the other Mac's) and writes
-the merge back. A bundle from an older Cra, or from one too far back, is applied whole. `cra://debug?sync=<label>` logs what the last look found. `sync.json` in the data
-folder holds the location and the last bundle written or applied. To try it on one Mac, run a second instance on another
+closed, a tab opened on either is on both, an item both changed takes the other Mac's, a profile made on either Mac is kept,
+and a field changed only here, such as a renamed link group or the Default profile's name, stays this Mac's) and writes
+the merge back. A bundle with no bundle in common, from an older Cra or from one too far back, is put
+together with this Mac's and nothing is deleted (`SidebarMerge.mergeWithoutBase`, `SettingsMerge.mergeWithoutBase`, #1199). Easels go in
+the bundle's `Easels/` as in the data folder: `<id>.json` and the pictures its cards show in `<id>/`,
+each with its hash under the manifest's `easels` (not `files`, so an older Cra still finds the bundle
+whole). A picture the writing Mac lacks is left out, and one already in the folder stays only when its hash
+matches. A bundle applies whole, pictures first, then the easels, then the sidebar; a picture the bundle
+carries that this Mac lacks is copied whether or not its easel changed. Picture reads, hashes and copies run
+off the main thread before the rest of a write or an apply, one task at a time; Export… and Import… run theirs the same
+way, and Settings turns both off until they answer. A write whose pictures copied while another Mac wrote takes that
+bundle first, as a look does. Each easel merges three ways (`Easel.merge`) against the newest bundle the
+writer names under `easelParentIDs`, the parents it had easels for, and one deleted on either Mac
+goes. With none of them here, easels are added and overwritten and none is deleted, and a blank
+`Easel(id:)` (what an older Cra saves when a tab opens a row it has no file for) never replaces a real one. Import… and Use That Sidebar add and overwrite easels and delete none. A
+manifest without `easels` (an older Cra's) changes no easel, and the next write puts this Mac's back.
+After writing its manifest a Mac removes what `Easels/` holds that the manifest doesn't name. A Mac that
+can't list its data folder's `Easels/`, or can't read an easel file it has no other copy of, writes no bundle, and
+Settings names what it can't read. A
+watcher on the data folder's `Easels/` writes a change within seconds, as for the sidebar.
+The iPhone pins into a Space without writing the bundle: each phone keeps its own `phone-pins-<device>.json` in the
+folder, requests to pin or unpin (`PhonePins` in CraCore, #829). A Mac whose sidebar holds the folder's latest carries
+out the requests it hasn't handled at each look (`PhonePins.plan`, `SidebarStore.applyPhonePins`), remembers them in
+`sync.json` and lists them in its next manifest (`phonePins`), written at once when the folder's manifest doesn't list
+them yet. A pinned tab takes the request's id, so two Macs that carry out the same request make one tab.
+`cra://debug?sync=<label>` logs what the last look found. `sync.json` in the data
+folder holds the location, the last bundle written or applied and the phone requests handled. To try it on one Mac, run a second instance on another
 `CRA_DATA_DIR` with `CRA_SYNC_DEVICE=<name>` (a Mac is known in the folder by a hash of its
-hardware UUID, which two instances share);
+hardware UUID and the macOS user, which two instances run by one user share; two users of one Mac are two Macs);
 `CRA_SYNC_ICLOUD_DIR=<folder>` makes both treat that folder as the iCloud container.
 
 `cra.log` is Cra's own log: each tab's page opening, showing, loading, failing to load (with
@@ -99,8 +126,9 @@ the save panel.
 
 ## Tests
 
-    scripts/test.sh                  # everything below except the smoke test, in seconds
+    scripts/test.sh                  # everything below except the smoke test, about a minute
     scripts/test.sh core             # only Packages/CraCore
+    scripts/test-scenario-files.sh   # snapshot and crash-report filenames with spaces and newlines
     scripts/test-folder-glyph.sh      # folder emblems: layer projection, colors and Retina resolution
     Tests/smoke-launch.sh            # launches build/Arcadia.app three times, about 30 s
     scripts/scenario.sh all          # user journeys in build/Arcadia.app, about 6 minutes
@@ -115,6 +143,68 @@ the save panel.
 CI runs the same tests on every pull request and push to main (no CEF download), once, through
 `scripts/coverage.py` plus `scripts/lint.py`, and the smoke test on the app it builds. A change
 to Markdown or `docs/` alone runs nothing.
+
+A harness that needs CraCore sources `scripts/harness-cracore.sh` and puts `"${CRACORE[@]}"` on
+its `swiftc` line instead of CraCore's files. CraCore is then built once as a library, with the
+harness's `CRA_TEST_SWIFTC_FLAGS`, and kept in `build/harness-cracore/` until its sources, those
+flags or the compiler change. Compiling CraCore's 370 files inside each harness took most of CI's
+time, on one core. A harness that finds another build of the library under way waits for it (`CRA_CRACORE_WAIT`,
+600 s) instead of compiling all of it beside: the on-screen lane starts at the same time as the library's own build.
+
+`scripts/test.sh` lists the suites and `scripts/suites.py` runs them, `CRA_TEST_JOBS` at once (one per core, at most
+8): a free job takes the next suite as soon as any ends, the longest first by their times on this Mac's last run
+(`build/test-times.tsv`), and only the harnesses that link CraCore's library wait for it. Most suites wait more than
+they compute, so 8 at once beat 4 by a third.
+
+Harnesses compile through `scripts/harness-cache/xcrun`, first on their `PATH`, which gives back the binary an
+identical compile made before (`build/harness-bin/`, kept between CI runs too): the same compiler and arguments, and
+the same bytes in every file and search folder they name. Most of a harness's time was compiling what it compiled last
+run. A compile that names a temporary folder its binary would keep is compiled every time, so a stand-in library
+(the harnesses' `CraCEF`) gets `-Xlinker -install_name -Xlinker @rpath/libCraCEF.dylib` and the binary
+`-Xlinker -rpath -Xlinker @executable_path`, not its `mktemp` folder. `CRA_HARNESS_CACHE=0` compiles everything.
+CraCore's library for the harnesses (`scripts/harness-cracore.sh`) builds incrementally, and the cache keys a Swift
+library beside its module by the module alone: CraCore's module stays byte for byte the same while only function
+bodies change, so after most CraCore changes the library takes about 5 s and no harness compiles again. A harness
+compile that misses builds incrementally too, in `build/harness-inc/<its arguments>`: what it takes from the
+harness's `mktemp` folder (a generated source, a stand-in's object, a search folder with its module) is copied in under
+a fixed name and the binary goes to a path of its own, so the driver sees the same arguments each run and compiles only
+what a change reaches (store-tests after a SidebarStore.swift edit: about 2 s where the whole compile took 20 to 30
+on one core). One compile holds a folder at a time; another beside it compiles whole. `CRA_HARNESS_INCREMENTAL=0`
+compiles misses whole.
+
+Debug builds (`scripts/build.sh debug`, `scripts/dev.sh`) write a Cra module without its internal declarations or
+function bodies (`scripts/slim-app-module.sh`). Its emit-module job type-checked every declaration in `Sources/Cra` on
+every build, about 10 s on an idle M2 Max and longer than the compile job of almost any one changed file, yet nothing
+imports the executable's module. The binary is the same: only that one job changes, through the swift-frontend of
+`build/slim-module.xctoolchain` (Xcode's toolchain, linked file by file), which `SWIFT_EXEC` points SwiftPM at. A one-file
+change in a typical file builds in about half the time. CraCore's tests build with the same toolchain (`scripts/test.sh`,
+`scripts/coverage.py`): nothing imports their module either, and its emit-module job was 24 of the 35 s their build took
+on CI's fresh clone. A big file's own compile job is then the long pole, so
+cra://debug's commands, 4,000 lines that once sat in `AppDelegate.handleInternalURL`, live in
+`App/AppDelegate+DebugURL1.swift` to `…6.swift`, which the case runs in order (lint's `debug-url-part-not-called` keeps
+each one called): an edit there compiles about a quarter of what it did, and one elsewhere in `AppDelegate.swift` less
+than half. A new command goes in any part; split one that grows past about 1,000 lines.
+`MainWindowController`'s sections are files of their own for the same reason (`UI/Windows/MainWindowController+PageWindows.swift`,
+`+Tabs`, `+Library`, `+Extensions`, `+CommandBar`, `+AgentPills`, `+Observation`, `+WindowDelegate`, and `CraWindow.swift`):
+an edit compiles about a third of what the 8,300-line file did. Stored properties stay in the class, in
+`MainWindowController.swift`; a section that grows past about 1,500 lines gets a file of its own. `LittleWindowController`
+is split the same way (`+Toolbar`, `+Peek`, `+Profile`, `+Delegates`, `+DevTools`, `+PageHealth`), its views in
+`LittleShellView.swift` and `LittleToolbarView.swift`. `CRA_FULL_MODULE=1` builds the whole module, for LLDB's `po` on
+Cra's own types. Release builds don't change.
+
+An `@Observable` class keeps only its stored properties and initializers in its body; its methods and computed
+properties live in an extension in the same file (lint's `observable-long-body`). The macro's expansion reads the
+whole body, and every compile job of a file that uses one of the class's members expands it again: with SidebarStore's
+4,000-line body, that was about 10 G instructions, a second, in most of the app's compile jobs.
+
+One expression can cost as much as a file: `AgentGlow.state` built an array of four `CGFloat` differences and tested
+it in one chain, which took the type checker over 4 s, nine tenths of its file's compile job. Typing the steps
+(`let gaps: [CGFloat] = …`) took that to nothing. To find such expressions, build with
+`-Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=200`.
+
+A test waits for what it waits on, not for time: a save is flushed (`SidebarStore.flushSaves()`, `JSONStore.flush()`)
+rather than slept past, and a manual clock runs days in a second. Sync's look runs every 30 seconds of such a clock, so
+what one look costs (one claim on the file coordinator, about a millisecond) is multiplied by thousands.
 
 - `Packages/CraCore` (`swift test --package-path Packages/CraCore`): a package of its own, so
   its tests build without `vendor/cef`. Code that decides something without a window or a
@@ -148,6 +238,32 @@ to Markdown or `docs/` alone runs nothing.
   cleanup. `scripts/test-tidy-titles-model.sh` checks Arc's answer schema; `--real` also asks the
   Mac's own model (needs Apple Intelligence) for 18 sample titles and prints the names a 230 pt row
   would pick.
+- `scripts/test-tidy-group-names.sh`: Max ▸ Tidy Group Names' service on the real `SidebarStore` with a
+  scripted model and a manual clock: a ⌘-click link group is named once two tabs have titles and stays a
+  link group, a rename while the model thinks wins, a name Max gave stays, and an unusable answer waits
+  for new tabs.
+- `scripts/test-page-watch.sh`: Max ▸ Notify Me's service and notifier with a scripted site, a model
+  scripted stage by stage, a fake notification center and a manual clock: nothing runs with the setting or
+  the model off, the first check reads the sentence (never with the page) and, for a limit, asks whether the
+  page already meets it (said at once when it does), an unchanged page asks nothing, a price is compared in
+  code and a question answered by one line of the change, a match notifies once in the page's words, a load
+  failure backs off, a watch that keeps failing says so once with why (a sign-in page, an error) while a page
+  down for a moment says nothing, a model error at any stage keeps the old snapshot while a refusal moves on,
+  a change judged before (a page flipping between two states) is not asked about again, the price a page
+  states for machines is watched with its text, an amount that appears beside the price's known line is not
+  the price, a check cancelled between stages records nothing, one page loads at a time, a watch removed or
+  edited mid-check is not brought back or judged on its old sentence, a redirect to a sign-in, error or local
+  page is a failure, and page-watches.json loads what was saved. `--real` also asks the Mac's own model (needs
+  Apple Intelligence) to judge 37 recorded cases (page changes, and pages as they stand when a watch begins)
+  through the real stages and prints each verdict, summary and stage, precision, recall and the time a change
+  takes; a wrong verdict not listed as a known miss fails it. It then scores
+  `Tests/PageWatchHeldOutCases.swift`'s cases, written apart from the recorded ones to show whether the stages
+  were fitted to them, the same way, without failing.
+- `scripts/test-filter-group-card.sh`: opens and closes a filter group using its accessibility button and checks the visible rows and selected count. The harness accepts the standard coverage flags.
+- `scripts/test-mcp-agent-row.sh`: hosts `AnsweredAgentRow` in AppKit and checks **Forget**, **Copy Path**, **Show in Finder**, and legacy `team:` fallback without a path. Runs from `scripts/test.sh` and accepts `CRA_TEST_SWIFTC_FLAGS` and `CRA_TEST_KEEP`.
+- `scripts/test-dns-provider-menu.sh`: hosts the DNS over HTTPS popup in AppKit and checks
+  the selection binding, provider endpoint tooltips and managed (disabled) state. Runs from
+  `scripts/test.sh` and accepts `CRA_TEST_SWIFTC_FLAGS` and `CRA_TEST_KEEP` for coverage.
 - `scripts/test-policies.sh`: the decisions pulled out of the window controllers
   (`ExtensionLaunch`, `DevToolsToggle`, `FeatureFlags`).
 - `scripts/test-skipped-list.sh`: the import window's skipped list (`SkippedList`) off screen: 8,500
@@ -160,6 +276,13 @@ to Markdown or `docs/` alone runs nothing.
 - `scripts/test-folder-glyph.sh`: the standalone folder component's real AppKit layers and image
   pixels: emblems follow the front panel's perspective, keep their colors and proportions, and
   update at 1x/Retina. No CEF or visible window; coverage uses the same harness as `scripts/test.sh`.
+- `scripts/test-layered-app-icons.sh`: the composed icons Settings ▸ Icon offers (#1399), compiled for real by
+  `scripts/compile-layered-app-icons.sh`: each is a `.prefPane` whose catalog has the light, dark and tinted looks, with
+  no executable, and each gets the 512 px picture its tile shows.
+- `scripts/test-layered-app-icon-cache.sh`: `scripts/layered-app-icons.sh`'s cache with stand-in tools: two builds at once
+  don't take each other's icons, the same inputs come back without compiling, and a failing icon is named.
+- `scripts/test-dock-tile-plugin.sh`: the picture the Dock tile plug-in shows after Cra quits (#1399), compiled beside
+  CraCore's `AppIconBundle.plugInIcon`, and the pictures a build ships in `app-icons` for it.
 - `scripts/test-window-content-grabber.sh`: the page-top grabber on AppKit windows:
   clicks reach the page immediately, non-arrow cursors keep the gesture, native resize edges and rounded corners stay free,
   a child page's drag starts in its browser window's coordinates, and the page stays outside WindowServer's native drag region.
@@ -190,6 +313,9 @@ to Markdown or `docs/` alone runs nothing.
 - `scripts/test-emoji-label.sh`: a space's emoji label in the dock and the space header, drawn
   clipped to its frame and with the cell's text cut at the baseline, as macOS 27 draws it: `EmojiLabel`
   shows the emoji's whole picture, in the same place (#399).
+- `scripts/test-shiny-toast.sh`: the toast's own layers in a window that is never ordered in: cut by a
+  narrow window, its text (and the words after a key cap) ends in "…" before Stop Loading and the ✕;
+  whole again in a wide one, its text has its full width and is drawn as before.
 - `scripts/test-pip-corners.sh`: the Picture in Picture hover controls in a transparent window like the
   overlay, read back through the window server: shown, the dark layer stays inside the window's 6 pt
   corners at every size class (#463).
@@ -228,6 +354,10 @@ to Markdown or `docs/` alone runs nothing.
 - `scripts/test-perf.sh`: the performance recorder on a real main run loop: injected stalls,
   hang files with a `sample` stack, the session marker, ownership, the recording switch
   ([performance.md](performance.md)).
+- `scripts/test-fetch-sparkle.sh`: `scripts/fetch-sparkle.sh` against a local server: two fetches at once download
+  once, a done fetch isn't repeated, a lock whose holder was killed doesn't block, a held lock times out.
+- `scripts/test-appcast-deltas.sh`: `scripts/appcast.sh` on stub apps: no `<sparkle:deltas>` by default, and with
+  `CRA_DELTA_PREV_APPS` a signed delta that Sparkle's `BinaryDelta` applies back to the new app.
 - `scripts/perf/rounds.sh` + `scripts/perf/report.py`: memory, idle CPU and wakeups, new tab and
   tab switch timings of builds side by side, interleaved, in background copies; not part of
   `scripts/test.sh` (about 7 minutes a build a round). How to read them: [speed.md](speed.md).
@@ -237,32 +367,43 @@ to Markdown or `docs/` alone runs nothing.
 - `Tests/smoke-launch.sh [app]`: starts the app on a throwaway data folder with no pages,
   with a page opened, then with it restored, and quits it like ⌘Q after a settings write.
   It fails on a crash, a hang, an error exit or a new crash report, which is how a `CHECK`
-  inside Chromium shows up. Its own data folder lets it run next to your daily Cra.
+  inside Chromium shows up. Its own data folder lets it run next to your daily Cra. A quit that
+  Chromium's shutdown watchdog ends after 10 s (exit status 2) starts the launches over, up to three
+  times: with every core busy (another build), Chromium's shutdown waits on background threads
+  macOS hardly runs. Three in a row fail.
 
 What none of these see: compositing (the sidebar blur), fullscreen spaces, and how real sites
 behave. Check those by hand, and say how in the PR.
 
 Scenario hooks for a command file (`cra://debug?…`): `checkStore=1` logs a fault per broken
-sidebar link, `pageJS=<js>` runs script in the focused page, `installExtension=<folder>` and
+sidebar link, `pageJS=<js>` runs script in the focused page (as its own, no click, in either engine), `installExtension=<folder>` and
 `removeExtension=<id>`, `extensionAction=<id>`, `sidePanelJS=<js>` (the value in the extension side panel's
-page, to cra.log), `fullscreen=1|0`, `appActive=1|0` (the sidebar drawn as if
+page, to cra.log), `sidePanelHeaderAboveOn=1|0` (Settings ▸ Extensions ▸ Side panels ▸ "Show the side panel's name
+above its page" switched), `sidePanelLook=<label>` (the panel's look and parts in the content area from its top left:
+`side panel look <label>: setting=… look=… panel=… header=… card=… page=… round=… gap=…`),
+`extensionPopupsAttachedOn=1|0` (Settings ▸ Extensions ▸ Popups ▸ "Attach popups to their icon" switched, #1379; a
+popover's `extensionPopup=<step>` geometry reads `popover tip=dx,dy left=… right=… bottom=… top=… corners=…` and its
+`tip:` line names the pinned button under the arrow), `extensionPageWindow=<label>` (the window a popup's page opens in
+when Chrome's popup can't: `closed`, `window`, or `popover, tip over <id>, top=… movable=…`), `fullscreen=1|0`, `appActive=1|0` (the sidebar drawn as if
 Cra were in front or behind, e.g. the download bin's dimming), `windowSize=1280x800`,
 `snapshot=<ViewClass[,n]>&out=<png>`, `sleepTabs=<seconds>` (the 10 tabs used last too), `memoryPressure=warning|critical` (one
 memory-pressure sweep at that level, if Settings ▸ Tabs has it on), `sleep=1` (what the Mac going to
 sleep does: notes Chromium's audio service), `wake=1` (what waking the Mac does: the now-playing cards
-re-read their tabs' sound, a tab-sleeping pass runs and cra.log says whether the audio service lived), `stall=<ms>` (blocks the main
+re-read their tabs' sound, a tab-sleeping pass runs and cra.log says whether the audio service lived), `todayClear=<label>` (`today clear <label>: sidebar=shown|hidden|no line cards=<shown>/<lines>`, whether the line above Today shows ↓ Clear in the shown space and on the Library ▸ Spaces cards; `sidebarHover=1|0` moves the pointer in and out), `todayClearLook=<label>[&hover=1|0]` (`today clear look <label>: arrow=0|1 ink=rest|primary tip=<text> keys=<keys> arrowInk=rest|primary`, the shown space's ↓ Clear as drawn, the pointer put on it or off it first; `rest` is Arc's grey at rest), `stall=<ms>` (blocks the main
 thread), `perfReport=<path>` (the recorder's perf.json now), `systemAppearance=light|dark|system`
 (the appearance Auto space themes follow, without changing the Mac's), `themeEditor=1` (Edit
-Theme Color… for the focused space), `toolbar=out|in|sample|focus|blur|at:<x>,<y>|<label>` (the floating toolbar of Settings ▸ Tabs ▸ "Hide the toolbar until you need it": put it out or in, look at the pointer once, put the keyboard focus on its first button as Tab does with Full Keyboard Access or take it away, or say what a pointer at that point from the window's top left is to it, then log `toolbar <command>: floats=… out=… inset=… page=… hangs=… focus=…`; `littleToolbar=` takes the same for a Little Window's or Peek's bar, and `away` for one pointer sample off its bar), `findBar=<label>` (whether the find bar shows and how far its panel is from the focused page's top and trailing edges: `findBar <label>: visible=… top=… trailing=… size=…`), `littleFind=<label>` (the newest Little Window's or Peek's own find bar, #577: `little find <label>: visible=… top=… trailing=… child=… focused=… count=… active=… query=…`; `littleFindQuery=<text>` types into it, `key=…&target=littleFind` sends it a key), `littleRow=<text in an address>&typed=<text>` (the newest Little Window's ⌘L bar types `typed`, logs the row for that page, `little row <text>: kind=history|tab|archived trailing=…`, and picks it, #599), `littleKey=<n>` (the nth Little Window, oldest first, picked as Mission Control or App Exposé picks one: brought forward, made key, its page focused, #581), `littleOrder=<label>` (Cra's browser and Little Windows front to back as the window server has them: `little order <label>: little1 little0 main0`), `littleActivation=<label>` (whether the newest Little Window is a non-activating panel, its style and AppKit's own flag, and the kind of Space it is on: `little activation <label>: nonactivating=0 prevents=0 space=desktop`, #581), `appActivated=1` (AppKit's didBecomeActive, as when Cra comes forward; a background copy is refused the real thing), `sidebarShown=<label>` (whether the window shows its sidebar,
+Theme Color… for the focused space), `themeEditorShown=<label>` (whether it is open, and for which space: `theme editor shown <label>: yes <space title>|no`), `glyphs=<View[,n]>&click=1` (the first sidebar glyph button in that view clicked at its middle through the event queue, as `clickAt` clicks, so mouse-down monitors see it: a Spaces page card's brush), `toolbar=out|in|sample|focus|blur|at:<x>,<y>|<label>` (the floating toolbar of Settings ▸ Tabs ▸ "Hide the toolbar until you need it": put it out or in, look at the pointer once, put the keyboard focus on its first button as Tab does with Full Keyboard Access or take it away, or say what a pointer at that point from the window's top left is to it, then log `toolbar <command>: floats=… out=… inset=… page=… hangs=… focus=…`; `littleToolbar=` takes the same for a Little Window's or Peek's bar, and `away` for one pointer sample off its bar), `findBar=<label>` (whether the find bar shows and how far its panel is from the focused page's top and trailing edges: `findBar <label>: visible=… top=… trailing=… size=…`), `littleFind=<label>` (the newest Little Window's or Peek's own find bar, #577: `little find <label>: visible=… top=… trailing=… child=… focused=… count=… active=… query=…`; `littleFindQuery=<text>` types into it, `key=…&target=littleFind` sends it a key), `littleRow=<text in an address>&typed=<text>` (the newest Little Window's ⌘L bar types `typed`, logs the row for that page, `little row <text>: kind=history|tab|archived trailing=…`, and picks it, #599), `littleKey=<n>` (the nth Little Window, oldest first, picked as Mission Control or App Exposé picks one: brought forward, made key, its page focused, #581), `littleOrder=<label>` (Cra's browser and Little Windows front to back as the window server has them: `little order <label>: little1 little0 main0`), `littleActivation=<label>` (whether the newest Little Window is a non-activating panel, its style and AppKit's own flag, and the kind of Space it is on: `little activation <label>: nonactivating=0 prevents=0 space=desktop`, #581), `appActivated=1` (AppKit's didBecomeActive, as when Cra comes forward; a background copy is refused the real thing), `sidebarShown=<label>` (whether the window shows its sidebar,
 and the View menu's Hide/Show Sidebar row: its title and the key it answers to, an App Shortcut's
-when one names it), `relaunch=1`, `quit=1`, and `nowPlaying=state|toggle|next|previous|pip|dismiss` (the sidebar player's
+when one names it), `sidebarDensity=arc|compact` (0.1.60's "Compact tabs" switch: Tab height at Arc's 40 or 32, Discussions #637), `tabHeight=<pt>` and `tabTextSize=<pt>` (Settings ▸ Tabs ▸ Tab height / Text size moved there), `showSpaceHeader=on|off` (Settings ▸ Tabs ▸ "Space header" switched), `spaceHeader=<label>` (`space header <label>: header=shown|hidden icons=<n>`, the shown list's header and the dock's space icons), `spaceHeaderLook=<label>` (the shown space's header as drawn: `space header look <label>: name=<x> box=0|1 chevron=0|1 fill=0|1 more=0|1 field=0|1`; `hover=SpaceHeaderView` puts the pointer on it), `spacesCard=<label>` (Library ▸ Spaces' first card: `spaces card <label>: field=0|1 dash=0|1`, its name field and its icon box's dashed square; `&hover=icon` puts the pointer on the icon box first, `&click=name|icon` clicks there through the event queue instead), `favoritesPerRow=<n>` (Settings ▸ Tabs ▸ Favorites per row moved to 4–8, not in Arc), `narrowSidebarOn=1|0` (Settings ▸ Tabs ▸ "Fit more in a narrow sidebar" switched, Discussions #988), `favoritesGrid=<label>` (the shown favorites as drawn: `favorites grid <label>: tiles=<n> perRow=<k> tile=<w>x<h>`), `stretchLastFavoritesRowOn=1|0` (Settings ▸ Tabs ▸ "Stretch the last row of favorites" switched, Discussions #1456), `favoritesLastRow=<label>` (the shown favorites' last row as drawn: `favorites last row <label>: tiles=<n> tile=<w>x<h>`, its leftmost tile, or `tiles=0` when no shown grid has a tile), `spaceDock=<label>` (the window's space dock: `space dock <label>: <mark>@<width> … buttons=<library><plus>`), `libraryClickBesideOn=1|0` (Settings ▸ Tabs ▸ "Click beside the Library closes it" switched), `libraryClickBeside=<label>` (the switch, the Library's page and where the window's keys go: `library click beside <label>: on|off library=<page>|closed keys=page|<class>`), `folderCardsOn=1|0` (Settings ▸ Tabs ▸ "Open folders on cards" switched, #971), `optionShiftClickInGroupOn=1|0` (Settings ▸ Links ▸ "⌥⇧-click opens tab in group" switched), `newTabsAtTopOn=1|0` (Settings ▸ Tabs ▸ "New tabs at the top" switched), `folderCards=<label>` (the cards behind open folders in the shown list: `folder cards <label>: <folder> L<level> x,y wxh | … rows: <row>+<inset>, …`), `groupRows=<label>` (the shown list's item rows and their depth, a Tidy Tabs header with the folder glyph it draws, #1093: `group rows <label>: <row> d<depth>, … <group> d<depth> glyph=open|closed|none, …`), `showLoadedTabsInClosedFolders=on|off` (Settings ▸ General ▸ "Show loaded tabs in closed folders" switched, Discussion #1031), `closedFolderTabs=<label>` (every tab inside each closed folder and Tidy Tabs group of the shown list, whether it has a row under the closed header and whether its page is loaded: `closed folder tabs <label>: <folder>: <tab> shown|hidden[ loaded], … | …`), `dragGap=<label>` (Dia's gap while a drag is held over the shown list on Open folders on cards, `reorder=<label>&…&keep=1` holding it: `drag gap <label>: gap <pitch> d<depth> after <row> before <row> moved=<row><dy>,… [box=<folder> <h> <color> slide=<s>] float=l<left> r<right> h<height> [fill=<fill> [key=row|icon|rows=<drawn>/<rows> kept=<views>]] line=none`, or `none line=shown|none`: a closed folder's box grown over the gap, its GroupColor and how long it slid; where Dia's floating row floats, its edges from the list's left and right, and its height; the fill its image shows, the image component a drag shows it in at another level, and for an open folder's whole card how many of its rows it drew and how many views that left in the list), `dragDrop=<label>` (the held drag let go where it is: `drag drop <label>: <place>|none|nothing kept`), `dragOver=<label>&drag=<id>&path=<row id>:<f>` (the held drag goes on over the shown list of the window in use, another Space's or another window's, onto that row f of the way down, as a drag goes there: `drag over <label>: <place>|none|no row`), `dragItem=<label>` (the frame the held drag's item was last given on Open folders on cards: `drag item <label>: l<left> r<right> h<height> key=<key> space=<title> window=this|other`, its edges from the left and right of the list that gave it, the image component it shows it in, and that list's space and window, or `none`), `groupHeaders=<label>` (each folder and Tidy Tabs header with a view in the shown list as drawn, Arc's or Dia's on Open folders on cards, Arc's peek dots in its glyph, and its count, Dia's box and its buttons read with the pointer put on it: `group headers <label>: <title>[<arc|dia> icon=<0|1|1+dots> <weight> <pt> h<row height> chevron=<none|open+<gap>|closed+<gap>> count=<0|1> hover=<none|box,symbols>] …`), `groupColors=<label>` (each folder and Tidy Tabs header with a view in the shown list and the group color its card, name and chevron are drawn in, on Open folders on cards, with the box a closed one gets under the pointer and the one it draws at rest, and whether the first tab in a group keeps its title's own tone: `group colors <label>: <title> card=<color|none> name=<color|other> chevron=<color|none>[ box=<color> rest=<color|none>], … | tab <title> name=<own|color|other>`; a color is one of Dia's 8 by name or a custom color's Display P3 hex, `#12A5A8`; `folderMenu=<n>` and `groupMenu=<n>` open the menu as a right-click at the row's middle opens it, and `folderMenu=<n>&run=Color <name>` and `groupMenu=<n>&run=Color <name>` click a swatch, a left press and release at its middle sent to the view a hit test of the menu's row finds, as the menu is built and not open, and `run=Color custom` clicks the ring after them the same way, which removes the group's own custom color or else opens the picker; the menu's row reads `Colors 8+custom ring=<color|none>[ x=<color>]`, `x` the swatch or the ring whose click removes the group's own color), `groupIcons=<label>` (each folder header with a view in the shown list and the picture its row draws, a group on Open folders on cards its icon, GroupIcon: `group icons <label>: <title>=<folder|empty|globe|picked:<emoji|symbol|image>|tab:<title>|other>, …`), `groupIcon=<title>&pick=picker|emoji:<e>|symbol:<name>|none` (Change Icon… on the group of that name: whether a tab's Emoji | Icon picker is on screen, or that pick made as the picker makes it, then `group icon <title> <pick>: key=<prefix|none> image=<0|1>`), `moreFolderIconsOn=1|0` (Settings ▸ Tabs ▸ "More folder icons" switched, FolderIconLook), `folderIconSet=<pick>&id=<uuid>[&replaces=1|0]` (a pick in a folder's picker as the picker makes it, `folder:<name>`, an SF Symbol's name, `emoji:<e>` or `none`, and its Inside Folder \| Replace Folder: `folder icon set <pick>: <saved pick|none> replaces=0|1`), `folderGlyphs=<label>` (each folder header with a view in the shown list and its glyph as drawn: `folder glyphs <label>: <title>=<folder|inside:<pick>|replaced:<pick>|none>, …`, `none` while a group's icon on cards takes its place), `folderIconSuggestions=<label>` (each folder whose picker asked for More folder icons' Apple Intelligence row in this run, oldest first: `folder icon suggestions <label>: <title> keywords=<word,…|none> candidates=<n> symbols=<name,…|asking|none>, …`, or `none`; `symbolPicker=` then reads ` intelligence=<name,…|asking|none>` before `space=` while the row may show), `groupColorPicker=<label>[&enter=<hex>][&type=<hex>][&recent=<n>][&back=1]` (the ring's picker open beside a group: `group color picker <label>: <group> color=<hex> recent=<hex,…|none> ring=<color|none> x=<color|none> focus=<hex|none>`, or `none`, `focus` whether the hex field is being edited, its text selected or its caret showing; `enter` types a hex, `%23` for its #, and presses Return, `type` types one and ends the editing without Return, as the picker closing does, `recent` clicks the n-th color under Recent, a left press and release at its middle through the picker's window, each before the readout, and `back=1` presses Back and reads the menu it opens again and where, `back to <menu> at the right-click` when it opens where the right-click on the group's row opened its menu, else `back to <menu> at <x>,<y>, the right-click at <x>,<y>|none`), `groupAutoColor=<label>` (each group Max ▸ Add color to new tab groups looked at in this run, oldest first: the colors its pages gave, how one was picked and the color written: `group auto color <label>: <group> candidates=<color,…|none> pick=none|one|pending|model|fallback color=<color|none>, …`, or `none`; GroupAutoColor), `sidebarRowMetrics=<label>` (two tabs one under the other in the shown list and its first favorite tile as drawn: `sidebar rows <label>: row=… pitch=… corner=… tile=<w>x<h> text=<title pt>`), `memberCardHover=<x>,<y>|off` (the pointer on Settings' member card at that point of its flat 240 × 360 points, or off it, with no mouse), `memberCardReduceMotion=1|0|off` (Reduce Motion on, off, or the system's, for that card only), `memberCard=<label>` (`member card <label>: yaw=… pitch=… scale=… light=<x>,<y> strength=… pictures=<n>`, what the card turned to and the share pictures drawn since the last readout), `memberCardPoint=<x>,<y>` (`member card point: <x> <y>`, that point of the card in top-left screen points, where scenario.sh's `click member-card <x>,<y> move` puts the real pointer), `relaunch=1`, `quit=1`, and `nowPlaying=state|toggle|next|previous|pip|dismiss` (the sidebar player's
 newest card, then a `Cra nowPlaying[<label>] <host> playing=… prev=… next=… video=… pip=…` line per card
 on stdout; `&label=` tells checks apart).
 
 ## Running a test instance
 
-`scripts/dev.sh` builds a separate `CraDev.app`, including Sparkle, without a production
-update feed or URL registrations. The script runs it on `build/dev-data` (set `CRA_DATA_DIR`
+`scripts/dev.sh` builds a separate `CraDev.app` on the same engine as `scripts/build.sh` (Chrome's
+framework from `vendor/engine`, or CEF with `CRA_ENGINE=cef`), including Sparkle, without a production
+update feed or URL registrations. `scripts/dev.sh --bundle` builds it without launching it;
+`scripts/test-dev-app.sh` checks how it is put together. The script runs it on `build/dev-data` (set `CRA_DATA_DIR`
 for another profile); opened directly from Finder, CraDev uses `~/Library/Application
 Support/CraDev`, never the installed Cra's profile. Ad-hoc development builds use a mock
 encryption key for fresh profiles; use test data and do not copy a daily browser profile
@@ -308,7 +449,9 @@ Unset, or naming no connected display, windows open as usual.
 
 Tidy Tabs needs Apple Intelligence. `CRA_TIDY_FAKE_MODEL=1` stands in a model that groups by
 site (after a 1.6 s pause), so a test instance on any Mac shows the button, the squiggle and the
-groups, Tidy Tab Titles names a pinned tab after its title's first part and Tidy Downloads tidies a
+groups, Tidy Tab Titles names a pinned tab after its title's first part, Tidy Group Names names a link group after its
+first tab's, Add color to new tab groups picks a group's last candidate color (a fallback gives the first), and Tidy
+Downloads tidies a
 download's file name by hand; `CRA_TIDY_FAKE_MODEL=off` (or `preparing`, `ineligible`, `not-offered`) shows Settings ▸ Max as a Mac
 without Apple Intelligence would. `cra://debug?tidy=1` runs Tidy on the window's space without
 hovering the divider, `cra://debug?undoTidy=1` is ⌘Z's undo and `cra://debug?settingsPane=max`
@@ -324,14 +467,35 @@ While a scenario runs, `cra://debug?instantLinksFail=none|plan|model` changes bo
 the error row's ✕. `cra://debug?instantLinks=<label>` logs the row and the last run: rows, status, current (the
 selected-row fill), plan (format/searches/counts), opened, fellback, and Today's and Pinned's items in order (a page's
 `result=` number, `+` between a split's panes, `"title"{…}` for a folder, `*` on the selected tab).
+`cra://debug?pageWatch=<step>&label=<label>` drives Max ▸ Notify Me for `Tests/Scenarios/page-watch.scenario` (`NotifyMeDebug.swift`
+lists the steps): `setting:on|off`, `open` (the popover for the front tab), `type:<text>`, `choose:hourly|daily|weekly`,
+`confirm` and `stop` (the popover's own controls), `watch:<url>` and `forget:<url>` (a watch on an address no tab shows, one
+that redirects), `checkNow`, `settled` (waits for the check under way) and `state`, which logs
+whether the command is offered, the popover, and each watch's outcome, summary, snapshot lines and unread dot, and what the last
+match's notification said. The scenario watches `${WATCHED}` (`http://watch.example:<port>`, mapped to the fixture server with
+`arg --host-resolver-rules=`), as the policy refuses 127.0.0.1, and changes `Tests/Fixtures/Pages/page-watch.html` between
+checks through its `pw` cookie.
 `cra://debug?key=` now sends the key to the ⌘T bar's panel while it is open, so a scenario can press Shift-Return.
 
 `cra://debug?dragEnd=<text>` ends a drag of the window's tab whose URL holds the text, let go
 with nothing taking it, the way a drag out of the sidebar ends: outside every Cra window it opens
 in a new Blank Window (`&at=x,y` picks the point, from the screen's top left).
 `cra://debug?blankMoveTo=<n>` picks the nth space in the Blank Window's "Move to…".
+`cra://debug?extensionInstallAsk=<name>` offers Cra's extension install sheet (#998) a made-up prompt, built as the
+engine's dictionary (`ExtensionInstallAsk.Key`) and shown over the front window by `AppDelegate.askExtensionInstall`,
+the same way as Chromium's own prompt from an engine with `cra-extension-install-prompt.patch` (CraCEF.h's
+`browser:asksExtensionInstall:…`, which the page's window answers):
+`&lines=<line>|<line>` are what it can do, `&type=<kind>` and `&extras=<a>,<b>` try a prompt that stays Chromium's,
+and `&icon=<png>` is the extension's icon. Both log `extension install asked <name>: <state>` (or `left to Chromium`),
+and `extension install <name> answered true|false` once `cra://debug?answerDialog=Add Extension` (or `Cancel`) answers.
+`cra://debug?extensionInstall=<label>` logs the sheet up now: its title, Arc's line or `heading=It can: lines=<n>`,
+`add=on|off` (off for the first half second), its frame and `onScreen=`, or `none`.
 `cra://debug?browserWindows=<label>` logs each browser window's kind (normal, blank, incognito),
 space, tabs, open tab and frame; cra.log gets the kinds and counts only.
+`cra://debug?key=%1B,53,0&target=sheet` sends Escape to the sheet over the window in use, and
+`cra://debug?windowClose=<label>` closes that window at once (`NSWindow.close()`, no `windowShouldClose:`) after it
+logs `window close <label>: sheet=1|0`; scenario `extension-install-engine-prompt-escape-close` answers the sheet with
+both.
 
 `cra://debug?menuAt=315,24` opens the menu a click at that window point would open (the
 developer-mode ⌄ here), and `&button=right` the context menu, a tab row's for instance.
@@ -342,7 +506,10 @@ it is an AXMenu child of the app: each item's `AXMenuItemCmdChar`, `AXMenuItemCm
 and `AXMenuItemMarkChar` give its shortcut and checkmark, and AXCancel closes it (a posted
 Esc doesn't). The first menu after a launch can close before AX sees it, so open it again.
 `cra://debug?spaceMenu=<label>` logs the rows of the open space's header menu without showing
-it (`&window=incognito` for the newest incognito window's).
+it (`&window=incognito` for the newest incognito window's), and `cra://debug?listMenu=<label>` those of
+the menu a right-click under its rows opens (`&run=<row>` picks one). `cra://debug?dialogField=<label>`
+logs the open dialog's title, field text and selection; `answerDialog=<button>&input=<text>` types into
+its field before pressing the button.
 
 The sidebar's tab list and space pager are AppKit (`UI/Sidebar/List`): rows are plain
 layer-backed views rebuilt from the store when it changes, a swipe moves the pager's layers

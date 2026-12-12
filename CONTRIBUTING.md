@@ -20,7 +20,7 @@ you can send. Code is welcome too, within the few rules below.
 - **No cloud AI.** Arc Max-style cloud features (anything that needs an
   API key or sends pages away) are out of scope. The exception is features powered by the device's
   own on-device Apple Intelligence model, which never send anything off it. On the Mac: Ask on
-  Page, Tidy Tabs, Tidy Tab Titles, Tidy Downloads, 5-Second Previews and Instant Links (whose
+  Page, Tidy Tabs, Tidy Tab Titles, Tidy Downloads, Notify Me, 5-Second Previews and Instant Links (whose
   search queries go to the search engine as a normal search would), shown only when Apple
   Intelligence is turned on. On the iPhone: Browse for Me and Summarize, shown on every iPhone
   that can run Apple Intelligence and asking to turn it on when it's off.
@@ -53,8 +53,9 @@ new feature fits when:
 - **It looks like Arc could have shipped it.** It's built from Arc's own parts: its rows,
   pills, menus, spacing and motion. If it needs its own visual language, it probably doesn't
   fit.
-- **Nothing leaves the Mac.** No account, server or cloud AI, and no new data in the opt-in
-  usage stats or the daily check-in that counts users (docs/sharing.md). On-device Apple Intelligence is fine, and the feature stays hidden when it's
+- **Nothing leaves the Mac.** No account, server or cloud AI, and no new kind of data in the
+  opt-in usage stats or the daily check-in that counts users (docs/sharing.md). Its switch is
+  reported like every other one, so how many people use it shows. On-device Apple Intelligence is fine, and the feature stays hidden when it's
   off, like Tidy Tabs.
 - **It stays out of the way.** People who never use it don't see new settings, badges or
   prompts.

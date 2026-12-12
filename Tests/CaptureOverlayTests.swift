@@ -26,6 +26,9 @@ enum CaptureOverlayTests {
         checkQuickDrag()
         checkOptionPicksDeeper()
         checkFieldKeepsEditingKeys()
+        checkArcsColours()
+        checkEditRow()
+        checkPixelsAreReadyToDraw()
         print("Capture overlay: \(checks) checks, \(failures) failed")
         exit(failures == 0 ? 0 : 1)
     }
@@ -104,6 +107,128 @@ enum CaptureOverlayTests {
                "the capture says where on the page it was, for an easel's live capture")
         expect(panel.parent == nil && !panel.isVisible && fixture.peekWindow.isVisible,
                "copy ends capture and leaves Peek open")
+    }
+
+    /// Capture looks as Arc's does on any page, dark ones included (#850 asked for more contrast there): the ring is
+    /// Arc's dark navy #161C2F (ARC_Capture.bundle), and the page around the selection turns grey under a 25 % black
+    /// veil (243 → 181, measured on Arc 1.171), so the selection is the one part in colour and at full brightness.
+    // promise: #850
+    @MainActor
+    private static func checkArcsColours() {
+        let ring = CaptureStyle.ring.usingColorSpace(.sRGB)!
+        expect([ring.redComponent, ring.greenComponent, ring.blueComponent].map { Int(($0 * 255).rounded()) } == [22, 28, 47],
+               "the ring is Arc's #161C2F")
+        expect(CaptureStyle.dim == 0.75, "the page around the selection is dimmed as Arc dims it (243 → 181)")
+        checkMenuFollowsTheAppearance()
+    }
+
+    /// The page's pixels come back from Page.captureScreenshot as the overlay draws them, made off the main thread:
+    /// in Core Animation's own layout (32-bit BGRX, so a layer's first commit doesn't convert them on the main thread)
+    /// with the page's colours unchanged, and the grey copy at Arc's values. Decoding and greying a page there stalled
+    /// every capture 45–110 ms, and the RGBX image cost the first commit another 14–37 ms (the easel scenario's budget).
+    @MainActor
+    private static func checkPixelsAreReadyToDraw() {
+        let colours: [(r: UInt8, g: UInt8, b: UInt8, grey: UInt8)] = [(243, 241, 235, 181), (212, 73, 76, 86), (79, 155, 143, 98)]
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let page = CGContext(data: nil, width: colours.count, height: 1, bitsPerComponent: 8, bytesPerRow: colours.count * 4,
+                             space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let bytes = page.data!.assumingMemoryBound(to: UInt8.self)
+        for (i, c) in colours.enumerated() { (bytes[i * 4], bytes[i * 4 + 1], bytes[i * 4 + 2], bytes[i * 4 + 3]) = (c.r, c.g, c.b, 255) }
+        let png = CaptureView.png(page.makeImage()!)!
+        guard let pixels = CapturePixels.make("{\"data\":\"\(png.base64EncodedString())\"}") else {
+            expect(false, "a screenshot reply gives the page's pixels")
+            return
+        }
+        let info = pixels.image.bitmapInfo
+        expect(pixels.image.alphaInfo == .noneSkipFirst && info.contains(.byteOrder32Little) && pixels.image.bitsPerPixel == 32,
+               "the page's pixels are in Core Animation's BGRX layout (alpha \(pixels.image.alphaInfo.rawValue), info \(info.rawValue))")
+        func bgr(_ image: CGImage?, _ i: Int) -> [UInt8] {
+            guard let image, let data = image.dataProvider?.data, let p = CFDataGetBytePtr(data) else { return [] }
+            return [p[i * 4 + 2], p[i * 4 + 1], p[i * 4]]
+        }
+        for (i, c) in colours.enumerated() {
+            expect(bgr(pixels.image, i) == [c.r, c.g, c.b], "pixel \(i) keeps the page's colour: \(bgr(pixels.image, i))")
+            expect(bgr(pixels.grey, i) == [c.grey, c.grey, c.grey], "pixel \(i) greys to Arc's \(c.grey): \(bgr(pixels.grey, i))")
+        }
+        expect(pixels.grey?.bitmapInfo.contains(.byteOrder32Little) == true, "the grey copy is in Core Animation's layout too")
+        expect(CapturePixels.make(nil) == nil && CapturePixels.make("{}") == nil, "a reply without a picture gives none")
+    }
+
+    /// #822: the menu beside a capture is white with black text in Light mode and Arc's navy with white text in Dark,
+    /// as ARC_Capture.bundle's light and dark colours are. It was navy in Light mode too.
+    // promise: #822
+    @MainActor
+    private static func checkMenuFollowsTheAppearance() {
+        func bytes(_ c: NSColor) -> [Int] {
+            let s = c.usingColorSpace(.sRGB)!
+            return [s.redComponent, s.greenComponent, s.blueComponent].map { Int(($0 * 255).rounded()) }
+        }
+        defer { SystemAppearance.shared.isDark = true }
+        SystemAppearance.shared.isDark = false
+        let light = CaptureMenu(easels: [], choose: { _ in }).debugColors
+        expect(bytes(light.fill) == [255, 255, 255], "Light mode: the capture menu is white (\(bytes(light.fill)))")
+        expect(bytes(light.ink) == [0, 0, 0], "Light mode: its text is black (\(bytes(light.ink)))")
+        SystemAppearance.shared.isDark = true
+        let dark = CaptureMenu(easels: [], choose: { _ in }).debugColors
+        expect(bytes(dark.fill) == [18, 15, 46], "Dark mode: the capture menu is Arc's (18,15,46) (\(bytes(dark.fill)))")
+        expect(bytes(dark.ink) == [255, 255, 255], "Dark mode: its text is white (\(bytes(dark.ink)))")
+    }
+
+    /// Arc's Edit row (#851): the capture opens in the image editor over the page, Escape and ⌘ keys stay in it
+    /// rather than ending the capture, and once it closes the menu's rows take the edited capture. The editor here
+    /// is a stand-in that paints the capture blue; the real one's drawing is checked in the easel canvas harness.
+    // promise: #851
+    @MainActor
+    private static func checkEditRow() {
+        let fixture = Fixture()
+        weak var made: StandInEditor?
+        CaptureEditors.make = { frame, image in
+            let editor = StandInEditor(frame: frame, image: image)
+            made = editor
+            return editor
+        }
+        defer {
+            fixture.close()
+            CaptureEditors.make = { _, _ in nil }
+        }
+        var captured: Data?
+        fixture.main.onCaptureFinished = { action, png in
+            if action == .copy { captured = png }
+        }
+        pressCapture(fixture)
+        fixture.answerScreenshots()
+        let panel = fixture.peekPanel()
+        let view = panel.contentView!
+        let start = NSPoint(x: 30, y: 30), end = NSPoint(x: 190, y: 150)
+        for (type, point) in [(NSEvent.EventType.leftMouseDown, start), (.leftMouseDragged, end), (.leftMouseUp, end)] {
+            let event = NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [],
+                                          timestamp: 1, windowNumber: panel.windowNumber, context: nil,
+                                          eventNumber: 0, clickCount: 1, pressure: 0)!
+            switch type {
+            case .leftMouseDown: view.mouseDown(with: event)
+            case .leftMouseDragged: view.mouseDragged(with: event)
+            default: view.mouseUp(with: event)
+            }
+        }
+        guard let overlay = fixture.main.captureOverlay else { fatalError("no capture overlay") }
+        expect(overlay.debugMenu(typed: "", run: "Edit").contains("Edit"), "the menu has Arc's Edit row")
+        spin { overlay.editor != nil }
+        expect(overlay.editor != nil && made?.superview === view, "Edit opens the editor over the capture")
+        view.keyDown(with: key("\u{1b}", code: 53, in: panel))
+        view.cancelOperation(nil)
+        expect(overlay.isOpen && overlay.editor != nil, "Escape leaves the editor open, as in Arc")
+        _ = view.performKeyEquivalent(with: key("z", code: 6, modifiers: .command, in: panel))
+        expect(overlay.isOpen && overlay.editor != nil, "a ⌘ key in the editor doesn't end the capture")
+        overlay.editor?.finish()
+        expect(overlay.editor == nil && made?.superview == nil, "closing the editor brings the capture and its menu back")
+        expect(view.performKeyEquivalent(with: key("c", code: 8, modifiers: .command, in: panel)), "Command-C copies the capture")
+        guard let captured, let image = NSBitmapImageRep(data: captured)?.cgImage,
+              let color = NSBitmapImageRep(cgImage: image).colorAt(x: image.width / 2, y: image.height / 2)?.usingColorSpace(.deviceRGB)
+        else { return expect(false, "Copy after Edit produced a PNG") }
+        expect(color.blueComponent > 0.95 && color.redComponent < 0.05, "Copy takes the edited capture, not the page as taken")
+        let expected = ContentCapture.pixelRect(for: NSRect(x: 30, y: 30, width: 160, height: 120),
+                                               pageSize: view.bounds.size, imageSize: NSSize(width: 640, height: 480))
+        expect(image.width == Int(expected.width) && image.height == Int(expected.height), "the edited capture keeps its size")
     }
 
     /// The "Send To…" field holding the keyboard keeps ⌘A ⌘V ⌘X ⌘Z for its text: they ended the capture,
@@ -242,6 +367,10 @@ enum CaptureOverlayTests {
         expect(panel.parent == nil && !panel.isVisible, "normal capture still toggles off")
     }
 
+    /// #835: Capture (⇧⌘2) works in an ordinary Little Window (not only Peek), attaching to the
+    /// Little Window's own page, toggling off on a second press, staying idle on an empty ⌥⌘N card,
+    /// and never leaking capture to the main browser window behind it.
+    // promise: #835
     @MainActor
     private static func checkLittleWindow() {
         let fixture = Fixture()
@@ -419,6 +548,7 @@ private final class Fixture {
         peek = LittleWindowController(window: peekWindow)
         peek.browser = peekBrowser
         peek.captureDestination = main
+        peek.captureHost = main
         mainWindow.contentView!.addSubview(mainBrowser.containerView)
         if childHosted {
             let frame = peekWindow.convertToScreen(peekBrowser.containerView.frame)
@@ -462,6 +592,12 @@ private final class Fixture {
             let png = CaptureView.png(context.makeImage()!)!
             browser.reply(to: "Page.captureScreenshot", with: "{\"data\":\"\(png.base64EncodedString())\"}")
         }
+        // The pixels are made on a queue of their own (CapturePixels) and come back on the main queue: wait for both,
+        // so a check sees the overlay the reply brings.
+        let deadline = Date().addingTimeInterval(5)
+        while CapturePixels.pending.withLock({ $0 }) > 0 && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
     }
 
     func close() {
@@ -471,5 +607,30 @@ private final class Fixture {
         peekWindow.parent?.removeChildWindow(peekWindow)
         peekWindow.close()
         mainWindow.close()
+    }
+}
+
+/// Capture's editor in this harness: closing paints the capture blue, so the test can tell an edited capture.
+@MainActor
+private final class StandInEditor: NSView, CaptureEditing {
+    var onDone: (CGImage) -> Void = { _ in }
+    private let image: CGImage
+
+    init(frame: NSRect, image: CGImage) {
+        self.image = image
+        super.init(frame: frame)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func focus() {}
+
+    func finish() {
+        let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        removeFromSuperview()
+        onDone(ctx.makeImage()!)
     }
 }

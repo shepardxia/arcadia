@@ -1,3 +1,4 @@
+import CoreText
 import CraCore
 import SwiftUI
 
@@ -35,7 +36,7 @@ final class SpacesModel: ObservableObject {
 
     var spaces: [MobileSpaces.SpaceView] {
         guard case .spaces(let document) = state else { return [] }
-        return MobileSpaces.spaces(in: document, openFolders: openFolders)
+        return MobileSpaces.spaces(in: document, openFolders: openFolders, moreFolderIcons: SyncedSidebar.moreFolderIcons)
     }
 
     /// Before the sheet shows: what the last read found, so a reopened sheet has its Spaces at
@@ -201,10 +202,11 @@ struct SpacesView: View {
             Button {
                 if open { model.openFolders.remove(row.id) } else { model.openFolders.insert(row.id) }
             } label: {
-                label(row, palette: palette, icon: FolderGlyph(open: open, front: palette.folderFront, back: palette.folderBack, edge: palette.folderEdge))
+                label(row, palette: palette, icon: FolderGlyph(open: open, front: palette.folderFront, back: palette.folderBack,
+                                                               edge: palette.folderEdge, look: row.folder))
             }
             .buttonStyle(.plain)
-            .accessibilityValue(open ? "Open" : "Closed")
+            .accessibilityValue(folderValue(open: open, look: row.folder))
             .accessibilityIdentifier("space-folder-\(row.title)")
         case .tab(let url):
             Button { model.open(url) } label: {
@@ -213,6 +215,22 @@ struct SpacesView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("space-tab-\(row.title)")
         }
+    }
+
+    /// Open or Closed; `-CraFolderGlyphReadout YES` adds what the glyph draws for a UI test (#1446): "star inside",
+    /// "💡 alone" or nothing for the plain folder, and the White or Black colour.
+    private func folderValue(open: Bool, look: MobileSpaces.FolderLook?) -> String {
+        let state = open ? "Open" : "Closed"
+        guard LaunchOptions.value("CraFolderGlyphReadout") == "YES", let look else { return state }
+        var parts = [state]
+        switch look.icon.pick {
+        case .arc(let symbol)?: parts.append("\(symbol.rawValue) \(look.icon.replacesFolder ? "alone" : "inside")")
+        case .system(let name)?: parts.append("\(name) \(look.icon.replacesFolder ? "alone" : "inside")")
+        case .emoji(let emoji)?: parts.append("\(emoji) \(look.icon.replacesFolder ? "alone" : "inside")")
+        case nil: break
+        }
+        if let style = look.style { parts.append(style.rawValue) }
+        return parts.joined(separator: ", ")
     }
 
     /// The site's icon, or Arc Search's plain rounded square while there is none.
@@ -242,8 +260,38 @@ struct SpacesView: View {
     }
 
     /// The bar: the Spaces' icons 63 pt apart, the shown one bright, the rest faded into the bar.
+    /// Icons wider than the sheet scroll sideways, keeping the shown one in view; a row that asked
+    /// for their full width pushed the whole sheet past both edges of a small phone (#885).
     private func icons(_ spaces: [MobileSpaces.SpaceView], palette: Palette) -> some View {
-        HStack(spacing: 29) {
+        GeometryReader { proxy in
+            let scrolls = MobileSpaceBar.scrolls(count: spaces.count, width: proxy.size.width)
+            ScrollViewReader { reader in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    iconRow(spaces, palette: palette)
+                        .padding(.horizontal, scrolls ? MobileSpaceBar.margin : 0)
+                        .frame(minWidth: proxy.size.width, minHeight: proxy.size.height)
+                }
+                .scrollDisabled(!scrolls)
+                // The icons sit 14 pt low, past the bar's middle; a scroll view would clip them.
+                .scrollClipDisabled()
+                .onAppear { if scrolls { reveal(model.selected, with: reader, animated: false) } }
+                .onChange(of: model.selected) { _, id in if scrolls { reveal(id, with: reader, animated: true) } }
+            }
+        }
+        .frame(height: Metrics.bar)
+        .background {
+            palette.bar.ignoresSafeArea(edges: [.horizontal, .bottom])
+                .overlay(alignment: .top) { Rectangle().fill(palette.barEdge).frame(height: 1 / 3) }
+        }
+    }
+
+    private func reveal(_ id: UUID?, with reader: ScrollViewProxy, animated: Bool) {
+        guard let id else { return }
+        if animated { withAnimation(.easeInOut(duration: 0.25)) { reader.scrollTo(id, anchor: .center) } } else { reader.scrollTo(id, anchor: .center) }
+    }
+
+    private func iconRow(_ spaces: [MobileSpaces.SpaceView], palette: Palette) -> some View {
+        HStack(spacing: MobileSpaceBar.spacing) {
             ForEach(spaces) { space in
                 Button { model.selected = space.id } label: {
                     Group {
@@ -255,7 +303,7 @@ struct SpacesView: View {
                     }
                     .saturation(space.id == model.selected ? 1 : 0.3)
                     .opacity(space.id == model.selected ? 1 : 0.45)
-                    .frame(width: 34, height: 34)
+                    .frame(width: MobileSpaceBar.icon, height: MobileSpaceBar.icon)
                     // Centred 39 pt under the bar's top edge, past the middle of its 50.
                     .offset(y: 14)
                 }
@@ -263,13 +311,8 @@ struct SpacesView: View {
                 .accessibilityLabel(space.title)
                 .accessibilityAddTraits(space.id == model.selected ? .isSelected : [])
                 .accessibilityIdentifier("space-icon-\(space.title)")
+                .id(space.id)
             }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: Metrics.bar)
-        .background {
-            palette.bar.ignoresSafeArea(edges: .bottom)
-                .overlay(alignment: .top) { Rectangle().fill(palette.barEdge).frame(height: 1 / 3) }
         }
     }
 
@@ -305,14 +348,18 @@ struct SpacesView: View {
                 headerFill: color(dark.top), placeholder: Color.white.opacity(0.16),
                 closeDisc: color(dark.closeDisc), closeGlyph: color(dark.top), lightText: true)
         }
-        let style = space.flatMap { MobileSpaces.sheetStyle(colors: $0.colors) }
+        // Light: the Mac's sidebar as it shows on macOS Light, with its text and Arc's folder tones (#1446).
+        let style = space.map { MobileSpaces.sheetStyle(theme: $0.theme) }
         let fill = style.flatMap { UIColor(hex: $0.fill) }.map(Color.init) ?? Color(.systemGroupedBackground)
         let light = style?.lightText == true
         let ink: Color = light ? .white : .black
+        let text = style.map { color($0.text) } ?? ink.opacity(0.85)
         return Palette(
             background: AnyView(fill), bar: fill.opacity(1), barEdge: ink.opacity(0.08),
-            title: ink.opacity(0.9), text: ink.opacity(0.85),
-            folderFront: ink.opacity(0.45), folderBack: ink.opacity(0.25), folderEdge: ink.opacity(0.6), headerFill: fill,
+            title: text, text: text,
+            folderFront: style.map { color($0.folderFront) } ?? ink.opacity(0.45),
+            folderBack: style.map { color($0.folderBack) } ?? ink.opacity(0.25),
+            folderEdge: style.map { color($0.folderEdge) } ?? ink.opacity(0.6), headerFill: fill,
             placeholder: ink.opacity(0.12), closeDisc: ink.opacity(0.12), closeGlyph: ink.opacity(0.5), lightText: light)
     }
 }
@@ -380,15 +427,49 @@ private struct ScrollTopKey: PreferenceKey {
 }
 
 /// Arc Search's folder: a light back panel with its tab, a deeper front, both edged in the
-/// Space's light tint; open, the front tips forward.
+/// Space's light tint; open, the front tips forward. The Mac's folder icon (#1446) sits on the front, tinted as the
+/// edge is (an emoji in its own colours), or stands alone in the folder's place; White and Black are the Mac's.
 private struct FolderGlyph: View {
     let open: Bool
     let front: Color
     let back: Color
     let edge: Color
+    var look: MobileSpaces.FolderLook? = nil
+
+    private static let size = CGSize(width: 22, height: 18)
+
+    private var colors: (edge: Color, front: Color, back: Color) {
+        switch look?.style {
+        case .white?: return (.white.opacity(0.92), .white.opacity(0.22), .white.opacity(0.22))
+        case .black?: return (.black.opacity(0.8), .black.opacity(0.12), .black.opacity(0.12))
+        case nil: return (edge, front, back)
+        }
+    }
 
     var body: some View {
-        Canvas { context, size in
+        Group {
+            if let pick = look?.icon.pick, look?.icon.replacesFolder == true {
+                // Alone in the folder's place, filling its height as Arc's glyph fills the Mac's 16 pt square.
+                FolderEmblem(pick: pick, side: Self.size.height, tint: colors.edge)
+            } else {
+                folder.overlay(alignment: .topLeading) {
+                    if let pick = look?.icon.pick {
+                        // On the front panel, 2.5 pt inside its shorter side as on the Mac, following it as it tips.
+                        let frontHeight = Self.size.height * (open ? 0.58 : 0.7)
+                        FolderEmblem(pick: pick, side: frontHeight - 2.8, tint: colors.edge)
+                            .frame(width: Self.size.width, height: frontHeight)
+                            .offset(x: open ? Self.size.width * 0.02 : 0, y: Self.size.height - frontHeight)
+                    }
+                }
+            }
+        }
+        .frame(width: Self.size.width, height: Self.size.height)
+        .accessibilityHidden(true)
+    }
+
+    private var folder: some View {
+        let (edge, front, back) = colors
+        return Canvas { context, size in
             let w = size.width, h = size.height
             let line: CGFloat = 1.6
             var backPath = Path()
@@ -420,8 +501,47 @@ private struct FolderGlyph: View {
             context.fill(frontPath, with: .color(front))
             context.stroke(frontPath, with: .color(edge), lineWidth: line)
         }
-        .frame(width: 22, height: 18)
-        .accessibilityHidden(true)
+    }
+}
+
+/// A folder's icon from the Mac (#1446): Arc's glyph in Ionicons, an SF Symbol, or an emoji. A symbol this phone
+/// doesn't have (a Mac-only name) shows nothing, as on a Mac that can't draw it.
+private struct FolderEmblem: View {
+    let pick: FolderIconPick
+    let side: CGFloat
+    let tint: Color
+
+    var body: some View {
+        Group {
+            switch pick {
+            case .arc(let symbol):
+                // Arc's glyphs fill about 14 of their 16 pt.
+                if let font = Ionicons.font(size: side) {
+                    Text(symbol.ionicon).font(font).foregroundStyle(tint)
+                }
+            case .system(let name):
+                if UIImage(systemName: name) != nil {
+                    Image(systemName: name).resizable().scaledToFit().fontWeight(.semibold).foregroundStyle(tint)
+                        .frame(width: side * 0.875, height: side * 0.875)
+                }
+            case .emoji(let emoji):
+                Text(emoji).font(.system(size: side * 0.8))
+            }
+        }
+        .frame(width: side, height: side)
+    }
+}
+
+/// The Ionicons font the Mac draws Arc's folder icons in, bundled with the app.
+private enum Ionicons {
+    private static let graphics: CGFont? = {
+        guard let url = Bundle.main.url(forResource: "Ionicons", withExtension: "ttf"),
+              let provider = CGDataProvider(url: url as CFURL) else { return nil }
+        return CGFont(provider)
+    }()
+
+    static func font(size: CGFloat) -> Font? {
+        graphics.map { Font(CTFontCreateWithGraphicsFont($0, size, nil, nil)) }
     }
 }
 
@@ -433,11 +553,13 @@ extension UIColor {
         self.init(red: CGFloat((value >> 16) & 0xff) / 255, green: CGFloat((value >> 8) & 0xff) / 255, blue: CGFloat(value & 0xff) / 255, alpha: 1)
     }
 
+    /// This colour turned `amount` of the way to `other`, alpha too. Resolve dynamic colours first.
     func blended(with other: UIColor, by amount: CGFloat) -> UIColor {
         var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0, r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
         getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
         other.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
-        return UIColor(red: r1 + (r2 - r1) * amount, green: g1 + (g2 - g1) * amount, blue: b1 + (b2 - b1) * amount, alpha: 1)
+        return UIColor(red: r1 + (r2 - r1) * amount, green: g1 + (g2 - g1) * amount, blue: b1 + (b2 - b1) * amount,
+                       alpha: a1 + (a2 - a1) * amount)
     }
 }
 
@@ -452,7 +574,7 @@ struct SyncIntroView: View {
 
     var body: some View {
         ZStack {
-            SyncGlow(background: SyncGlow.connectingBackground).ignoresSafeArea(edges: .bottom)
+            SyncGlow(background: SyncGlow.connectingBackground).ignoresSafeArea(edges: [.horizontal, .bottom])
             Group {
                 switch page {
                 case .intro: intro
@@ -491,6 +613,7 @@ struct SyncIntroView: View {
             Text(title).font(.system(size: 30, weight: .heavy)).foregroundStyle(blue).multilineTextAlignment(.center)
                 .accessibilityIdentifier("sync-detail-title")
             Text(body).font(.system(size: 16)).foregroundStyle(Color(white: 0.3)).multilineTextAlignment(.center)
+                .accessibilityIdentifier("sync-detail-body")
             Spacer()
             Spacer()
             Button { page = .intro } label: {
@@ -509,6 +632,8 @@ struct SyncIntroView: View {
                 .background(blue, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
+        // No wider than SheetHost's content on a wide screen (the open iPhone Duo, #866); a phone is narrower anyway.
+        .frame(maxWidth: MobileScreenClass.contentCap)
         .accessibilityIdentifier(id)
     }
 }

@@ -41,19 +41,21 @@ struct MobileChromeTests {
     }
 
     /// The incognito glyph keeps the same room to the field's right end off and on: before, off,
-    /// it sat 7.5 pt from the end and on (with its label) 18.5 pt (#654).
+    /// it sat 7.5 pt from the end and on (with its label) 16.5 pt (#654).
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/654")) func theIncognitoGlyphKeepsItsPlaceOffAndOn() {
         let field = CGRect(x: 16, y: 16, width: 361, height: 48)
         let off = MobileSearchSheet.incognitoToggleFrame(field: field)
-        let on = MobileSearchSheet.incognitoToggleFrame(field: field, labelledWidth: 130)
+        let on = MobileSearchSheet.incognitoToggleFrame(field: field, labelledWidth: MobileSearchSheet.incognitoLabelledWidth)
         #expect(off.maxX == on.maxX)
-        #expect(field.maxX - off.maxX == 18.5)
-        #expect(off.width == 44 && on.width == 130)
+        #expect(field.maxX - off.maxX == MobileSearchSheet.incognitoTrailingInset)
+        #expect(off.width == 44 && on.width == MobileSearchSheet.incognitoLabelledWidth)
         #expect(off.midY == field.midY && on.midY == field.midY)
         let accessory = MobileSearchSheet.accessoryFrame(field: field)
-        #expect(field.maxX - accessory.midX == 29.5, "the clear button stays where Arc Search has it")
-        // The 23 pt glyph, right-aligned, is centred where the accessory's centre is, give or take a point.
-        #expect(abs((off.maxX - 11.5) - accessory.midX) <= 1)
+        #expect(field.maxX - accessory.midX == 26.5, "3 pt nearer the end than Arc Search's 29.5")
+        #expect(MobileSearchSheet.incognitoLabelledWidth == 130)
+        #expect(MobileSearchSheet.incognitoLabelGap == 6.7, "2 pt closer to the mask than the 8.7 measured")
+        // The 28 pt mask, right-aligned, sits a little left of the accessory's centre.
+        #expect(abs((off.maxX - 14) - accessory.midX) <= 3.5)
     }
 
     /// A sheet let go halfway up stays there until the keyboard comes, then goes where the
@@ -66,6 +68,74 @@ struct MobileChromeTests {
         #expect(MobileSearchSheet.openingTop(screenHeight: 852, keyboardHeight: 291, safeTop: 59, heldAt: nil) == 259, "with the keyboard up, Arc's place")
     }
 
+    /// The empty field shows the mic and the incognito toggle, a field with text the clear button;
+    /// in incognito only the toggle goes for it, as there is no mic.
+    @Test func theFieldsEndSwapsItsButtonsForTheClearButtonOnceThereIsText() {
+        #expect(MobileSearchSheet.accessories(hasText: false, incognito: false) == [.mic, .incognito])
+        #expect(MobileSearchSheet.accessories(hasText: true, incognito: false) == .clear)
+        #expect(MobileSearchSheet.accessories(hasText: false, incognito: true) == .incognito)
+        #expect(MobileSearchSheet.accessories(hasText: true, incognito: true) == .clear)
+    }
+
+    /// The Browse for Me chip is as wide as its title plus its padding either side, more than Arc
+    /// Search's fixed 100.5 pt gave it.
+    @Test func theBrowseChipFitsItsTitleWithRoomEitherSide() {
+        let size = MobileSearchSheet.browseChipSize(titleWidth: 89.2)
+        #expect(size.width == 114 && size.height == MobileSearchSheet.browseChipHeight)
+        #expect(MobileSearchSheet.browseChipPadding > (100.5 - 89.2) / 2)
+    }
+
+    /// A second keystroke leaves the same buttons showing, so whatever is moving carries on. It
+    /// used to snap every button to its end, cutting the swap short after two quick characters.
+    @Test func aSecondKeystrokeLeavesTheSwapRunning() {
+        let typed = MobileSearchSheet.accessories(hasText: true, incognito: false)
+        let empty = MobileSearchSheet.accessories(hasText: false, incognito: false)
+        #expect(MobileSearchSheet.accessoryChange(from: typed, to: typed, canAnimate: true) == .keep)
+        #expect(MobileSearchSheet.accessoryChange(from: empty, to: typed, canAnimate: true) == .swap)
+        #expect(MobileSearchSheet.accessoryChange(from: typed, to: empty, canAnimate: true) == .swap)
+        #expect(MobileSearchSheet.accessoryChange(from: empty, to: .incognito, canAnimate: true) == .mic)
+        #expect(MobileSearchSheet.accessoryChange(from: nil, to: empty, canAnimate: true) == .snap)
+        #expect(MobileSearchSheet.accessoryChange(from: empty, to: typed, canAnimate: false) == .snap)
+    }
+
+    /// In incognito the word stays beside the clear button, so typed text stops short of it.
+    @Test func typedTextStopsShortOfTheIncognitoWord() {
+        let plain = MobileSearchSheet.textTrailingReserve(incognitoWordWidth: nil, maskWidth: 28)
+        let incognito = MobileSearchSheet.textTrailingReserve(incognitoWordWidth: 52, maskWidth: 28)
+        #expect(plain == 49)
+        #expect(incognito >= MobileSearchSheet.incognitoTrailingInset + 28 + MobileSearchSheet.incognitoLabelGap + 52)
+    }
+
+    /// While the field is empty its text area stops short of the mic, so a right-to-left keyboard's
+    /// "Search..." and caret, at the right end, sit left of the mic and the incognito mask rather
+    /// than on them. Once typed, the clear button's 49 pt again.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1243"))
+    func theEmptyFieldsTextStopsShortOfTheMic() {
+        let field = CGRect(x: 0, y: 0, width: 360, height: 48)
+        let mic = MobileSearchSheet.micFrame(field: field)
+        let reserve = MobileSearchSheet.textTrailingReserve(incognitoWordWidth: nil, maskWidth: 28, micShown: true)
+        let textEnd = field.maxX - reserve
+        #expect(textEnd <= mic.midX - MobileSearchSheet.micGlyphHalfWidth - MobileSearchSheet.micTextGap)
+        #expect(textEnd < MobileSearchSheet.incognitoToggleFrame(field: field).minX)
+        #expect(MobileSearchSheet.textTrailingReserve(incognitoWordWidth: nil, maskWidth: 28, micShown: false) == 49)
+    }
+
+    /// A drawer pulled up and let go heads for its open place at once instead of waiting where the
+    /// finger left it for the keyboard, which froze it for a moment after a flick.
+    @Test func aDrawerLetGoHeadsForItsPlaceBeforeTheKeyboardComes() {
+        let open = MobileSearchSheet.openingTop(screenHeight: 852, keyboardHeight: 291, safeTop: 59, heldAt: nil)
+        #expect(MobileSearchSheet.releasedTop(screenHeight: 852, expectedKeyboard: 291, keyboardSeen: true,
+                                              safeTop: 59, releasedAt: 600) == open, "up from low down")
+        #expect(MobileSearchSheet.releasedTop(screenHeight: 852, expectedKeyboard: 291, keyboardSeen: true,
+                                              safeTop: 59, releasedAt: 150) == open, "down from a long pull")
+        // No keyboard seen yet: up to the place without one, never down.
+        let bare = MobileSearchSheet.openingTop(screenHeight: 852, keyboardHeight: 34, safeTop: 59, heldAt: nil)
+        #expect(MobileSearchSheet.releasedTop(screenHeight: 852, expectedKeyboard: 34, keyboardSeen: false,
+                                              safeTop: 59, releasedAt: 700) == min(bare, 700))
+        #expect(MobileSearchSheet.releasedTop(screenHeight: 852, expectedKeyboard: 34, keyboardSeen: false,
+                                              safeTop: 59, releasedAt: 300) == 300)
+    }
+
     /// The same phone's bar: 76 pt tall, pill 76 × 39 centred 44.5 pt above the bottom edge,
     /// round buttons 35 pt wide centred 41 pt from each side.
     @Test func bottomBarOnAnIPhone15Pro() {
@@ -75,6 +145,81 @@ struct MobileChromeTests {
         #expect(frames.pill.midY == 807.5)
         #expect(frames.tabs == CGRect(x: 23.5, y: 790, width: 35, height: 35))
         #expect(frames.menu == CGRect(x: 334.5, y: 790, width: 35, height: 35))
+        // The right side button and the new tab pill share one vertical centre.
+        #expect(frames.pill.midY == frames.tabs.midY)
+        #expect(frames.pill.midY == frames.menu.midY)
+    }
+
+    /// The bar's controls take the light bar's dark grey ink over a light page in either appearance
+    /// (a dark page in a light app gives a dark bar, as in jefvel's screenshots), and never over
+    /// incognito's black bar, the floating home or tab-row buttons, or a dark app's drawer.
+    @Test func theBarsControlsTakeTheLightChromeOnlyOverALightBar() {
+        func light(dark: Bool = false, page: Bool = false, incognito: Bool = false,
+                   floats: Bool = false, overDrawer: Bool = false) -> Bool {
+            MobileBottomBar.lightChrome(darkMode: dark, pageIsLight: page, incognito: incognito,
+                                        floats: floats, overDrawer: overDrawer)
+        }
+        #expect(!light(), "a dark page in a light app: the bar is dark")
+        #expect(light(page: true), "a light page")
+        #expect(light(dark: true, page: true), "a light page in a dark app")
+        #expect(!light(dark: true), "a dark page in a dark app")
+        #expect(light(overDrawer: true), "the light app's drawer")
+        #expect(!light(dark: true, page: true, overDrawer: true), "a dark app's drawer over a light page")
+        #expect(!light(incognito: true), "incognito's black bar in a light app")
+        #expect(!light(page: true, incognito: true, overDrawer: true), "incognito's drawer over a light page")
+        #expect(!light(floats: true), "the buttons floating over the home or the tab row")
+    }
+
+    /// The page is light when the status bar's text over it is dark; with no band, the app's own
+    /// appearance decides.
+    @Test func thePageIsLightWhenTheStatusBarTextIsDark() {
+        #expect(MobileBottomBar.pageIsLight(statusBarFill: "#ffffff", darkMode: true))
+        #expect(!MobileBottomBar.pageIsLight(statusBarFill: "#000000", darkMode: false))
+        #expect(MobileBottomBar.pageIsLight(statusBarFill: nil, darkMode: false))
+        #expect(!MobileBottomBar.pageIsLight(statusBarFill: nil, darkMode: true))
+    }
+
+    /// The bar's material: the drawer's while it is out (in dark mode its own, matched to jefvel's
+    /// screenshots), a thick light one over a light page (not in incognito, whose black covers
+    /// it), the thinnest otherwise.
+    @Test func theBarsMaterialFollowsThePageAndTheDrawer() {
+        typealias Bar = MobileBottomBar
+        #expect(Bar.material(drawerShowing: false, pageIsLight: false, incognito: false, darkMode: false) == .page)
+        #expect(Bar.material(drawerShowing: false, pageIsLight: true, incognito: false, darkMode: false) == .lightPage)
+        #expect(Bar.material(drawerShowing: false, pageIsLight: true, incognito: true, darkMode: false) == .page)
+        #expect(Bar.material(drawerShowing: false, pageIsLight: true, incognito: false, darkMode: true) == .lightPage)
+        #expect(Bar.material(drawerShowing: true, pageIsLight: true, incognito: false, darkMode: false) == .drawer)
+        #expect(Bar.material(drawerShowing: true, pageIsLight: true, incognito: false, darkMode: true) == .darkDrawer)
+        #expect(Bar.material(drawerShowing: true, pageIsLight: false, incognito: false, darkMode: true) == .darkDrawer)
+        #expect(Bar.material(drawerShowing: true, pageIsLight: false, incognito: true, darkMode: true) == .drawer,
+                "incognito's black covers it")
+    }
+
+    /// The drawer's address field looks like the page menu's address capsule over a light page or
+    /// a dark one (asked for on 30 Nov 2026), with the usual grey placeholder; in incognito it is
+    /// the drawer's material alone, and the page menu's address editor keeps the sheet's own field.
+    @Test func theDrawersFieldIsThePageMenusCapsuleButNotInIncognito() {
+        typealias Style = MobileSearchSheet.FieldStyle
+        #expect(Style(growsFromBar: false, pageIsLight: true) == .standard)
+        #expect(Style(growsFromBar: true, pageIsLight: true) == .lightPage)
+        #expect(Style(growsFromBar: true, pageIsLight: false) == .darkPage)
+        #expect(Style.lightPage.fill(incognito: false) == .capsule && Style.darkPage.fill(incognito: false) == .capsule)
+        #expect(!Style.lightPage.lightInk(incognito: false), "the capsule's placeholder is the usual grey")
+        #expect(Style.lightPage.fill(incognito: true) == .material && Style.darkPage.fill(incognito: true) == .material,
+                "incognito's field is the material alone")
+        #expect(Style.lightPage.lightInk(incognito: true) && !Style.darkPage.lightInk(incognito: true),
+                "frosted over a light page, its pale ink as before")
+        #expect(Style.standard.fill(incognito: false) == .sheet && Style.standard.fill(incognito: true) == .sheet,
+                "the page menu's address editor keeps its own")
+    }
+
+    /// The mic sits left of the incognito mask, clear of it.
+    @Test func theMicSitsLeftOfTheIncognitoMask() {
+        let field = CGRect(x: 16, y: 16, width: 361, height: 48)
+        let mic = MobileSearchSheet.micFrame(field: field)
+        #expect(mic.midY == field.midY)
+        // The 28 pt mask is drawn at the toggle's right edge; the mic's 44 pt box ends before it.
+        #expect(mic.maxX < MobileSearchSheet.incognitoToggleFrame(field: field).maxX - 28)
     }
 
     @Test func bottomBarWithoutAHomeIndicator() {
@@ -108,6 +253,7 @@ struct MobileSearchMotionTests {
     /// The sheet sets off on the tap, eased out, and the keyboard takes it over; it no longer waits for the keyboard.
     @Test func theSheetSetsOffBeforeTheKeyboardComes() {
         #expect(MobileSearchMotion.leadDuration == 0.25)
+        #expect(MobileSearchMotion.settleDuration == 0.35)
     }
 
     /// The pill's plus keeps to the field's leading end as it grows, the placeholder to its right; it no longer
@@ -143,13 +289,135 @@ struct MobileSearchMotionTests {
         // Closing: the buttons go first, the surface stays solid until the last quarter.
         #expect(MobileSearchMotion.fadeWindow(from: 1, to: 0, over: buttons) == 0...0.5)
         #expect(MobileSearchMotion.fadeWindow(from: 1, to: 0, over: surface) == 0.75...1)
+        // The new tab drawer's buttons come in with its field, from the start of its opening.
+        let drawer = MobileSearchMotion.accessorySpan(growsFromBar: true)
+        #expect(MobileSearchMotion.fadeWindow(from: 0, to: 1, over: drawer) == 0...1)
+        #expect(MobileSearchMotion.opacity(openness: 0.5, over: drawer) == 0.5)
+        #expect(MobileSearchMotion.accessorySpan(growsFromBar: false) == buttons, "the page menu's sheet keeps Arc Search's")
         // From halfway open, the surface is already solid: nothing left to fade.
         #expect(MobileSearchMotion.fadeWindow(from: 0.5, to: 1, over: surface) == 0...0)
         #expect(MobileSearchMotion.fadeWindow(from: 1, to: 1, over: surface) == 0...0)
     }
+
+    /// Let go mid-flick, the drawer goes on at the finger's speed rather than from rest.
+    @Test func theDrawerLetGoKeepsTheFingersSpeed() {
+        // 1,500 pt/s up with 300 pt still to rise: five times the move left per second.
+        #expect(MobileNewTabDrawer.releaseVelocity(fingerVelocity: -1500, releasedAt: 600, target: 300) == 5)
+        #expect(MobileNewTabDrawer.releaseVelocity(fingerVelocity: 0, releasedAt: 600, target: 300) == 0, "a finger at rest")
+        #expect(MobileNewTabDrawer.releaseVelocity(fingerVelocity: 150, releasedAt: 600, target: 300) == 0,
+                "a finger going down gives it no push back")
+        #expect(MobileNewTabDrawer.releaseVelocity(fingerVelocity: -1500, releasedAt: 280, target: 300) == 0,
+                "pulled past its place, the flick doesn't carry it further")
+        #expect(MobileNewTabDrawer.releaseVelocity(fingerVelocity: -3000, releasedAt: 300.5, target: 300) == 0, "already there")
+        #expect(MobileNewTabDrawer.releaseVelocity(fingerVelocity: -6000, releasedAt: 320, target: 300)
+                == MobileNewTabDrawer.maxReleaseVelocity, "a flick near the end is capped")
+    }
+
+    /// The new tab drawer's tabs and menu buttons leave slowly over its pull, and its top corners
+    /// stay square until the drawer is fully open.
+    @Test func theDrawerLetsItsSideButtonsGoAndRoundsItsTop() {
+        #expect(MobileNewTabDrawer.controlsFadeDistance == 120)
+        #expect(MobileNewTabDrawer.controlsOpacity(reach: 0) == 1)
+        #expect(MobileNewTabDrawer.controlsOpacity(reach: 60) == 0.5)
+        #expect(MobileNewTabDrawer.controlsOpacity(reach: 120) == 0)
+        #expect(MobileNewTabDrawer.controlsOpacity(reach: 240) == 0)
+        #expect(MobileNewTabDrawer.controlsOpacity(reach: -10) == 1, "above the bar is still in place")
+        #expect(MobileNewTabDrawer.cornerRadius(openness: 0) == 0)
+        #expect(MobileNewTabDrawer.cornerRadius(openness: 0.5) == MobileSearchSheet.cornerRadius / 2)
+        #expect(MobileNewTabDrawer.cornerRadius(openness: 1) == MobileSearchSheet.cornerRadius)
+        #expect(MobileNewTabDrawer.cornerRadius(openness: 2) == MobileSearchSheet.cornerRadius, "no more than the sheet's")
+        #expect(MobileNewTabDrawer.cornerRadius(openness: -0.5) == 0)
+        #expect(MobileSearchMotion.incognitoBlink < MobileSearchMotion.settleDuration, "a blink, not a close")
+        #expect(MobileSearchMotion.incognitoBlinkStagger < MobileSearchMotion.incognitoBlink, "a roll, not a second blink")
+        #expect(MobileSearchMotion.incognitoLabelSlide > MobileSearchMotion.incognitoBlink)
+    }
+
+    /// The open field's hairline is there only once it is all but open, so the field shrinking
+    /// into the pill carries no rim.
+    @Test func theFieldsEdgeGoesAsSoonAsItStartsToClose() {
+        #expect(MobileSearchMotion.fieldEdgeOpacity(openness: 1) == 1)
+        #expect(abs(MobileSearchMotion.fieldEdgeOpacity(openness: 0.99) - 0.5) < 0.001)
+        #expect(MobileSearchMotion.fieldEdgeOpacity(openness: 0.98) == 0)
+        #expect(MobileSearchMotion.fieldEdgeOpacity(openness: 0.5) == 0)
+    }
+}
+
+/// The new tab drawer's field and list while a finger holds it, and when it moves on its own.
+struct MobileNewTabDrawerTests {
+    @Test func aPullUpKeepsThePlusAndADragDownKeepsTheFieldUntilTheFingerLetsGo() {
+        var drawer = MobileNewTabDrawer()
+        drawer.growsFromBar = true
+        #expect(drawer.fieldOpenness(isSearching: false, pulled: 0.4) == 0.4, "no hold: the field follows the pull")
+        drawer.fieldHold = .closed
+        #expect(drawer.fieldOpenness(isSearching: false, pulled: 0.4) == 0, "pulled up: still a plus")
+        drawer.fieldHold = .open
+        #expect(drawer.fieldOpenness(isSearching: false, pulled: 0.4) == 1, "dragged down: still the field")
+        #expect(drawer.fieldOpenness(isSearching: true, pulled: nil) == 1, "searching: open, whatever the hold")
+        drawer.fieldHold = .closed
+        #expect(drawer.fieldOpenness(isSearching: true, pulled: nil) == 1)
+        drawer.fieldHold = .none
+        #expect(drawer.fieldOpenness(isSearching: false, pulled: nil) == 0, "closed into the bar")
+    }
+
+    /// Over the page the bar's material stays the drawer's background all the way down; over the
+    /// home or the tab row, a drawer let go takes it down with it instead of leaving it behind
+    /// until the drawer has settled.
+    @Test func aDrawerLetGoOverTheTabRowTakesTheMaterialDownWithIt() {
+        #expect(MobileNewTabDrawer.materialOpacity(floats: false, letGo: true, openness: 0.3) == 1, "over a page")
+        #expect(MobileNewTabDrawer.materialOpacity(floats: true, letGo: false, openness: 0.3) == 1, "still held")
+        #expect(MobileNewTabDrawer.materialOpacity(floats: true, letGo: true, openness: 0.3) == 0.3)
+        #expect(MobileNewTabDrawer.materialOpacity(floats: true, letGo: true, openness: 0) == 0, "back in the bar")
+        #expect(MobileNewTabDrawer.materialOpacity(floats: true, letGo: true, openness: 1.2) == 1)
+        // Going down over the tab row, the material it fades out in is the drawer's own: the page's,
+        // light over a light page, showed as a grey band sinking into the dark row.
+        #expect(MobileNewTabDrawer.keepsDrawerMaterial(floats: true, active: true))
+        #expect(!MobileNewTabDrawer.keepsDrawerMaterial(floats: false, active: true), "over a page the bar's own comes back")
+        #expect(!MobileNewTabDrawer.keepsDrawerMaterial(floats: true, active: false), "gone, the bar is itself again")
+    }
+
+    /// The drawer's material takes a haze in either appearance, the blur still showing through it,
+    /// half as much over the tab switcher; incognito takes none.
+    @Test func theDrawerIsHazedButNotInIncognito() {
+        for dark in [true, false] {
+            let haze = MobileNewTabDrawer.haze(darkMode: dark, incognito: false)
+            #expect(haze > 0 && haze < 0.6, "a haze, the blur still showing")
+            #expect(MobileNewTabDrawer.haze(darkMode: dark, incognito: true) == 0)
+            #expect(MobileNewTabDrawer.haze(darkMode: dark, incognito: false, overTabRow: true) == haze / 2,
+                    "less over the tab switcher")
+        }
+    }
+
+    /// The lavender gradient comes in behind a page as the drawer pushes it back, and never under
+    /// the empty home's dots.
+    @Test func theBackdropTurnsLavenderBehindAPagePushedBack() {
+        #expect(MobileNewTabDrawer.backdropGradient(drawerProgress: 0, pageBehind: true) == 0)
+        #expect(MobileNewTabDrawer.backdropGradient(drawerProgress: 0.5, pageBehind: true) == 0.5)
+        #expect(MobileNewTabDrawer.backdropGradient(drawerProgress: 1.2, pageBehind: true) == 1)
+        #expect(MobileNewTabDrawer.backdropGradient(drawerProgress: 1, pageBehind: false) == 0, "the empty home keeps its dots")
+    }
+
+    @Test func theDrawersListFollowsItsOpenPositionAndTheMenusFollowsItsField() {
+        var drawer = MobileNewTabDrawer()
+        #expect(drawer.listOpenness(fieldOpenness: 1, drawerProgress: 0.3) == 1, "the page menu's address editor")
+        #expect(drawer.fieldStyle(pageIsLight: true) == .standard)
+        drawer.growsFromBar = true
+        #expect(drawer.listOpenness(fieldOpenness: 1, drawerProgress: 0.3) == 0.3, "the new tab drawer")
+        #expect(drawer.fieldStyle(pageIsLight: true) == .lightPage)
+        #expect(drawer.fieldStyle(pageIsLight: false) == .darkPage)
+        #expect(MobileNewTabDrawer() == MobileNewTabDrawer(), "a settled drawer is the fresh one")
+    }
 }
 
 struct MobileSuggestionsTests {
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1325")) func anotherPortIsAnotherSuggestion() {
+        let apps = [MobileSuggestions.Site(title: "App A", url: "http://localhost:3000/"),
+                    MobileSuggestions.Site(title: "App B", url: "http://localhost:5173/")]
+        #expect(MobileSuggestions.siteMatches(typed: "localhost", in: apps).byHost.map(\.title) == ["App A", "App B"])
+        let spellings = [MobileSuggestions.Site(title: "X", url: "https://example.com/"),
+                         MobileSuggestions.Site(title: "Y", url: "https://www.example.com:443")]
+        #expect(MobileSuggestions.siteMatches(typed: "example", in: spellings).byHost.map(\.title) == ["X"])
+    }
+
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/650")) func syncedSpaceSitesKeepTheirPlaceAndPhoneWins() {
         var a = SidebarDocument.fresh()
         var b = SidebarDocument.fresh()
@@ -279,9 +547,9 @@ struct MobileSuggestionsTests {
         #expect(S.contentHeight(count: 1, rowHeight: 56, visibleHeight: 224) == CGFloat(56))
     }
 
-    /// Arc Search's engines, in its menu's order; the two the Mac app lacks have their own addresses.
+    /// Arc Search's engines, in its menu's order, then Startpage; the two the Mac app lacks have their own addresses.
     @Test func searchEnginesAreArcSearchs() {
-        #expect(MobileSearchEngine.allCases.map(\.label) == ["Google", "Bing", "DuckDuckGo", "Ecosia", "Perplexity", "Kagi"])
+        #expect(MobileSearchEngine.allCases.map(\.label) == ["Google", "Bing", "DuckDuckGo", "Ecosia", "Perplexity", "Kagi", "Startpage"])
         #expect(MobileSearchEngine.ecosia.searchURL("a b&c") == "https://www.ecosia.org/search?q=a%20b%26c")
         #expect(MobileSearchEngine.perplexity.searchURL("a b") == "https://www.perplexity.ai/search?q=a%20b")
         #expect(MobileSearchEngine.perplexity.suggestURL("a") == nil)
@@ -299,6 +567,22 @@ struct MobileSuggestionsTests {
 }
 
 struct MobileTabsTests {
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1325")) func anotherPortDoesNotSwitchToThePinnedSite() {
+        var document = MobileTabsDocument()
+        let dev = MobileTab(url: "http://localhost:3000/", title: "Dev", lastActive: Self.start)
+        document.open(dev)
+        document.open(Self.tab("other", hoursAgo: 1))
+        #expect(document.tabToSwitchTo(forPinned: "http://localhost:5173/", incognito: false) == nil)
+        #expect(document.tabToSwitchTo(forPinned: "http://LOCALHOST:3000", incognito: false)?.id == dev.id)
+
+        var second = MobileTabsDocument()
+        let ex = MobileTab(url: "https://www.example.com:443/", title: "Example", lastActive: Self.start)
+        second.open(ex)
+        second.open(Self.tab("other", hoursAgo: 1))
+        #expect(second.tabToSwitchTo(forPinned: "https://example.com:8443/", incognito: false) == nil)
+        #expect(second.tabToSwitchTo(forPinned: "http://example.com", incognito: false)?.id == ex.id)
+    }
+
     static let start = Date(timeIntervalSince1970: 1_800_000_000)
 
     static func tab(_ name: String, hoursAgo: Double, incognito: Bool = false) -> MobileTab {
@@ -361,6 +645,63 @@ struct MobileTabsTests {
         #expect(document.selected == other.id, "an opener that is gone falls back to the neighbour")
     }
 
+    /// A flick goes to the tab in front in the button, which goes to the row's end, and the page
+    /// flicked from goes just before it, wherever it was: in front in the button, for the next
+    /// flick to come back to (asked for on Nov 29: a, b, c, walked to b, flicked to a, shows b in
+    /// front and c behind).
+    @Test func aPageFlickedFromGoesJustBeforeTheTabFlickedTo() {
+        var document = MobileTabsDocument()
+        let tabs = ["a", "b", "c"].map { Self.tab($0, hoursAgo: 1) }
+        tabs.forEach { document.open($0) }
+        document.walk(to: tabs[1].id, now: Self.start)
+        #expect(document.buttonPreview.map(\.title) == ["a"])
+        document.flick(to: tabs[0].id, now: Self.start)
+        #expect(document.rowTabs.map(\.title) == ["c", "b", "a"])
+        #expect(document.buttonPreview.map(\.title) == ["b", "c"])
+        document.flick(to: tabs[1].id, now: Self.start.addingTimeInterval(1))
+        #expect(document.rowTabs.map(\.title) == ["c", "a", "b"], "from the row's last it stays just before")
+        #expect(document.buttonPreview.map(\.title) == ["a", "c"])
+    }
+
+    /// Closed by a swipe back, the tab on screen hands the screen to the tab to its left in the row, in front in the
+    /// tab button, not to the one on its right; a popup still goes back to its opener, and the row's first tab, with
+    /// nothing to its left, to the tab beside it (asked for on Nov 29).
+    @Test func aTabClosedBySwipingBackShowsTheTabToItsLeft() {
+        var document = MobileTabsDocument()
+        let tabs = ["a", "b", "c", "d"].map { Self.tab($0, hoursAgo: 1) }
+        tabs.forEach { document.open($0) }
+        document.select(tabs[2].id, now: Self.start)
+        document.archive(tabs[2].id, showingLeft: true)
+        #expect(document.selected == tabs[1].id, "b, in front in the button, not d on c's right")
+        document.select(tabs[0].id, now: Self.start)
+        document.archive(tabs[0].id, showingLeft: true)
+        #expect(document.selected == tabs[1].id, "nothing to a's left: the tab beside")
+        let popup = Self.tab("popup", hoursAgo: 0)
+        document.open(popup)
+        document.archive(popup.id, returningTo: tabs[3].id, showingLeft: true)
+        #expect(document.selected == tabs[3].id, "a popup goes back to its opener")
+    }
+
+    /// A popup closed from its page hands the screen back to its opener, as putting it away does,
+    /// and the tab beside it in the row, which never showed, keeps its place in the tab button's
+    /// stack.
+    @Test func closingAPopupReturnsToItsOpener() {
+        var document = MobileTabsDocument()
+        let a = Self.tab("a", hoursAgo: 3), b = Self.tab("b", hoursAgo: 2), c = Self.tab("c", hoursAgo: 1)
+        [a, b, c].forEach { document.open($0) }
+        document.walk(to: a.id, now: Self.start)
+        let popup = MobileTab(url: "https://popup.example", title: "popup", lastActive: Self.start)
+        document.open(popup)
+        let cPicked = document.tabs.first { $0.id == c.id }?.lastPicked
+        document.close(popup.id, returningTo: a.id)
+        #expect(document.selected == a.id)
+        document.select(a.id, now: Self.start.addingTimeInterval(1))
+        #expect(document.tabs.first { $0.id == c.id }?.lastPicked == cPicked, "c never showed")
+        document.open(popup)
+        document.close(popup.id)
+        #expect(document.selected == c.id, "with no opener the tab before it takes its place")
+    }
+
     @Test func staleTabsGoToTheArchiveNewestFirst() {
         var document = MobileTabsDocument()
         let old = Self.tab("old", hoursAgo: 50), older = Self.tab("older", hoursAgo: 80), fresh = Self.tab("fresh", hoursAgo: 2)
@@ -374,23 +715,52 @@ struct MobileTabsTests {
         #expect(MobileArchiveAfter.oneDay.settingValue == "After 1 day")
     }
 
-    /// A flick up on the tab button goes to the tab looked at last, whatever its place in the
-    /// row, and the next flick comes back: Arc Search's toggle between the two newest tabs.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/537")) func theFlickGoesToTheTabLookedAtLast() {
+    /// A flick up on the tab button goes to the tab in front in the button, to the page's left in
+    /// the row, whichever was looked at last (since 29 Nov 2026; before, the tab looked at last),
+    /// and the next flick comes back: Arc Search's toggle between the two newest tabs.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/537")) func theFlickGoesToTheTabInFrontInTheTabButton() {
         var document = MobileTabsDocument()
         let a = Self.tab("a", hoursAgo: 3), b = Self.tab("b", hoursAgo: 2), c = Self.tab("c", hoursAgo: 1)
         [a, b, c].forEach { document.open($0) }
         #expect(document.previousTab?.title == "b")
-        document.select(a.id, now: Self.start)
-        #expect(document.previousTab?.title == "c", "the row's neighbour is b, but c was on screen last")
-        document.select(c.id, now: Self.start.addingTimeInterval(1))
-        #expect(document.previousTab?.title == "a")
+        document.flick(to: b.id, now: Self.start)
+        #expect(document.previousTab?.title == "c", "the next flick comes back")
+        document.walk(to: c.id, now: Self.start.addingTimeInterval(1))
+        #expect(document.previousTab?.title == "a", "a is in front in the button, though b was on screen last")
+        document.walk(to: a.id, now: Self.start.addingTimeInterval(2))
+        #expect(document.previousTab == nil, "nothing to the row's first tab's left")
+        document.walk(to: b.id, now: Self.start.addingTimeInterval(3))
         // Incognito tabs are not in the row, so a flick never lands on one.
         document.add(Self.tab("secret", hoursAgo: 0, incognito: true))
-        #expect(document.previousTab?.title == "a")
+        #expect(document.previousTab?.title == "c")
         var alone = MobileTabsDocument()
         alone.open(a)
         #expect(alone.previousTab == nil)
+    }
+
+    /// A pinned site picked in the new tab drawer switches to the open tab showing it, unless that is the page on
+    /// screen, which gets a new tab (asked for on 30 Nov 2026).
+    @Test func aPinnedSiteSwitchesToTheOpenTabShowingItButNotToThePageOnScreen() {
+        var document = MobileTabsDocument()
+        var news = Self.tab("news", hoursAgo: 3)
+        news.url = "http://www.news.example/#top"
+        let other = Self.tab("other", hoursAgo: 2), mail = Self.tab("mail", hoursAgo: 1)
+        [news, other, mail].forEach { document.open($0) }
+        #expect(document.tabToSwitchTo(forPinned: "https://news.example", incognito: false)?.id == news.id,
+                "the scheme, www., a trailing slash and the fragment don't count")
+        #expect(document.tabToSwitchTo(forPinned: "https://news.example/today", incognito: false) == nil, "another page of the site")
+        #expect(document.tabToSwitchTo(forPinned: "https://mail.example", incognito: false) == nil, "the page on screen gets a new tab")
+        #expect(document.tabToSwitchTo(forPinned: "https://news.example", incognito: true) == nil, "a private drawer reaches only private tabs")
+
+        var again = Self.tab("news", hoursAgo: 0)
+        again.url = "https://news.example"
+        document.open(again)
+        document.walk(to: other.id, now: Self.start.addingTimeInterval(1))
+        #expect(document.tabToSwitchTo(forPinned: "https://news.example", incognito: false)?.id == again.id,
+                "of two showing it, the one picked last")
+        document.walk(to: again.id, now: Self.start.addingTimeInterval(2))
+        #expect(document.tabToSwitchTo(forPinned: "https://news.example", incognito: false) == nil,
+                "on screen, though another tab shows it too")
     }
 
     @Test func restoringAnArchivedTabShowsIt() {
@@ -416,15 +786,34 @@ struct MobileTabsTests {
         #expect(document.archived.isEmpty)
     }
 
-    @Test func anIncognitoTabClosesOnceItIsLeftAndNeverShowsInTheRow() {
+    /// An incognito tab is in the row and stays open when it is left, until it is closed; it is
+    /// never written down, so it is gone after the app is quit.
+    @Test func anIncognitoTabStaysInTheRowUntilClosedButIsNeverWrittenDown() throws {
         var document = MobileTabsDocument()
         let plain = Self.tab("plain", hoursAgo: 1), secret = Self.tab("secret", hoursAgo: 0, incognito: true)
         [plain, secret].forEach { document.open($0) }
-        #expect(document.rowTabs.map(\.title) == ["plain"])
-        #expect(document.closeIncognitoTabsLeftBehind().isEmpty, "the tab on screen stays")
+        #expect(document.rowTabs.map(\.title) == ["plain", "secret"])
         document.select(plain.id, now: Self.start)
-        #expect(document.closeIncognitoTabsLeftBehind() == [secret.id])
-        #expect(document.tabs.map(\.title) == ["plain"] && document.archived.isEmpty)
+        #expect(document.rowTabs.map(\.title) == ["plain", "secret"], "left, it stays")
+        document.select(secret.id, now: Self.start)
+        let saved = try JSONDecoder().decode(MobileTabsDocument.self, from: JSONEncoder().encode(document.forDisk))
+        #expect(saved.tabs.map(\.title) == ["plain"], "quit and opened again: gone")
+        #expect(saved.selected == plain.id, "the newest tab left is on screen")
+        document.archive(secret.id)
+        #expect(document.tabs.map(\.title) == ["plain"] && document.archived.isEmpty, "closed, it is not archived")
+    }
+
+    /// Normal search suggests the phone's open and closed tabs, but never an incognito one, though
+    /// it stays in the row once left.
+    @Test func normalSearchNeverSuggestsAnIncognitoTab() {
+        var document = MobileTabsDocument()
+        let plain = Self.tab("plain", hoursAgo: 2), closed = Self.tab("closed", hoursAgo: 1)
+        let secret = Self.tab("secret", hoursAgo: 0, incognito: true)
+        [plain, closed, secret].forEach { document.open($0) }
+        document.archive(closed.id)
+        document.select(plain.id, now: Self.start)
+        #expect(document.rowTabs.contains { $0.id == secret.id }, "left, the private tab is in the row")
+        #expect(document.suggestedTabs.map(\.title) == ["plain", "closed"], "but never in normal search's suggestions")
     }
 
     @Test func aSavedDocumentLoadsBack() throws {
@@ -436,17 +825,73 @@ struct MobileTabsTests {
         let bare = Data(#"{"tabs":[{"id":"7B0D4A1E-3C5F-4E7A-9B1D-2F6A8C0E4D21","url":"https://a.example","lastActive":0}],"selected":"00000000-0000-0000-0000-000000000000"}"#.utf8)
         let loaded = try JSONDecoder().decode(MobileTabsDocument.self, from: bare)
         #expect(loaded.tabs.first?.displayTitle == "a.example")
+        #expect(loaded.tabs.first?.lastPicked == loaded.tabs.first?.lastActive, "a tab saved before it had a pick time")
         #expect(loaded.selected == nil)
     }
 
-    /// The tab row opens focused on the card behind the page, to its left; the first or only
-    /// card focuses itself, and with no page the newest card does.
+    /// A swipe along the bar walks to the neighbouring tab without picking it: the tab walked to
+    /// restarts its archive clock, keeps when it was last picked, and the row keeps its order.
+    @Test func aSwipeAlongTheBarLeavesTheStackAsItWas() {
+        var document = MobileTabsDocument()
+        let a = Self.tab("a", hoursAgo: 3), b = Self.tab("b", hoursAgo: 2), c = Self.tab("c", hoursAgo: 1)
+        [a, b, c].forEach { document.open($0) }
+        let picked = document.tabs.first { $0.id == b.id }?.lastPicked
+        document.walk(to: b.id, now: Self.start)
+        document.walk(to: a.id, now: Self.start.addingTimeInterval(1))
+        #expect(document.selected == a.id)
+        #expect(document.tabs.first { $0.id == b.id }?.lastPicked == picked, "b was only walked past")
+        #expect(document.previousTab == nil, "the flick goes to the tab in front in the button: none left of a")
+        #expect(document.tabs.first { $0.id == b.id }?.lastActive == Self.start, "its archive clock restarted")
+        #expect(document.rowTabs.map(\.title) == ["a", "b", "c"])
+    }
+
+    /// The tab button previews the two tabs to the page's left in the switcher, nearest first,
+    /// however they were last looked at: walked to along the bar, picked, or flicked to.
+    @Test func theButtonPreviewsTheTwoTabsLeftOfThePage() {
+        var document = MobileTabsDocument()
+        let tabs = ["a", "b", "c", "d"].map { Self.tab($0, hoursAgo: 1) }
+        tabs.forEach { document.open($0) }
+        #expect(document.buttonPreview.map(\.title) == ["c", "b"])
+        document.walk(to: tabs[2].id, now: Self.start)
+        #expect(document.buttonPreview.map(\.title) == ["b", "a"], "not d, looked at last")
+        document.walk(to: tabs[1].id, now: Self.start.addingTimeInterval(1))
+        #expect(document.buttonPreview.map(\.title) == ["a"])
+        document.walk(to: tabs[0].id, now: Self.start.addingTimeInterval(2))
+        #expect(document.buttonPreview.isEmpty, "nothing to the first tab's left")
+        document.bringToFront(tabs[1].id, now: Self.start.addingTimeInterval(3))
+        #expect(document.rowTabs.map(\.title) == ["a", "c", "d", "b"])
+        #expect(document.buttonPreview.map(\.title) == ["d", "c"])
+        document.selected = nil
+        #expect(document.buttonPreview.map(\.title) == ["b", "d"], "no page: the row's newest")
+    }
+
+    /// A swipe along the bar goes to the tab beside the page in the row, the switcher's order:
+    /// none past either end. A private page is in the row like any other.
+    @Test func theTabBesideIsTheRowsNeighbour() {
+        var document = MobileTabsDocument()
+        let tabs = ["a", "b", "c"].map { Self.tab($0, hoursAgo: 1) }
+        tabs.forEach { document.open($0) }
+        document.walk(to: tabs[1].id, now: Self.start)
+        #expect(document.rowTab(beside: -1)?.title == "a")
+        #expect(document.rowTab(beside: 1)?.title == "c")
+        #expect(document.rowTab(beside: -2) == nil)
+        document.walk(to: tabs[0].id, now: Self.start)
+        #expect(document.rowTab(beside: -1) == nil)
+        document.add(Self.tab("secret", hoursAgo: 0, incognito: true))
+        document.selected = document.tabs.last?.id
+        #expect(document.rowTab(beside: -1)?.title == "c", "a private page is in the row")
+        #expect(document.rowTab(beside: 1) == nil)
+    }
+
+    /// The tab row opens focused on the card behind the page, to its left, when the page is the
+    /// row's newest card; any other card, the first, or the only one focuses itself, and with no
+    /// page the newest card does.
     @Test func theRowFocusesTheCardBehindThePage() {
         var document = MobileTabsDocument()
         let tabs = ["a", "b", "c"].map { Self.tab($0, hoursAgo: 1) }
         tabs.forEach { document.open($0) }
-        document.select(tabs[1].id, now: Self.start)
-        #expect(document.switcherFocus?.id == tabs[0].id)
+        document.walk(to: tabs[1].id, now: Self.start)
+        #expect(document.switcherFocus?.id == tabs[1].id, "a tab short of the row's newest end focuses itself")
         document.select(tabs[0].id, now: Self.start)
         #expect(document.switcherFocus?.id == tabs[0].id, "the first card focuses itself")
         document.select(tabs[2].id, now: Self.start)
@@ -456,20 +901,6 @@ struct MobileTabsTests {
         document.tabs = [tabs[0]]
         document.selected = tabs[0].id
         #expect(document.switcherFocus?.id == tabs[0].id, "one tab focuses itself")
-    }
-
-    /// The tab button previews the two tabs behind the page, never the page itself: the previous
-    /// tab on top and the tab behind it underneath.
-    @Test func theButtonPreviewsTheTwoTabsBehindThePage() {
-        let tabs = (1...4).map { Self.tab("\($0)", hoursAgo: Double($0)) }
-        let document = MobileTabsDocument(tabs: tabs, selected: tabs[1].id)
-        #expect(document.tabsBehindCurrent.map(\.title) == ["1", "3", "4"])
-        #expect(document.previousTab?.title == "1")
-        #expect(!document.tabsBehindCurrent.contains { $0.id == tabs[1].id }, "the page itself is left out")
-        let tied = ["a", "b", "c"].map { Self.tab($0, hoursAgo: 1) }
-        let even = MobileTabsDocument(tabs: tied, selected: tied[0].id)
-        #expect(even.tabsBehindCurrent.map(\.title) == ["c", "b"], "ties go to the newer tab in the row")
-        #expect(even.previousTab?.title == "c")
     }
 }
 
@@ -501,7 +932,7 @@ struct MobileSettingsTests {
         #expect(saved.searchChoice == .browseForMe)
         settings.searchChoice = .engine(.kagi)
         #expect(settings.searchEngine == .kagi && !settings.searchesWithBrowseForMe)
-        #expect(MobileSearchChoice.all(browseForMeAvailable: true).map(\.label) == ["Browse for Me", "Google", "Bing", "DuckDuckGo", "Ecosia", "Perplexity", "Kagi", "Custom"])
+        #expect(MobileSearchChoice.all(browseForMeAvailable: true).map(\.label) == ["Browse for Me", "Google", "Bing", "DuckDuckGo", "Ecosia", "Perplexity", "Kagi", "Startpage", "Custom"])
         #expect(MobileSearchChoice.all(browseForMeAvailable: false).first == .engine(.google))
         #expect(MobileSuggestions.destination(forTyped: "pizza ovens", engine: .bing, browsesForMe: true) == MobileBrowseForMe.tabAddress(query: "pizza ovens"))
         #expect(MobileSuggestions.destination(forTyped: "crabrowser.app", engine: .bing, browsesForMe: true) == "https://crabrowser.app")
@@ -563,6 +994,92 @@ struct MobileArchiveTests {
 struct MobileTabCarouselTests {
     static let phone = CGSize(width: 393, height: 852)
 
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/878")) func picturesKeepTheTopLeftWhenTheScreenShapeChanges() {
+        let narrow = CGRect(x: 0, y: 10, width: 300, height: 450)
+        let widePicture = MobileTabCarousel.pictureFrame(image: CGSize(width: 951, height: 669), in: narrow)
+        #expect(abs(widePicture.minX) < 0.01 && abs(widePicture.minY - 10) < 0.01)
+        #expect(abs(widePicture.height - 450) < 0.01 && widePicture.width > 300)
+
+        let wide = CGRect(x: 0, y: 0, width: 600, height: 400)
+        let narrowPicture = MobileTabCarousel.pictureFrame(image: CGSize(width: 466, height: 678), in: wide)
+        #expect(abs(narrowPicture.minX) < 0.01 && abs(narrowPicture.minY) < 0.01)
+        #expect(abs(narrowPicture.width - 600) < 0.01 && narrowPicture.height > 400)
+
+        let portrait = CGRect(x: 0, y: 0, width: 273, height: 591.8)
+        let matching = MobileTabCarousel.pictureFrame(image: Self.phone, in: portrait)
+        #expect(abs(matching.minX - portrait.minX) < 1 && abs(matching.minY - portrait.minY) < 1)
+        #expect(abs(matching.maxX - portrait.maxX) < 1 && abs(matching.maxY - portrait.maxY) < 1)
+        #expect(MobileTabCarousel.pictureFrame(image: .zero, in: narrow) == narrow)
+    }
+
+    /// A picked card grows with the real page in it, drawn exactly where its picture was, so the
+    /// swap from picture to page changes nothing on screen.
+    @Test func aPickedCardsLivePageSitsWhereItsPictureWas() {
+        let page = CGRect(x: 0, y: 62, width: Self.phone.width, height: 756)
+        for area in [CGRect(x: 40, y: 230, width: 273, height: 525), CGRect(x: 0, y: 62, width: 393, height: 756),
+                     CGRect(x: 12, y: 100, width: 300, height: 200)] {
+            let picture = MobileTabCarousel.pictureFrame(image: page.size, in: area)
+            let placed = MobileTabCarousel.livePage(page: page, screen: Self.phone, area: area)
+            // The page view's corners, carried through the container's scale about its centre.
+            func mapped(_ point: CGPoint) -> CGPoint {
+                CGPoint(x: placed.center.x + (point.x - Self.phone.width / 2) * placed.scale,
+                        y: placed.center.y + (point.y - Self.phone.height / 2) * placed.scale)
+            }
+            let topLeft = mapped(CGPoint(x: page.minX, y: page.minY))
+            let bottomRight = mapped(CGPoint(x: page.maxX, y: page.maxY))
+            #expect(abs(topLeft.x - picture.minX) < 0.01 && abs(topLeft.y - picture.minY) < 0.01)
+            #expect(abs(bottomRight.x - picture.maxX) < 0.01 && abs(bottomRight.y - picture.maxY) < 0.01)
+        }
+        // The card's own rect, carried into the container and back out, is itself: the mask
+        // there shows exactly the card.
+        let area = CGRect(x: 40, y: 230, width: 273, height: 525)
+        let placed = MobileTabCarousel.livePage(page: page, screen: Self.phone, area: area)
+        let inContainer = MobileTabCarousel.containerRect(area, placed: placed, screen: Self.phone)
+        #expect(abs(inContainer.minX - page.minX) < 0.01 && abs(inContainer.minY - page.minY) < 0.01)
+        #expect(abs(inContainer.width - area.width / placed.scale) < 0.01)
+        // Full size, the container is the page's own: no scale, no move.
+        let full = MobileTabCarousel.livePage(page: page, screen: Self.phone, area: page)
+        #expect(abs(full.scale - 1) < 0.0001)
+        #expect(abs(full.center.x - Self.phone.width / 2) < 0.01 && abs(full.center.y - Self.phone.height / 2) < 0.01)
+    }
+
+    /// A page that is showing grows as itself; one made only now grows under its picture, which
+    /// fades out with the grow; only Browse for Me's loading, which isn't in the card, keeps the
+    /// picture alone.
+    @Test func aPickedCardGrowsWithItsPageUnderOrInPlaceOfItsPicture() {
+        #expect(MobileTabCarousel.growth(pageInMemory: true, hasAddress: true, covered: false) == .live)
+        #expect(MobileTabCarousel.growth(pageInMemory: false, hasAddress: true, covered: false) == .liveUnderPicture)
+        #expect(MobileTabCarousel.growth(pageInMemory: true, hasAddress: false, covered: false) == .liveUnderPicture)
+        #expect(MobileTabCarousel.growth(pageInMemory: true, hasAddress: true, covered: true) == .picture)
+        // The picture fades on its own clock: briefly over a page already showing, for WebKit's
+        // first frames back in the window; over the whole grow on a page that may be blank.
+        #expect(MobileTabCarousel.pictureFade(.live, handOver: 0.4) == MobileTabCarousel.liveCover)
+        #expect(MobileTabCarousel.liveCover < 0.2, "a cover, not a crossfade to watch")
+        #expect(MobileTabCarousel.pictureFade(.live, handOver: 0.05) == 0.05, "never past the hand-over")
+        #expect(MobileTabCarousel.pictureFade(.liveUnderPicture, handOver: 0.4) == MobileTabCarousel.loadingFade,
+                "on its own clock, not the grow's")
+        #expect(MobileTabCarousel.loadingFade > MobileTabCarousel.liveCover)
+        #expect(MobileTabCarousel.loadingFade <= 0.3)
+        #expect(MobileTabCarousel.pictureFade(.liveUnderPicture, handOver: 0.9) == MobileTabCarousel.loadingFade)
+        // The bar's slab comes in over 0.09 s, never longer than the grow.
+        #expect(MobileTabCarousel.slabFade(handOver: 0.4) == 0.1)
+        #expect(MobileTabCarousel.slabFade(handOver: 0.05) == 0.05)
+        #expect(MobileTabCarousel.slabFade(handOver: 0.4) < MobileTabCarousel.liveCover)
+        #expect(MobileTabCarousel.pictureFade(.picture, handOver: 0.4) == 0)
+    }
+
+    /// The page is handed back once the card is within half a point of it: about 0.4 s into
+    /// `tabOpen` across a phone's height, well before the spring has settled to UIKit's tolerance.
+    @Test func aPickedPageTakesTouchesOnceItsCardIsInPlace() {
+        let spring = MobileMotion.tabOpen
+        let time = MobileTabCarousel.handOverTime(spring: spring, travel: Self.phone.height)
+        #expect(abs(spring.remaining(after: time) * Double(Self.phone.height) - 0.5) < 0.001)
+        #expect(time > 0.35 && time < 0.45)
+        #expect(MobileTabCarousel.handOverTime(spring: spring, travel: 100) < time, "a shorter move is there sooner")
+        #expect(MobileTabCarousel.handOverTime(spring: spring, travel: 0) == 0, "nothing to move")
+        #expect(spring.time(toWithin: 1) == 0)
+    }
+
     /// Arc Search's row at rest on an iPhone 15 Pro.
     @Test func cardsSitWhereArcSearchPutsThem() {
         let focus = MobileTabCarousel.placement(relative: 0, in: Self.phone)
@@ -591,11 +1108,64 @@ struct MobileTabCarouselTests {
         #expect(abs(MobileTabCarousel.placement(relative: 0, in: Self.phone).frame.minX - 83) < 0.1)
     }
 
+    /// With several tabs, the first and the last card have no neighbour on one side and Arc
+    /// Search 1.50 rests them in the middle of the screen (recordings of a 390 pt iPhone, 25 and
+    /// 26 Nov 2026: 58 pt in, where a card between two others rests 83 pt in). Cra kept them
+    /// left of centre.
+    @Test func theFirstAndLastCardsRestInTheMiddle() {
+        #expect(MobileTabCarousel.endCentring(position: 0, count: 4) == 1)
+        #expect(MobileTabCarousel.endCentring(position: 3, count: 4) == 1)
+        #expect(MobileTabCarousel.endCentring(position: 1, count: 4) == 0)
+        #expect(MobileTabCarousel.endCentring(position: 2, count: 4) == 0)
+        // Part of the way while the row moves between an end and its neighbour, and whole past an end.
+        #expect(MobileTabCarousel.endCentring(position: 0.5, count: 4) == 0.5)
+        #expect(MobileTabCarousel.endCentring(position: 2.5, count: 4) == 0.5)
+        #expect(MobileTabCarousel.endCentring(position: -0.2, count: 4) == 1)
+        #expect(MobileTabCarousel.endCentring(position: 3.3, count: 4) == 1)
+        // Two tabs: each is an end, so the row stays centred on the way between them.
+        #expect(MobileTabCarousel.endCentring(position: 0, count: 2) == 1)
+        #expect(MobileTabCarousel.endCentring(position: 0.5, count: 2) == 1)
+        #expect(MobileTabCarousel.endCentring(position: 1, count: 2) == 1)
+        // A lone card is `alone`.
+        #expect(MobileTabCarousel.endCentring(position: 0, count: 1) == 0)
+
+        let focus = MobileTabCarousel.placement(relative: 0, in: Self.phone, centring: 1)
+        #expect(abs(focus.frame.midX - 196.5) < 0.001)
+        // The next card comes along, a pitch away; the one behind keeps its place at the left edge.
+        let next = MobileTabCarousel.placement(relative: 1, in: Self.phone, centring: 1)
+        #expect(abs(next.frame.minX - focus.frame.minX - MobileTabCarousel.pitch(in: Self.phone)) < 0.001)
+        #expect(MobileTabCarousel.placement(relative: -1, in: Self.phone, centring: 1) == MobileTabCarousel.placement(relative: -1, in: Self.phone))
+        // Beside a side column the middle is the middle of what is left.
+        let wide = CGSize(width: 477, height: 852)
+        #expect(abs(MobileTabCarousel.placement(relative: 0, in: wide, sideInsets: (84, 0), centring: 1).frame.midX - (84 + 196.5)) < 0.001)
+    }
+
     @Test func draggingFollowsTheFingerAndResistsPastTheEnds() {
         let pitch = MobileTabCarousel.pitch(in: Self.phone)
         #expect(MobileTabCarousel.position(start: 1, translation: -pitch, count: 3, in: Self.phone) == 2)
         #expect(MobileTabCarousel.position(start: 0, translation: pitch * 3, count: 3, in: Self.phone) == -1)
         #expect(MobileTabCarousel.position(start: 2, translation: -pitch * 3, count: 3, in: Self.phone) == 3)
+        // Let go, the row moves on at the speed it was following the finger.
+        #expect(MobileTabCarousel.velocity(-pitch, at: 1, count: 3, in: Self.phone) == 1)
+        #expect(MobileTabCarousel.velocity(pitch * 3, at: -0.5, count: 3, in: Self.phone) == -1)
+        #expect(MobileTabCarousel.velocity(-pitch * 3, at: 2.2, count: 3, in: Self.phone) == 1)
+    }
+
+    /// A finger that catches the row while it settles back from past an end holds it where it
+    /// is. The catch started from the position on screen, which the drag resisted again: caught
+    /// at -0.3 and moved a hundredth of a card outwards, the row jumped to -0.1 (Greptile on
+    /// PR #882).
+    @Test func catchingTheRowPastAnEndHoldsItWhereItIs() {
+        let pitch = MobileTabCarousel.pitch(in: Self.phone)
+        for caught: CGFloat in [-0.3, 2.3] {
+            let start = MobileTabCarousel.dragStart(caughtAt: caught, count: 3)
+            let held = MobileTabCarousel.position(start: start, translation: 0, count: 3, in: Self.phone)
+            #expect(abs(held - caught) < 0.0001)
+            let outwards: CGFloat = caught < 0 ? 1 : -1
+            let moved = MobileTabCarousel.position(start: start, translation: outwards * pitch * 0.01, count: 3, in: Self.phone)
+            #expect(abs(abs(moved - caught) - 0.01 / 3) < 0.0001, "it follows a third of the finger, from where it was")
+        }
+        #expect(MobileTabCarousel.dragStart(caughtAt: 1.4, count: 3) == 1.4)
     }
 
     @Test func aFlickGoesToTheNextCardAndStopsAtTheEnds() {
@@ -633,11 +1203,130 @@ struct MobileTabCarouselTests {
         #expect(MobileTabCarousel.titleWidth(titleLeft: 300, cardRight: 310, nextCardLeft: 200) == 0)
     }
 
+    /// A private tab's card says so under its title.
+    @Test func aPrivateTabsCardSaysSoUnderItsTitle() {
+        #expect(MobileTabCarousel.incognitoSubtitle == "Incognito tab")
+        #expect(MobileTabCarousel.subtitleLift > 0)
+    }
+
+    /// A card pulled down follows the finger less and less, and never past its reach; its
+    /// neighbours make way to the sides.
+    @Test func aCardPulledDownStretchesOnARubberBandAndItsNeighboursMakeWay() {
+        #expect(MobileTabCarousel.pulled(translation: -50) == 0)
+        let near = MobileTabCarousel.pulled(translation: 20), mid = MobileTabCarousel.pulled(translation: 150)
+        let far = MobileTabCarousel.pulled(translation: 1000)
+        #expect(near > 12 && near < 14, "close to the finger as the pull starts")
+        #expect(mid > 65 && mid < 75)
+        #expect(far > mid && far < MobileTabCarousel.pullReach, "slower and slower, never past its reach")
+        #expect(MobileTabCarousel.pullApart(pulled: 60, distance: -1) == 15)
+        #expect(MobileTabCarousel.pullApart(pulled: 60, distance: 2) == 6)
+        #expect(MobileTabCarousel.pullApart(pulled: 60, distance: 3) == 0)
+        #expect(!MobileTabCarousel.closes(translation: MobileTabCarousel.pulled(translation: 1000), velocity: 2000),
+                "a pull down never closes the tab")
+    }
+
+    /// Every flick in Pri's Arc Search recording (25 Nov 2026, 430 pt screen) moved one card. The
+    /// hardest was let go 61 % of the way to the next card at 1,970 pt a second; one back was let
+    /// go 31 % of the way at 1,260 pt a second. Cra sent them three cards and two.
+    @Test func aFlickMovesOneCardAsInArcSearch() {
+        let screen = CGSize(width: 430, height: 932)
+        #expect(MobileTabCarousel.restingIndex(position: 0.611, velocity: -1970, start: 0, count: 5, in: screen) == 1)
+        #expect(MobileTabCarousel.restingIndex(position: 1.69, velocity: 1260, start: 2, count: 5, in: screen) == 1)
+        // A short flick from a card still reaches the next one.
+        #expect(MobileTabCarousel.restingIndex(position: 2.05, velocity: -400, start: 2, count: 5, in: screen) == 3)
+    }
+
+    /// A fast flick from a third of the way in carries 5–6 cards in Arc Search; Cra's coasted
+    /// a tenth of a second at any speed, so it took a long drag from the edge to get there. Up to
+    /// the recording's hardest flick a flick still moves one card.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1218"))
+    func aFastFlickCarriesSeveralCards() {
+        let phone = CGSize(width: 393, height: 852)
+        // From a third of the way between cards 9 and 8 of twelve, towards older tabs.
+        for (speed, least, most) in [(CGFloat(3500), 4, 5), (4000, 5, 6), (5000, 6, 8)] {
+            let index = MobileTabCarousel.restingIndex(position: 8.67, velocity: speed, start: 9, count: 12, in: phone)
+            #expect((least...most).contains(9 - index), "\(speed) pt/s carried \(9 - index) cards")
+        }
+        #expect(MobileTabCarousel.restingIndex(position: 8.67, velocity: 1970, start: 9, count: 12, in: phone) == 8)
+        #expect(MobileTabCarousel.flickReach(speed: -4000) == MobileTabCarousel.flickReach(speed: 4000))
+        // The row starts its coast at the finger's speed and slows into the card without passing it.
+        let pitch = MobileTabCarousel.pitch(in: phone)
+        let from: CGFloat = 8.67, velocity = -4000 / pitch
+        let index = MobileTabCarousel.restingIndex(position: from, velocity: 4000, start: 9, count: 12, in: phone)
+        let coast = MobileTabCarousel.Settle(from: from, velocity: velocity, target: CGFloat(index))
+        let dt = 0.0001
+        #expect(abs((coast.position(after: dt) - from) / dt - velocity) < 0.01, "it starts at the finger's speed")
+        #expect(stride(from: 0.0, to: 4, by: 1.0 / 60).allSatisfy { coast.position(after: $0) >= coast.target })
+    }
+
+    /// Let go, Arc Search's row keeps the finger's speed and slows into the card's place by the
+    /// same share every frame, never passing it (Pri's recording, 25 Nov 2026, 60 fps). Cra's
+    /// stopped dead and started again on a spring from standstill.
+    @Test func theRowSettlesAsArcSearchsDoes() {
+        let frame = 1.0 / 60
+        func ratios(_ settle: MobileTabCarousel.Settle) -> [CGFloat] {
+            (1...10).map { n in
+                (settle.target - settle.position(after: Double(n) * frame))
+                    / (settle.target - settle.position(after: Double(n - 1) * frame))
+            }
+        }
+        // The hardest flick: 0.389 cards short of its card at 8.27 cards a second. Arc's
+        // distance left shrank to 0.70–0.73 of itself every frame.
+        let hard = MobileTabCarousel.Settle(from: 0.611, velocity: 8.27, target: 1)
+        #expect(ratios(hard).allSatisfy { abs($0 - 0.71) < 0.02 })
+        let dt = 0.0001
+        #expect(abs((hard.position(after: dt) - 0.611) / dt - 8.27) < 0.01, "it starts at the finger's speed")
+        // Gentle let-goes, and ones with no speed or moving away, settle at 0.84–0.86 a frame.
+        for velocity: CGFloat in [2.07, 0, -1] {
+            let gentle = MobileTabCarousel.Settle(from: -0.211, velocity: velocity, target: 0)
+            #expect(ratios(gentle).allSatisfy { abs($0 - 0.85) < 0.01 })
+            #expect(stride(from: 0.0, to: 2, by: frame).allSatisfy { gentle.position(after: $0) <= 0 })
+            #expect(gentle.isDone(after: 0.7))
+        }
+    }
+
     @Test func aCardIsThrownAwayByDistanceOrByAFlick() {
         #expect(MobileTabCarousel.closes(translation: -130, velocity: 0))
         #expect(MobileTabCarousel.closes(translation: -40, velocity: -900))
         #expect(!MobileTabCarousel.closes(translation: -40, velocity: -100))
         #expect(!MobileTabCarousel.closes(translation: 200, velocity: 900))
+    }
+
+    /// A flick fast enough throws the card away even when it ends before the drag has moved it: UIKit can recognise a
+    /// quick pan and end it in one batch of touches, with no distance yet (8 Dec 2026, XCUITest's 4,000 pt/s swipe up kept
+    /// the card three runs in eight). Slow, or down, it still stays.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1218"))
+    func aFlickThrowsTheCardAwayBeforeItHasMoved() {
+        #expect(MobileTabCarousel.closes(translation: 0, velocity: -4000))
+        #expect(MobileTabCarousel.closes(translation: -5, velocity: -2500))
+        #expect(!MobileTabCarousel.closes(translation: 0, velocity: -1500))
+        #expect(!MobileTabCarousel.closes(translation: 0, velocity: 4000))
+    }
+
+    /// A thrown card leaves at Arc Search's speed whatever the swipe's, slowing evenly to a stop off the top, and
+    /// doesn't fade (#1218). Cra first took 0.28 s from a standstill, easing in and fading; then it left at the swipe's
+    /// own speed, so a card let go slowly past the distance crept off at 1,200 pt a second where Arc's shoots off.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1218"))
+    func aThrownCardLeavesAtArcSearchsSpeed() {
+        #expect(MobileTabCarousel.throwSpeed == 5400)
+        // Starting at the curve's slope at 0 (2 for 2t - t²) times the average speed.
+        for travel: CGFloat in [250, 800] {
+            let duration = CGFloat(MobileTabCarousel.throwDuration(travel: travel))
+            #expect(abs(2 * travel / duration - MobileTabCarousel.throwSpeed) < 1, "over \(travel) pt")
+        }
+        // A card let go high up has less way to go and lands sooner, at the same start speed.
+        #expect(MobileTabCarousel.throwDuration(travel: 250) < MobileTabCarousel.throwDuration(travel: 800))
+        #expect(MobileTabCarousel.throwDuration(travel: 800) < 0.3)
+        #expect(MobileTabCarousel.throwDuration(travel: -20) == 0)
+        // The curve: way done = 2t - t², so it leaves fast and comes to rest at the end.
+        let (c1, c2) = MobileTabCarousel.throwCurve
+        for t in stride(from: 0.0, through: 1.0, by: 0.125) {
+            let s = CGFloat(t), u = 1 - s
+            let x = 3 * u * u * s * c1.x + 3 * u * s * s * c2.x + s * s * s
+            let y = 3 * u * u * s * c1.y + 3 * u * s * s * c2.y + s * s * s
+            #expect(abs(x - s) < 0.0001 && abs(y - (2 * s - s * s)) < 0.0001, "at \(t)")
+        }
+        #expect(!MobileTabCarousel.thrownCardFades)
     }
 }
 
@@ -708,9 +1397,69 @@ struct MobileTabRowTests {
         #expect(close(3, at: 1) == .init(position: 1, settle: 1))
         #expect(!MobileTabRow(cards: []).canTake(ids[0]))
     }
+
+    /// A card taken up while the row settles holds the row, which settles on where it was going
+    /// once the card is let go. It kept that card's place, so a card thrown earlier that left
+    /// meanwhile sent it to the next card, or past the end (Greptile on PR #882). It follows the
+    /// card instead.
+    @Test func aHeldRowResumesOnItsCardAfterAnEarlierThrowLands() {
+        let ids = Self.ids
+        var row = MobileTabRow(cards: ids)
+        // Throw the first card, flick the row towards the third, then take the second up.
+        row.startThrow(ids[0])
+        _ = row.finishThrow(ids[0], position: 1.6)
+        #expect(row.resumeIndex(heading: ids[2], position: 0.6) == 1, "the third card is second now")
+        #expect(row.resumeIndex(heading: ids[3], position: 1.6) == 2, "the newest stays in the row")
+        // A row heading for a card that has gone itself settles on the nearest.
+        #expect(row.resumeIndex(heading: ids[0], position: 2.7) == 2)
+        #expect(row.resumeIndex(heading: ids[0], position: -0.4) == 0)
+    }
+
+    /// A card thrown, then a flick before it has flown off: the row is between cards when the
+    /// card leaves. The gap took the card nearest where the row was, so a flick heading for the
+    /// third card, still at 1.1, landed on the second (Greptile on PR #882). It goes on to the
+    /// card it was heading for, at its new place, and the row keeps its speed.
+    @Test func aFlickStillLandsOnItsCardWhenAnEarlierThrowLeaves() {
+        let ids = Self.ids
+        var row = MobileTabRow(cards: ids)
+        row.startThrow(ids[0])
+        let flicked = row.finishThrow(ids[0], position: 1.1, heading: ids[2])
+        #expect(flicked?.settle == 1 && abs((flicked?.position ?? 0) - 0.1) < 0.0001)
+        // Without a flick under way the row closes the gap around the card in focus, as before.
+        var still = MobileTabRow(cards: ids)
+        still.startThrow(ids[0])
+        let held = still.finishThrow(ids[0], position: 1.1)
+        #expect(held?.settle == 0 && abs((held?.position ?? 0) - 0.1) < 0.0001)
+        // A settle reports its speed, so the row can carry on from it.
+        let settle = MobileTabCarousel.Settle(from: 1, velocity: 15, target: 2)
+        #expect(abs(settle.velocity(after: 0) - 15) < 0.0001)
+        #expect(settle.velocity(after: 0.05) < 15 && settle.velocity(after: 0.05) > 0)
+    }
 }
 
 struct MobilePageMenuTests {
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1324"))
+    func theBarPlusStaysHiddenWhileSearchOrTheMenuIsUp() {
+        #expect(MobilePageMenu.barPlusShows(searching: false, menuUp: false))
+        #expect(!MobilePageMenu.barPlusShows(searching: false, menuUp: true))
+        #expect(!MobilePageMenu.barPlusShows(searching: true, menuUp: false))
+        #expect(!MobilePageMenu.barPlusShows(searching: true, menuUp: true))
+    }
+
+    /// The capsule grows out of the plus and folds back into it, measured from the menu's top: wholly the plus at 0,
+    /// wholly itself at 1, the plus's glyph and the capsule's controls never in together (asked for on 30 Nov 2026).
+    @Test func theAddressCapsuleFoldsIntoThePlus() {
+        let home = CGRect(x: 16, y: 16, width: 361, height: 48), pill = CGRect(x: 140, y: 8, width: 113, height: 40)
+        let closed = MobilePageMenu.capsuleFold(home: home, pill: pill, morph: 0)
+        #expect(closed == .init(frame: pill, controls: 0, plus: 1))
+        #expect(MobilePageMenu.capsuleFold(home: home, pill: pill, morph: 1) == .init(frame: home, controls: 1, plus: 0))
+        let half = MobilePageMenu.capsuleFold(home: home, pill: pill, morph: 0.5)
+        #expect(half.frame == CGRect(x: 78, y: 12, width: 237, height: 44))
+        #expect(half.controls == 0 && half.plus == 0, "neither drawn squeezed into the other's shape")
+        #expect(MobilePageMenu.capsuleFold(home: home, pill: pill, morph: 0.75).controls == 0.5)
+        #expect(MobilePageMenu.capsuleFold(home: home, pill: pill, morph: -0.2) == closed, "a spring's overshoot stays the plus")
+    }
+
     /// Victor's recording of Arc Search 1.49 on an iPhone 16 Pro Max (440 × 956 pt): the closed
     /// menu's sheet starts at 508 pt with the recording's 85.6 × 88.7 tiles. Square tiles with
     /// slightly less horizontal padding (Victor's call) put it at 508.0 pt. The address capsule
@@ -733,8 +1482,26 @@ struct MobilePageMenuTests {
         #expect(wide.allSatisfy { $0.width == $0.height }, "every sheet width keeps the buttons square")
         let three = MobilePageMenu.tileFrames(count: 3, width: 440)
         #expect(abs(three[1].midX - 220) < 0.01)
-        #expect(MobilePageMenu.tiles(canSummarize: false) == [.findOnPage, .pin, .share])
+        #expect(MobilePageMenu.tiles(canSummarize: true) == [.findOnPage, .summarize, .pin, .share])
         #expect(MobilePageMenu.displayOptions.map(\.label) == ["Translate", "Reader Mode", "Page Zoom", "Request Desktop Site"])
+    }
+
+    /// Without Apple Intelligence the top row kept an empty slot where Summarize goes; Arc Search
+    /// puts Reader Mode there (#1353), and it closes Reader again as "Exit Reader Mode".
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1353"))
+    func readerModeTakesSummarizesSlotWithoutTheModel() {
+        #expect(MobilePageMenu.tiles(canSummarize: false) == [.findOnPage, .readerMode, .pin, .share])
+        #expect(MobilePageMenu.tiles(canSummarize: false).map(\.label) == ["Find on Page", "Reader Mode", "Pin", "Share"])
+        #expect(MobilePageMenu.readerLabel(isReader: false) == "Reader Mode")
+        #expect(MobilePageMenu.readerLabel(isReader: true) == "Exit Reader Mode")
+        #expect(MobilePageMenu.displayOptions.contains(.readerMode))
+    }
+
+    /// The Reader Mode tile closes the menu at once, so it ticks as the finger comes down only (#1353).
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1353"))
+    func theReaderModeTileTicksOnPressOnly() {
+        #expect(MobilePressHaptics.tick(for: "menu-tile-readerMode", edge: .down) == .press)
+        #expect(MobilePressHaptics.tick(for: "menu-tile-readerMode", edge: .up) == nil)
     }
 
     @Test func zoomStepsByTenthsWithinLimits() {
@@ -816,6 +1583,39 @@ struct MobileBlocklistTests {
 }
 
 struct MobileSwipeTests {
+    @Test func aFavoriteSwipesOnlySidewaysAndOnlyLeftUntilOpen() {
+        typealias Row = MobileSwipe.FavoriteRow
+        #expect(Row.starts(velocity: CGPoint(x: -400, y: 50), isOpen: false))
+        #expect(!Row.starts(velocity: CGPoint(x: 400, y: 50), isOpen: false), "rightwards on a closed row")
+        #expect(Row.starts(velocity: CGPoint(x: 400, y: 50), isOpen: true), "rightwards closes an open row")
+        #expect(!Row.starts(velocity: CGPoint(x: -300, y: 250), isOpen: false), "too steep: the list scrolls")
+    }
+
+    @Test func aFavoriteSwipeFollowsTheFingerThenStretches() {
+        typealias Row = MobileSwipe.FavoriteRow
+        #expect(Row.offset(start: 0, translation: -40) == 40)
+        #expect(Row.offset(start: 0, translation: 30) == 0, "no further than closed")
+        #expect(Row.offset(start: 88, translation: 20) == 68, "an open row dragged back")
+        #expect(Row.offset(start: 0, translation: -188) == 118, "past Remove's width, a third as far")
+    }
+
+    @Test func aFavoriteSettlesOpenPastHalfOrFlickedLeft() {
+        typealias Row = MobileSwipe.FavoriteRow
+        #expect(Row.opens(offset: 50, velocity: 0, cancelled: false))
+        #expect(!Row.opens(offset: 40, velocity: 0, cancelled: false))
+        #expect(Row.opens(offset: 10, velocity: -500, cancelled: false), "flicked left")
+        #expect(!Row.opens(offset: 80, velocity: 500, cancelled: false), "flicked right")
+        #expect(!Row.opens(offset: 80, velocity: 0, cancelled: true))
+    }
+
+    @Test func anOpenFavoriteClosesAsAnotherIsSwipedOpen() {
+        typealias Row = MobileSwipe.FavoriteRow
+        #expect(Row.yieldingOffset(to: 0) == 88)
+        #expect(Row.yieldingOffset(to: 30) == 58)
+        #expect(Row.yieldingOffset(to: 88) == 0)
+        #expect(Row.yieldingOffset(to: 110) == 0, "on the rubber band")
+    }
+
     @Test func aDragCommitsByDistanceOrByAFlickInItsOwnDirection() {
         #expect(MobileSwipe.direction(translation: 150, velocity: 0, width: 393) == 1)
         #expect(MobileSwipe.direction(translation: -150, velocity: 0, width: 393) == -1)
@@ -823,12 +1623,6 @@ struct MobileSwipeTests {
         #expect(MobileSwipe.direction(translation: 60, velocity: 900, width: 393) == 1)
         #expect(MobileSwipe.direction(translation: 60, velocity: -900, width: 393) == 0)
         #expect(MobileSwipe.direction(translation: 10, velocity: 2000, width: 393) == 0)
-    }
-
-    @Test func theBarSwipeMovesAlongTheTabRow() {
-        #expect(MobileSwipe.tabStep(translation: 200, velocity: 0, width: 393, hasOlder: true, hasNewer: true) == -1)
-        #expect(MobileSwipe.tabStep(translation: -200, velocity: 0, width: 393, hasOlder: true, hasNewer: true) == 1)
-        #expect(MobileSwipe.tabStep(translation: 200, velocity: 0, width: 393, hasOlder: false, hasNewer: true) == 0)
     }
 
     /// Arc Search: back on a tab's first page archives the tab; the opposite swipe reopens it.
@@ -944,17 +1738,19 @@ struct MobileSwipeTests {
     }
 
     /// Arc Search 1.49 (the reporter's recording): a drag up from the "+" pill pulls the search
-    /// sheet out under the finger, and it opens once let go far enough up or flicked.
+    /// sheet out under the finger, and it opens once let go far enough up or flicked. Since 30 Nov
+    /// 2026 the rest of the bar right of the tab button's zone pulls it out as well.
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/623")) func aDragUpFromThePillPullsTheSearchSheetOut() {
         let size = CGSize(width: 393, height: 852)
         let frames = MobileBottomBar.frames(in: size, safeBottom: 34)
         let zone = MobileBottomBar.searchPullZone(in: size, safeBottom: 34)
         #expect(zone.contains(frames.pill.insetBy(dx: -6, dy: -6)), "the pill and its slop")
         #expect(!zone.intersects(MobileBottomBar.previousTabZone(in: size, safeBottom: 34)), "the tab button keeps its flick")
-        #expect(!zone.intersects(frames.menu), "and the menu button its own")
+        #expect(zone.contains(frames.menu), "the menu button as well (since 30 Nov 2026)")
+        #expect(zone.contains(CGPoint(x: 392, y: frames.pill.midY)), "to the screen's right edge")
         #expect(zone.contains(CGPoint(x: 196, y: 850)), "down to the screen's edge")
         #expect(!zone.contains(CGPoint(x: 196, y: frames.bar.minY - 1)), "not the page above the bar")
-        #expect(!zone.contains(CGPoint(x: 275, y: frames.pill.midY)), "the bar between the pill and the menu drags the tab row")
+        #expect(zone.contains(CGPoint(x: 275, y: frames.pill.midY)), "and the bar between the pill and the menu")
 
         func drag(_ vx: CGFloat, _ vy: CGFloat, onPill: Bool = true) -> MobileSwipe.BarDrag {
             MobileSwipe.barDrag(velocity: CGPoint(x: vx, y: vy), startsInPreviousTabZone: false, hasPreviousTab: true,
@@ -963,7 +1759,7 @@ struct MobileSwipeTests {
         #expect(drag(0, -800) == .searchSheet)
         #expect(drag(300, -500) == .searchSheet, "leaning a little")
         #expect(drag(800, -200) == .neighbour, "along the bar from the pill still changes tab")
-        #expect(drag(0, -800, onPill: false) == .tabRow, "from beside the pill the row opens")
+        #expect(drag(0, -800, onPill: false) == .tabRow, "outside it, from the tab button's zone with no tab to flick to")
 
         #expect(MobileSwipe.searchPullProgress(dragUp: 0) == 0)
         #expect(MobileSwipe.searchPullProgress(dragUp: 130) == 0.5)
@@ -1042,6 +1838,49 @@ struct MobileSummaryTests {
         #expect(answer.cleaned == MobileSummary.Answer(overview: "About pizza.", sections: [.init(title: "Dough", body: "Flour and water.")]))
         #expect(MobileSummary.Answer(overview: " ", sections: []).cleaned == nil)
         #expect(MobileSummary.fakeAnswer(title: "T", text: "One. Two. Three.").sections.map(\.body) == ["Two.", "Three."])
+    }
+
+    /// The model refused a CNN Lite politics story ("May contain sensitive content"); asked again for plain
+    /// text under Apple's permissive guardrails it wrote one. Its overview and sections are read back from it.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1294")) func aPlainTextSummaryIsReadBackIntoItsSections() {
+        #expect(MobileSummary.plainInstructions.contains("## "))
+        let plain = """
+        Schumer will retire in 2028.
+        He spoke in New York.
+
+        ## The Decision
+        He chose his own time.
+
+        **Who Comes Next**
+        Schatz is seen as his successor.
+        More may run.
+
+        ### Empty
+
+        """
+        #expect(MobileSummary.answer(fromPlainText: plain) == MobileSummary.Answer(overview: "Schumer will retire in 2028. He spoke in New York.", sections: [
+            .init(title: "The Decision", body: "He chose his own time."),
+            .init(title: "Who Comes Next", body: "Schatz is seen as his successor. More may run."),
+        ]))
+        // No titles at all (measured: the permissive model wrote three paragraphs): the text is the overview.
+        #expect(MobileSummary.answer(fromPlainText: "First part.\n\nSecond part.") == MobileSummary.Answer(overview: "First part.\n\nSecond part.", sections: []))
+        #expect(MobileSummary.answer(fromPlainText: " \n ") == nil)
+        // A title over the opening paragraph too (measured on the CNN story): that paragraph is the overview.
+        #expect(MobileSummary.answer(fromPlainText: "## Schumer to retire\n\nHe retires in 2028.\n\n## Legacy\nMany laws.")
+            == MobileSummary.Answer(overview: "He retires in 2028.", sections: [.init(title: "Legacy", body: "Many laws.")]))
+        // The fake model's plain answer reads back as its typed one, for the UI test.
+        let page = "About Pizza. Dough rests. Ovens are hot. Naples has rules."
+        #expect(MobileSummary.answer(fromPlainText: MobileSummary.fakePlainText(title: "About Pizza", text: page))
+            == MobileSummary.fakeAnswer(title: "About Pizza", text: page).cleaned)
+    }
+
+    /// "Too little text" only when the page has too little text: a refusal said it on a 6,762-character article.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1294")) func onlyAShortPageIsCalledTooShort() {
+        let article = String(repeating: "Words about a thing. ", count: 20)
+        #expect(MobileSummary.Failure(text: "Sign in") == .tooLittleText)
+        #expect(MobileSummary.Failure(text: article) == .notWritten)
+        #expect(MobileSummary.Failure.tooLittleText.message == "This page has too little text to summarize.")
+        #expect(MobileSummary.Failure.notWritten.message == "Apple Intelligence couldn't summarize this page.")
     }
 }
 
@@ -1329,14 +2168,42 @@ struct MobileFavoritesTests {
         #expect(favorites.sites[0].title == "example.org")
     }
 
-    @Test func fourShowUnderTheFieldInTheirOrder() throws {
+    /// Every favorite shows under the field, more than the four in view too, in their order.
+    @Test func everyFavoriteShowsUnderTheFieldInItsOrder() throws {
         var favorites = MobileFavorites()
-        for name in ["a", "b", "c", "d", "e"] { favorites.toggle(url: "https://\(name).example", title: name) }
+        for name in ["a", "b", "c", "d", "e", "f"] { favorites.toggle(url: "https://\(name).example", title: name) }
         favorites.move(from: 4, to: 0)
-        #expect(favorites.shown().map(\.title) == ["e", "a", "b", "c"])
+        #expect(favorites.shown().map(\.title) == ["e", "a", "b", "c", "d", "f"])
         let saved = try JSONEncoder().encode(favorites)
         #expect(try JSONDecoder().decode(MobileFavorites.self, from: saved) == favorites)
         #expect(try JSONDecoder().decode(MobileFavorites.self, from: Data("{}".utf8)).sites.isEmpty)
+    }
+
+    /// One site is pinned once, whatever its scheme, "www.", host case, trailing slash or fragment: the same page the
+    /// drawer switches to an open tab for (`MobileSuggestions.pageKey`). Each copy was pinned again, listed in the
+    /// drawer, and needed its own swipe to go.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1212")) func aSiteIsPinnedOnceWhateverItsSpelling() {
+        var favorites = MobileFavorites()
+        favorites.toggle(url: "https://example.com/", title: "Example")
+        for same in ["https://www.example.com/", "http://example.com", "https://EXAMPLE.com/", "https://example.com/#top"] {
+            #expect(favorites.contains(same), "\(same)")
+        }
+        #expect(!favorites.contains("https://example.com/other"))
+        #expect(!favorites.contains("https://example.com/?q=1"))
+        #expect(!favorites.contains("https://sub.example.com/"))
+        // Pin pressed on another spelling unpins the site.
+        let stillPinned = favorites.toggle(url: "https://www.example.com/", title: "Example")
+        #expect(!stillPinned)
+        #expect(favorites.shown().isEmpty)
+        // Another port is another site: two apps on one machine.
+        favorites.toggle(url: "http://localhost:3000/", title: "App")
+        #expect(favorites.contains("http://LOCALHOST:3000"))
+        #expect(!favorites.contains("http://localhost:8080/"))
+        #expect(favorites.contains("https://localhost:3000/"))
+        // A page that isn't on the web keeps its own address as its key.
+        favorites.toggle(url: "file:///tmp/a.html", title: "A")
+        #expect(favorites.contains("file:///tmp/a.html"))
+        #expect(!favorites.contains("file:///tmp/b.html"))
     }
 }
 
@@ -1363,6 +2230,42 @@ struct MobileMotionTests {
 
     @Test func aCardIsItsPageWithinFiveFrames() {
         #expect(MobileMotion.tabOpen.remaining(after: 5.0 / 30) < 0.1)
+    }
+
+    /// The new tab drawer let go on its way down settles with a small overshoot, not a critical
+    /// damp.
+    @Test func theNewTabDrawerSettlesWithASmallOvershoot() {
+        let spring = MobileNewTabDrawer.bounce
+        #expect(spring.dampingRatio > 0.7 && spring.dampingRatio < 1)
+        #expect(spring.response > 0.2 && spring.response < MobileSearchMotion.settleDuration)
+        #expect(spring.overshoot > 0.005 && spring.overshoot < 0.06)
+    }
+
+    /// The field's buttons come in with a spring that overshoots visibly, from well under their size.
+    @Test func theFieldsButtonsComeInWithAnOvershoot() {
+        #expect(MobileMotion.accessoryEnter.overshoot > 0.05)
+        #expect(MobileSearchMotion.accessoryEnterScale < MobileSearchMotion.accessoryLeaveScale)
+    }
+
+    /// The incognito word toggled off, on and off again within one slide: only the last slide's
+    /// end may hide the word. Before, the first slide's end saw incognito off and hid the word
+    /// halfway through the last one.
+    @Test func anOlderMovesEndDoesNotCutTheLatestOneShort() {
+        var moves = MobileMotion.Ticket()
+        let firstOff = moves.next()
+        _ = moves.next()
+        let lastOff = moves.next()
+        #expect(!moves.isCurrent(firstOff), "the first slide back has been overtaken")
+        #expect(moves.isCurrent(lastOff))
+    }
+
+    /// A spring's overshoot: none when critically damped, more the less damped it is.
+    @Test func aSpringsOvershootGrowsAsItsDampingFalls() {
+        #expect(MobileMotion.Spring(response: 0.3, dampingRatio: 1).overshoot == 0)
+        #expect(MobileMotion.Spring(response: 0.3, dampingRatio: 1.2).overshoot == 0)
+        let half = MobileMotion.Spring(response: 0.3, dampingRatio: 0.5).overshoot
+        #expect(abs(half - 0.163) < 0.001)
+        #expect(MobileMotion.Spring(response: 0.3, dampingRatio: 0.8).overshoot < half)
     }
 
     @Test func draggingTheBarUpOpensTheRowByDistanceOrFlick() {
@@ -1678,6 +2581,25 @@ struct MobileDownloadsTests {
         #expect(try JSONDecoder().decode(MobileDownloads.self, from: saved) == downloads)
     }
 
+    /// A download from an incognito tab is listed while the app runs but never written to downloads.json, so nothing
+    /// on disk says where it came from, as on the Mac (#899). The file itself is in the Downloads folder, where the
+    /// user asked for it.
+    @Test func anIncognitoDownloadIsListedButNeverSaved() throws {
+        var downloads = MobileDownloads()
+        let normal = MobileDownloads.Item(name: "a.pdf", source: "https://www.example.com/a.pdf", date: Date(timeIntervalSince1970: 1), bytes: 2_048)
+        let secret = MobileDownloads.Item(name: "b.pdf", source: "https://private.example/b.pdf", date: Date(timeIntervalSince1970: 2),
+                                          bytes: 10, incognito: true)
+        downloads.add(normal)
+        downloads.add(secret)
+        #expect(downloads.items.map(\.name) == ["b.pdf", "a.pdf"])
+        #expect(downloads.saved.items == [normal])
+        let json = String(decoding: try JSONEncoder().encode(downloads.saved), as: UTF8.self)
+        #expect(!json.contains("private.example"))
+        // The flag itself never reaches the file; an older Cra reads what this one writes.
+        #expect(!json.contains("incognito"))
+        #expect(try JSONDecoder().decode(MobileDownloads.self, from: Data(json.utf8)) == downloads.saved)
+    }
+
     /// GitHub #569: Continue Anyway allows the host the warning named, and only that host, for
     /// the rest of the run. (The load failing again after Continue Anyway was App Transport
     /// Security, which a web view's trust answer can't override; CertificateTests pins that in the app.)
@@ -1692,6 +2614,30 @@ struct MobileDownloadsTests {
         #expect(!exceptions.allows("www.self-signed.example"), "a subdomain is another host")
         exceptions.allow("self-signed.example")
         #expect(exceptions.hosts == ["self-signed.example"])
+    }
+
+    /// Continue Anyway in a private tab trusts the host in that tab alone, never in a normal tab; a normal tab's choice
+    /// isn't a private tab's either. Both went in one list for the whole app.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1210"))
+    func aPrivateTabsCertificateExceptionStaysInIt() {
+        var app = MobileCertificateExceptions()
+        var privateTab = MobileCertificateExceptions(), otherPrivateTab = MobileCertificateExceptions()
+        func list(incognito: Bool) -> MobileCertificateExceptions.Keeper { MobileCertificateExceptions.keeper(incognito: incognito) }
+        #expect(list(incognito: false) == .app)
+        #expect(list(incognito: true) == .tab)
+        func allows(_ host: String, _ tab: MobileCertificateExceptions, incognito: Bool) -> Bool {
+            (list(incognito: incognito) == .app ? app : tab).allows(host)
+        }
+        func allow(_ host: String, _ tab: inout MobileCertificateExceptions, incognito: Bool) {
+            if list(incognito: incognito) == .app { app.allow(host) } else { tab.allow(host) }
+        }
+        allow("self-signed.badssl.com", &privateTab, incognito: true)
+        #expect(allows("self-signed.badssl.com", privateTab, incognito: true))
+        #expect(!allows("self-signed.badssl.com", privateTab, incognito: false), "a normal tab still warns")
+        #expect(!allows("self-signed.badssl.com", otherPrivateTab, incognito: true), "another private tab still warns")
+        allow("expired.badssl.com", &privateTab, incognito: false)
+        #expect(!allows("expired.badssl.com", privateTab, incognito: true), "a normal tab's choice isn't a private tab's")
+        #expect(allows("expired.badssl.com", otherPrivateTab, incognito: false))
     }
 }
 
@@ -1742,6 +2688,28 @@ struct MobilePageBehindSearchTests {
         let card = MobilePageBehindSearch.transform(in: size, safeTop: 59)
         #expect(abs(open.scale - card.scale) < 1e-9 && abs(open.shiftDown - card.shiftDown) < 1e-9)
         #expect(MobilePageBehindSearch.transform(in: size, safeTop: 59, progress: 2).scale == card.scale)
+    }
+
+    /// As the card goes back, the page's top stays on the status bar's edge on screen and never above it, not even by a
+    /// rounding error: UIKit took a scroll view at 61.999 999 999 999 986 under a status bar ending at 62 as under it,
+    /// put in its scroll edge effect, and took it out mid-fade once the card reached 62, which left XCTest waiting
+    /// 60 s for the app's animations to end in about every other run of the iPhone UI tests (8 Dec 2026).
+    @Test func thePagesTopNeverRisesUnderTheStatusBar() {
+        for (size, safeTop) in [(CGSize(width: 402, height: 874), CGFloat(62)), (CGSize(width: 393, height: 852), 59),
+                                (CGSize(width: 440, height: 956), 62), (CGSize(width: 375, height: 667), 20)] {
+            var lowest = CGFloat.infinity
+            for step in 0...4000 {
+                let progress = CGFloat(step) / 4000
+                let card = MobilePageBehindSearch.transform(in: size, safeTop: safeTop, progress: progress)
+                let top = MobilePageBehindSearch.pageTop(band: safeTop, in: size, safeTop: safeTop, progress: progress)
+                // As UIKit places it: the page's view in a full-screen container scaled about its middle and moved down.
+                let moved = CGAffineTransform(translationX: 0, y: card.shiftDown).scaledBy(x: card.scale, y: card.scale)
+                let onScreen = CGPoint(x: 0, y: top - size.height / 2).applying(moved).y + size.height / 2
+                #expect(onScreen >= safeTop, "\(size) at \(progress): \(onScreen)")
+                lowest = min(lowest, onScreen)
+            }
+            #expect(lowest - safeTop < 0.01, "and on the edge, not below it: \(lowest)")
+        }
     }
 }
 
@@ -1829,6 +2797,38 @@ struct MobileShareInboxTests {
         #expect(MobileShareInbox.Destination.favorites.label == "iPhone Favorites")
     }
 
+    /// #829, as Arc Search: the picker also lists the Mac's Spaces, and a link saved to one waits for the app to pin it
+    /// there. It carries `.tabs` for an app from before Spaces, the picker starts on that Space next time, and on the
+    /// phone's last place once the Mac no longer has it.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/829")) func aLinkCanGoToOneOfTheMacsSpaces() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let work = MobileShareInbox.MacSpace(id: UUID(), title: "Work", emoji: "", symbol: "briefcase")
+        var inbox = MobileShareInbox()
+        inbox.macSpaces = [work]
+        inbox.save(url: "https://a.example/", title: "A", to: .favorites, at: now)
+        inbox.save(url: "https://a.example/", title: "A", to: .space(work.id), at: now)
+        inbox.save(url: "https://a.example/", title: "A again", to: .space(work.id), at: now)
+        #expect(inbox.items.map(\.place) == [.phone(.favorites), .space(work.id)] && inbox.items[1].title == "A again",
+                "once per place, a Space being a place of its own")
+        #expect(inbox.items[1].destination == .tabs)
+        #expect(inbox.lastPlace == .space(work.id))
+        inbox.macSpaces = []
+        #expect(inbox.lastPlace == .phone(.favorites), "a Space the Mac no longer has")
+
+        let toSpaces = inbox.take { $0.spaceID != nil }
+        #expect(toSpaces.map(\.url) == ["https://a.example/"] && inbox.items.map(\.place) == [.phone(.favorites)])
+
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        inbox.macSpaces = [work]
+        inbox.save(url: "https://b.example/", title: "B", to: .space(work.id), at: now)
+        #expect(try decoder.decode(MobileShareInbox.self, from: encoder.encode(inbox)) == inbox)
+        // An inbox an older build wrote: no Spaces, nothing to a Space.
+        let older = #"{"items":[{"url":"https://c.example/","title":"C","destination":"favorites","savedAt":"2026-11-20T10:00:00Z"}],"lastDestination":"favorites"}"#
+        let read = try decoder.decode(MobileShareInbox.self, from: Data(older.utf8))
+        #expect(read.items.map(\.place) == [.phone(.favorites)] && read.macSpaces.isEmpty && read.lastPlace == .phone(.favorites))
+    }
+
     /// A saved link joins the row behind what is on screen.
     @Test func aSavedLinkJoinsTheRowWithoutTakingTheScreen() {
         let now = Date(timeIntervalSince1970: 0)
@@ -1909,6 +2909,19 @@ struct MobileAppLinksTests {
         #expect(app.offersApp(isLinkTap: true, isMainFrame: true, from: nil, to: "https://www.youtube.com/"))
         #expect(!MobileAppLinks.browser.offersApp(isLinkTap: true, isMainFrame: true, from: "https://a.example/", to: "https://www.youtube.com/"))
     }
+
+    /// #1071: x.com typed in the address bar, and its own links, stay in Cra; a link to it tapped on another site goes to
+    /// the X app with "Native App" (Arc Search's default) and stays in Cra with "Open App Links in... Cra".
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1071"))
+    func xStaysInCraUnlessALinkFromAnotherSiteGoesToItsApp() {
+        let native = MobileAppLinks.nativeApp
+        #expect(MobileSettings().openAppLinksIn == .nativeApp, "Arc Search's default")
+        #expect(!native.offersApp(isLinkTap: false, isMainFrame: true, from: "https://www.google.com/", to: "https://x.com/"), "typed")
+        #expect(!native.offersApp(isLinkTap: true, isMainFrame: true, from: "https://x.com/home", to: "https://x.com/someone/status/1"), "within x.com")
+        #expect(native.offersApp(isLinkTap: true, isMainFrame: true, from: "https://www.google.com/search?q=x", to: "https://x.com/"))
+        #expect(!MobileAppLinks.browser.offersApp(isLinkTap: true, isMainFrame: true, from: "https://www.google.com/search?q=x", to: "https://x.com/"),
+                "with Cra chosen, it loads here")
+    }
 }
 
 /// App Settings ▸ Languages: what the answers are written in.
@@ -1984,12 +2997,88 @@ struct MobileBrowseFollowUpTests {
 
 /// The Spaces sheet's colour and text.
 struct MobileSpacesSheetTests {
-    @Test func darkSpacesGetWhiteTextAndLightOnesDark() {
-        let phantom = MobileSpaces.sheetStyle(colors: ["#181818", "#262626"])
-        #expect(phantom == .init(fill: "#696969", lightText: true))
-        #expect(MobileSpaces.sheetStyle(colors: ["#8A57B5"])?.lightText == true, "a purple like Arc Search's")
-        #expect(MobileSpaces.sheetStyle(colors: ["#C7CAFF", "#FFE5E5"])?.lightText == false)
-        #expect(MobileSpaces.sheetStyle(colors: []) == nil)
+    /// In light mode the sheet is the colour the Mac's sidebar shows, not the first colour washed toward white:
+    /// a punchy red on the Mac came out pale on the phone (#1446).
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1446"))
+    func lightSheetIsTheMacsSidebarColour() {
+        // A one-colour red at full intensity on Light: 74 % of the red over Arc's light material (96.5 % white),
+        // as the Mac draws it. The old wash gave #EE7E80, and an opaque theme at full intensity a third paler than on the Mac.
+        var red = SpaceTheme(colors: ["#E5383B"], intensity: 1, noise: 0, appearance: "light")
+        red.solid = true
+        let style = MobileSpaces.sheetStyle(theme: red)
+        #expect(style.fill == "#E9696C")
+        #expect(!style.lightText)
+        // Its text and folder are the Mac's: Arc's ink and Arc's folder tones of the red.
+        let tones = FolderTones(themeColor: "#E5383B", dark: false)
+        #expect(style.text == SpaceTheme.ink("#E5383B").hex)
+        #expect([style.folderEdge, style.folderFront, style.folderBack] == [tones.outline.hex, tones.front.hex, tones.back.hex])
+        // Lower, it is paler, as on the Mac.
+        red.intensity = 0.2
+        #expect(MobileSpaces.sheetStyle(theme: red).fill == "#F1BDBE")
+        // An opaque light preset at half intensity: pulled 30 % toward white, as the Mac's sidebar is.
+        #expect(MobileSpaces.sheetStyle(theme: SpaceTheme(colors: ["#C7CAFF", "#FFE5E5"], intensity: 0.5, noise: 0, appearance: "light")).fill == "#D8DAFF")
+        // A dark one stays dark, with white text and the Mac's white-over-sidebar folder.
+        let phantom = MobileSpaces.sheetStyle(theme: SpaceTheme(colors: ["#181818", "#262626"], intensity: 0.9, noise: 0, appearance: "dark"))
+        #expect(phantom.fill == "#171717")
+        #expect(phantom.lightText)
+        #expect(phantom.folderEdge == "#DCDCDC")
+        // Auto shows its light half, as macOS Light does.
+        let auto = SpaceTheme(light: SpaceTheme(colors: ["#F8D558"], intensity: 1, noise: 0, appearance: "light"),
+                              dark: SpaceTheme(colors: ["#010220"], intensity: 1, noise: 0, appearance: "dark"))
+        #expect(MobileSpaces.sheetStyle(theme: auto).fill == "#F8D558")
+    }
+
+    /// A folder's icon from Change Icon… reaches the phone, inside the folder or in its place, as the Mac draws it
+    /// under its "More folder icons" (#1446).
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1446"))
+    func folderRowsCarryTheMacsIcon() throws {
+        var document = SidebarDocument.fresh()
+        let space = document.spaces[0]
+        var star = SidebarItem.folder("Star", parent: space.pinnedContainerID)
+        star.folderSymbol = .star
+        var gem = SidebarItem.folder("Gem", parent: space.pinnedContainerID)
+        gem.folderEmoji = "💎"
+        gem.folderIconReplaces = true
+        var plain = SidebarItem.folder("Plain", parent: space.pinnedContainerID)
+        plain.folderIcon = .white
+        var code = SidebarItem.folder("Code", parent: space.pinnedContainerID)
+        code.folderSystemSymbol = "chevron.left.forwardslash.chevron.right"
+        document.items += [star, gem, plain, code]
+        if let i = document.items.firstIndex(where: { $0.id == space.pinnedContainerID }) {
+            document.items[i].children = [star.id, gem.id, plain.id, code.id]
+        }
+        func looks(_ more: Bool) throws -> [String: MobileSpaces.FolderLook] {
+            let rows = try #require(MobileSpaces.spaces(in: document, moreFolderIcons: more).first).rows
+            return Dictionary(uniqueKeysWithValues: rows.compactMap { row in row.folder.map { (row.title, $0) } })
+        }
+        let on = try looks(true)
+        #expect(on["Star"] == .init(icon: .init(pick: .arc(.star), replacesFolder: false), style: nil))
+        #expect(on["Gem"] == .init(icon: .init(pick: .emoji("💎"), replacesFolder: true), style: nil))
+        #expect(on["Plain"] == .init(icon: .init(pick: nil, replacesFolder: false), style: .white))
+        #expect(on["Code"]?.icon.pick == .system("chevron.left.forwardslash.chevron.right"))
+        // With the Mac's switch off an emoji isn't drawn there, and an icon sits inside the folder.
+        let off = try looks(false)
+        #expect(off["Gem"]?.icon == .init(pick: nil, replacesFolder: false))
+        #expect(off["Star"]?.icon.pick == .arc(.star))
+        #expect(MobileSpaces.spaces(in: document).first?.theme == space.theme)
+    }
+
+    /// The Mac's "More folder icons" from its synced settings.json; while that file isn't on the phone, the
+    /// sidebar's own picks show (only a Mac with the switch on writes an emoji or Replace Folder).
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1446"))
+    func theMacsMoreFolderIconsSwitchIsRead() {
+        #expect(MobileSpaces.macMoreFolderIcons(settings: Data(#"{"moreFolderIcons":true,"other":1}"#.utf8)))
+        #expect(!MobileSpaces.macMoreFolderIcons(settings: Data(#"{"moreFolderIcons":false}"#.utf8)))
+        #expect(!MobileSpaces.macMoreFolderIcons(settings: Data("{}".utf8)), "a Mac that never turned it on")
+        #expect(MobileSpaces.macMoreFolderIcons(settings: nil))
+        #expect(MobileSpaces.macMoreFolderIcons(settings: Data("not json".utf8)))
+    }
+
+    /// Arc's 24 folder glyphs are characters of the Ionicons font both apps carry.
+    @Test func everyArcFolderGlyphHasItsIonicon() {
+        let characters = FolderSymbol.allCases.map(\.ionicon)
+        #expect(Set(characters).count == FolderSymbol.allCases.count)
+        #expect(FolderSymbol.star.ionicon == "\u{f53b}")
     }
 
     /// In dark mode Arc Search draws a Space's sheet in shades of its colour at fixed perceived
@@ -2179,6 +3268,19 @@ struct MobileSyncIntroTests {
         #expect(MobileSyncIntro.haveMacBody(iCloud: false).hasSuffix("Sign in to iCloud on this iPhone too."))
     }
 
+    /// The steps lead where the Mac's switch is: Settings' first tab, the one named after the user,
+    /// and the switch by the name the Mac gives it. General has had no Sync since the redesign (#377).
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/897"))
+    func theWayToSyncNamesTheMacsSwitchWhereItIs() {
+        #expect(SettingsTab.first == .sync)
+        for iCloud in [true, false] {
+            let body = MobileSyncIntro.haveMacBody(iCloud: iCloud)
+            #expect(body.contains("first tab"))
+            #expect(body.contains(SettingsTab.syncSwitch))
+            #expect(!body.contains(SettingsTab.general.title))
+        }
+    }
+
     @Test func closingTheCardIsKeptAndOlderFilesHaveNotClosedIt() throws {
         let old = try JSONDecoder().decode(MobileSettings.self, from: Data("{}".utf8))
         #expect(!old.hasDismissedSyncCard)
@@ -2208,8 +3310,82 @@ struct MobileAITests {
     }
 }
 
-/// Arc Search's recent tabs under the empty field (#591): the phone's and the Mac's, newest first.
+/// Under Arc Search's empty search field (#591): the Mac's pinned tabs, then the phone's recently closed ones,
+/// never its open tabs (jefvel's look at Arc Search, PR #910).
 struct MobileRecentTabsTests {
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1325")) func anotherPortIsAnotherPage() {
+        #expect(MobileRecentTabs.rows(open: [Self.tab("http://localhost:3000/", "A", 9)],
+                                      archived: [Self.tab("http://localhost:5173/", "B", 5)], mac: nil, limit: 10).map(\.title) == ["B"])
+        #expect(MobileRecentTabs.rows(open: [Self.tab("https://example.com/", "A", 9)],
+                                      archived: [Self.tab("https://example.com:8443/", "B", 5)], mac: nil, limit: 10).map(\.title) == ["B"])
+        #expect(MobileRecentTabs.rows(open: [], archived: [Self.tab("http://localhost:3000/", "A", 9),
+                                                         Self.tab("http://localhost:5173/", "B", 5)], mac: nil, limit: 10).map(\.title) == ["A", "B"])
+        #expect(MobileRecentTabs.rows(open: [Self.tab("https://www.EXAMPLE.com:443/", "A", 9)],
+                                      archived: [Self.tab("http://example.com:80", "B", 5),
+                                                 Self.tab("https://example.com/#x", "C", 4)], mac: nil, limit: 10).isEmpty)
+    }
+
+    /// A row swiped away under the empty field (Remove, as Arc Search's links there could be swiped away, #1407) leaves
+    /// the list and the next one fills its place. The same page under another scheme, "www." or fragment goes with it.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1407")) func aSwipedAwayRowLeavesTheList() {
+        let document = Self.sidebar(pinned: [Self.mac("https://pin.example", "Pin", 8)])
+        let archived = [Self.tab("https://a.example", "A", 6), Self.tab("https://b.example", "B", 5)]
+        let before = MobileRecentTabs.rows(open: [], archived: archived, mac: document, limit: 2)
+        #expect(before.map(\.title) == ["Pin", "A"])
+        var dismissed = MobileRecentTabs.dismissing(before[0], at: Date(timeIntervalSince1970: 10), from: [:])
+        #expect(MobileRecentTabs.rows(open: [], archived: archived, mac: document, dismissed: dismissed, limit: 2).map(\.title) == ["A", "B"])
+        dismissed = MobileRecentTabs.dismissing(before[1], at: Date(timeIntervalSince1970: 11), from: dismissed)
+        #expect(MobileRecentTabs.rows(open: [], archived: archived, mac: document, dismissed: dismissed, limit: 2).map(\.title) == ["B"])
+        let sameA = [Self.tab("http://www.a.example/#top", "A again", 6)]
+        #expect(MobileRecentTabs.rows(open: [], archived: sameA, mac: nil, dismissed: dismissed, limit: 4).isEmpty)
+    }
+
+    /// A page swiped away comes back once it is used again: a Mac pinned tab picked on the Mac after the swipe, a phone
+    /// tab closed again after it. One never used since stays away, a never-used Mac pin included.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1407")) func aSwipedAwayPageComesBackWhenUsedAgain() {
+        let swiped = Date(timeIntervalSince1970: 100)
+        let dismissed = ["https://pin.example": swiped, "https://never.example": swiped, "https://closed.example": swiped]
+            .reduce(into: [String: Date]()) { $0[MobileSuggestions.pageKey($1.key)] = $1.value }
+        let stale = Self.sidebar(pinned: [Self.mac("https://pin.example", "Pin", 50), Self.mac("https://never.example", "Never", nil)])
+        #expect(MobileRecentTabs.rows(open: [], archived: [Self.tab("https://closed.example", "Closed", 90)], mac: stale,
+                                      dismissed: dismissed, limit: 4).isEmpty)
+        let used = Self.sidebar(pinned: [Self.mac("https://pin.example", "Pin", 150), Self.mac("https://never.example", "Never", nil)])
+        #expect(MobileRecentTabs.rows(open: [], archived: [Self.tab("https://closed.example", "Closed", 120)], mac: used,
+                                      dismissed: dismissed, limit: 4).map(\.title) == ["Pin", "Closed"])
+    }
+
+    /// What was swiped away is kept for the newest `maxDismissed` pages only, so the list can't grow without end.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1407")) func onlyTheNewestSwipesAreKept() {
+        var dismissed: [String: Date] = [:]
+        for i in 0..<(MobileRecentTabs.maxDismissed + 5) {
+            let row = MobileRecentTabs.Row(title: "\(i)", url: "https://p\(i).example", source: .mac, lastUsed: nil)
+            dismissed = MobileRecentTabs.dismissing(row, at: Date(timeIntervalSince1970: Double(i)), from: dismissed)
+        }
+        #expect(dismissed.count == MobileRecentTabs.maxDismissed)
+        #expect(dismissed[MobileSuggestions.pageKey("https://p0.example")] == nil)
+        #expect(dismissed[MobileSuggestions.pageKey("https://p\(MobileRecentTabs.maxDismissed + 4).example")] != nil)
+    }
+
+    /// The swiped-away pages are kept in settings.json; a file from before #1407 has none.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1407")) func swipedAwayPagesAreSavedWithTheSettings() throws {
+        var settings = MobileSettings()
+        settings.dismissedRecentTabs = ["https://a.example/": Date(timeIntervalSince1970: 1_000)]
+        let decoded = try JSONDecoder().decode(MobileSettings.self, from: JSONEncoder().encode(settings))
+        #expect(decoded.dismissedRecentTabs == settings.dismissedRecentTabs)
+        let old = try JSONDecoder().decode(MobileSettings.self, from: Data(#"{"hasSearched":true}"#.utf8))
+        #expect(old.dismissedRecentTabs.isEmpty && old.hasSearched)
+    }
+
+    /// Clear History forgets the swiped-away pages too: they are pages visited.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1407")) func clearHistoryForgetsTheSwipedAwayPages() {
+        var settings = MobileSettings()
+        settings.hasSearched = true
+        settings.dismissedRecentTabs = ["https://a.example/": Date(timeIntervalSince1970: 1_000)]
+        settings.forgetHistory()
+        #expect(settings.dismissedRecentTabs.isEmpty)
+        #expect(settings.hasSearched, "only history goes")
+    }
+
     static func mac(_ url: String, _ title: String, _ date: Double?) -> SidebarItem {
         var item = SidebarItem.tab(url, title: title, parent: nil)
         if case .tab(var tab) = item.data {
@@ -2219,53 +3395,75 @@ struct MobileRecentTabsTests {
         return item
     }
 
-    /// A one-Space sidebar with `today` in its Today list.
-    static func sidebar(today: [SidebarItem]) -> SidebarDocument {
+    /// A one-Space sidebar with `pinned` in its Pinned list and `today` in its Today list.
+    static func sidebar(pinned: [SidebarItem] = [], today: [SidebarItem] = []) -> SidebarDocument {
         var document = SidebarDocument.fresh()
-        let container = document.spaces[0].todayContainerID
-        document.items += today
-        if let index = document.items.firstIndex(where: { $0.id == container }) { document.items[index].children = today.map(\.id) }
+        document.items += pinned + today
+        for (container, children) in [(document.spaces[0].pinnedContainerID, pinned), (document.spaces[0].todayContainerID, today)] {
+            if let index = document.items.firstIndex(where: { $0.id == container }) { document.items[index].children = children.map(\.id) }
+        }
         return document
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/591")) func mergesAndFiltersRecentTabs() {
-        let selected = MobileTab(url: "https://selected.example", title: "Selected", lastActive: Date(timeIntervalSince1970: 5))
-        let phone = MobileTab(url: "https://phone.example", title: "Phone", lastActive: Date(timeIntervalSince1970: 4))
-        let privateTab = MobileTab(url: "https://private.example", lastActive: Date(timeIntervalSince1970: 9), isIncognito: true)
-        let mac = Self.mac
-        var renamed = mac("https://rename.example", "Saved", 8)
-        renamed.title = "Renamed"
-        let document = Self.sidebar(today: [renamed, mac("https://saved.example", "Saved", 7), mac("https://host.example/path", "", 6),
-                                            mac("https://host.example/path", "Old", 1), mac(selected.url, "Selected duplicate", 20),
-                                            mac(phone.url, "Phone duplicate", 19), mac("https://undated.example", "Undated", nil),
-                                            mac("", "Empty", 21)])
-        let rows = MobileRecentTabs.rows(phone: [selected, phone, privateTab], selected: selected.id, mac: document, limit: 10)
-        #expect(rows.map(\.title) == ["Renamed", "Saved", "host.example", "Phone"])
-        #expect(rows.last?.source == .phone(phone.id))
-        #expect(rows.first?.source == .mac)
-        #expect(MobileRecentTabs.rows(phone: [selected, phone], selected: selected.id, mac: document, limit: 2).count == 2)
-        #expect(MobileRecentTabs.rows(phone: [selected, phone], selected: selected.id, mac: nil).map(\.title) == ["Phone"])
+    static func tab(_ url: String, _ title: String, _ date: Double, incognito: Bool = false) -> MobileTab {
+        MobileTab(url: url, title: title, lastActive: Date(timeIntervalSince1970: date), isIncognito: incognito)
     }
 
-    /// The same page in another form (scheme, "www.", trailing slash, fragment) is one row, the
-    /// phone's when the phone has it. An incognito tab is no tab here, so it hides nothing.
+    /// The Mac's pinned tabs lead, the most recently used first and the never-used ones after them in the
+    /// sidebar's order; closed phone tabs fill the rest. The phone's open tabs, the Mac's Today tabs and a
+    /// closed page that is open again are left out.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/591")) func pinnedTabsComeFirstThenClosedOnes() {
+        let document = Self.sidebar(pinned: [Self.mac("https://old.example", "Old pin", 3), Self.mac("https://never.example", "Never used", nil),
+                                             Self.mac("https://new.example", "New pin", 8), Self.mac("https://also.example", "Also never", nil),
+                                             Self.mac("", "Empty", 9)],
+                                    today: [Self.mac("https://today.example", "Today tab", 20)])
+        let open = [Self.tab("https://open.example", "Open", 30)]
+        let archived = [Self.tab("https://older.example", "Closed earlier", 4), Self.tab("https://closed.example", "Closed", 6),
+                        Self.tab("https://www.open.example/", "Open again", 10)]
+        let rows = MobileRecentTabs.rows(open: open, archived: archived, mac: document, limit: 10)
+        #expect(rows.map(\.title) == ["New pin", "Old pin", "Never used", "Also never", "Closed", "Closed earlier"])
+        #expect(rows.prefix(4).allSatisfy { $0.source == .mac })
+        #expect(rows[4].source == .closed(archived[1].id))
+    }
+
+    /// A page open only in a private tab doesn't hide the same closed normal tab: a private tab is a world apart, and
+    /// the closed tab would come back from nowhere else; the gap would also hint at what is open in private.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1213")) func aPrivateTabDoesNotHideAClosedTab() {
+        let open = [Self.tab("https://page.example", "Private", 30, incognito: true), Self.tab("https://normal.example", "Normal", 31)]
+        let archived = [Self.tab("https://page.example", "Closed", 6), Self.tab("https://normal.example", "Closed normal", 5)]
+        let rows = MobileRecentTabs.rows(open: open, archived: archived, mac: nil, limit: 10)
+        #expect(rows.map(\.title) == ["Closed"])
+        #expect(rows.first?.source == .closed(archived[0].id))
+    }
+
+    /// Enough pinned tabs fill the list on their own (Arc Search with five or six of them showed only those).
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/591")) func manyPinnedTabsFillTheListAlone() {
+        let document = Self.sidebar(pinned: (1...6).map { Self.mac("https://pin\($0).example", "Pin \($0)", Double($0)) })
+        let rows = MobileRecentTabs.rows(open: [], archived: [Self.tab("https://closed.example", "Closed", 99)], mac: document)
+        #expect(rows.count == MobileSearchSheet.visibleRows)
+        #expect(rows.allSatisfy { $0.source == .mac })
+        #expect(rows.first?.title == "Pin 6")
+    }
+
+    /// The phone's open tabs are in the tab switcher already: on their own they make no rows.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/591")) func theOpenTabsNeverShow() {
+        let open = [Self.tab("https://a.example", "A", 1), Self.tab("https://b.example", "B", 2)]
+        #expect(MobileRecentTabs.rows(open: open, archived: [], mac: nil, limit: 10).isEmpty)
+        #expect(MobileRecentTabs.rows(open: open, archived: [Self.tab("https://c.example", "C", 3, incognito: true)], mac: nil).isEmpty)
+    }
+
+    /// The same page in another form (scheme, "www.", trailing slash, fragment) is one row, the Mac's pin.
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/591")) func aPageListedTwiceShowsOnce() {
-        let phone = MobileTab(url: "https://www.news.example/story/", title: "Story", lastActive: Date(timeIntervalSince1970: 1))
-        let privateTab = MobileTab(url: "https://secret.example/", lastActive: Date(timeIntervalSince1970: 2), isIncognito: true)
-        let document = Self.sidebar(today: [Self.mac("http://news.example/story#comments", "Story on the Mac", 9),
-                                            Self.mac("https://docs.example/a", "Doc", 8), Self.mac("https://www.docs.example/a/", "Doc again", 7),
-                                            Self.mac("https://secret.example", "Secret on the Mac", 6),
-                                            Self.mac("https://docs.example/a?page=2", "Doc page 2", 5)])
-        let rows = MobileRecentTabs.rows(phone: [phone, privateTab], selected: nil, mac: document, limit: 10)
-        #expect(rows.map(\.title) == ["Doc", "Secret on the Mac", "Doc page 2", "Story"])
-        #expect(rows.last?.source == .phone(phone.id))
+        let document = Self.sidebar(pinned: [Self.mac("http://docs.example/a#top", "Doc pinned", 2), Self.mac("https://www.docs.example/a/", "Doc again", 1)])
+        let archived = [Self.tab("https://docs.example/a", "Doc closed", 5), Self.tab("https://docs.example/a?page=2", "Doc page 2", 4)]
+        let rows = MobileRecentTabs.rows(open: [], archived: archived, mac: document, limit: 10)
+        #expect(rows.map(\.title) == ["Doc pinned", "Doc page 2"])
     }
 
-    /// Arc Sync brought the Mac's Spaces over (pinned tabs, folders, Today) but never its
-    /// favorites (ATH3): a Mac favorite isn't a recent tab, and neither is a blank window's tab.
-    /// Tabs inside folders and splits are.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/591")) func macTabsComeFromItsSyncedSpaces() {
-        var document = Self.sidebar(today: [Self.mac("https://today.example", "Today", 1)])
+    /// Pinned tabs inside folders and splits count; favorites (Arc Sync never brought them) and a blank
+    /// window's tabs don't.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/591")) func macTabsComeFromItsSyncedPinnedTabs() {
+        var document = Self.sidebar(today: [Self.mac("https://today.example", "Today", 9)])
         var space = document.spaces[0]
         var folder = SidebarItem.folder("Work", parent: space.pinnedContainerID)
         let inFolder = Self.mac("https://folder.example", "In a folder", 4)
@@ -2278,11 +3476,11 @@ struct MobileRecentTabsTests {
         for (container, children) in [(space.pinnedContainerID, [folder.id, split.id]), (space.favoritesContainerID, [favorite.id])] {
             if let index = document.items.firstIndex(where: { $0.id == container }) { document.items[index].children = children }
         }
-        #expect(MobileRecentTabs.rows(phone: [], selected: nil, mac: document, limit: 10).map(\.title) == ["In a folder", "In a split", "Today"])
+        #expect(MobileRecentTabs.rows(open: [], archived: [], mac: document, limit: 10).map(\.title) == ["In a folder", "In a split"])
 
         space.standaloneWindowID = UUID()
         document.spaces[0] = space
-        #expect(MobileRecentTabs.rows(phone: [], selected: nil, mac: document).isEmpty)
+        #expect(MobileRecentTabs.rows(open: [], archived: [], mac: document).isEmpty)
     }
 
     /// The sidebar comes from another device: a folder listed inside itself still ends, and its
@@ -2291,8 +3489,9 @@ struct MobileRecentTabsTests {
         var folder = SidebarItem.folder("Loop", parent: nil)
         let inFolder = Self.mac("https://loop.example", "In the loop", 1)
         folder.children = [folder.id, inFolder.id]
-        let document = Self.sidebar(today: [folder, inFolder])
-        #expect(MobileRecentTabs.rows(phone: [], selected: nil, mac: document, limit: 10).map(\.title) == ["In the loop"])
+        var document = Self.sidebar(pinned: [folder])
+        document.items.append(inFolder)
+        #expect(MobileRecentTabs.rows(open: [], archived: [], mac: document, limit: 10).map(\.title) == ["In the loop"])
     }
 }
 
@@ -2437,7 +3636,7 @@ struct MobileSideInsetsTests {
         #expect(field.maxX <= 382)
         #expect(MobileSearchSheet.accessoryFrame(field: field).maxX <= 382)
         #expect(MobileSearchSheet.incognitoToggleFrame(field: field).maxX <= 382)
-        #expect(MobileSearchSheet.incognitoToggleFrame(field: field, labelledWidth: 130).maxX <= 382)
+        #expect(MobileSearchSheet.incognitoToggleFrame(field: field, labelledWidth: MobileSearchSheet.incognitoLabelledWidth).maxX <= 382)
         let usable = CGSize(width: 382, height: size.height)
         #expect(MobileTabCarousel.placement(relative: 0, in: size, sideInsets: sides).frame.maxX <= 382)
         for relative: CGFloat in [-1, 0, 1] {
@@ -2497,5 +3696,13 @@ struct MobileSideInsetsTests {
             == MobileTabCarousel.position(start: 1, translation: -100, count: 4, in: size))
         #expect(MobileTabCarousel.restingIndex(position: 1.2, velocity: -900, count: 4, in: size, sideInsets: sides)
             == MobileTabCarousel.restingIndex(position: 1.2, velocity: -900, count: 4, in: size))
+    }
+}
+
+struct MobileTests {
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/900"))
+    func filePathsStaySearchesOnTheIPhone() {
+        #expect(MobileSuggestions.destination(forTyped: "/Users/me/a.html", engine: .google).hasPrefix("https://www.google.com/search?q="))
+        #expect(MobileSuggestions.rows(typed: "/Users/me/a.html", completions: []).first?.kind == .search)
     }
 }

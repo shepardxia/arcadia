@@ -10,10 +10,41 @@ public struct MCPAgent: Codable, Equatable, Sendable, Identifiable {
     public var via: String
     public var allowed: Bool
     public var decided: Date
+    /// Executable path of the launcher process, kept for display even when `id` keys on team ID.
+    public var path: String?
+    /// Code-signing identifier of the launcher process (e.g. "com.example.tool"), when signed.
+    public var signingID: String?
 
-    public init(id: String, name: String, via: String, allowed: Bool, decided: Date) {
+    public init(id: String, name: String, via: String, allowed: Bool, decided: Date,
+                path: String? = nil, signingID: String? = nil) {
         self.id = id; self.name = name; self.via = via; self.allowed = allowed; self.decided = decided
+        self.path = path; self.signingID = signingID
     }
+}
+
+public enum MCPAgentSigner: Equatable, Sendable {
+    case team(String)
+    case path(String)
+    case unknown
+}
+
+extension MCPAgent {
+    public var signer: MCPAgentSigner { MCPAgents.signer(for: id) }
+
+    public var launcherPath: String? {
+        if let path, !path.isEmpty { return path }
+        if case .path(let signedPath) = signer { return signedPath }
+        return nil
+    }
+
+    public var teamID: String? {
+        if case .team(let team) = signer { return team }
+        return nil
+    }
+}
+
+public enum MCPAgentAccess: Equatable, Sendable {
+    case allow, deny, ask
 }
 
 public enum MCPAgents {
@@ -23,9 +54,30 @@ public enum MCPAgents {
         clientName.lowercased() + "|" + signer
     }
 
+    /// The names on Settings ▸ Agents' status card: the allowed agents, newest answer first, each name once (one agent
+    /// run from Terminal, VS Code and node is three identities but one "Claude Code"), at most `limit`, and how many
+    /// more there are. The list under "What agents may do" still shows every identity.
+    public static func cardNames(_ agents: [MCPAgent], limit: Int = 4) -> (names: [String], more: Int) {
+        var seen = Set<String>(), names: [String] = []
+        for agent in agents.filter(\.allowed).sorted(by: { $0.decided > $1.decided }) {
+            if seen.insert(agent.name.lowercased()).inserted { names.append(agent.name) }
+        }
+        return (Array(names.prefix(limit)), max(0, names.count - limit))
+    }
+
     /// The user's earlier answer for this identity: true allowed, false refused, nil not asked yet.
     public static func decision(for id: String, in agents: [MCPAgent]) -> Bool? {
         agents.first { $0.id == id }?.allowed
+    }
+
+    /// How `MCPServer` handles a connection: remembered answers always win, including an explicit
+    /// refusal; unknown agents are allowed without a prompt only when `approvesAgents` is on.
+    public static func access(for id: String, in agents: [MCPAgent], approvesAgents: Bool = false) -> MCPAgentAccess {
+        switch decision(for: id, in: agents) {
+        case true?: .allow
+        case false?: .deny
+        case nil: approvesAgents ? .allow : .ask
+        }
     }
 
     /// `agents` with this answer replacing any earlier one for the same identity.
@@ -43,37 +95,184 @@ public enum MCPAgents {
         return trimmed.isEmpty ? "An agent" : trimmed
     }
 
+    public static func signer(for id: String) -> MCPAgentSigner {
+        if id.hasSuffix("|unknown") { return .unknown }
+        if let range = id.range(of: "|team:", options: .backwards) {
+            let team = String(id[range.upperBound...])
+            if !team.isEmpty, !team.contains("|"), !team.contains("/") { return .team(team) }
+        }
+        if let range = id.range(of: "|path:/", options: .backwards) {
+            return .path(String(id[id.index(range.lowerBound, offsetBy: 6)...]))
+        }
+        return .unknown
+    }
+
+    public static func abbreviatePath(_ path: String, homeDirectory: String = NSHomeDirectory()) -> String {
+        let home = homeDirectory.count > 1 && homeDirectory.hasSuffix("/") ? String(homeDirectory.dropLast()) : homeDirectory
+        guard !home.isEmpty else { return path }
+        if path == home { return "~" }
+        if path.hasPrefix(home + "/") { return "~" + path.dropFirst(home.count) }
+        return path
+    }
+
+    private static func normalizedSigningID(_ value: String?) -> String? {
+        guard let value, !value.isEmpty, value != "-" else { return nil }
+        return value
+    }
+
+    public static func launcherDetail(for agent: MCPAgent, homeDirectory: String = NSHomeDirectory()) -> String? {
+        if let path = agent.launcherPath { return abbreviatePath(path, homeDirectory: homeDirectory) }
+        if let signingID = normalizedSigningID(agent.signingID) { return signingID }
+        if let teamID = agent.teamID { return "Team \(teamID)" }
+        return nil
+    }
+
+    public static func tooltip(for agent: MCPAgent) -> String? {
+        var parts: [String] = []
+        if let path = agent.launcherPath { parts.append(path) }
+        if let signingID = normalizedSigningID(agent.signingID) { parts.append(signingID) }
+        if let teamID = agent.teamID { parts.append("Team \(teamID)") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    public static func approvalMessage(via: String, path: String?, signingID: String?,
+                                       homeDirectory: String = NSHomeDirectory()) -> String {
+        let from = via.isEmpty ? "" : " It's asking from \(via)."
+        let launcher: String
+        if let path, !path.isEmpty {
+            launcher = " Started by \(abbreviatePath(path, homeDirectory: homeDirectory))."
+        } else if let cleanSigningID = normalizedSigningID(signingID) {
+            launcher = " Signed as \(cleanSigningID)."
+        } else {
+            launcher = ""
+        }
+        return "While it runs, it can open tabs, read your pages and act in them, signed in as you.\(from)\(launcher) You can take this back in Settings ▸ Agents."
+    }
+
+    /// Refreshes display metadata on an existing entry without altering its identity or order.
+    /// Returns `nil` when nothing changed so callers avoid redundant disk writes.
+    public static func updatingMetadata(for id: String, path: String?, signingID: String?, in agents: [MCPAgent]) -> [MCPAgent]? {
+        guard let index = agents.firstIndex(where: { $0.id == id }) else { return nil }
+        var updated = agents[index]
+        var changed = false
+        let cleanPath = path.flatMap { $0.isEmpty ? nil : $0 }
+        let cleanSigningID = normalizedSigningID(signingID)
+        if let cleanPath, updated.path != cleanPath {
+            updated.path = cleanPath
+            changed = true
+        }
+        if let cleanSigningID, updated.signingID != cleanSigningID {
+            updated.signingID = cleanSigningID
+            changed = true
+        }
+        guard changed else { return nil }
+        var copy = agents
+        copy[index] = updated
+        return copy
+    }
 }
 
 /// `mcp.json` in the data folder: the user's MCP answers, kept with the profile (not in
 /// UserDefaults, which a test copy run with CRA_DATA_DIR would share with the installed Cra).
 public struct MCPSettings: Codable, Equatable, Sendable {
-    /// page_evaluate on (Settings ▸ Advanced ▸ Let agents run JavaScript in pages).
+    /// page_evaluate on (Settings ▸ Agents ▸ Let agents run JavaScript in pages).
     public var allowsScripts = false
-    /// history_search on (Settings ▸ Advanced ▸ Let agents read your history).
+    /// history_search on (Settings ▸ Agents ▸ Let agents read your history).
     public var allowsHistory = false
+    /// Approve local agents without a confirmation prompt (Settings ▸ Agents ▸ Approve local agents without asking).
+    public var approvesAgents = false
     public var agents: [MCPAgent] = []
+    /// How long the agent stays on screen after its last step (Settings ▸ Agents).
+    public var linger: MCPAgentPresence.Linger = .standard
+    /// The page an agent controls glows softly from its edges (Settings ▸ Agents, MCPAgentPresence.PageGlow).
+    /// Arc never had an agent, so it is off until the user turns it on.
+    public var pageGlow = false
+    /// The pill only over the pages an agent works in, one per page, and nothing over any other (Settings ▸ Agents,
+    /// Discussion #1123). Off, as before: one pill per window, its face over the other tabs (#579).
+    public var pillPerPage = false
+    /// A card at the bottom of the sidebar for each tab an agent works in that isn't on screen, in the player's stack
+    /// (Settings ▸ Agents, Discussion #1123).
+    public var agentCard = false
+    /// What marks the sidebar's tabs and spaces an agent works in (Settings ▸ Agents, Discussion #1123): the face alone
+    /// as before, or a ring, a tinted row, or a face on the space as well.
+    public var sidebarMark: MCPAgentPresence.SidebarMark = .none
+    /// Settings ▸ Agents ▸ Profiles agents can access (Discussion #1183): All profiles unless the user limits them.
+    public var profileAccess = MCPProfileAccess()
 
-    public init(allowsScripts: Bool = false, allowsHistory: Bool = false, agents: [MCPAgent] = []) {
-        self.allowsScripts = allowsScripts; self.allowsHistory = allowsHistory; self.agents = agents
+    public init(allowsScripts: Bool = false, allowsHistory: Bool = false, approvesAgents: Bool = false,
+                agents: [MCPAgent] = [], linger: MCPAgentPresence.Linger = .standard, pageGlow: Bool = false,
+                pillPerPage: Bool = false, agentCard: Bool = false, sidebarMark: MCPAgentPresence.SidebarMark = .none) {
+        self.allowsScripts = allowsScripts
+        self.allowsHistory = allowsHistory
+        self.approvesAgents = approvesAgents
+        self.agents = agents
+        self.linger = linger
+        self.pageGlow = pageGlow
+        self.pillPerPage = pillPerPage
+        self.agentCard = agentCard
+        self.sidebarMark = sidebarMark
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case allowsScripts, allowsHistory, approvesAgents, agents, lingerSeconds, pageGlow, pillPerPage, agentCard, sidebarMark
+        case profiles, rememberedProfiles
     }
 
     /// The tools the user's answers leave off.
     public var disabledTools: Set<String> {
         var off: Set<String> = []
-        if !allowsScripts { off.insert("page_evaluate") }
+        if !allowsScripts {
+            off.insert("page_evaluate")
+            off.insert("page_mock")
+        }
         if !allowsHistory { off.insert("history_search") }
         return off
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        allowsScripts = try c.decodeIfPresent(Bool.self, forKey: .allowsScripts) ?? false
-        allowsHistory = try c.decodeIfPresent(Bool.self, forKey: .allowsHistory) ?? false
-        agents = try c.decodeIfPresent([MCPAgent].self, forKey: .agents) ?? []
+        // Each value falls back on its own (#1361): one damaged by hand or by another app threw the whole file away,
+        // which reopened limited profiles to agents and forgot every agent. A switch that isn't true or false is off.
+        allowsScripts = (try? c.decodeIfPresent(Bool.self, forKey: .allowsScripts)) ?? false
+        allowsHistory = (try? c.decodeIfPresent(Bool.self, forKey: .allowsHistory)) ?? false
+        let approves = (try? c.decodeIfPresent(Bool.self, forKey: .approvesAgents)) ?? false
+        // A damaged agent entry is dropped, the rest kept. It may have been a refusal, so approving unknown agents
+        // without asking goes off and that agent is asked again; so does a list that isn't one (Cra always writes one).
+        let listed = c.contains(.agents) ? try? c.decode([LenientAgent].self, forKey: .agents) : []
+        agents = listed?.compactMap(\.agent) ?? []
+        approvesAgents = approves && listed != nil && listed?.contains { $0.agent == nil } == false
+        // A file from before the setting, or a number that isn't one of the choices: the standard.
+        linger = MCPAgentPresence.Linger(saved: try? c.decodeIfPresent(Int.self, forKey: .lingerSeconds))
+        // A file from before the switch, or a value that isn't true or false: off, as it was.
+        pageGlow = (try? c.decodeIfPresent(Bool.self, forKey: .pageGlow)) ?? false
+        // The same for the marks of Discussion #1123: off, the face alone, as before.
+        pillPerPage = (try? c.decodeIfPresent(Bool.self, forKey: .pillPerPage)) ?? false
+        agentCard = (try? c.decodeIfPresent(Bool.self, forKey: .agentCard)) ?? false
+        sidebarMark = MCPAgentPresence.SidebarMark(saved: try? c.decodeIfPresent(String.self, forKey: .sidebarMark))
+        profileAccess = Self.decodeProfileAccess(c)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(allowsScripts, forKey: .allowsScripts)
+        try c.encode(allowsHistory, forKey: .allowsHistory)
+        try c.encode(approvesAgents, forKey: .approvesAgents)
+        try c.encode(agents, forKey: .agents)
+        try c.encode(linger.rawValue, forKey: .lingerSeconds)
+        try c.encode(pageGlow, forKey: .pageGlow)
+        try c.encode(pillPerPage, forKey: .pillPerPage)
+        try c.encode(agentCard, forKey: .agentCard)
+        try c.encode(sidebarMark.rawValue, forKey: .sidebarMark)
+        try encodeProfileAccess(&c)
     }
 
     /// Missing or unreadable: nothing allowed, so every agent is asked again.
+    /// One entry of mcp.json's `agents`, nil when it can't be read.
+    private struct LenientAgent: Decodable {
+        let agent: MCPAgent?
+        init(from decoder: Decoder) throws { agent = try? MCPAgent(from: decoder) }
+    }
+
     public static func decode(_ data: Data?) -> MCPSettings {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -85,5 +284,31 @@ public struct MCPSettings: Codable, Equatable, Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         return (try? encoder.encode(self)) ?? Data()
+    }
+}
+
+/// Serializes `mcp.json` writes onto a dedicated utility queue so callers never block the main thread on disk.
+public final class MCPSettingsWriter: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "cra.mcp.settings", qos: .utility)
+    private let fileURL: URL
+    private let beforeWrite: (@Sendable () -> Void)?
+
+    public init(fileURL: URL, beforeWrite: (@Sendable () -> Void)? = nil) {
+        self.fileURL = fileURL
+        self.beforeWrite = beforeWrite
+    }
+
+    public func enqueue(_ settings: MCPSettings) {
+        let url = fileURL
+        let hook = beforeWrite
+        queue.async {
+            hook?()
+            try? settings.encoded().write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        }
+    }
+
+    public func flush() {
+        queue.sync {}
     }
 }

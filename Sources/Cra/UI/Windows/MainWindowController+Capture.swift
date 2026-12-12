@@ -68,8 +68,9 @@ extension MainWindowController {
     func capturePage(liftImageAt point: NSPoint? = nil, in little: LittleWindowController? = nil, drag: CaptureDrag? = nil) {
         let session = little?.pageCapture ?? pageCapture
         if let open = session.overlay, open.isOpen {
+            let sameWindow = open.parentWindow === (little?.window ?? self.window)
             open.close()
-            if point == nil && drag == nil { return }
+            if point == nil && drag == nil && sameWindow { return }
         }
         guard session.request == nil, let source = captureSource(in: little) else { return }
         session.cancel()
@@ -95,6 +96,14 @@ extension MainWindowController {
                 self.takeCapture(b, liftImageAt: rect, in: little, request: request)
             }
         }
+    }
+
+
+    static func screenshotImage(_ shot: String?) -> CGImage? {
+        guard let shot, let o = try? JSONSerialization.jsonObject(with: Data(shot.utf8)) as? [String: Any],
+              let b64 = o["data"] as? String, let png = Data(base64Encoded: b64),
+              let source = CGImageSourceCreateWithData(png as CFData, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
     /// Testing without the pointer (cra://debug?capturePick=x,y, `deeper=1` as if ⌥ were held): what
@@ -145,37 +154,73 @@ extension MainWindowController {
         let session = little?.pageCapture ?? pageCapture
         let navigation = b.navigationStarts
         let lift = image
-        b.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"png","captureBeyondViewport":false}"#) { [weak self, weak b] shot, error in
+        b.captureScreenshot(params: #"{"format":"png","captureBeyondViewport":false}"#) { [weak self, weak b] shot, error in
             MainActor.assumeIsolated {
                 guard session.request == request else { return }
-                session.request = nil
-                guard drag?.cancelled != true, let self, let b, let source = self.captureSource(in: little), source.browser === b, b.navigationStarts == navigation else { return }
-                guard let image = Self.screenshotImage(shot) else {
-                    NSLog("Cra: capture failed: %@", error ?? "no data")
-                    if let little { little.showToast("Capture Failed") } else { self.showToast("Capture Failed") }
+                guard let shot else {
+                    session.request = nil
+                    guard let self, let b, self.captureSource(in: little)?.browser === b else { return }
+                    self.showCaptureToast("Capture Failed", in: little)
                     return
                 }
-                let overlay = CaptureOverlay(over: source.window, pageRect: source.rect, shot: image, browser: b)
-                let capturedURL = b.currentURL
-                let original = Easel.webAddress(capturedURL).map { _ in
-                    Easel.Capture(url: capturedURL, title: b.currentTitle.isEmpty ? nil : b.currentTitle, image: "", captured: Date())
-                }
-                overlay.staysWithoutKeys = staysWithoutKeys
-                overlay.onFinish = { [weak self, weak overlay, weak b, weak session] action, png in
-                    session?.overlay = nil
-                    let from = b.flatMap { browser in
-                        guard browser.navigationStarts == navigation, browser.currentURL == capturedURL,
-                              let overlay, let rect = overlay.takenRect else { return nil as (browser: CraBrowser, rect: CGRect, page: CGSize)? }
-                        return (browser: browser, rect: rect, page: overlay.pageSize)
+                CapturePixels.prepare(shot) { [weak self, weak b] pixels in
+                    guard session.request == request else { return }
+                    session.request = nil
+                    guard drag?.cancelled != true, let self, let b, let source = self.captureSource(in: little),
+                          source.browser === b, b.navigationStarts == navigation else { return }
+                    guard let pixels else { self.showCaptureToast("Capture Failed", in: little); return }
+                    let overlay = CaptureOverlay(over: source.window, pageRect: source.rect, pixels: pixels, browser: b)
+                    let capturedURL = b.currentURL
+                    let original = Easel.webAddress(capturedURL).map { _ in
+                        Easel.Capture(url: capturedURL, title: b.currentTitle.isEmpty ? nil : b.currentTitle, image: "", captured: Date())
                     }
-                    self?.captureFinished(action, png, in: little, from: from, fallback: original)
+                    overlay.staysWithoutKeys = staysWithoutKeys
+                    overlay.onFinish = { [weak self, weak overlay, weak b, weak session] action, png in
+                        session?.overlay = nil
+                        let from = b.flatMap { browser in
+                            guard browser.navigationStarts == navigation, browser.currentURL == capturedURL,
+                                  let overlay, let rect = overlay.takenRect else { return nil as (browser: CraBrowser, rect: CGRect, page: CGSize)? }
+                            return (browser: browser, rect: rect, page: overlay.pageSize)
+                        }
+                        self?.captureFinished(action, png, in: little, from: from, fallback: original)
+                    }
+                    session.overlay = overlay
+                    if let lift { overlay.lift(lift) }
+                    else if let drag { drag.attach(to: overlay) }
+                    else { CaptureOverlay.showShortcutTip?(source.window) }
                 }
-                session.overlay = overlay
-                if let lift { overlay.lift(lift) }
-                else if let drag { drag.attach(to: overlay) }
-                else { CaptureOverlay.showShortcutTip?(source.window) }
             }
         }
+    }
+
+    private func showCaptureOverlay(_ pixels: CapturePixels, over source: (browser: CraBrowser, window: NSWindow, rect: NSRect),
+                                    browser b: CraBrowser, lift: CGRect?, in peek: LittleWindowController?, staysWithoutKeys: Bool) {
+        let started = CACurrentMediaTime()
+        let overlay = CaptureOverlay(over: source.window, pageRect: source.rect, pixels: pixels, browser: b)
+        CaptureOverlay.noteBuilt(seconds: CACurrentMediaTime() - started)
+        overlay.staysWithoutKeys = staysWithoutKeys
+        overlay.onFinish = { [weak self, weak overlay, weak b] action, png in
+            let from = b.flatMap { b in overlay?.takenRect.map { (browser: b, rect: $0, page: overlay?.pageSize ?? .zero) } }
+            self?.captureFinished(action, png, in: peek, from: from)
+        }
+        captureOverlay = overlay
+        if let lift { overlay.lift(lift) }
+    }
+
+    func hasCapture(in peek: LittleWindowController) -> Bool {
+        guard let window = peek.window else { return false }
+        return captureOverlay?.isOpen == true && captureOverlay?.parentWindow === window
+    }
+
+    /// Reveals the host browser window if hidden when an ordinary Little Window sends a capture to
+    /// an easel, so the new or updated easel is visible (#835).
+    func revealForLittleWindowEasel(from peek: LittleWindowController?) {
+        if peek?.isPeek == false, window?.isVisible != true { showWindow(nil) }
+    }
+
+    /// Shows a Capture toast on the Little Window when Capture originated there, else on this window (#835).
+    func showCaptureToast(_ text: String, in peek: LittleWindowController?) {
+        if let peek { peek.showToast(text) } else { showToast(text) }
     }
 
     /// The focused page on screen, whether its view is embedded in the card or in its own window.
@@ -207,12 +252,5 @@ extension MainWindowController {
         let view = host.flatMap { EmbeddedPages.pageViews(of: $0)?.last } ?? browser.containerView
         guard let w = view.window, !view.isHiddenOrHasHiddenAncestor, view.bounds.width > 1, view.bounds.height > 1 else { return nil }
         return w.convertToScreen(view.convert(view.bounds, to: nil))
-    }
-
-    static func screenshotImage(_ shot: String?) -> CGImage? {
-        guard let shot, let o = try? JSONSerialization.jsonObject(with: Data(shot.utf8)) as? [String: Any],
-              let b64 = o["data"] as? String, let png = Data(base64Encoded: b64),
-              let source = CGImageSourceCreateWithData(png as CFData, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 }

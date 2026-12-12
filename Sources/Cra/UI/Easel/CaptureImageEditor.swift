@@ -19,7 +19,7 @@ final class CaptureImageEditor {
         guard let original = NSBitmapImageRep(data: source)?.cgImage else { completion(nil); return }
         let image = NSImage(cgImage: original, size: size)
         let sheet = EaselSheetView(document: document, backdrop: image, transientPictures: pictures)
-        let modal = CaptureEditorView(frame: host.bounds, sheet: sheet, imageSize: size)
+        let modal = EaselCaptureEditorView(frame: host.bounds, sheet: sheet, imageSize: size)
         modal.finish = { [weak modal] apply in
             guard let modal else { return }
             modal.window?.makeFirstResponder(sheet)
@@ -49,7 +49,7 @@ final class CaptureImageEditor {
 }
 
 @MainActor
-private final class CaptureEditorView: NSView {
+private final class EaselCaptureEditorView: NSView {
     private let sheet: EaselSheetView
     private let imageSize: CGSize
     private let canvas = NSView()

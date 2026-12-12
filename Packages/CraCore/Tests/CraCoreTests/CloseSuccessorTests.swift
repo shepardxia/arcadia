@@ -1,53 +1,75 @@
 import CraCore
 import Testing
 
-/// The tab shown after a close (Arc 1.171, GitHub #105). The cases are the runs on Arc.
+/// The tab shown after a close (Arc 1.171, GitHub #105; walking further back than Arc, #1443). The cases are the runs on
+/// Arc, each with the tabs the window showed before, newest first.
 struct CloseSuccessorTests {
     // Today, top to bottom; S is pinned.
     let today = ["C", "B", "A", "D"]
 
-    func next(_ closing: String, previous: String?, loaded: Set<String>, list: [String]? = nil) -> String? {
-        CloseSuccessor.next(closing: closing, previous: previous, hasPage: loaded.contains, list: list ?? today)
+    func next(_ closing: String, before: [String], loaded: Set<String>, list: [String]? = nil) -> String? {
+        CloseSuccessor.next(closing: closing, shownBefore: before, counts: loaded.contains, list: list ?? today)
     }
 
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/105"))
     func backToTheTabShownBeforeWhileItHasAPage() {
         // A opened from S in the background, reached from D: back to D, not to S.
-        #expect(next("A", previous: "D", loaded: ["S", "D", "A"]) == "D")
+        #expect(next("A", before: ["D"], loaded: ["S", "D", "A"]) == "D")
         // A pinned tab goes back the same way.
-        #expect(next("S", previous: "P2", loaded: ["S", "P2"], list: []) == "P2")
+        #expect(next("S", before: ["P2"], loaded: ["S", "P2"], list: []) == "P2")
     }
 
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/105"))
     func aPreviousTabWithoutAPageDoesNotCount() {
         // Closed (a pinned tab's ⌘W) or not loaded since launch: the neighbour above instead.
-        #expect(next("D", previous: "S", loaded: ["D"]) == "A")
-        #expect(next("B", previous: "D", loaded: ["B"]) == "C")
+        #expect(next("D", before: ["S"], loaded: ["D"]) == "A")
+        #expect(next("B", before: ["D"], loaded: ["B"]) == "C")
         // A pinned tab hands over to nothing, even with other pages loaded.
-        #expect(next("P2", previous: "S", loaded: ["P2", "C"], list: []) == nil)
-        #expect(next("S", previous: nil, loaded: ["S"], list: []) == nil)
+        #expect(next("P2", before: ["S"], loaded: ["P2", "C"], list: []) == nil)
+        #expect(next("S", before: [], loaded: ["S"], list: []) == nil)
     }
 
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/105"))
     func theNeighbourAboveThenBelow() {
-        #expect(next("B", previous: nil, loaded: []) == "C")
-        #expect(next("C", previous: "B", loaded: ["C"]) == "B")
-        #expect(next("C", previous: nil, loaded: []) == "B")
-        #expect(next("D", previous: nil, loaded: []) == "A")
+        #expect(next("B", before: [], loaded: []) == "C")
+        #expect(next("C", before: ["B"], loaded: ["C"]) == "B")
+        #expect(next("C", before: [], loaded: []) == "B")
+        #expect(next("D", before: [], loaded: []) == "A")
         // The last tab: nothing (Arc doesn't load a pinned tab instead).
-        #expect(next("C", previous: nil, loaded: [], list: ["C"]) == nil)
+        #expect(next("C", before: [], loaded: [], list: ["C"]) == nil)
     }
 
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/105"))
     func aPinnedSplitHandsOverToNothing() {
-        #expect(CloseSuccessor.afterPinned(closing: "PS", isSplit: true, previous: "D", hasPage: { _ in true }) == nil)
-        #expect(CloseSuccessor.afterPinned(closing: "F1", isSplit: false, previous: "D", hasPage: { _ in true }) == "D")
-        #expect(CloseSuccessor.afterPinned(closing: "F1", isSplit: false, previous: "D", hasPage: { _ in false }) == nil)
+        #expect(CloseSuccessor.afterPinned(closing: "PS", isSplit: true, shownBefore: ["D"], counts: { _ in true }) == nil)
+        #expect(CloseSuccessor.afterPinned(closing: "F1", isSplit: false, shownBefore: ["D"], counts: { _ in true }) == "D")
+        #expect(CloseSuccessor.afterPinned(closing: "F1", isSplit: false, shownBefore: ["D"], counts: { _ in false }) == nil)
+    }
+
+    /// #1443: pinned P1, pinned P2, a new tab T; closing T goes back to P2, and closing P2 then goes back to P1. Arc goes
+    /// back one step only and shows nothing there (1.171, #105; 1.176.1, 9 Dec 2026); Cra walks on through the tabs shown
+    /// before, as a Favorite's ⌘W does (#870), on Victor's word. Today V, Z, X, Y walked Z → X → Y → X → Z: close Z →
+    /// X, close X → Y, where Arc takes the neighbour above, V.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1443"))
+    func aSecondCloseWalksFurtherBack() {
+        var shown = ShownTabs<String>()
+        for tab in ["P1", "P2"] { shown.left(tab) }
+        #expect(CloseSuccessor.afterPinned(closing: "T", isSplit: false, shownBefore: shown.newestFirst, counts: ["P1", "P2"].contains) == "P2")
+        shown.left("T")
+        #expect(CloseSuccessor.afterPinned(closing: "P2", isSplit: false, shownBefore: shown.newestFirst, counts: ["P1"].contains) == "P1",
+                "T is closed, so back past it to P1")
+
+        var today = ShownTabs<String>()
+        for tab in ["V", "Z", "X", "Y", "X"] { today.left(tab) }
+        #expect(next("Z", before: today.newestFirst, loaded: ["V", "Z", "X", "Y"], list: ["V", "Z", "X", "Y"]) == "X")
+        today.left("Z")
+        #expect(next("X", before: today.newestFirst, loaded: ["V", "Y"], list: ["V", "X", "Y"]) == "Y", "Y, shown before X, not V above")
+        #expect(next("X", before: today.newestFirst, loaded: [], list: ["V", "X", "Y"]) == "V", "with nothing loaded to go back to: the neighbour above")
     }
 
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/105"))
     func theClosingTabIsNeverItsOwnSuccessor() {
-        #expect(next("A", previous: "A", loaded: ["A"]) == "B")
+        #expect(next("A", before: ["A"], loaded: ["A"]) == "B")
     }
 
     /// ⌘W on a Favorite only deselects it, its page left running, as in Arc 1.173.1 (#740: a test page's load time
@@ -55,6 +77,18 @@ struct CloseSuccessorTests {
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/740"))
     func closingAFavoriteKeepsItsPage() {
         #expect(CloseSuccessor.pinnedClose(isFavorite: true) == .deselectKeepingPage)
+        #expect(CloseSuccessor.pinnedClose(isFavorite: false) == .unloadToPinnedPage)
+    }
+
+    /// #841 asked whether ⌘W leaving a Favorite open is meant to be: it is, as in Arc. ⌘W on a silent Favorite
+    /// deselects it and leaves its page running, at its pinned page or taken back there;
+    /// one playing sound and Close Tab in its own right-click menu let the page go; a pinned tab in the list unloads.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/841"))
+    func commandWOnAFavoriteDeselectsItAsInArc() {
+        #expect(CloseSuccessor.pinnedClose(isFavorite: true) == .deselectKeepingPage)
+        #expect(CloseSuccessor.pinnedClose(isFavorite: true, awayFromPinnedPage: true) == .deselectGoingHome)
+        #expect(CloseSuccessor.pinnedClose(isFavorite: true, audible: true) == .unloadToPinnedPage)
+        #expect(CloseSuccessor.pinnedClose(isFavorite: true, fromItsMenu: true) == .unloadToPinnedPage)
         #expect(CloseSuccessor.pinnedClose(isFavorite: false) == .unloadToPinnedPage)
     }
 
@@ -89,5 +123,60 @@ struct CloseSuccessorTests {
         #expect(CloseSuccessor.pinnedClose(isFavorite: true, audible: true, awayFromPinnedPage: true) == .unloadToPinnedPage, "sound still closes it (#803)")
         #expect(CloseSuccessor.pinnedClose(isFavorite: true, fromItsMenu: true, awayFromPinnedPage: true) == .unloadToPinnedPage)
         #expect(CloseSuccessor.pinnedClose(isFavorite: false, awayFromPinnedPage: true) == .unloadToPinnedPage)
+    }
+
+    /// ⌘W on Favorites one after another (F1, F2, F3 opened in turn) went F3 → F2 → F3 → F2 in 0.1.58: since #740 a
+    /// Favorite closed with ⌘W keeps its page, so it still counted as the tab shown before the next one. In Arc each ⌘W
+    /// goes one further back through the Favorites visited before (Discord report, 26 Nov 2026).
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/870"))
+    func repeatedCmdWOnFavoritesWalksBackThroughTheOnesVisitedBefore() {
+        var shown = ShownTabs<String>()
+        shown.left("F1"); shown.left("F2")                // F1 → F2 → F3: F3 on screen
+        var closed: Set<String> = []
+        let loaded: Set<String> = ["F1", "F2", "F3"]
+        func close(_ id: String) -> String? {
+            closed.insert(id)
+            let next = CloseSuccessor.afterDeselectedFavorite(closing: id, isSplit: false, shownBefore: shown.newestFirst) {
+                CloseSuccessor.counts(hasPage: loaded.contains($0), closedWithCmdW: closed.contains($0))
+            }
+            if let next { shown.left(id); closed.remove(next) }
+            return next
+        }
+        #expect(close("F3") == "F2")
+        #expect(close("F2") == "F1", "not back to F3, closed with ⌘W a moment ago")
+        #expect(close("F1") == nil, "every Favorite left was closed: nothing to go back to")
+    }
+
+    /// A Favorite closed with ⌘W is closed though its page runs on: no close goes back to it, Today tabs' included.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/870"))
+    func aFavoriteClosedWithCmdWIsNotSomewhereToGoBackTo() {
+        #expect(!CloseSuccessor.counts(hasPage: true, closedWithCmdW: true))
+        #expect(CloseSuccessor.counts(hasPage: true, closedWithCmdW: false))
+        #expect(!CloseSuccessor.counts(hasPage: false, closedWithCmdW: false))
+        // F → A, back to F, ⌘W on F → A; closing A then hands over to its neighbour, not back to F.
+        #expect(CloseSuccessor.next(closing: "A", shownBefore: ["F"], counts: { CloseSuccessor.counts(hasPage: true, closedWithCmdW: $0 == "F") },
+                                    list: today) == "B")
+    }
+
+    /// The walk skips what isn't open and stops at the newest tab that is: one without a page, one in another space (the
+    /// caller leaves those out of `counts`) or one closed with ⌘W is passed over. A Favorite split still hands over to
+    /// nothing, as a pinned split does (Arc 1.171).
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/870"))
+    func theWalkSkipsWhatIsNotOpen() {
+        let before = ["F2", "T", "F1", "D"]
+        #expect(CloseSuccessor.afterDeselectedFavorite(closing: "F3", isSplit: false, shownBefore: before) { $0 != "F2" } == "T")
+        #expect(CloseSuccessor.afterDeselectedFavorite(closing: "F3", isSplit: false, shownBefore: before) { $0 == "D" } == "D")
+        #expect(CloseSuccessor.afterDeselectedFavorite(closing: "F3", isSplit: false, shownBefore: ["F3", "F2"]) { _ in true } == "F2")
+        #expect(CloseSuccessor.afterDeselectedFavorite(closing: "FS", isSplit: true, shownBefore: before) { _ in true } == nil)
+    }
+
+    /// The tabs a window showed, newest first: each appears once, at the place it was last left, and the list is capped.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/870"))
+    func shownTabsKeepsEachTabOnceNewestFirst() {
+        var shown = ShownTabs<Int>(limit: 3)
+        for id in [1, 2, 3, 2, 4] { shown.left(id) }
+        #expect(shown.newestFirst == [4, 2, 3])
+        shown.replace(3, with: 9)
+        #expect(shown.newestFirst == [4, 2, 9])
     }
 }

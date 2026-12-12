@@ -8,20 +8,33 @@ enum PerfTests {
     private static var checks = 0
     private static let root = FileManager.default.temporaryDirectory.appendingPathComponent("cra-perf-tests-\(getpid())")
 
+    /// Each test on its own: they share the one recorder of the process, so scripts/test-perf.sh runs each in a
+    /// process of its own, all at once (most of each is waiting on the run loop, `sample` or the watchdog).
+    @MainActor static let tests: [(name: String, run: @MainActor () -> Void)] = [
+        ("availableFilesystemCapacityIsSampled", { availableFilesystemCapacityIsSampled() }),
+        ("stallsAreRecordedWithTheirBreadcrumbs", { stallsAreRecordedWithTheirBreadcrumbs() }),
+        ("aHangIsWrittenWhileItLastsWithItsStack", { aHangIsWrittenWhileItLastsWithItsStack() }),
+        ("aSessionThatNeverQuitIsAbnormalNextLaunch", { aSessionThatNeverQuitIsAbnormalNextLaunch() }),
+        ("aSecondCraWritesNothing", { aSecondCraWritesNothing() }),
+        ("recordingOffStopsSamplingAndWriting", { recordingOffStopsSamplingAndWriting() }),
+        ("theFacadeWaitsForTheRecorderAndTimesWork", { theFacadeWaitsForTheRecorderAndTimesWork() }),
+        ("aSlowLaunchIsAStallButNotAFreeze", { aSlowLaunchIsAStallButNotAFreeze() }),
+        ("workAcrossATimerBoundaryIsOnePass", { workAcrossATimerBoundaryIsOnePass() }),
+        ("theFirstSlowPassGetsAStack", { theFirstSlowPassGetsAStack() }),
+        ("theObserversCostIsCPUNotWaiting", { theObserversCostIsCPUNotWaiting() }),
+        ("aThreadClockThatStepsBackIsNoCost", { aThreadClockThatStepsBackIsNoCost() }),
+        ("aNoteBeforeTheLogOpensIsKept", { aNoteBeforeTheLogOpensIsKept() }),
+    ]
+
+    /// No arguments: every test, one after another. `--list`: their names. A name: that test only.
     @MainActor
     static func main() {
+        let args = Array(CommandLine.arguments.dropFirst())
+        if args == ["--list"] { tests.forEach { print($0.name) }; return }
         defer { try? FileManager.default.removeItem(at: root) }
-        availableFilesystemCapacityIsSampled()
-        stallsAreRecordedWithTheirBreadcrumbs()
-        aHangIsWrittenWhileItLastsWithItsStack()
-        aSessionThatNeverQuitIsAbnormalNextLaunch()
-        aSecondCraWritesNothing()
-        recordingOffStopsSamplingAndWriting()
-        theFacadeWaitsForTheRecorderAndTimesWork()
-        aSlowLaunchIsAStallButNotAFreeze()
-        workAcrossATimerBoundaryIsOnePass()
-        theFirstSlowPassGetsAStack()
-        theObserversCostIsCPUNotWaiting()
+        let picked = args.isEmpty ? tests : tests.filter { args.contains($0.name) }
+        guard !picked.isEmpty else { FileHandle.standardError.write(Data("FAIL: no test named \(args)\n".utf8)); exit(1) }
+        picked.forEach { $0.run() }
         print("Perf recorder: \(checks) checks passed")
     }
 
@@ -141,7 +154,7 @@ enum PerfTests {
         // lasts until the stack is in the file, however long `sample` takes to attach (a CI runner
         // is slower than a desk Mac).
         DispatchQueue.main.async {
-            busyMainThreadForPerfTest(atLeast: 1, limit: 15) {
+            busyMainThreadForPerfTest(atLeast: 1, limit: 60) {
                 files.hangFiles().first.flatMap { files.read(PerfHang.self, from: $0) }.map { $0.stackNote != "sampling" } ?? false
             }
             seenDuring = !files.hangFiles().isEmpty
@@ -307,7 +320,7 @@ enum PerfTests {
         spin(0.3)
         DispatchQueue.main.async {
             Perf.mark("slow-test")
-            busyMainThreadForPerfTest(atLeast: 0.8, limit: 15) { PerfRecorder.shared?.slowPass.map { $0.stackNote != "sampling" } ?? false }
+            busyMainThreadForPerfTest(atLeast: 0.8, limit: 60) { PerfRecorder.shared?.slowPass.map { $0.stackNote != "sampling" } ?? false }
         }
         spin(0.5)
         let slow = report()?.mainThread.slowPass
@@ -352,6 +365,58 @@ enum PerfTests {
         let perCallback = Double(d.observerNs) / Double(max(d.callbacks, 1))
         expect(d.callbacks >= 512, "the loop turned often enough to time some callbacks (\(d.callbacks))")
         expect(perCallback < 100_000, "a callback costs its CPU, not the 2 ms it waited (\(Int(perCallback)) ns each)")
+    }
+
+    // promise: crash-watchdog-cpu-clock-back
+    /// 0.1.59 trapped on the watchdog thread after weeks of running: the thread's CPU clock read a little lower than it
+    /// had a moment before, the cost of a look (end minus start) wrapped around to nearly 2^64, and adding the wakeup's
+    /// 2 µs to it overflowed. Here the clock steps back 1 µs at every other read: the watchdog keeps looking, and a
+    /// look that went back costs nothing, not 2^64.
+    @MainActor static func aThreadClockThatStepsBackIsNoCost() {
+        final class Clock: @unchecked Sendable {
+            let lock = NSLock()
+            var reads = 0
+            var at: UInt64 = 5_000_000_000
+            func read() -> UInt64 {
+                lock.lock(); defer { lock.unlock() }
+                reads += 1
+                at = reads % 2 == 0 ? at - 1_000 : at + 3_000
+                return at
+            }
+        }
+        let clock = Clock()
+        var looks = 0
+        let observer = MainLoopObserver(stallMs: 60_000, slowMs: 60_000, hangMs: 60_000,
+                                        onStall: { _, _, _ in }, onSlow: { _, _, _ in }, onHang: { _, _, _ in },
+                                        onWatch: { looks += 1 }, cpuClock: clock.read)
+        observer.start()
+        let limit = Date().addingTimeInterval(10)
+        while looks < 4, Date() < limit { spin(0.1) }
+        observer.stop()
+        let d = observer.drain()
+        expect(looks >= 4, "the watchdog kept looking (\(looks) looks)")
+        expect(d.watchdogNs < 1_000_000, "a look whose clock went back cost nothing, not 2^64 (\(d.watchdogNs) ns)")
+    }
+
+    /// A line noted before CraLog.startSession opens cra.log (AppIconManager.applyAtLaunch takes a leftover Finder icon
+    /// off before then, #724) is written once the log opens, after the session's first line, not dropped. The Nightly's
+    /// app-icon-signature never saw "taken off the app" on GitHub's slower Mac (9 Dec 2026).
+    static func aNoteBeforeTheLogOpensIsKept() {
+        let folder = root.appendingPathComponent("log")
+        setenv("CRA_DATA_DIR", folder.path, 1)
+        // Never the real data folder: a test that ran before in this process may have fixed it already.
+        guard AppPaths.supportDir.path.hasPrefix(DataFolderPath.resolved(root).path) else {
+            expect(false, "AppPaths is the test's folder, not \(AppPaths.supportDir.path)"); return
+        }
+        CraLog.note("early: before the log opens")
+        CraLog.startSession(owner: true)
+        CraLog.note("later: after it opens")
+        CraLog.flush()
+        let lines = ((try? String(contentsOf: CraLog.file, encoding: .utf8)) ?? "").split(separator: "\n").map { String($0.dropFirst(24)) }
+        expect(lines.first?.contains("starts, pid") == true, "the session's first line comes first (\(lines))")
+        expect(lines.contains("early: before the log opens"), "the line noted before the log opened is in it (\(lines))")
+        expect(lines.firstIndex(of: "early: before the log opens") ?? .max < lines.firstIndex(of: "later: after it opens") ?? .max,
+               "in the order they were noted (\(lines))")
     }
 
     private static func expect(_ condition: @autoclosure () -> Bool, _ message: String) {

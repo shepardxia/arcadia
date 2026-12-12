@@ -14,9 +14,12 @@ public struct Boost: Codable, Equatable, Identifiable, Sendable {
     /// The tint: hue 0–1 round the wheel, strength 0–1 out from the middle (0: no tint).
     public var hue: Double
     public var strength: Double
+    /// The small handle's place, in turns clockwise from the big one: the hue dark pixels take.
+    /// Arc's `secondaryHueOffset`, an eighth of a turn until that handle is moved (#478).
+    public var darkHue: Double
     /// Signed turns from the primary hue to the small handle. Older Boosts use the 45° default.
     public var secondaryHueOffset: Double?
-    public var accentOffset: Double { secondaryHueOffset ?? BoostWheel.accentOffset }
+    public var accentOffset: Double { secondaryHueOffset ?? darkHue }
     public var invert: Bool
     public var contrast: Double
     public var brightness: Double
@@ -48,10 +51,38 @@ public struct Boost: Codable, Equatable, Identifiable, Sendable {
         self.host = Self.siteHost(host)
         self.name = name
         enabled = true
-        hue = 0; strength = 0; invert = false
+        hue = 0; strength = 0; darkHue = BoostWheel.accentOffset; invert = false
         contrast = 50; brightness = 50; saturation = 50
         font = nil; textScale = 1; textCase = .none
         zapped = []; css = ""; js = ""
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, host, name, enabled, hue, strength, darkHue, invert, contrast, brightness, saturation,
+             font, textScale, textCase, zapped, css, js, secondaryHueOffset
+    }
+
+    /// Boosts saved before the small handle was movable have no `darkHue`: they keep Arc's eighth turn.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        host = try c.decode(String.self, forKey: .host)
+        name = try c.decode(String.self, forKey: .name)
+        enabled = try c.decode(Bool.self, forKey: .enabled)
+        hue = try c.decode(Double.self, forKey: .hue)
+        strength = try c.decode(Double.self, forKey: .strength)
+        darkHue = try c.decodeIfPresent(Double.self, forKey: .darkHue) ?? BoostWheel.accentOffset
+        secondaryHueOffset = try c.decodeIfPresent(Double.self, forKey: .secondaryHueOffset)
+        invert = try c.decode(Bool.self, forKey: .invert)
+        contrast = try c.decode(Double.self, forKey: .contrast)
+        brightness = try c.decode(Double.self, forKey: .brightness)
+        saturation = try c.decode(Double.self, forKey: .saturation)
+        font = try c.decodeIfPresent(Int.self, forKey: .font)
+        textScale = try c.decode(Double.self, forKey: .textScale)
+        textCase = try c.decode(TextCase.self, forKey: .textCase)
+        zapped = try c.decode([String].self, forKey: .zapped)
+        css = try c.decode(String.self, forKey: .css)
+        js = try c.decode(String.self, forKey: .js)
     }
 
     /// The order of the 20 font options in Arc 1.174's picker.
@@ -91,7 +122,9 @@ public struct Boost: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// Whether the editor's colour controls are at the site's own colours.
-    public var colorsUntouched: Bool { strength == 0 && !invert && contrast == 50 && brightness == 50 && saturation == 50 }
+    public var colorsUntouched: Bool {
+        strength == 0 && darkHue == BoostWheel.accentOffset && !invert && contrast == 50 && brightness == 50 && saturation == 50
+    }
 
     /// The stylesheet the page gets.
     public var stylesheet: String { stylesheet(engineTints: false) }
@@ -102,6 +135,14 @@ public struct Boost: Codable, Equatable, Identifiable, Sendable {
     /// handle's hue when light and the small one's (an eighth of a turn on) when dark, with the saturation the
     /// handle adds plus half its own. So every saturated colour of one lightness becomes the same colour.
     /// Cra's Chromium engine draws every colour of the page but its images through it. nil without a tint.
+    /// Whether the page's engine draws the tint (`tint`) around the page's images, so the stylesheet leaves it out
+    /// (`stylesheet(engineTints:)`): only Cra's Chromium engine does (#602). A WebKit page (DRM sites) keeps the
+    /// stylesheet's filter, images included: WebKit has no colour filter that spares pictures (#1016), and so does a
+    /// CEF build.
+    public static func engineDrawsTint(chromiumEngine: Bool, webKitPage: Bool) -> Bool {
+        chromiumEngine && !webKitPage
+    }
+
     public var tint: Colorize? {
         guard strength > 0 else { return nil }
         let added = 0.5 * pow(min(1, strength), 1.2)

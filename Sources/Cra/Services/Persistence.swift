@@ -12,6 +12,18 @@ enum ProfileCleanup {
     /// Told each folder name removed (WebKit's data for that profile goes too).
     nonisolated(unsafe) static var removed: ((String) -> Void)?
 
+    /// The Chromium folder's contents, for a caller that picks folders to remove().
+    static var chromiumFolders: [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: AppPaths.chromiumCache.path)) ?? []
+    }
+
+    /// Removes these folders of the Chromium folder now. Call before Chromium initializes.
+    static func remove(_ names: [String]) {
+        for name in names {
+            try? FileManager.default.removeItem(at: AppPaths.chromiumCache.appendingPathComponent(name, isDirectory: true))
+        }
+    }
+
     /// Call before Chromium initializes.
     static func run() {
         let names = file.load(or: { [] })
@@ -34,7 +46,9 @@ enum AppPaths {
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent(folder, isDirectory: true)
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        return base
+        // Through any symbolic link, as Chromium names its user data folder: a folder moved to another disk with a
+        // link left in its place made every profile but Default fail to load (#906).
+        return DataFolderPath.resolved(base)
     }()
     static var chromiumCache: URL { supportDir.appendingPathComponent("Chromium", isDirectory: true) }
     static var favicons: URL {
@@ -50,6 +64,10 @@ enum AppPaths {
 /// main thread, which is also Chromium's UI thread: encoding a 2000-entry archive.json
 /// took ~30 ms there, two to four dropped frames after every tab switch.
 private let persistenceQueue = DispatchQueue(label: "dk.kildahl.cra.persistence", qos: .utility)
+
+/// Returns once every write already running or queued to run now has finished (a save still waiting out its delay is
+/// not one). StoreTests calls it before it empties the data folder between tests.
+func waitForPersistenceWrites() { persistenceQueue.sync {} }
 
 /// One JSON file, loaded once, saved with a short debounce. Writes are atomic
 /// and the previous version is kept as `<name>.bak`, which is what Arc does
@@ -104,6 +122,30 @@ final class JSONStore<T: Codable> {
         return persistenceQueue.sync { write(value) }
     }
 
+    /// Writes a save still waiting out its delay now, after any write in flight, as saveNow does: a test that reads the
+    /// file next, as a relaunch would, waits for nothing.
+    func flush() {
+        guard let item = pending else { return }
+        pending = nil
+        // On the queue the timer can't run it in between, and cancelled it never runs again.
+        persistenceQueue.sync {
+            item.perform()
+            item.cancel()
+        }
+    }
+
+    /// Writes `data` over the file at `url` atomically, the copy it replaces kept as `<name>.bak`. Every save does,
+    /// and sync when it writes an easel's file.
+    static func replace(_ url: URL, with data: Data) throws {
+        let fm = FileManager.default
+        let bak = url.appendingPathExtension("bak")
+        if fm.fileExists(atPath: url.path) {
+            try? fm.removeItem(at: bak)
+            try? fm.copyItem(at: url, to: bak)
+        }
+        try data.write(to: url, options: .atomic)
+    }
+
     func remove() {
         pending?.cancel()
         pending = nil
@@ -122,14 +164,8 @@ final class JSONStore<T: Codable> {
             CraLog.fault("\(url.lastPathComponent) not saved, encoding failed: \(error)")
             return false
         }
-        let fm = FileManager.default
-        let bak = url.appendingPathExtension("bak")
-        if fm.fileExists(atPath: url.path) {
-            try? fm.removeItem(at: bak)
-            try? fm.copyItem(at: url, to: bak)
-        }
         do {
-            try data.write(to: url, options: .atomic)
+            try Self.replace(url, with: data)
             Perf.count(.fileSaved, url.lastPathComponent)
             return true
         } catch {

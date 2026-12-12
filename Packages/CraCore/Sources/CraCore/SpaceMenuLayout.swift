@@ -6,10 +6,10 @@ import Foundation
 /// "Share Space…" is left out: it publishes the space through Arc's servers.
 public enum SpaceMenuLayout {
     public enum Item: Equatable, Sendable {
-        case changeIcon, rename, editTheme, setProfile
+        case changeIcon, rename, editTheme, setProfile, searchEngine
         case newFolder, liveFolders
         case export
-        case manageSpaces, hideSpaceHeader
+        case manageSpaces, hideSpaceHeader, showSpaceHeader
         case delete
     }
 
@@ -23,15 +23,19 @@ public enum SpaceMenuLayout {
     /// profile to set (its pages all load in one off-the-record context), no Live Folders, no
     /// Export (its tabs never move into a saved space) and none of what the window's Spaces menu
     /// turns off there: Manage Spaces…, Hide Space Header, Delete Space.
-    public static func sections(spaceCount: Int, incognito: Bool = false) -> [[Item]] {
-        if incognito { return [[.changeIcon, .rename, .editTheme], [.newFolder]] }
+    public static func sections(spaceCount: Int, incognito: Bool = false, headerHidden: Bool = false,
+                                from origin: Origin = .header) -> [[Item]] {
+        if incognito { return [[.changeIcon, .rename, .editTheme, .searchEngine], [.newFolder]] }
+        let look: [Item] = [.changeIcon, .rename, .editTheme, .setProfile, .searchEngine]
+        var spaces: [Item] = origin == .library ? [] : [.manageSpaces]
+        if headerHidden { spaces.append(.showSpaceHeader) } else if spaceCount == 1 { spaces.append(.hideSpaceHeader) }
         return [
-            [.changeIcon, .rename, .editTheme, .setProfile],
+            headerHidden && origin == .header ? look.filter { $0 != .changeIcon } : look,
             [.newFolder, .liveFolders],
             [.export],
-            spaceCount == 1 ? [.manageSpaces, .hideSpaceHeader] : [.manageSpaces],
+            spaces,
             [.delete],
-        ]
+        ].filter { !$0.isEmpty }
     }
 
     /// Whether choosing `item` opens the space first. From the dock on a space that isn't open,

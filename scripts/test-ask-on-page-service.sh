@@ -10,25 +10,25 @@ C=Packages/CraCore/Sources/CraCore
 python3 - "$TEST_DIR/SelectionWindow+Production.swift" <<'PYCODE'
 from pathlib import Path
 import sys
-source = Path("Sources/Cra/UI/Windows/MainWindowController.swift").read_text()
+source = "".join(Path(f"Sources/Cra/UI/Windows/MainWindowController{part}.swift").read_text() for part in ("", "+PageWindows"))
 def between(start, end):
     begin = source.index(start)
     return source[begin:source.index(end, begin)]
 callback = between("        overlay.onFindQueryChange = { [weak self] query in", "        browsers.windowID = session.id")
 methods = [between("    func useSelectionForFind() {", "    /// Arc's (and Chrome's) Edit ▸ Find ▸ Jump to Selection"),
            between("    func showFindBar(focus: Bool = true) {", "    func hideFindBar() {"),
-           between("    private func find(_ q: String, forward: Bool) {", "    /// Ask on Page or the plain find bar"),
-           between("    private func findPanelFrame(page: NSRect) -> NSRect {", "    /// Attaches the visible tabs").replace("private func findPanelFrame", "func measuredFindPanelFrame")]
+           between("    func find(_ q: String, forward: Bool) {", "    /// Ask on Page or the plain find bar"),
+           between("    func findPanelFrame(page: NSRect) -> NSRect {", "    /// Attaches the visible tabs").replace("func findPanelFrame", "func measuredFindPanelFrame")]
 Path(sys.argv[1]).write_text("import AppKit\n\n@MainActor extension SelectionWindow {\n"
     + "    func wireProductionQueryCallback() {\n" + callback + "    }\n" + "\n".join(methods) + "}\n")
 PYCODE
 ln -s "$PWD/resources/fonts" "$TEST_DIR/fonts"
 xcrun swiftc -swift-version 5 -parse-as-library ${CRA_TEST_SWIFTC_FLAGS:-} \
-  "$C/SpaceTheme.swift" "$C/AskOnPage.swift" "$C/AskOnPagePrompt.swift" "$C/ObserveChanges.swift" "$C/FindBarPlacement.swift" \
+  "${CRACORE[@]}" \
   Sources/Cra/Services/AskOnPageService.swift Sources/Cra/Services/Scheduler.swift \
-  Sources/Cra/UI/AskOnPageCard.swift Sources/Cra/UI/Overlays.swift Sources/Cra/UI/BundledSymbolFont.swift Sources/Cra/UI/AppKitControls.swift "$C/FirstClick.swift" "$C/LinkPreview.swift" "$C/KeyChord.swift" \
-  Tests/Support/ManualScheduler.swift Tests/AskOnPageSupport/BrowserServices.swift Tests/AskOnPageSupport/AppServices.swift Tests/AskOnPageSupport/CardServices.swift \
-  "$TEST_DIR/SelectionWindow+Production.swift" Tests/AskOnPageSelectionTests.swift \
+  Sources/Cra/UI/AskOnPageCard.swift Sources/Cra/UI/Overlays.swift Sources/Cra/UI/BundledSymbolFont.swift Sources/Cra/UI/AppKitControls.swift \
+  Tests/Support/ManualScheduler.swift Sources/Cra/Services/AskOnPagePageSource.swift Tests/AskOnPageSupport/BrowserServices.swift Tests/AskOnPageSupport/AppServices.swift Tests/AskOnPageSupport/CardServices.swift \
+  "$TEST_DIR/SelectionWindow+Production.swift" Tests/AskOnPageSelectionTests.swift Tests/FindBarButtonHarnessTests.swift \
   Tests/AskOnPageControllerTests.swift Tests/AskOnPageServiceTests.swift -o "$TEST_DIR/ask-service-tests"
 "$TEST_DIR/ask-service-tests" "$@"
 [ -z "${CRA_TEST_KEEP:-}" ] || cp "$TEST_DIR/ask-service-tests" "$CRA_TEST_KEEP/"

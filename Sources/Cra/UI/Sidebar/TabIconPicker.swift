@@ -10,19 +10,31 @@ enum TabIconPicker {
     private(set) static weak var shown: NSPopover?
 
     static func show(for id: UUID, store: SidebarStore, favicons: FaviconCache, anchor: NSView, rect: NSRect) {
-        guard store.item(id)?.tab != nil, let content = anchor.window?.contentView else { return }
+        guard let item = store.item(id), let content = anchor.window?.contentView,
+              item.tab != nil || GroupIcon.picksLikeATab(item, item: { store.item($0) }, cards: store.settings.folderCards,
+                                                                      siteIcons: store.settings.siteIconsOnFolders)
+        else { return }
         let popover = NSPopover()
         popover.behavior = .transient
         let set: (SpaceIcon) -> Void = { [weak popover] icon in
             apply(icon, to: id, store: store, favicons: favicons)
             popover?.performClose(nil)
         }
+        let look: GroupLookPicker? = item.isFolder ? GroupLookPicker(
+            look: item.groupShowsFolder == true ? .folder : item.groupIconKey == nil ? .logo : nil
+        ) { [weak popover] choice in
+            choose(choice, for: id, store: store, favicons: favicons)
+            popover?.performClose(nil)
+        } : nil
         let picker = SpaceIconPicker(current: "", currentSymbol: nil,
                                      onPick: { set(.emoji($0)) }, onPickSymbol: { set(.symbol($0)) },
-                                     onRemove: { set(.none) })
+                                     onRemove: { set(.none) },
+                                     suggested: item.isFolder ? FolderIconSuggestionService.shared.suggestions(for: id, store: store) : nil,
+                                     footer: look.map { AnyView($0) })
         let host = NSHostingController(rootView: picker)
         host.sizingOptions = []
-        host.preferredContentSize = NSSize(width: 272, height: 272)
+        host.preferredContentSize = NSSize(width: SpaceIconPicker.size.width,
+                                           height: SpaceIconPicker.size.height + (look == nil ? 0 : SpaceIconPicker.footerHeight))
         popover.contentViewController = host
         popover.contentSize = host.preferredContentSize
         // Arc hangs it under the tile or the icon, its arrow pointing up at it.
@@ -30,9 +42,15 @@ enum TabIconPicker {
         shown = popover
     }
 
-    /// A pick: the tab's custom icon, the one it had before thrown away.
+    /// A pick: the tab's custom icon, or the group's, the one it had before thrown away.
     static func apply(_ icon: SpaceIcon, to id: UUID, store: SidebarStore, favicons: FaviconCache) {
-        let old = store.item(id)?.tab?.customIconKey
+        guard let item = store.item(id) else { return }
+        if item.isFolder {
+            if case .none = icon { return choose(.logo, for: id, store: store, favicons: favicons) }
+            guard let key = favicons.importCustomIcon(icon) else { NSSound.beep(); return }
+            return choose(.picked(key), for: id, store: store, favicons: favicons)
+        }
+        let old = item.tab?.customIconKey
         if case .none = icon {
             store.setCustomIcon(nil, for: id)
         } else {
@@ -40,6 +58,33 @@ enum TabIconPicker {
             store.setCustomIcon(key, for: id)
         }
         if let old, !store.usesCustomIcon(old) { favicons.removeCustomIcon(old) }
+    }
+
+    /// A group's pick (GroupIcon.Choice), the icon it replaces thrown away.
+    static func choose(_ choice: GroupIcon.Choice, for id: UUID, store: SidebarStore, favicons: FaviconCache) {
+        if let dropped = store.chooseGroupIcon(choice, for: id) { favicons.removeCustomIcon(dropped) }
+    }
+}
+
+/// Tab's Logo | Folder under a group's picker on cards (#1426): its first tab's logo, the icon it starts with, or Arc's
+/// folder that opens and closes. Neither is on while an icon picked shows.
+private struct GroupLookPicker: View {
+    enum Look: Hashable { case logo, folder }
+    @State var look: Look?
+    let onPick: (GroupIcon.Choice) -> Void
+
+    var body: some View {
+        Picker("", selection: $look) {
+            Text("Tab's Logo").tag(Look?.some(.logo))
+            Text("Folder").tag(Look?.some(.folder))
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 220)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: look) { _, picked in
+            if let picked { onPick(picked == .folder ? .folder : .logo) }
+        }
     }
 }
 

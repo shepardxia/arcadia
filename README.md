@@ -21,9 +21,6 @@ See the [development guide](docs/development.md) for build options and the [test
 
 On first launch, or later from Arcadia ▸ Import from Arc / Dia / Yab / Ardia / Phi / Dia / Chrome / Brave / Edge / Opera / Vivaldi / Chromium / Helium / Zen / Firefox / Safari. 
 
-Spaces with the same name merge, tabs that are already there are skipped, and every
-step can be skipped.
-
 ## Keyboard
 
 Arcadia uses Arc's defaults, and every one can be changed in Settings ▸ Shortcuts. 

@@ -18,34 +18,6 @@ open build/Arcadia.app
 See the [development guide](docs/development.md) for build options and the [testing guide](docs/testing.md) for checks.
 The iPhone app lives in [iOS/](iOS/).
 
-## Coming from Arc
-
-| Arc feature | Arcadia |
-|---|:---:|
-| Spaces | ✅ |
-| Pinned tabs | ✅ |
-| Today tabs and auto-archive | ✅ |
-| Favorites | ✅ |
-| Folders | ✅ |
-| Command bar | ✅ |
-| Little Arc | ✅ |
-| Split View | ✅ |
-| Picture in Picture | ✅ |
-| Developer Mode | ✅ |
-| Library | ✅ Media, Downloads, Easels, Spaces, Boosts and Archive; screenshots you take show up by themselves in the Library button's downloads list, ready to drag onto a page |
-| Air Traffic Control | ✅ |
-| Live folders | ✅ |
-| Profiles | ✅ |
-| Private windows | ✅ |
-| Arc's keyboard shortcuts | ✅ |
-| Import from Arc | ✅ |
-| Easels | ✅ |
-| Boosts | ✅ |
-| Peek | ✅ |
-| Netflix, Disney+, Spotify and other DRM streaming | ✅ In Safari's engine with Apple's FairPlay; Disney+ and Prime Video [confirmed playing signed in](docs/protected-media.md#confirmed-playing). Not only a fixed list: [any site whose Widevine fails](docs/protected-media.md#widevine-that-fails) moves to Safari's engine by itself, signed in |
-| Notes | Left out: Arc itself no longer makes new Notes |
-| Arc Max | Ask on Page, Instant Links, Tidy Tabs, Tidy Tab Titles, Tidy Downloads and 5-Second Previews, on the Mac's Apple Intelligence; only Instant Links' search queries leave the Mac, to the search engine |
-
 ## Import
 
 On first launch, or later from Arcadia ▸ Import from Arc or Dia…, Arcadia brings over:

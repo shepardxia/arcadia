@@ -6,14 +6,16 @@
 
 <p align="center">A macOS browser.</p>
 
-## Build and open Arcadia
+## Install from source
 
-On a Mac with Xcode 16 or newer, run these commands from this checkout. The first build downloads the pinned Chromium engine.
+On a Mac with Xcode 16 or newer, run these commands from the repository root. The first command downloads the pinned Chromium engine on the first build, builds Arcadia, and copies the app to `/Applications`. The second opens the installed app.
 
 ```sh
-scripts/build.sh debug
-open build/Arcadia.app
+CRA_INSTALL_DIR=/Applications scripts/build.sh debug
+open /Applications/Arcadia.app
 ```
+
+To run Arcadia directly from the checkout, run `scripts/build.sh debug` followed by `open build/Arcadia.app`.
 
 See the [development guide](docs/development.md) for build options and the [testing guide](docs/testing.md) for checks.
 

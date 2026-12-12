@@ -368,6 +368,23 @@ sign_wait() {
 }
 FW="$APP/Contents/Frameworks/$FW_NAME.framework"
 SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+if [ "$REUSE_FW" = 0 ]; then
+  # The slash: Chrome's framework is versioned, Libraries is a symlink to Versions/<version>/Libraries, and find
+  # doesn't descend a symlinked start point (CEF's flat framework had a real folder).
+  while IFS= read -r -d '' lib; do sign_bg "$lib"; done < <(find "$FW/Libraries/" -name '*.dylib' -print0 2>/dev/null)
+  if [ "$ENGINE" = chromium ]; then
+    # Chrome's helpers and tools inside the framework, before the framework itself.
+    for h in "$FW"/Versions/Current/Helpers/*; do
+      case "$h" in
+        *.app) sign_bg "$h" "$ROOT/resources/CraHelper.entitlements" ;;  # pages, GPU, utilities: JIT and devices
+        *) sign_bg "$h" ;;                                               # crashpad handler, app-mode loader
+      esac
+    done
+  fi
+fi
+
+sign_wait
+if [ "$REUSE_FW" = 0 ]; then sign "$FW"; fi
 sign "$SPARKLE/Versions/B/Autoupdate"
 sign "$SPARKLE/Versions/B/Updater.app"
 sign "$SPARKLE"

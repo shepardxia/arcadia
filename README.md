@@ -32,4 +32,4 @@ Arcadia has no account sync. Spaces, tabs and the archive are plain JSON in
 
 ## Credits and license
 
-Arcadia is based on [Cra](https://github.com/VictorKildahl/cra) by Victor Kildahl. See the [MIT license](LICENSE).
+Arcadia is based on [Cra](https://github.com/VictorKildahl/cra) by Victor Kildahl. 

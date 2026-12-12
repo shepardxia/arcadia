@@ -55,12 +55,18 @@ public enum ContainerKind: Codable, Equatable, Hashable {
 
 public struct TabData: Codable, Equatable {
     /// Where the tab currently is. Restored on relaunch.
-    public var url: String
+    public var url: String {
+        didSet { if url != oldValue { pageHeading = nil } }
+    }
     /// The "home" of the tab. For pinned tabs this is what reset returns to;
     /// for today tabs it is just the URL the tab was created with.
     public var savedURL: String
     /// Last known page title.
-    public var savedTitle: String
+    public var savedTitle: String {
+        didSet { if savedTitle != oldValue { pageHeading = nil } }
+    }
+    /// A page-specific label when the document title is empty or only names the site.
+    public var pageHeading: String?
     public var muted: Bool = false
     public var timeLastActiveAt: Date?
     public var activeTabBeforeCreationID: UUID?
@@ -131,6 +137,7 @@ public struct TabData: Codable, Equatable {
 /// Arc's SidebarSplitViewData: a split is a sidebar item whose children are
 /// the pane tabs (in pane order). Widths are stored as factors per child.
 public struct SplitData: Codable, Equatable {
+    public var arrangement: SplitArrangement?
     public var widthFactors: [UUID: Double] = [:]
     public var orientation: SplitOrientation = .horizontal
     /// The pane that has keyboard focus (Arc: focusItemID).
@@ -153,6 +160,7 @@ public struct SplitData: Codable, Equatable {
     public init() {}
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        arrangement = try? c.decode(SplitArrangement.self, forKey: .arrangement)
         widthFactors = try c.decodeIfPresent([UUID: Double].self, forKey: .widthFactors) ?? [:]
         orientation = try c.decodeIfPresent(SplitOrientation.self, forKey: .orientation) ?? .horizontal
         focusTabID = try c.decodeIfPresent(UUID.self, forKey: .focusTabID)
@@ -280,6 +288,7 @@ public struct SidebarItem: Identifiable, Codable, Equatable {
         if let t = title, !t.isEmpty { return t }
         if let tab {
             if isEmptyTab { return "New Tab" }
+            if let heading = tab.pageHeading { return heading }
             if !tab.savedTitle.isEmpty { return tab.savedTitle }
             if let host = URL(string: tab.url)?.host { return host }
             return tab.url
@@ -479,7 +488,7 @@ public struct ArchivedItem: Codable, Identifiable, Equatable {
 }
 
 /// Arc offers 12 hours to 30 days; 90 and 180 days are Cra's (#278).
-public enum AutoArchiveThreshold: String, Codable, CaseIterable, Identifiable {
+public enum AutoArchiveThreshold: String, Codable, CaseIterable, Identifiable, Sendable {
     case twelveHours, twentyFourHours, sevenDays, thirtyDays, ninetyDays, oneHundredEightyDays
     public var id: String { rawValue }
     public var seconds: TimeInterval {
@@ -650,8 +659,7 @@ public struct AppSettings: Codable, Equatable {
     /// item leaves the page in front and the tab loading behind it (GitHub #276). A new key: #183's
     /// openLinksInBackground was off (switch) in every settings.json that never turned it on.
     public var openLinksInForeground: Bool = false
-    /// Cra's own, not in Arc (GitHub #498), off by default: a split holds up to eight panes instead of
-    /// Arc's four (`SplitPaneLimit`).
+    /// Allow any number of panes in one split. Older profiles keep their choice for this setting.
     public var splitMorePanes: Bool = false
     /// Cra's own, not in Arc (GitHub #498), off by default: a link middle-clicked in a split's pane opens
     /// as a new pane beside it instead of a tab behind the page (`LinkSplitClick.middleClickAddsPane`).
@@ -850,8 +858,16 @@ public struct AppSettings: Codable, Equatable {
     /// on a link generates a summary of the webpage using the Mac's Apple Intelligence model.
     /// Off by default, like Arc Max.
     public var fiveSecondPreviews: Bool = false
-    /// Arc Max's Ask on Page (askOnPageEnabled): ⌘F's bar finds or asks the Mac's Apple Intelligence
-    /// model a question about the page. Off by default, like Arc Max.
+    /// The five Max features that run on the local model. Command search belongs to its browser profile.
+    public mutating func setLocalMaxFeatures(_ on: Bool) {
+        tidyTabs = on
+        instantLinks = on
+        fiveSecondPreviews = on
+        tidyTabTitles = on
+        tidyDownloads = on
+    }
+
+    /// Retained for older data that recorded the Ask on Page setting.
     public var askOnPage: Bool = false
     public var enableFutureMaxFeatures = false
     public var chatGPTSearches: [String: ChatGPTSearchRecord] = [:]
@@ -1345,6 +1361,7 @@ extension TabData {
         url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
         savedURL = try c.decodeIfPresent(String.self, forKey: .savedURL) ?? url
         savedTitle = try c.decodeIfPresent(String.self, forKey: .savedTitle) ?? ""
+        pageHeading = try c.decodeIfPresent(String.self, forKey: .pageHeading)
         muted = try c.decodeIfPresent(Bool.self, forKey: .muted) ?? false
         timeLastActiveAt = try c.decodeIfPresent(Date.self, forKey: .timeLastActiveAt)
         activeTabBeforeCreationID = try c.decodeIfPresent(UUID.self, forKey: .activeTabBeforeCreationID)

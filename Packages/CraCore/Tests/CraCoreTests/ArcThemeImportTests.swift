@@ -549,6 +549,11 @@ struct SpaceThemeAppearanceTests {
             shown.background = nil
             #expect(shown.backdrop == savedStops, "the default from an older sidebar has the same stops")
             imported.background = nil
+            // This older import fixture predates the saved dark focus color. New
+            // spaces also carry the measured focus used by the native controls.
+            let focus = shown.savedPalette?.dark.removeValue(forKey: "focus")
+            #expect(focus == SpaceThemeBackdrop.Stop(red: 0.29355120104795457, green: 0.3287110073936531,
+                                                     blue: 1.020843362739169, alpha: 0.8075))
             #expect(shown == imported)
         }
     }

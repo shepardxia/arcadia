@@ -1,8 +1,4 @@
 import Foundation
-import CoreGraphics
-#if canImport(AppKit)
-import AppKit
-#endif
 
 /// Arc's Settings ▸ Advanced "Allow websites to get your theme data": pages get the space's
 /// semantic palette as CSS variables (`--arc-palette-title` … `--arc-palette-minContrastColor`, names
@@ -79,19 +75,7 @@ public enum ArcThemeData {
         let shown = theme.resolved(systemDark: dark)
         let background = shown.backdrop
         func css(_ stop: SpaceThemeBackdrop.Stop) -> String {
-            #if canImport(AppKit)
-            let color = NSColor(red: stop.red, green: stop.green, blue: stop.blue, alpha: stop.alpha)
-            if let p3 = color.usingColorSpace(.displayP3) {
-                return Color(RGB(p3.redComponent, p3.greenComponent, p3.blueComponent), p3.alphaComponent).css
-            }
-            #else
-            let color = CGColor(srgbRed: stop.red, green: stop.green, blue: stop.blue, alpha: stop.alpha)
-            if let space = CGColorSpace(name: CGColorSpace.displayP3),
-               let c = color.converted(to: space, intent: .defaultIntent, options: nil)?.components, c.count == 4 {
-                return Color(RGB(c[0], c[1], c[2]), c[3]).css
-            }
-            #endif
-            return Color(RGB(stop.red, stop.green, stop.blue), stop.alpha).css
+            Color(SpaceColorWheel.displayP3(stop.rgb), stop.alpha).css
         }
         // Arc exports the Display P3 channel bytes in the page's hex strings.
         var properties = palette(theme: shown, dark: dark).map { name, color in

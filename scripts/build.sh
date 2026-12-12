@@ -1,13 +1,15 @@
 #!/bin/bash
-# Builds Cra.app into build/Cra.app.
+# Builds Arcadia.app into build/Arcadia.app.
 #   scripts/build.sh            release build, ad-hoc signed
 #   scripts/build.sh debug      debug build
+#   git config --local arcadia.signingIdentity <certificate SHA-1>
+#                               reuse a local signer for subsequent dev builds
 #   CRA_SIGN_IDENTITY="Developer ID Application: …" scripts/build.sh
 #                               distributable build (see docs/release.md)
 #   CRA_PROVISIONING_PROFILE=<path> (with CRA_SIGN_IDENTITY)
 #                               adds the passkey entitlements the profile grants
 #   CRA_INSTALL_DIR=<dir> scripts/build.sh
-#                               also copies the app to <dir>/Cra.app
+#                               also copies the app to <dir>/Arcadia.app
 #   CRA_ARCH=x86_64 scripts/build.sh
 #                               builds for the other CPU (arm64 or x86_64) into
 #                               build/<arch>/Cra.app, with that CPU's engine in
@@ -20,8 +22,8 @@
 #                               builds on CEF (vendor/cef, scripts/fetch-cef.sh), as before the switch
 #   CRA_ENGINE_TEST=1           a test app of its own (dk.kildahl.cra.engine, executable CraEngine,
 #                               build/engine/Cra.app) that never meets an installed Cra
-# Dev builds are version 0.0.0-dev and stay unregistered with LaunchServices, so
-# opening Cra (or a cra:// link) always picks the installed release.
+# The native Arcadia build is the daily browser. Register its finished bundle
+# with LaunchServices so macOS can offer it in the default-browser picker.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -99,7 +101,7 @@ if [ "$EXE" = CraEngine ]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dk.kildahl.cra.engine" -c "Set :CFBundleExecutable $EXE" "$APP/Contents/Info.plist"
 fi
 echo -n "APPL????" > "$APP/Contents/PkgInfo"
-[ -f resources/AppIcon.icns ] && cp resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+scripts/stage-app-icon.sh "$APP/Contents/Resources"
 # The AppleScript dictionary (Arc's, same terms and codes: Info.plist OSAScriptingDefinition).
 cp Packages/CraCore/Sources/CraCore/Resources/SFSymbolEmojiLookupTable.json "$APP/Contents/Resources/"
 cp resources/Cra.sdef resources/TopDomains.json resources/RegistrySuffixes.txt "$APP/Contents/Resources/"
@@ -154,7 +156,7 @@ if [ "${CRA_RELEASE:-}" != 1 ] && [ "${CRA_SIGN_IDENTITY:--}" = - ] && [ -d "$AR
     mkdir -p "$APP/Contents/Resources/brand/settings"
     cp "$ARC_SMILE" "$APP/Contents/Resources/brand/settings/"
   fi
-  swift scripts/stage-arc-icons.swift "$ARC_REFERENCE" "$APP/Contents/Resources" "$STAGE/Arc.iconset"
+  swift scripts/stage-arc-icons.swift "$ARC_REFERENCE" "$APP/Contents/Resources"
 
 fi
 [ -d resources/licenses ] && cp -R resources/licenses "$APP/Contents/Resources/licenses"
@@ -247,6 +249,7 @@ fi
 # notification showed Chromium's icon (0.1.44, a user's screenshot).
 for plist in $(find "$APP" -path '*.app/Contents/Info.plist' | tr ' ' '\001'); do
   plist="$(tr '\001' ' ' <<<"$plist")"
+  [[ "$plist" == "$APP/Contents/Info.plist" ]] && continue
   if /usr/libexec/PlistBuddy -c "Print :CFBundleIconName" "$plist" >/dev/null 2>&1 ||
      [ -e "$(dirname "$plist")/Resources/Assets.car" ]; then
     echo "An app in the bundle takes its icon from an asset catalog, not Cra's .icns: ${plist#"$APP"/}" >&2
@@ -259,9 +262,15 @@ done
 # hardened runtime, timestamps and the CEF entitlements. scripts/release.sh
 # then notarizes the result.
 IDENTITY="${CRA_SIGN_IDENTITY:--}"
+LOCAL_SIGNER=""
+if [ -z "${CRA_SIGN_IDENTITY:-}" ] && [ "${CRA_RELEASE:-}" != 1 ]; then
+  LOCAL_SIGNER="$(git config --local --get arcadia.signingIdentity || true)"
+fi
 sign() {  # sign <path> [entitlements]
   local target="$1" ent="${2:-}"
-  if [ "$IDENTITY" = "-" ]; then
+  if [ -n "$LOCAL_SIGNER" ]; then
+    codesign --force --sign "$LOCAL_SIGNER" --timestamp=none "$target"
+  elif [ "$IDENTITY" = "-" ]; then
     codesign --force --sign - "$target"
   else
     local args=(--force --sign "$IDENTITY" --options runtime --timestamp)
@@ -349,15 +358,25 @@ mkdir -p "$FINAL_APP"
 rsync -a --delete "$APP/" "$FINAL_APP/"
 "$LSREGISTER" -u "$APP" >/dev/null 2>&1 || true
 rm -rf "$STAGE"
-"$LSREGISTER" -u "$FINAL_APP" >/dev/null 2>&1 || true
 echo "Built $FINAL_APP"
 
 # Optional copy outside ~/Documents (an app that runs from Documents makes macOS ask
 # for folder access and blocks the main thread until answered).
+browser_app="$FINAL_APP"
 if [ -n "${CRA_INSTALL_DIR:-}" ]; then
   INSTALL_APP="$CRA_INSTALL_DIR/$(basename "$FINAL_APP")"
   mkdir -p "$CRA_INSTALL_DIR"
-  rsync -a --delete "$FINAL_APP/" "$INSTALL_APP/"
-  "$LSREGISTER" -u "$INSTALL_APP" >/dev/null 2>&1 || true
+  if [ ! "$INSTALL_APP" -ef "$FINAL_APP" ]; then
+    rsync -a --delete "$FINAL_APP/" "$INSTALL_APP/"
+    "$LSREGISTER" -u "$FINAL_APP" >/dev/null 2>&1 || true
+  fi
+  browser_app="$INSTALL_APP"
   echo "Installed $INSTALL_APP"
+fi
+
+if [[ "$FINAL_APP" == "$ROOT/build/Arcadia.app" && "${CRA_BUNDLE_ID:-dk.kildahl.cra}" == dk.kildahl.cra ]]; then
+  "$LSREGISTER" -f "$browser_app"
+else
+  # Cross-architecture and test bundles have their own build paths or identifiers.
+  "$LSREGISTER" -u "$browser_app" >/dev/null 2>&1 || true
 fi

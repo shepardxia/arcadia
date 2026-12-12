@@ -33,7 +33,7 @@ bootstrap() {
       -c "Delete :UTExportedTypeDeclarations" "$APP/Contents/Info.plist"
   $PB -c "Delete :SUFeedURL" "$APP/Contents/Info.plist"
   echo -n "APPL????" > "$APP/Contents/PkgInfo"
-  [ -f resources/AppIcon.icns ] && cp resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+  scripts/stage-app-icon.sh "$APP/Contents/Resources" || return 1
   local fw="$APP/Contents/Frameworks/Chromium Embedded Framework.framework"
   cp -R "$ROOT/vendor/cef/Release/Chromium Embedded Framework.framework" "$APP/Contents/Frameworks/" || return 1
   find "$fw/Libraries" -name '*.dylib' -exec codesign --force --sign - {} \; 2>/dev/null || return 1

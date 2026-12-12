@@ -181,11 +181,11 @@ public enum InstantLinks {
     ]
 
     /// What to open: each search with its number of results. A folder of one search that asks for one
-    /// result opens 5 (Arc's rule); a split opens `PickedTabsMenu.maxPanes` panes in all; ten tabs at most.
-    public static func openings(for plan: Plan) -> [Search] {
+    /// result opens 5 (Arc's rule). Each request opens up to ten results within the split's pane limit.
+    public static func openings(for plan: Plan, paneLimit: Int = SplitPaneLimit.arc) -> [Search] {
         var searches = plan.searches.map { Search(query: $0.query, count: min(10, max(1, $0.count))) }
         if plan.format == .folder, searches.count == 1, searches[0].count == 1 { searches[0].count = 5 }
-        var left = plan.format == .split ? PickedTabsMenu.maxPanes : 10
+        var left = plan.format == .split ? min(10, paneLimit) : 10
         var out: [Search] = []
         for (i, search) in searches.enumerated() where left > 0 {
             // Every search gets a result before any gets a second.

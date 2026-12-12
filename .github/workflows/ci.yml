@@ -3,7 +3,7 @@ name: CI
 # A change to docs alone runs nothing (and so doesn't cancel the run in progress).
 on:
   push:
-    branches: [main]
+    branches: [arcadia]
     paths-ignore: ['**.md', 'docs/**', 'LICENSE']
   pull_request:
     paths-ignore: ['**.md', 'docs/**', 'LICENSE']
@@ -69,7 +69,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO build | tail -20
 
   build:
-    name: Build Cra.app
+    name: Build Arcadia.app
     # Same runner as release.yml, so CI builds what ships.
     runs-on: macos-26
     steps:
@@ -86,15 +86,15 @@ jobs:
 
       - name: Verify bundle
         run: |
-          codesign --verify --deep --strict --verbose=2 build/Cra.app
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/Cra.app/Contents/Info.plist
+          codesign --verify --deep --strict --verbose=2 build/Arcadia.app
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/Arcadia.app/Contents/Info.plist
 
       # Launches the app three times and quits it; fails on a crash, hang or crash report.
       # Not blocking until it has proved steady on the hosted runners.
       - name: Smoke test
         continue-on-error: true
         timeout-minutes: 5
-        run: Tests/smoke-launch.sh build/Cra.app
+        run: Tests/smoke-launch.sh build/Arcadia.app
 
       # One short journey on every pull request (thirty tabs put to sleep); the full set and the
       # component snapshots run nightly (nightly.yml). Not blocking until steady on these runners.
@@ -112,7 +112,7 @@ jobs:
           if-no-files-found: ignore
 
   build-intel:
-    name: Build Cra.app (Intel)
+    name: Build Arcadia.app (Intel)
     # Every release ships an Intel copy too (scripts/release.sh), cross-compiled on this runner.
     runs-on: macos-26
     steps:
@@ -129,5 +129,5 @@ jobs:
 
       - name: Verify bundle
         run: |
-          codesign --verify --deep --strict --verbose=2 build/x86_64/Cra.app
-          lipo -archs build/x86_64/Cra.app/Contents/MacOS/Cra
+          codesign --verify --deep --strict --verbose=2 build/x86_64/Arcadia.app
+          lipo -archs build/x86_64/Arcadia.app/Contents/MacOS/Cra

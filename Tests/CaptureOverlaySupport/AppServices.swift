@@ -12,7 +12,7 @@ final class MainWindowController: NSWindowController {
     func showToast(_ text: String) {}
 
     func captureFinished(_ action: CaptureOverlay.Action?, _ png: Data?, in peek: LittleWindowController? = nil,
-                         from: (browser: CraBrowser, rect: CGRect, page: CGSize)? = nil) {
+                         from: (browser: CraBrowser, rect: CGRect, page: CGSize)? = nil, fallback: Easel.Capture? = nil) {
         capturedFrom = from.map { ($0.rect, $0.page) }
         onCaptureFinished?(action, png)
     }

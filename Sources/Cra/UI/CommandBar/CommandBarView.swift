@@ -742,10 +742,10 @@ final class CommandBarRowView: NSView {
     private let iconBox = NSView()
     private let icon = NSImageView()
     private let emoji = NSTextField.sidebarLabel(size: 16)
-    private let label = NSTextField.sidebarLabel(size: 14)
+    private let label = NSTextField.sidebarLabel(size: 13, weight: .medium)
     private let destination = NSTextField.sidebarLabel(size: 13, weight: .semibold)
     private let destinationBox = NSView()
-    private let trailing = NSTextField.sidebarLabel(size: 14, weight: .semibold)
+    private let trailing = NSTextField.sidebarLabel(size: 13, weight: .medium)
     private let arrowBox = NSView()
     private let arrow = NSImageView()
     /// Arc's Delete Suggestion (#779): a 24 pt ✕ tile where the arrow goes, on the row the pointer is on.
@@ -852,22 +852,22 @@ final class CommandBarRowView: NSView {
             icon.imageScaling = .scaleNone
             icon.contentTintColor = !selected && browserLiteral ? inks.foreground.withAlphaComponent(0.70) : ink
         }
-        let size: CGFloat = compact ? CGFloat(SidebarAddressPanel.fontSize) : 14
         let title = s.destinationName.map { String(s.title.dropLast($0.count)).trimmingCharacters(in: .whitespaces) } ?? s.title
         destinationBox.isHidden = s.destinationName == nil
         destinationBox.layer?.backgroundColor = (selected ? NSColor.white : inks.accessoryBackground).cgColor
         destination.textColor = selected ? highlight.withAlphaComponent(1) : ink
         destination.stringValue = s.destinationName ?? ""
-        let literal = !compact && (s.kind == .navigate || s.kind == .search)
-        let font = NSFont.systemFont(ofSize: literal ? 13 : size, weight: literal ? .medium : .semibold)
-        let t = NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: ink])
+        // The full bar uses the same 13 pt medium face for titles and tab actions.
+        let rowFont = compact ? NSFont.systemFont(ofSize: CGFloat(SidebarAddressPanel.fontSize), weight: .semibold)
+                              : NSFont.systemFont(ofSize: 13, weight: .medium)
+        let t = NSMutableAttributedString(string: title, attributes: [.font: rowFont, .foregroundColor: ink])
         if !compact {
-            t.append(NSAttributedString(string: Self.detail(s), attributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: secondaryInk]))
+            t.append(NSAttributedString(string: Self.detail(s), attributes: [.font: NSFont.systemFont(ofSize: rowFont.pointSize), .foregroundColor: secondaryInk]))
         }
         label.attributedStringValue = t
         let hasArrow = s.tabID != nil || s.kind == .askChatGPT
         if hasArrow {
-            trailing.font = .systemFont(ofSize: size, weight: .semibold)
+            trailing.font = rowFont
             trailing.stringValue = s.kind == .askChatGPT ? s.trailing ?? "" : otherSpace ?? "Switch to Tab"
         } else {
             trailing.font = .systemFont(ofSize: 13, weight: .medium)
@@ -901,7 +901,6 @@ final class CommandBarRowView: NSView {
     private static func detail(_ s: Suggestion) -> String {
         switch s.kind {
         case .switchToTab, .search, .askChatGPT, .command, .switchSpace, .moveToSpace, .moveToFolder: return ""
-        case .archived: return s.subtitle.isEmpty ? "" : " — \(s.subtitle)"
         default:
             guard let url = s.url else { return "" }
             let human = SuggestionEngine.humanURL(url)

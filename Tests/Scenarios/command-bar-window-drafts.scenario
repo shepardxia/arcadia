@@ -1,0 +1,19 @@
+# A second browser window gets its own search. Closing it returns to the first window's draft.
+budget rss=900 stalls50=20
+cra://open?url=${PAGE}?n=first
+wait 2
+cra://commandbar?query=https://first.invalid/draft
+cra://action/newWindow
+wait 1
+cra://commandbar?query=https://second.invalid/draft
+wait 1
+cra://debug?commandBarRows=second
+expect-log Cra command bar rows second: open=1 mode=newTab .*https://second.invalid/draft
+cra://action/closeWindow
+wait 1
+cra://debug?commandBarRows=returned
+expect-log Cra command bar rows returned: open=1 mode=newTab .*https://first.invalid/draft
+cra://dismiss
+wait 1
+cra://debug?commandBarRows=dismissed
+expect-log Cra command bar rows dismissed: open=0

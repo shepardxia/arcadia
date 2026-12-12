@@ -73,10 +73,10 @@ struct PageMarginTests {
 struct PageMarginRevealTests {
     let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
 
-    /// At Arc's margin nothing moves: out over the whole 10 pt, not at 11; 5 pt edge to edge.
+    /// At the standard margin and edge to edge, the first five points reveal the sidebar.
     @Test func arcsMarginKeepsTheStrip() {
-        #expect(FloatingSidebarGeometry.shouldReveal(at: CGPoint(x: 10, y: 400), in: bounds))
-        #expect(!FloatingSidebarGeometry.shouldReveal(at: CGPoint(x: 11, y: 400), in: bounds))
+        #expect(FloatingSidebarGeometry.shouldReveal(at: CGPoint(x: 5, y: 400), in: bounds))
+        #expect(!FloatingSidebarGeometry.shouldReveal(at: CGPoint(x: 5.1, y: 400), in: bounds))
         #expect(FloatingSidebarGeometry.shouldReveal(at: CGPoint(x: 5, y: 400), in: bounds, edgeToEdge: true, pageMargin: 3))
         #expect(!FloatingSidebarGeometry.shouldReveal(at: CGPoint(x: 6, y: 400), in: bounds, edgeToEdge: true, pageMargin: 3))
     }

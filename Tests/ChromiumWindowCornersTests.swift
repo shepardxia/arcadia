@@ -96,6 +96,8 @@ enum ChromiumWindowCornersTests {
         let w = OffscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 150),
                                 styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
+        // The opening animation scales the entire snapshot, including its corner pixels.
+        w.animationBehavior = .none
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden
         if docked {

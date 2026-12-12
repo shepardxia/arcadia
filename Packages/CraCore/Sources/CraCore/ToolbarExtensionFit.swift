@@ -51,7 +51,7 @@ public enum ToolbarRoom {
             plan.hidesReload = true
             space += reload
         }
-        if space < min(needed, minimum), let settings {
+        if space < min(needed, minimum), settings != nil {
             plan.hidesSettings = true
         }
         return plan

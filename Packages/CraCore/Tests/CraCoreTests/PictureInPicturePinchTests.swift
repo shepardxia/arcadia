@@ -65,11 +65,11 @@ struct PictureInPicturePinchTests {
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/534")) func stopsAtTheDisplaysEdges() {
         let corner = CGRect(x: 1728 - 10 - 448, y: 1084 - 10 - 252, width: 448, height: 252)
         let (p, f) = pinch(corner, [2, 2, 2])
-        #expect(f.width == 1708 && f.height == 961)
+        #expect(f.size == CGSize(width: 1066, height: 600))
         #expect(visible.insetBy(dx: 10, dy: 10).contains(f))
         let (_, back) = pinch(corner, [2, 2, 2, -0.5])
-        #expect(back.width == 854)
-        #expect(p.scale * 448 == 1708)
+        #expect(back.width == 533)
+        #expect(p.scale * 448 == limits.max.width)
     }
 
     /// A pinch that rests (magnification 0) changes nothing.

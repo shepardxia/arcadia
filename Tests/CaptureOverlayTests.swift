@@ -141,7 +141,7 @@ enum CaptureOverlayTests {
 
     @MainActor
     private static func checkLateScreenshots() {
-        for change in ["parked", "closing", "hidden", "replaced", "closed"] {
+        for change in ["parked", "closing", "hidden", "replaced", "reloaded", "closed"] {
             let fixture = Fixture()
             defer { fixture.close() }
             pressCapture(fixture)
@@ -150,6 +150,7 @@ enum CaptureOverlayTests {
             case "closing": fixture.peek.closingPeek = true
             case "hidden": fixture.peekBrowser.containerView.isHidden = true
             case "replaced": fixture.peek.browser = fixture.mainBrowser
+            case "reloaded": fixture.peekBrowser.navigate(to: fixture.peekBrowser.currentURL)
             default: fixture.peekBrowser.isClosed = true
             }
             fixture.answerScreenshots()

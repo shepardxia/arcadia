@@ -1,4 +1,4 @@
-# Developing Cra
+# Developing Arcadia
 
 Notes for working on the code. How to send a change is in
 [CONTRIBUTING.md](../CONTRIBUTING.md); user-facing docs live in the help centre at
@@ -6,7 +6,7 @@ Notes for working on the code. How to send a change is in
 
 ## Build
 
-    scripts/build.sh          # fetches the engine on first run, builds build/Cra.app
+    scripts/build.sh          # fetches the engine on first run, builds build/Arcadia.app
     scripts/build.sh debug    # debug build
     scripts/run.sh            # build if needed, then open; --rebuild [debug] forces a build
     scripts/dev.sh            # dev loop: debug CraDev.app, rebuilds + relaunches on save (~4 s)
@@ -19,7 +19,7 @@ you.
 
 Requirements: macOS 14+ on Apple silicon, Xcode 16+, about 1 GB of disk for the engine and the
 build products. `CRA_ARCH=x86_64 scripts/build.sh` cross-compiles the
-Intel app into `build/x86_64/Cra.app` (another ~1 GB); every release ships both.
+Intel app into `build/x86_64/Arcadia.app` (another ~1 GB); every release ships both.
 
 Cra runs on Chrome's own framework with a thin layer of Cra's code built into it: the engine
 ([chromium-engine.md](chromium-engine.md)). `scripts/fetch-engine.sh` pins its version and downloads it into
@@ -102,8 +102,8 @@ the save panel.
     scripts/test.sh                  # everything below except the smoke test, in seconds
     scripts/test.sh core             # only Packages/CraCore
     scripts/test-folder-glyph.sh      # folder emblems: layer projection, colors and Retina resolution
-    Tests/smoke-launch.sh            # launches build/Cra.app three times, about 30 s
-    scripts/scenario.sh all          # user journeys in build/Cra.app, about 6 minutes
+    Tests/smoke-launch.sh            # launches build/Arcadia.app three times, about 30 s
+    scripts/scenario.sh all          # user journeys in build/Arcadia.app, about 6 minutes
     scripts/scenario.sh sleep-tabs   # one of them (Tests/Scenarios/<name>.scenario)
     scripts/coverage.py              # line coverage, and the changed-lines gate against origin/main
     scripts/coverage.py --base <ref> # the same against another base (CI passes the PR's)
@@ -278,7 +278,7 @@ script, so it cannot overwrite a framework still in use.
 Cra is single-instance and the installed copy receives every `cra://` URL, so test a
 build next to your daily Cra with its own data folder and a command file:
 
-    CRA_DATA_DIR=/tmp/cra-test CRA_COMMAND_FILE=/tmp/cra-test.cmd build/Cra.app/Contents/MacOS/Cra &
+    CRA_DATA_DIR=/tmp/cra-test CRA_COMMAND_FILE=/tmp/cra-test.cmd build/Arcadia.app/Contents/MacOS/Cra &
     echo "cra://action/newTab" >> /tmp/cra-test.cmd
 
 Every line appended to `CRA_COMMAND_FILE` is handled like a `cra://` URL, including the
@@ -406,10 +406,7 @@ raw `NSVisualEffectView.Material` value, `alpha` scales the gradient opacity.
 
 ## Brand assets
 
-Logo sources are in `brand/` (see `brand/README.md`). `resources/brand/*.png` are WebKit
-renders of them (so the multiply blends survive) used by `BrandMark`, and
-`resources/AppIcon.icns` is built from `brand/cra-segments-icon.svg` (render at 1024 px,
-`iconutil`). The marketing site lives in a separate private repository.
+See [Arcadia artwork](../brand/README.md) for the logo sources and the commands that regenerate the macOS bundle icon, alternate icons and iOS catalog.
 
 ## Releasing
 

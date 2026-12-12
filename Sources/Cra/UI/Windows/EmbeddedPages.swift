@@ -119,6 +119,23 @@ enum EmbeddedPages {
     static func webContentsView(in root: NSView) -> NSView? { find("WebContentsViewCocoa", in: root) }
     static func renderView(in root: NSView) -> NSView? { find("RenderWidgetHostViewCocoa", in: root) }
 
+    /// Chromium's normal Cocoa visibility update releases the drawing surface of an
+    /// occluded page. WindowServer uses that surface throughout a fullscreen Space swipe.
+    static func drawForSpacePreview(_ view: NSView) -> Bool {
+        let selector = NSSelectorFromString("updateWebContentsVisibility:")
+        guard view.responds(to: selector), view.responds(to: nativeVisibilitySelector) else { return false }
+        typealias UpdateVisibility = @convention(c) (AnyObject, Selector, Int32) -> Void
+        // remote_cocoa::mojom::Visibility::kVisible in the pinned Chromium bridge.
+        unsafeBitCast(view.method(for: selector), to: UpdateVisibility.self)(view, selector, 0)
+        return true
+    }
+
+    private static let nativeVisibilitySelector = NSSelectorFromString("updateWebContentsVisibility")
+
+    static func resumeNativeVisibility(_ view: NSView) {
+        _ = view.perform(nativeVisibilitySelector)
+    }
+
     private static func find(_ className: String, in root: NSView) -> NSView? {
         if NSStringFromClass(type(of: root)) == className { return root }
         for v in root.subviews { if let found = find(className, in: v) { return found } }

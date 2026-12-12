@@ -5,6 +5,24 @@ import Testing
 struct SidebarModelTests {
     static let space = UUID()
 
+    @Test func pageHeadingSurvivesRestoreUntilItsPageOrDocumentTitleChanges() throws {
+        var item = SidebarItem.tab("https://example.com/story", title: "Example", parent: nil)
+        var tab = try #require(item.tab)
+        tab.pageHeading = "Estuary Almanac"
+        tab.noteTitle("Example", pinned: false)
+        item.data = .tab(tab)
+        let restored = try JSONDecoder().decode(SidebarItem.self, from: JSONEncoder().encode(item))
+        #expect(restored.displayTitle == "Estuary Almanac")
+        item.title = "My reading list"
+        #expect(item.displayTitle == "My reading list")
+
+        var navigated = tab
+        navigated.url = "https://example.com/another"
+        #expect(navigated.pageHeading == nil)
+        tab.noteTitle("Evening Dispatch", pinned: false)
+        #expect(tab.pageHeading == nil)
+    }
+
     /// The sidebar row's title: the user's name, then the page title, then the host.
     @Test func displayTitle() {
         var tab = SidebarItem.tab("https://example.com/a", title: "Page", parent: nil)

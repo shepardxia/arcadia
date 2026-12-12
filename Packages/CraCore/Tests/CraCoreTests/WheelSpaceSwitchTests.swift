@@ -10,6 +10,24 @@ struct WheelSpaceSwitchTests {
         return events.map { wheel.step(dx: $0.0, inverted: inverted, at: $0.1) }
     }
 
+    @Test func shiftedWheelAcceptsEitherAxis() {
+        #expect(WheelSpaceSwitch.pagingDelta(x: 0, y: -1, shifted: true) == -1)
+        #expect(WheelSpaceSwitch.pagingDelta(x: 1, y: 0, shifted: true) == 1)
+        #expect(WheelSpaceSwitch.pagingDelta(x: 0.1, y: -0.5, shifted: true) == -0.5)
+        #expect(WheelSpaceSwitch.pagingDelta(x: 1, y: 1, shifted: true) == 1)
+        #expect(WheelSpaceSwitch.pagingDelta(x: 0, y: -1, shifted: false) == 0)
+    }
+
+    @Test func shiftedNotchStepsOnceAndRespectsCooldownAndScrollDirection() {
+        var wheel = WheelSpaceSwitch()
+        #expect(wheel.step(dx: 1, inverted: false, at: 1) == 0)
+        #expect(wheel.step(dx: -1, inverted: false, at: 1.01, shifted: true) == 1)
+        #expect(wheel.step(dx: -6, inverted: false, at: 1.04, shifted: true) == 0)
+        #expect(wheel.step(dx: 0.25, inverted: false, at: 1.3, shifted: true) == -1)
+        #expect(wheel.step(dx: 1, inverted: true, at: 1.6, shifted: true) == 1)
+        #expect(wheel.step(dx: 0, inverted: true, at: 1.9, shifted: true) == 0)
+    }
+
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/93"))
     func oneSlowNotchDoesNothing() {
         #expect(steps([(-1, 10)]) == [0])

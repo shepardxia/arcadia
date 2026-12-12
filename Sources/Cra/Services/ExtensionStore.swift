@@ -665,6 +665,71 @@ final class ExtensionStore {
         pinned.removeAll { id in !entries.contains { $0.extensionID == id } }
         noteProxyControllers(settings: settings)
         settleShared(live: live)
+        for (profile, settings) in live { applyImportedIncognitoAccess(in: profile, settings: settings) }
+    }
+
+    // Chromium owns incognito permission. Apply each imported choice once, after the extension loads.
+    private static var importedAccessFile: URL { AppPaths.file("pending-extension-incognito.json") }
+    private var importedAccess = (try? JSONDecoder().decode([String: Set<String>].self,
+        from: Data(contentsOf: importedAccessFile))) ?? [:]
+    @ObservationIgnored private var applyingAccess: [String: Set<String>] = [:]
+
+    func stageImportedIncognitoAccess(id: String, profiles: Set<String>) {
+        guard !profiles.isEmpty else { return }
+        for profile in profiles { importedAccess[profile, default: []].insert(id) }
+        saveImportedAccess()
+        for profile in profiles {
+            if let settings = Self.liveExtensionSettings(inProfile: profile) {
+                applyImportedIncognitoAccess(in: profile, settings: settings)
+            }
+        }
+    }
+
+    private func finishImportedAccess(_ ids: Set<String>, in profile: String) {
+        guard let pending = importedAccess[profile], !pending.isDisjoint(with: ids) else { return }
+        let remaining = pending.subtracting(ids)
+        importedAccess[profile] = remaining.isEmpty ? nil : remaining
+        saveImportedAccess()
+    }
+
+    private func saveImportedAccess() {
+        do {
+            if importedAccess.isEmpty {
+                try FileManager.default.removeItem(at: Self.importedAccessFile)
+            } else {
+                try JSONEncoder().encode(importedAccess).write(to: Self.importedAccessFile, options: .atomic)
+            }
+        } catch { CraLog.note("extension incognito import: could not save pending choices (\(error.localizedDescription))") }
+    }
+
+    private func applyImportedIncognitoAccess(in profile: String, settings: [String: Any]) {
+        guard let pending = importedAccess[profile] else { return }
+        let allowed = ExtensionIncognito.allowedIDs(settings: settings)
+        finishImportedAccess(allowed, in: profile)
+        let ids = pending.intersection(Self.installedIDs(settings)).subtracting(allowed).subtracting(applyingAccess[profile] ?? [])
+        guard !ids.isEmpty, let encoded = try? JSONEncoder().encode(ids.sorted()) else { return }
+        applyingAccess[profile, default: []].formUnion(ids)
+        Task {
+            let script = """
+            (async () => {
+                const applied = [];
+                for (const extensionId of \(String(decoding: encoded, as: UTF8.self))) {
+                    try {
+                        await chrome.developerPrivate.updateExtensionConfiguration({extensionId, incognitoAccess: true});
+                        applied.push(extensionId);
+                    } catch {}
+                }
+                return JSON.stringify(applied);
+            })()
+            """
+            let result = await InstantLinksPage.evaluate(script, at: "chrome://extensions/",
+                                                         profilePath: Self.profilePath(profile), timeout: 12)
+            let applied = result.flatMap { try? JSONDecoder().decode(Set<String>.self, from: Data($0.utf8)) } ?? []
+            finishImportedAccess(ids.intersection(applied), in: profile)
+            applyingAccess[profile]?.subtract(ids)
+            if applyingAccess[profile]?.isEmpty == true { applyingAccess.removeValue(forKey: profile) }
+            if !ids.isSubset(of: applied) { CraLog.note("extension incognito import: some choices could not be applied in \(profile)") }
+        }
     }
 
     // MARK: Proxy (GitHub #107)

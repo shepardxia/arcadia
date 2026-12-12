@@ -47,8 +47,8 @@ enum LinkSummaryPanelTests {
         card.finished = true
         p.cardView.show(.summary(card), theme: theme)
         p.fit()
-        pump(0.5)
-        expect(p.cardFrame.height > 52 + 40, "the answer grows the card (got \(p.cardFrame.height))")
+        let answerSize = p.cardView.fittingCardSize()
+        expect(p.cardFrame.size == answerSize && answerSize.height > 52 + 40, "a card on a hidden host fits the full answer immediately (got \(p.cardFrame.size))")
         expect(p.cardFrame.maxY == top, "the card grows down: its top edge stays under the link")
         expect(p.cardFrame.width == 300, "the answer card stays 300 pt wide")
 

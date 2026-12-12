@@ -17,10 +17,9 @@ struct CommandBarClosingTests {
         #expect(!CommandBarClosing.closesBar(lostKeysTo: .none))
     }
 
-    /// A click on the bar's window or another Cra window still closes it.
-    @Test func aClickInCraClosesTheBar() {
+    @Test func onlyTheOwningWindowDismissesItsBar() {
         #expect(CommandBarClosing.closesBar(lostKeysTo: .barsWindow))
-        #expect(CommandBarClosing.closesBar(lostKeysTo: .otherWindow))
+        #expect(!CommandBarClosing.closesBar(lostKeysTo: .otherWindow))
     }
 
     /// A pick or Escape hands the keys back to the window's page, as before.

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The Icon tab uses Arc's seven picker previews. The fork's other options live in Additional Settings.
+/// Each preview uses the same artwork as its Dock icon.
 struct IconPane: View {
     var additional = false
     private let icons = AppIconManager.shared
@@ -14,9 +14,8 @@ struct IconPane: View {
             SettingsCard {
                 ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
                     if index > 0 { divider }
-                    let preview = icons.preview(for: option.id)
                     IconRow(name: option.name, credit: option.id == "candy" ? "by Dmitry Novikov" : nil,
-                            image: preview ?? icons.image(for: option.id), isPickerArtwork: preview != nil,
+                            image: icons.image(for: option.id),
                             selected: icons.selectedID == option.id) {
                         icons.select(option.id)
                     } trailing: { EmptyView() }
@@ -52,7 +51,7 @@ struct IconPane: View {
     private func chooseImage() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
-        panel.message = "Choose an image for Cra’s icon"
+        panel.message = "Choose an image for Arcadia’s icon"
         panel.prompt = "Use as Icon"
         let done: (NSApplication.ModalResponse) -> Void = { response in
             if response == .OK, let url = panel.url { use(url) }
@@ -65,7 +64,7 @@ struct IconPane: View {
             try icons.setCustom(from: url)
             error = nil
         } catch {
-            self.error = "“\(url.lastPathComponent)” isn’t an image Cra can read."
+            self.error = "“\(url.lastPathComponent)” isn’t an image Arcadia can read."
         }
     }
 }
@@ -80,7 +79,6 @@ private struct IconRow<Trailing: View>: View {
     let name: String
     var credit: String? = nil
     let image: NSImage?
-    var isPickerArtwork = false
     let selected: Bool
     let action: () -> Void
     @ViewBuilder let trailing: Trailing
@@ -90,7 +88,7 @@ private struct IconRow<Trailing: View>: View {
             Button(action: action) {
                 HStack(spacing: 0) {
                     radio.padding(.leading, 16)
-                    icon.frame(width: isPickerArtwork ? iconRowSize : iconRowCanvas, height: isPickerArtwork ? iconRowSize : iconRowCanvas).frame(width: iconRowSize, height: iconRowSize).padding(.leading, 20)
+                    icon.frame(width: iconRowCanvas, height: iconRowCanvas).frame(width: iconRowSize, height: iconRowSize).padding(.leading, 20)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(name).font(.system(size: 14, weight: .semibold))
                         if let credit { Text(credit).font(.system(size: 11)).foregroundStyle(.secondary) }

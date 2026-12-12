@@ -552,7 +552,7 @@ enum FloatingSidebarTests {
 
     // promise: #293
     /// GitHub #293: the hidden sidebar is less jumpy, as in Arc 1.172.1 (120 fps, 9 Nov 2026). The pointer
-    /// waits 0.1 s in the strip before it comes out, so brushing the edge doesn't flash it; it stays out
+    /// waits 70 ms in the strip before it comes out, so brushing the edge doesn't flash it; it stays out
     /// until 81 pt past its width; it springs in and eases out on Arc's curves; and its shadow is a soft
     /// one under it, not the hard outline a window shadow drew round the panel.
     @MainActor
@@ -562,9 +562,8 @@ enum FloatingSidebarTests {
         expect(!dwell.sample(inStrip: true, at: 10.06), "nor 60 ms later")
         expect(!dwell.sample(inStrip: false, at: 10.08), "leaving the strip doesn't reveal")
         expect(!dwell.sample(inStrip: true, at: 10.12), "coming back starts the wait over")
-        expect(!dwell.sample(inStrip: true, at: 10.206), "a brush Arc ignored (86 ms) doesn't reveal")
-        expect(!dwell.sample(inStrip: true, at: 10.219), "nor anything shorter than Arc's wait")
-        expect(dwell.sample(inStrip: true, at: 10.22), "0.1 s in the strip reveals")
+        expect(!dwell.sample(inStrip: true, at: 10.189), "69 ms in the strip is too soon")
+        expect(dwell.sample(inStrip: true, at: 10.191), "past 70 ms in the strip reveals")
         dwell.reset()
         expect(!dwell.sample(inStrip: true, at: 11), "after a reveal the next one waits again")
 
@@ -605,6 +604,18 @@ enum FloatingSidebarTests {
         sidebar.now = { clock }
         sidebar.keyWindow = { window }
         sidebar.hide(animated: false)
+        let selectionEnd = CGPoint(x: 2, y: shell.bounds.midY - 4)
+        sidebar.pointerSample(at: selectionEnd)
+        sidebar.pressedMouseButtons = { 1 }
+        clock += 0.2
+        sidebar.pointerSample(at: selectionEnd)
+        expect(!sidebar.isShown && !sidebar.staged, "holding a selection cancels an edge reveal")
+        sidebar.pressedMouseButtons = { 0 }
+        sidebar.pointerSample(at: selectionEnd)
+        clock += 0.2
+        sidebar.pointerSample(at: selectionEnd)
+        expect(!sidebar.isShown && !sidebar.staged, "releasing a selection in place does not start another reveal")
+        clock = 100
         sidebar.pointerSample(at: CGPoint(x: 2, y: shell.bounds.midY))
         expect(!sidebar.isShown, "a move into the strip doesn't reveal at once")
         expect(sidebar.staged && shell.sidebarDetached && panel.parent === window && panel.ignoresMouseEvents,
@@ -615,12 +626,12 @@ enum FloatingSidebarTests {
                "leaving the strip before the wait is over puts the sidebar back")
         clock = 100.1
         sidebar.pointerSample(at: CGPoint(x: 2, y: shell.bounds.midY))
-        clock = 100.18
+        clock = 100.169
         sidebar.pointerSample(at: CGPoint(x: 2, y: shell.bounds.midY))
-        expect(!sidebar.isShown, "coming back waits again: 80 ms is not enough")
-        clock = 100.2
+        expect(!sidebar.isShown, "coming back waits again: 69 ms is not enough")
+        clock = 100.171
         sidebar.pointerSample(at: CGPoint(x: 2, y: shell.bounds.midY))
-        expect(sidebar.isShown && !sidebar.staged && !panel.ignoresMouseEvents, "it reveals once the pointer has waited 0.1 s")
+        expect(sidebar.isShown && !sidebar.staged && !panel.ignoresMouseEvents, "it reveals after the 70 ms wait")
         sidebar.now = { ProcessInfo.processInfo.systemUptime }
         drainAnimations()
         expect(sidebar.isShown && shadow?.parent === window, "the shadow comes back with the sidebar")

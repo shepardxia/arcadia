@@ -3950,6 +3950,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         case "checkForUpdates": return SoftwareUpdater.shared.validateMenuItem(item)
         case "closeSplitPane", "separateFromSplit", "flipSplitOrientation", "expandSplitPane":
             return store.selectedTabID.flatMap { store.splitContaining($0) } != nil
+        case let id? where PaneSplitDirection.command(id) != nil:
+            return keyLittleWindow == nil && main.selectedTabID.map { main.canAddPane(to: $0) } == true
         case "addSplitView": return store.selectedTabID != nil
         case let id? where !store.allowsSidebarCommand(id, window: main.windowID): return false
         case let id? where LiveFolderPluginStore.shared.entry(forCommand: id) != nil: return !main.isStandalone
@@ -4703,6 +4705,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 if let tab = store.numberedTab(n, in: main.focusedSpaceID, window: main.windowID) {
                     store.selectTab(tab, window: main.windowID)
                 }
+            } else if let side = PaneSplitDirection.command(id), let current {
+                main.addSplitPane(nextTo: current, before: side.before, orientation: side.axis)
             } else if id.hasPrefix("splitPane"), let n = Int(id.dropFirst(9)) {
                 main.selectSplitPane(n)
             } else if id.hasPrefix("space"), let n = Int(id.dropFirst(5)) {
@@ -4952,8 +4956,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         view.addItem(.separator())
         view.addItem(item("pictureInPicture")); view.addItem(item("cast"))
         view.addItem(.separator())
-        // Arc's order: Add, Close, Separate, Expand Current Split (Cra's Flip after them).
-        for id in ["addSplitView", "closeSplitPane", "separateFromSplit", "expandSplitPane", "flipSplitOrientation"] { view.addItem(item(id)) }
+        view.addItem(item("addSplitView"))
+        let splitPane = NSMenu(title: "Split Current Pane")
+        for side in PaneSplitDirection.allCases { splitPane.addItem(item(side.actionID)) }
+        view.addItem(submenu: splitPane, title: splitPane.title)
+        for id in ["closeSplitPane", "separateFromSplit", "expandSplitPane", "flipSplitOrientation"] { view.addItem(item(id)) }
         view.addItem(.separator())
         let dev = NSMenu(title: "Developer")
         for id in ["viewSource", "devTools", "inspectElement", "jsConsole"] { dev.addItem(item(id)) }

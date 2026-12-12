@@ -14,6 +14,7 @@ struct ImportableExtension: Identifiable {
     let icon: NSImage?
     /// The source profile folders it is installed in, and whether it is on there (GitHub #131).
     var profiles: [String: Bool] = [:]
+    var incognitoProfiles: Set<String> = []
 
     /// Where Cra loads it: the profiles that have it on, else (picked though off) every one that has it.
     var sourceProfiles: Set<String> {
@@ -24,7 +25,7 @@ struct ImportableExtension: Identifiable {
 
 enum ExtensionImporter {
     /// Chrome's Manifest::Location: 1 internal (Web Store), 4 unpacked. Component
-    /// (5) and external installs belong to the browser itself and are skipped.
+    /// (5) and policy installs are skipped. External-preference downloads (6) also qualify if from the Web Store.
     private static let importableLocations: Set<Int> = [1, 4]
 
     static func extensions(inBrowserSupportDir supportDir: URL) -> [ImportableExtension] {
@@ -43,6 +44,7 @@ enum ExtensionImporter {
             for e in extensions(inProfile: dir) {
                 if let i = out.firstIndex(where: { $0.id == e.id }) {
                     out[i].profiles[profile] = e.isEnabled
+                    out[i].incognitoProfiles.formUnion(e.incognitoProfiles)
                     out[i].isEnabled = out[i].isEnabled || e.isEnabled
                 } else {
                     var e = e
@@ -100,7 +102,8 @@ enum ExtensionImporter {
     static func extensions(settings: [String: Any], inProfile dir: URL) -> [ImportableExtension] {
         settings.compactMap { id, value -> ImportableExtension? in
             guard let s = value as? [String: Any], let location = s["location"] as? Int,
-                  importableLocations.contains(location), let path = s["path"] as? String else { return nil }
+                  importableLocations.contains(location) || (location == 6 && s["from_webstore"] as? Bool == true),
+                  let path = s["path"] as? String else { return nil }
             let folder = path.hasPrefix("/") ? URL(fileURLWithPath: path, isDirectory: true)
                 : dir.appendingPathComponent("Extensions", isDirectory: true).appendingPathComponent(path, isDirectory: true)
             guard let data = try? Data(contentsOf: folder.appendingPathComponent("manifest.json")),
@@ -109,7 +112,8 @@ enum ExtensionImporter {
             if manifest["theme"] != nil || manifest["app"] != nil { return nil }
             return ImportableExtension(id: id, name: localized(manifest["name"] as? String ?? id, manifest: manifest, folder: folder),
                                        version: manifest["version"] as? String ?? "", folder: folder,
-                                       isEnabled: !isDisabled(s), icon: icon(manifest: manifest, folder: folder))
+                                       isEnabled: !isDisabled(s), icon: icon(manifest: manifest, folder: folder),
+                                       incognitoProfiles: s["incognito"] as? Bool == true ? [dir.lastPathComponent] : [])
         }
     }
 

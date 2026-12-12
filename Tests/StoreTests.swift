@@ -148,6 +148,8 @@ enum StoreTests {
         oneWindowAtLaunch()
         openLinkInSplit()
         fullSplitTakesNoMorePanes()
+        largeSplitSurvivesReload()
+        nestedSplitSurvivesEdits()
         backToReferrer()
         recentTabsTakeBackgroundTabs()
         recentTabsInAllSpacesGoBack()
@@ -5235,7 +5237,7 @@ enum StoreTests {
     }
 
     // promise: #498
-    /// A split holds Arc's four panes on every path (#498): a tab let go on a full split's sidebar
+    /// With the default four-pane limit (#498), a tab let go on a full split's sidebar
     /// row stays where it was, and a pinned tab leaves no copy behind; a split with room still
     /// takes it.
     @MainActor
@@ -5268,6 +5270,64 @@ enum StoreTests {
         store.moveItem(fifth.id, to: split.id, index: nil)
         expect(store.children(of: split.id).map(\.id) == Array(panes.prefix(3)) + [fifth.id], "with room again the split takes it")
         expect(store.integrityProblems().isEmpty, "and the sidebar stays sound")
+    }
+
+    // promise: #498
+    @MainActor
+    private static func largeSplitSurvivesReload() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let sid = store.createSpace(title: "Many panes", emoji: "🪟").id
+        store.settings.splitMorePanes = true
+        let ids = (1...12).map { store.createTab(url: "https://example.com/pane-\($0)", in: sid).id }
+        guard let split = store.createSplit(with: ids),
+              let last = store.openLinkInSplit("https://example.com/last", from: ids.last!) else {
+            return expect(false, "twelve selected tabs form a split and a link adds the thirteenth pane")
+        }
+        expect(store.paneTabIDs(for: last.id) == ids + [last.id], "all thirteen panes stay in order")
+        store.saveAll()
+        let restored = AppComposition(clock: ManualScheduler()).store
+        expect(restored.item(split.id)?.children == ids + [last.id], "the saved split restores every pane in order")
+        expect(restored.selectedTabID(in: sid) == last.id, "the last pane retains focus")
+        restored.settings.splitMorePanes = false
+        expect(restored.addEmptyPane(nextTo: last.id) == nil && restored.paneTabIDs(for: last.id).count == 13,
+               "returning to the four-pane limit keeps every existing pane")
+        restored.saveAll()
+    }
+
+    @MainActor
+    private static func nestedSplitSurvivesEdits() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let space = store.createSpace(title: "Nested panes", emoji: "🪟").id
+        let a = store.createTab(url: "https://example.com/a", in: space).id
+        guard let b = store.addEmptyPane(nextTo: a, orientation: .horizontal, url: "https://example.com/b")?.id,
+              let c = store.addEmptyPane(nextTo: b, orientation: .vertical)?.id,
+              let split = store.splitContaining(b), let tree = split.split?.arrangement else {
+            return expect(false, "the right pane can split vertically")
+        }
+        let ids = [a, b, c], size = CGSize(width: 1200, height: 800)
+        let geometry = tree.geometry(ids: ids, size: size)
+        expect(split.children == ids && geometry.layout.frames[a]?.height == 800, "only the right pane divides")
+        let resized = tree.resizing(geometry.dividers[1], by: -32)
+        store.setSplitArrangement(resized, of: split.id, panes: ids)
+        // Picking an existing tab in the command bar replaces the new empty pane.
+        let page = store.createTab(url: "https://example.com/c", in: space).id
+        expect(store.addToSplit(split.id, tabID: page, at: 2, replacing: c) == page, "an existing page fills the lower slot")
+        store.archiveTab(c, reason: .manual)
+        store.selectTab(page)
+        store.saveAll()
+        let loaded = AppComposition(clock: ManualScheduler()).store
+        let panes = [a, b, page]
+        expect(loaded.item(split.id)?.split?.arrangement == resized && loaded.paneTabIDs(for: page) == panes,
+               "restoring the sidebar keeps the lower pane, its placement and the divider position")
+        guard let copy = loaded.duplicateSplit(split.id), let layout = copy.split?.arrangement else {
+            return expect(false, "a duplicate carries the same arrangement")
+        }
+        expect(layout == resized && Set(copy.children).isDisjoint(with: panes), "copied panes keep the layout with independent IDs")
+        loaded.separateFromSplit(b)
+        let kept = loaded.item(split.id)?.split?.arrangement?.geometry(ids: [a, page], size: size)
+        expect(kept?.layout.frames[page]?.height == 800 && kept?.layout.frames[a] == geometry.layout.frames[a],
+               "separating the upper pane gives its space to its sibling")
+        expect(loaded.integrityProblems().isEmpty, "nested edits preserve the sidebar")
     }
 
     // promise: #273

@@ -287,12 +287,17 @@ public enum SpaceColorWheel {
     }
     #endif
 
-    public static func padHSB(_ stop: Stop) -> (hue: Double, saturation: Double, brightness: Double) {
+    /// Display P3 components for an Arc stop stored in extended sRGB.
+    static func displayP3(_ color: RGB) -> RGB {
         #if canImport(CoreGraphics)
-        let c = convert(stop.rgb, from: srgb, to: p3) ?? SpaceTheme.displayP3(stop.rgb)
+        return convert(color, from: srgb, to: p3) ?? SpaceTheme.displayP3(color)
         #else
-        let c = SpaceTheme.displayP3(stop.rgb)
+        return SpaceTheme.displayP3(color)
         #endif
+    }
+
+    public static func padHSB(_ stop: Stop) -> (hue: Double, saturation: Double, brightness: Double) {
+        let c = displayP3(stop.rgb)
         return hsb(r: c.r, g: c.g, b: c.b)
     }
 

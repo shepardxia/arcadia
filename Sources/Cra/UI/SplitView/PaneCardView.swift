@@ -112,6 +112,27 @@ final class PaneCardView: NSView {
     }
     var showsElsewhere = false { didSet { elsewhereView.isHidden = !showsElsewhere } }
     private let elsewhereView = PagePlace()
+    private let spacePreview = CALayer()
+
+    /// WindowServer can still sample the shell after Chromium stops presenting its surface.
+    func setSpacePreview(_ frame: CGImage?) {
+        if frame == nil && spacePreview.contents == nil { return }
+        // A capture requested just before switching Spaces may return after the surface went blank.
+        if frame != nil, !spacePreview.isHidden, spacePreview.contents != nil { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        spacePreview.contents = frame
+        CATransaction.commit()
+    }
+
+    func showSpacePreview(_ show: Bool) {
+        let hidden = !show || showsElsewhere
+        guard spacePreview.isHidden != hidden else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        spacePreview.isHidden = hidden
+        CATransaction.commit()
+    }
     /// Arc's ring around the focused split pane (its focusBorderLayer, GitHub #178): 2 pt in the
     /// space's shadedDark, along the card's rounded edge, over the bar and the page. nil = none.
     var focusRing: NSColor? {
@@ -164,6 +185,7 @@ final class PaneCardView: NSView {
     /// The card shows another tab now (a tab switch with one pane before and after): the same
     /// card and toolbar follow it.
     func retarget(to id: UUID) {
+        setSpacePreview(nil)
         tabID = id
         (toolbarHost as? PaneToolbarView)?.paneTabID = id == ShellView.noTabID ? nil : id
         frozenWebBounds = nil
@@ -197,6 +219,11 @@ final class PaneCardView: NSView {
         addSubview(pageBackground)
         addSubview(elsewhereView)
         addSubview(webArea)
+        // Only a pane without a drawable surface shows the saved frame during a Space swipe.
+        spacePreview.isHidden = true
+        spacePreview.zPosition = 1
+        spacePreview.contentsGravity = .resize
+        webArea.layer?.addSublayer(spacePreview)
         addSubview(infoBarStrip)
         addSubview(toolbarBackground)
         addSubview(hairline)
@@ -312,6 +339,7 @@ final class PaneCardView: NSView {
         var page = pageBounds
         page.size.height = max(0, page.height - barHeight)  // the web area isn't flipped: the bars take its top
         EmbeddedDevTools.place(in: webArea, page: page, placeholder: devToolsPlaceholder)
+        spacePreview.frame = devToolsPlaceholder?.pageRect(in: page) ?? page
         ring.frame = b
     }
 

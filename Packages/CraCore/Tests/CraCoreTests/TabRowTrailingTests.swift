@@ -18,7 +18,8 @@ struct TabRowTrailingTests {
         #expect(Self.textX + l.textWidth == l.controlX[0] - 15)
     }
 
-    @Test func restingFolderTabFitsTheRecordedImportLabel() {
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/243"))
+    func restingFolderTabFitsTheRecordedImportLabel() {
         let l = TabRowTrailing.layout(rowWidth: 212, textX: 54, controls: [])
         #expect(l.textWidth == 150)
     }

@@ -17,8 +17,8 @@ import Testing
                                        c: CGRect(x: 504, y: 0, width: 242, height: 600), d: CGRect(x: 756, y: 0, width: 244, height: 600)]
     static let stacked: [UUID: CGRect] = [a: CGRect(x: 0, y: 305, width: 1000, height: 295), b: CGRect(x: 0, y: 0, width: 1000, height: 295)]
 
-    static func h(_ i: Int) -> Target { .insert(Insert(index: i, orientation: .horizontal)) }
-    static func v(_ i: Int) -> Target { .insert(Insert(index: i, orientation: .vertical)) }
+    static func h(_ i: Int, _ anchor: UUID? = nil) -> Target { .insert(Insert(index: i, orientation: .horizontal, anchor: anchor)) }
+    static func v(_ i: Int, _ anchor: UUID? = nil) -> Target { .insert(Insert(index: i, orientation: .vertical, anchor: anchor)) }
     static func r(_ i: Int) -> Target { .replace(index: i) }
 
     struct Case: Sendable {
@@ -64,24 +64,23 @@ import Testing
               region: CGRect(x: 0, y: 0, width: 1000, height: 295), current: v(1), expected: v(1)),
         .init(name: "top edge over the left region", point: CGPoint(x: 300, y: 590), ids: [a], frames: lone,
               region: CGRect(x: 0, y: 0, width: 495, height: 600), current: h(0), expected: v(0)),
-        // In a split a pane's sides, a fifth of it each, open the region before or after it, and so
-        // does the gap; the rest of it, top and bottom too, is replaced.
-        .init(name: "first pane's left side", point: CGPoint(x: 60, y: 300), ids: [a, b], frames: pair, expected: h(0)),
-        .init(name: "first pane's right side", point: CGPoint(x: 475, y: 300), ids: [a, b], frames: pair, expected: h(1)),
-        .init(name: "the gap", point: CGPoint(x: 500, y: 300), ids: [a, b], frames: pair, expected: h(1)),
-        .init(name: "second pane's left side", point: CGPoint(x: 525, y: 300), ids: [a, b], frames: pair, expected: h(1)),
-        .init(name: "second pane's right side", point: CGPoint(x: 975, y: 300), ids: [a, b], frames: pair, expected: h(2)),
+        // Drop on any edge to divide that pane, or in its middle to replace it.
+        .init(name: "first pane's left side", point: CGPoint(x: 60, y: 300), ids: [a, b], frames: pair, expected: h(0, a)),
+        .init(name: "first pane's right side", point: CGPoint(x: 475, y: 300), ids: [a, b], frames: pair, expected: h(1, a)),
+        .init(name: "the gap", point: CGPoint(x: 500, y: 300), ids: [a, b], frames: pair, expected: h(1, a)),
+        .init(name: "second pane's left side", point: CGPoint(x: 525, y: 300), ids: [a, b], frames: pair, expected: h(1, b)),
+        .init(name: "second pane's right side", point: CGPoint(x: 975, y: 300), ids: [a, b], frames: pair, expected: h(2, b)),
         .init(name: "second pane's middle", point: CGPoint(x: 750, y: 300), ids: [a, b], frames: pair, expected: r(1)),
         .init(name: "a quarter in", point: CGPoint(x: 505 + 124, y: 300), ids: [a, b], frames: pair, expected: r(1)),
-        .init(name: "split keeps its direction", point: CGPoint(x: 750, y: 590), ids: [a, b], frames: pair, expected: r(1)),
-        .init(name: "first pane's top", point: CGPoint(x: 250, y: 575), ids: [a, b], frames: pair, expected: r(0)),
-        .init(name: "stacked, top pane's top", point: CGPoint(x: 500, y: 580), ids: [a, b], frames: stacked, orientation: .vertical, expected: v(0)),
-        .init(name: "stacked, bottom pane's bottom", point: CGPoint(x: 500, y: 20), ids: [a, b], frames: stacked, orientation: .vertical, expected: v(2)),
+        .init(name: "right pane splits at its top", point: CGPoint(x: 750, y: 590), ids: [a, b], frames: pair, expected: v(1, b)),
+        .init(name: "first pane's top", point: CGPoint(x: 250, y: 575), ids: [a, b], frames: pair, expected: v(0, a)),
+        .init(name: "stacked, top pane's top", point: CGPoint(x: 500, y: 580), ids: [a, b], frames: stacked, orientation: .vertical, expected: v(0, a)),
+        .init(name: "stacked, bottom pane's bottom", point: CGPoint(x: 500, y: 20), ids: [a, b], frames: stacked, orientation: .vertical, expected: v(2, b)),
         .init(name: "stacked, a pane's left", point: CGPoint(x: 20, y: 150), ids: [a, b], frames: stacked, orientation: .vertical,
-              sidebarSide: false, expected: r(1)),
+              sidebarSide: false, expected: h(1, b)),
         // The region keeps the drag in a split too, until the pointer leaves it.
         .init(name: "split region holds", point: CGPoint(x: 400, y: 300), ids: [a, b], frames: pair,
-              region: CGRect(x: 330, y: 0, width: 330, height: 600), current: h(1), expected: h(1)),
+              region: CGRect(x: 330, y: 0, width: 330, height: 600), current: h(1, a), expected: h(1, a)),
         // Four panes is Arc's most: no region, but a pane can still be replaced.
         .init(name: "full split's side", point: CGPoint(x: 990, y: 300), ids: [a, b, c, d], frames: four, expected: nil),
         .init(name: "full split's middle", point: CGPoint(x: 875, y: 300), ids: [a, b, c, d], frames: four, expected: r(3)),
@@ -89,7 +88,7 @@ import Testing
         .init(name: "link at a lone page's edge", point: CGPoint(x: 950, y: 300), ids: [a], frames: lone, link: true, expected: h(1)),
         .init(name: "link at a lone page's top", point: CGPoint(x: 500, y: 560), ids: [a], frames: lone, link: true, expected: v(0)),
         .init(name: "link inside a lone page", point: CGPoint(x: 700, y: 300), ids: [a], frames: lone, link: true, expected: nil),
-        .init(name: "link at a pane's side", point: CGPoint(x: 545, y: 300), ids: [a, b], frames: pair, link: true, expected: h(1)),
+        .init(name: "link at a pane's side", point: CGPoint(x: 545, y: 300), ids: [a, b], frames: pair, link: true, expected: h(1, b)),
         .init(name: "link past the band", point: CGPoint(x: 580, y: 300), ids: [a, b], frames: pair, link: true, expected: nil),
         .init(name: "link on a pane's middle", point: CGPoint(x: 750, y: 300), ids: [a, b], frames: pair, link: true, expected: nil),
         .init(name: "outside the panes", point: CGPoint(x: 1200, y: 300), ids: [a], frames: lone, expected: nil),

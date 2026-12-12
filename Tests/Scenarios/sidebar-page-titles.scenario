@@ -1,0 +1,38 @@
+# Two background tabs with the same document title expose distinct searchable sidebar labels.
+budget rss=900 stalls50=20
+cra://open?url=${PAGE}?n=index
+cra://open?url=${ORIGIN}/sidebar-titles.html?maps&background=1
+cra://open?url=${ORIGIN}/sidebar-titles.html?coast&background=1
+wait 3
+cra://debug?suggest=Tidal%20Atlas
+expect-log Cra suggest Tidal Atlas .*rows=.* Tidal Atlas \S*sidebar-titles.html\?maps
+cra://debug?suggest=Estuary%20Almanac
+expect-log Cra suggest Estuary Almanac .*rows=.* Estuary Almanac \S*sidebar-titles.html\?coast
+
+# A meaningful document title wins over the same page heading.
+cra://open?url=${ORIGIN}/sidebar-titles.html?edition
+wait 1
+cra://debug?selectTab=n=index
+wait 1
+cra://debug?suggest=Morning%20Dispatch
+expect-log Cra suggest Morning Dispatch .*rows=.* Morning Dispatch \S*sidebar-titles.html\?edition
+cra://debug?suggest=Estuary%20Almanac
+reject-log Cra suggest Estuary Almanac .*Estuary Almanac \S*sidebar-titles.html\?edition
+
+# A same-document navigation needs a fresh heading even if the document title stays generic.
+cra://debug?selectTab=?edition
+wait 1
+cra://navigate?url=${ORIGIN}/sidebar-titles.html?delta
+wait 1
+cra://debug?pageJS=document.querySelector('h1').textContent='Channel%20Survey'%3Bhistory.pushState(null,'','?chart')
+wait 1
+cra://debug?selectTab=n=index
+wait 1
+cra://debug?suggest=Channel%20Survey
+expect-log Cra suggest Channel Survey .*switchToTab.* Channel Survey \S*sidebar-titles.html\?chart
+cra://debug?selectTab=?chart
+wait 1
+cra://navigate?url=${PAGE}?n=finished
+wait 1
+cra://debug?suggest=Channel%20Survey
+reject-log Cra suggest Channel Survey .*Channel Survey \S*page.html\?n=finished

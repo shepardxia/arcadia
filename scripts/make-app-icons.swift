@@ -1,156 +1,93 @@
-// Renders the alternate app icons in Settings ▸ General ▸ App Icon from the brand marks
-// (brand/*.svg) into resources/app-icons/<id>.png, 512 px (Dock tiles top out at 128 pt), on Apple's icon grid:
-// the tile is 824 of 1024 px, centred, with a transparent margin round it.
-// segments.png is only the picker's preview of the bundled icon.
-// With --icns it renders segments the same way at 1024 px into resources/AppIcon.icns, the icon the app is
-// bundled with. On the grid, macOS can draw it in the Dark, Clear and Tinted icon styles; an icon that fills its
-// canvas edge to edge is drawn as it is in every style (#739).
-//   swift scripts/make-app-icons.swift --icns
-// WebKit draws them so the ribbons' multiply blending survives (see brand/README.md).
-//   swift scripts/make-app-icons.swift
-// With --ios it renders the same four for the iPhone app instead: 1024 px, square and opaque
-// (iOS cuts the corners itself), into iOS/Cra/Resources/Assets.xcassets as the app icon, its
-// alternates, and the pictures the in-app icon picker shows.
-//   swift scripts/make-app-icons.swift --ios
+// Regenerate the Dock previews, bundle icon (--icns), or opaque iOS icons (--ios).
 import AppKit
-import WebKit
 
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-func brand(_ name: String) -> String { try! String(contentsOf: root.appendingPathComponent("brand/\(name).svg"), encoding: .utf8) }
-
-let sand = ##"<stop offset="0" stop-color="#f2e3c4"/><stop offset="1" stop-color="#e8d3aa"/>"##
-let segments = brand("cra-segments-icon")
-// The mono mark's ribbons, white, with the icon's drop shadow under them.
-let monoRibbons = brand("cra-segments-mono")
-    .replacingOccurrences(of: #"^<svg[^>]*>"#, with: "", options: .regularExpression)
-    .replacingOccurrences(of: "</svg>", with: "")
-    .replacingOccurrences(of: "currentColor", with: "#fff")
-let shadow = segments.range(of: #"<g opacity=".18".*?</g>"#, options: .regularExpression).map { String(segments[$0]) }!
-// The 19-wide white edge under the ribbons, and the four coloured ribbons (12 wide, multiplied).
-let edge = segments.ranges(of: #/<path [^>]*stroke="#fff" stroke-width="19"[^>]*/>/#).map { String(segments[$0]) }.joined()
-let ribbons = segments.ranges(of: #/<path [^>]*stroke-width="12"[^>]*/>/#).map { String(segments[$0]) }.joined()
-// Arc's family (#259): yellow, green, coral, blue become warm, magenta, orchid, blue-violet.
-let violetRibbons = [("#f6c34a", "#f3b985"), ("#4fbe7e", "#e438a7"), ("#f0574f", "#c33bd1"), ("#3f6df5", "#7b5cff")]
-    .reduce(ribbons) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
-
-let icons: [String: String] = [
-    // Dark tile; on dark, the ribbons blend normally (brand/README.md).
-    "segments": segments,
-    "midnight": segments
-        .replacingOccurrences(of: sand, with: ##"<stop offset="0" stop-color="#2c2e36"/><stop offset="1" stop-color="#16171b"/>"##)
-        .replacingOccurrences(of: "mix-blend-mode:multiply", with: "mix-blend-mode:normal"),
-    // The shadow follows the 12-wide ribbons here, not the 19-wide white edge.
-    "mono": ##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><defs><linearGradient id="t" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5a84f8"/><stop offset="1" stop-color="#2f58d8"/></linearGradient></defs><rect width="64" height="64" rx="14.3" fill="url(#t)"/><g transform="translate(3.84 3.84) scale(0.88)">"##
-        + shadow.replacingOccurrences(of: #"stroke-width="19""#, with: #"stroke-width="12""#) + monoRibbons + "</g></svg>",
-    // Arc's flat #100146 tile, with the edge in the #220a7e of the rim round Arc's mark. The
-    // ribbons are isolated, so multiply darkens only where they overlap; against the dark
-    // edge it would turn them almost black.
-    "violet": ##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><rect width="64" height="64" rx="14.3" fill="#100146"/><g transform="translate(3.84 3.84) scale(0.88)">"##
-        + shadow + edge.replacingOccurrences(of: ##"stroke="#fff""##, with: ##"stroke="#220a7e""##)
-        + #"<g style="isolation:isolate">"# + violetRibbons + "</g></g></svg>",
-]
-
-let forIOS = CommandLine.arguments.contains("--ios")
-let forICNS = CommandLine.arguments.contains("--icns")
-let iosCatalog = root.appendingPathComponent("iOS/Cra/Resources/Assets.xcassets")
-/// The iOS icon set each id is: the app's own icon, and its alternates by name.
-let iosIconNames = ["segments": "AppIcon", "midnight": "AppIcon-Midnight", "mono": "AppIcon-Mono", "violet": "AppIcon-Violet"]
-
-/// resources/AppIcon.icns from the 1024 px rendering: every size of the icon set, drawn down from it.
-func writeICNS(_ cg: CGImage) {
-    let set = FileManager.default.temporaryDirectory.appendingPathComponent("AppIcon-\(UUID().uuidString).iconset")
-    try! FileManager.default.createDirectory(at: set, withIntermediateDirectories: true)
-    let sizes = [("icon_16x16", 16), ("icon_16x16@2x", 32), ("icon_32x32", 32), ("icon_32x32@2x", 64), ("icon_128x128", 128),
-                 ("icon_128x128@2x", 256), ("icon_256x256", 256), ("icon_256x256@2x", 512), ("icon_512x512", 512), ("icon_512x512@2x", 1024)]
-    for (name, px) in sizes {
-        let context = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0,
-                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        context.interpolationQuality = .high
-        context.draw(cg, in: CGRect(x: 0, y: 0, width: px, height: px))
-        try! NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!
-            .write(to: set.appendingPathComponent("\(name).png"))
-    }
-    let out = root.appendingPathComponent("resources/AppIcon.icns")
-    let task = Process()
-    task.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
-    task.arguments = ["-c", "icns", set.path, "-o", out.path]
-    try! task.run()
-    task.waitUntilExit()
-    precondition(task.terminationStatus == 0, "iconutil failed")
-    try? FileManager.default.removeItem(at: set)
-    print("wrote \(out.path)")
+func file(_ path: String) -> URL { root.appendingPathComponent(path) }
+func load(_ path: String) -> CGImage {
+    let source = CGImageSourceCreateWithURL(file(path) as CFURL, nil)!
+    return CGImageSourceCreateImageAtIndex(source, 0, nil)!
 }
 
-func writeIOS(_ id: String, _ cg: CGImage) {
-    // Redrawn without an alpha channel: App Store Connect refuses an icon that has one.
-    let context = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0,
-                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
-    context.draw(cg, in: CGRect(x: 0, y: 0, width: 1024, height: 1024))
-    let png = NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!
-    let name = iosIconNames[id]!
-    let iconSet = iosCatalog.appendingPathComponent("\(name).appiconset")
-    let preview = iosCatalog.appendingPathComponent("\(name)-Preview.imageset")
-    for folder in [iconSet, preview] { try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-    try! png.write(to: iconSet.appendingPathComponent("AppIcon.png"))
-    try! png.write(to: preview.appendingPathComponent("icon.png"))
-    let info = #"  "info" : { "author" : "xcode", "version" : 1 }"#
-    try! "{\n  \"images\" : [ { \"filename\" : \"AppIcon.png\", \"idiom\" : \"universal\", \"platform\" : \"ios\", \"size\" : \"1024x1024\" } ],\n\(info)\n}\n"
-        .write(to: iconSet.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
-    try! "{\n  \"images\" : [ { \"filename\" : \"icon.png\", \"idiom\" : \"universal\" } ],\n\(info)\n}\n"
-        .write(to: preview.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
-    print("wrote \(iconSet.path) and its preview")
+let mark = load("resources/brand/arcadia-mark.png")
+let mono = load("resources/brand/arcadia-mark-mono.png")
+let glass = load("brand/arcadia-glass.png")
+let ios = CommandLine.arguments.contains("--ios")
+let makeICNS = CommandLine.arguments.contains("--icns")
+let rgb = CGColorSpace(name: CGColorSpace.sRGB)!
+let frame = CGRect(x: 0, y: 0, width: 1024, height: 1024)
+let tile = CGRect(x: 100, y: 100, width: 824, height: 824)
+let emblem = CGRect(x: 155, y: 155, width: 714, height: 714)
+func color(_ hex: Int) -> CGColor {
+    CGColor(srgbRed: CGFloat(hex >> 16) / 255, green: CGFloat(hex >> 8 & 255) / 255,
+            blue: CGFloat(hex & 255) / 255, alpha: 1)
 }
 
-final class Renderer: NSObject, WKNavigationDelegate {
-    let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 256, height: 256))
-    var queue: [(String, String)]
-    init(_ icons: [String: String]) { queue = icons.filter { !forICNS || $0.key == "segments" }.sorted { $0.key < $1.key } }
-
-    func next() {
-        guard let (_, svg) = queue.first else { exit(0) }
-        view.navigationDelegate = self
-        view.setValue(forIOS, forKey: "drawsBackground")
-        // Only the <svg> tag's size: the tile <rect> has the same attributes.
-        let tag = svg.range(of: #"width="64" height="64""#)!
-        // The Mac's tile sits inside Apple's icon grid; the iPhone's fills the square, corners and all.
-        let sized = forIOS
-            ? svg.replacingCharacters(in: tag, with: #"style="display:block;width:100vw;height:100vw""#).replacingOccurrences(of: #" rx="14.3""#, with: "")
-            : svg.replacingCharacters(in: tag, with: #"style="display:block;width:80.46875vw;height:80.46875vw;margin:9.765625vw""#)
-        view.loadHTMLString("<!doctype html><html><body style='margin:0;background:transparent;overflow:hidden'>\(sized)</body></html>", baseURL: nil)
+func render(_ id: String, size: Int) -> Data {
+    let alpha: CGImageAlphaInfo = ios ? .noneSkipLast : .premultipliedLast
+    let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: rgb, bitmapInfo: alpha.rawValue)!
+    ctx.interpolationQuality = .high
+    let scale = CGFloat(size) / (ios ? tile.width : frame.width)
+    ctx.scaleBy(x: scale, y: scale)
+    if ios {
+        ctx.translateBy(x: -tile.minX, y: -tile.minY)
+        ctx.setFillColor(color(0xc7c7cc))
+        ctx.fill(tile)
     }
+    if id == "arcadia" {
+        ctx.draw(glass, in: frame)
+    } else {
+        let colors: [Int]
+        switch id {
+        case "midnight": colors = [0x2c2e36, 0x16171b]
+        case "mono": colors = [0x5a84f8, 0x2f58d8]
+        case "violet": colors = [0x220a7e, 0x100146]
+        default: colors = [0xf2e3c4, 0xe8d3aa]
+        }
+        ctx.saveGState()
+        if !ios {
+            ctx.addPath(CGPath(roundedRect: tile, cornerWidth: 180, cornerHeight: 180, transform: nil))
+            ctx.clip()
+        }
+        ctx.drawLinearGradient(CGGradient(colorsSpace: rgb, colors: colors.map(color) as CFArray, locations: nil)!,
+                               start: CGPoint(x: tile.minX, y: tile.maxY), end: CGPoint(x: tile.maxX, y: tile.minY), options: [])
+        ctx.restoreGState()
+    }
+    if id == "mono" {
+        ctx.clip(to: emblem, mask: mono)
+        ctx.setFillColor(color(0xffffff))
+        ctx.fill(emblem)
+    } else {
+        ctx.draw(mark, in: emblem)
+    }
+    return NSBitmapImageRep(cgImage: ctx.makeImage()!).representation(using: .png, properties: [:])!
+}
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        let (id, _) = queue.removeFirst()
-        // 512 px on any display: 256 pt at 2x, or rendered at 512 pt where the window is 1x.
-        let config = WKSnapshotConfiguration()
-        config.snapshotWidth = NSNumber(value: (forIOS || forICNS ? 1024 : 512) / Double(webView.window?.backingScaleFactor ?? 2))
-        webView.takeSnapshot(with: config) { image, error in
-            guard let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-                fatalError("\(id): \(error?.localizedDescription ?? "no image")")
-            }
-            if forIOS {
-                writeIOS(id, cg)
-                return self.next()
-            }
-            if forICNS {
-                writeICNS(cg)
-                return self.next()
-            }
-            let rep = NSBitmapImageRep(cgImage: cg)
-            let out = root.appendingPathComponent("resources/app-icons/\(id).png")
-            try! FileManager.default.createDirectory(at: out.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try! rep.representation(using: .png, properties: [:])!.write(to: out)
-            print("wrote \(out.path) (\(rep.pixelsWide) px)")
-            self.next()
+if makeICNS {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).iconset")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    for pt in [16, 32, 128, 256, 512] {
+        for scale in 1...2 {
+            let name = "icon_\(pt)x\(pt)\(scale == 2 ? "@2x" : "").png"
+            try render("arcadia", size: pt * scale).write(to: dir.appendingPathComponent(name))
         }
     }
+    let task = Process()
+    task.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
+    task.arguments = ["-c", "icns", dir.path, "-o", file("resources/AppIcon.icns").path]
+    try task.run()
+    task.waitUntilExit()
+    exit(task.terminationStatus)
 }
-
-let app = NSApplication.shared
-let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 256, height: 256), styleMask: .borderless, backing: .buffered, defer: false)
-window.backingType = .buffered
-let renderer = Renderer(icons)
-window.contentView = renderer.view
-window.orderBack(nil)
-renderer.next()
-app.run()
+for id in ["arcadia", "segments", "midnight", "mono", "violet"] {
+    if ios {
+        if id == "segments" { continue }
+        let name = id == "arcadia" ? "AppIcon" : "AppIcon-" + id.capitalized
+        let catalog = "iOS/Cra/Resources/Assets.xcassets/"
+        try render(id, size: 1024).write(to: file(catalog + name + ".appiconset/AppIcon.png"))
+        try render(id, size: 512).write(to: file(catalog + name + "-Preview.imageset/icon.png"))
+    } else {
+        try render(id, size: 512).write(to: file("resources/app-icons/\(id).png"))
+    }
+}

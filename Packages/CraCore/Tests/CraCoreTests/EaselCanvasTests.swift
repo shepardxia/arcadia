@@ -3,7 +3,8 @@ import Foundation
 import Testing
 
 struct EaselCanvasExtentTests {
-    @Test func pageFitsContentWithoutMovingStoredItems() {
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/580"))
+    func pageFitsContentWithoutMovingStoredItems() {
         #expect(Easel.pageBounds(items: []) == .init(x: 0, y: 0, width: 1000, height: 2436))
         let low = Easel.Item(kind: .rectangle, frame: .init(x: 20, y: 3000, width: 80, height: 130))
         #expect(Easel.pageBounds(items: [low]) == .init(x: 0, y: 0, width: 1000, height: 3380))

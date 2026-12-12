@@ -1,4 +1,4 @@
-# Cra: notes for coding agents
+# Arcadia contributor notes
 
 [CONTRIBUTING.md](CONTRIBUTING.md) says what fits (Arc parity by default, no cloud AI,
 nothing leaves the Mac) and how to send a change. [docs/development.md](docs/development.md)

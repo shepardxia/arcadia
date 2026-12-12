@@ -1,6 +1,4 @@
-# The Dock applies the user's system icon style when the app leaves its bundled icon alone.
-# An alternate is drawn explicitly. Returning to the bundled icon hands drawing back to the Dock.
-# When an older Cra left a Finder icon on the bundle, explicitly draw the default for that launch.
+# Arcadia supplies its translucent tile both on launch and after switching back from an alternate.
 # Use argument-domain preferences to keep the installed user's selection untouched.
 # promise: #739
 home
@@ -8,7 +6,7 @@ seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
 arg -appIcon
 arg bundled
 cra://debug?dockTile=launch
-expect-log dock tile launch: view=none .* sets=0 given=none$
+expect-log dock tile launch: .* sets=1 given=arcadia$
 
 cra://debug?appIcon=candy
 cra://debug?dockTile=candy
@@ -16,7 +14,7 @@ expect-log dock tile candy: .* given=candy$
 
 cra://debug?appIcon=bundled
 cra://debug?dockTile=bundled
-expect-log dock tile bundled: .* given=none$
+expect-log dock tile bundled: .* given=arcadia$
 
 # Simulate a Finder icon left by 0.1.54 or 0.1.55.
 cra://debug?bundleIconPut=candy
@@ -25,8 +23,8 @@ relaunch
 expect-log app icon: \S+ taken off the app
 cra://debug?appIcon=bundled
 cra://debug?dockTile=stale
-expect-log dock tile stale: .* given=(original|segments)$
+expect-log dock tile stale: .* given=arcadia$
 relaunch
 cra://debug?appIcon=bundled
 cra://debug?dockTile=clean
-expect-log dock tile clean: .* given=none$
+expect-log dock tile clean: .* given=arcadia$

@@ -18,13 +18,22 @@ enum AppPaths {
 
 final class JSONStore<T: Codable> {
     let url: URL
-    init(_ name: String) { url = AppPaths.supportDir.appendingPathComponent(name) }
+    let decoder: JSONDecoder
+    init(_ name: String, decoder: JSONDecoder = JSONDecoder()) {
+        url = AppPaths.supportDir.appendingPathComponent(name)
+        self.decoder = decoder
+    }
     func load(or fallback: () -> T) -> T {
-        guard let data = try? Data(contentsOf: url), let value = try? JSONDecoder().decode(T.self, from: data) else { return fallback() }
+        guard let data = try? Data(contentsOf: url), let value = try? decoder.decode(T.self, from: data) else { return fallback() }
         return value
     }
     func save(_ value: T) { saveNow(value) }
-    func saveNow(_ value: T) { try! JSONEncoder().encode(value).write(to: url) }
+    @discardableResult
+    func saveNow(_ value: T) -> Bool {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return (try? encoder.encode(value).write(to: url, options: .atomic)) != nil
+    }
 }
 
 extension EaselFiles {

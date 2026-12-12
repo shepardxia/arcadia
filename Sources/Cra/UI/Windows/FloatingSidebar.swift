@@ -91,8 +91,8 @@ final class FloatingSidebarController {
         static let shadowRadius: CGFloat = 3
         static let shadowSpread: CGFloat = 5
         static let shadowOpacity: Float = 0.07
-        /// How long the first frames of a reveal take to reach the screen (#293, 120 fps: ~25 ms).
-        static let firstFrameDelay: CFTimeInterval = 0.025
+        /// Extra pause between the edge hover and the reveal animation.
+        static let firstFrameDelay: CFTimeInterval = 0.005
         /// Room round the sidebar for its shadow in the shadow panel.
         static let shadowPad: CGFloat = 16
         /// Inside the sidebar's edge: the panel ends there, so the strip cannot straddle it.
@@ -108,12 +108,14 @@ final class FloatingSidebarController {
 
     deinit {
         poll?.invalidate()
+        if let releaseMonitor { NSEvent.removeMonitor(releaseMonitor) }
         activation.forEach(NotificationCenter.default.removeObserver)
         panelMoves.forEach(NotificationCenter.default.removeObserver)
         displayOptions.map(NSWorkspace.shared.notificationCenter.removeObserver)
     }
 
     private var poll: Timer?
+    private var releaseMonitor: Any?
     private var trackingMenus = Set<ObjectIdentifier>()
     private var activation: [NSObjectProtocol] = []
     /// Either panel moved or resized while on the window: the shadow and the window's outline follow (#550).
@@ -143,6 +145,15 @@ final class FloatingSidebarController {
     /// wake-ups in a Cra left in the background (#136).
     func install() {
         guard activation.isEmpty else { return }
+        // A selection can finish at the edge between two pointer samples.
+        releaseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp, .rightMouseUp, .otherMouseUp]) { [weak self] event in
+            if let self, !isShown, sidebarHidden(), let source = event.window,
+               source === window || source.parent === window {
+                let point = source.convertPoint(toScreen: event.locationInWindow)
+                waitForPointerToMove(from: shell.convert(window.convertPoint(fromScreen: point), from: nil))
+            }
+            return event
+        }
         let center = NotificationCenter.default
         activation = [(NSApplication.didBecomeActiveNotification, true), (NSApplication.didResignActiveNotification, false)].map { name, on in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -227,6 +238,10 @@ final class FloatingSidebarController {
     /// screen (the tests stand one in).
     func pointerSample(at p: CGPoint) {
         guard isShown || sidebarHidden() else { return }
+        if !isShown, pressedMouseButtons() != 0 {
+            waitForPointerToMove(from: p)
+            return
+        }
         if (!isShown && shell.inLiveResize) || !trackingMenus.isEmpty || window.attachedSheet != nil || mediaPreviewOpen() {
             cancelPendingReveal()
             return
@@ -564,9 +579,7 @@ final class FloatingSidebarController {
 
     /// Slides the sidebar (and its shadow) in or out from wherever it is on screen now: Arc's spring
     /// in, its eased hide out (#293).
-    /// `entering`: the sidebar comes out from tucked away; the spring starts from there a beat late,
-    /// because its first frames reach the screen ~2–3 frames after the animation is added, and those
-    /// frames of the spring were lost (it appeared 25–40 % out, Arc's first frame is at 1 %).
+    /// `entering` starts the spring at the tucked position of the staged panel.
     private func slide(shown: Bool, entering: Bool = false, fromScreenX: CGFloat? = nil, completion: @escaping () -> Void) {
         guard let layer = slider.layer else { completion(); return }
         let from = fromScreenX.flatMap { x in panel.map { x - $0.frame.minX } }
@@ -761,11 +774,9 @@ final class FloatingSidebarController {
             showInPlace()
             return
         }
-        // Not staged by the pointer's wait (a scripted or remote reveal): stage now, a beat before the
-        // spring, because the panel reaches the screen a few frames after it is ordered in.
+        // A scripted or remote reveal can reach here before the pointer stages the panel.
         let fresh = !shell.sidebarDetached
         if fresh { stage() }
-        // From tucked away (not back from a hide in flight): the spring starts a beat late, see slide.
         let tucked = fresh || staged
         isShown = true
         staged = false

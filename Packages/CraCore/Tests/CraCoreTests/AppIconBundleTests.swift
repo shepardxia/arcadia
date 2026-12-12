@@ -43,6 +43,7 @@ struct AppIconBundleTests {
     /// a dark Dock. A pick is still given to the Dock: it isn't the bundle's icon, so only the app can show it.
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/739")) func segmentsIsLeftToTheDockSoItFollowsTheIconStyle() {
         #expect(AppIconBundle.dockImage(picked: "segments", defaultID: "segments", bundleIconStale: false) == nil)
+        #expect(AppIconBundle.dockImage(picked: "arcadia", defaultID: "arcadia", bundleIconStale: false) == "arcadia")
         #expect(AppIconBundle.dockImage(picked: "original", defaultID: "segments", bundleIconStale: false) == "original")
         #expect(AppIconBundle.dockImage(picked: "custom", defaultID: "segments", bundleIconStale: false) == "custom")
     }

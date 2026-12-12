@@ -579,9 +579,9 @@ final class SidebarStore {
         let pinned = SidebarItem.container(.pinned(spaceID: id))
         let today = SidebarItem.container(.today(spaceID: id))
         for c in [favorites, pinned, today] { items[c.id] = c }
-        spaces[id] = Space(id: id, title: "Incognito", emoji: "🕶️", theme: .incognito, favoritesContainerID: favorites.id,
-                           pinnedContainerID: pinned.id, todayContainerID: today.id, createdAt: clock.now)
-        spaces[id]?.profileID = profile(profileID)?.id
+        spaces[id] = Space(id: id, title: "Incognito", emoji: "", theme: .incognito, favoritesContainerID: favorites.id,
+                           pinnedContainerID: pinned.id, todayContainerID: today.id, createdAt: clock.now,
+                           profileID: profile(profileID)?.id)
         incognitoSpaceIDs.insert(id)
         let w = WindowSession(focusedSpaceID: id, frame: frame, sidebarVisible: prefs.sidebarVisibleInNewWindows, isIncognito: true)
         prefs.windows.append(w)
@@ -672,7 +672,7 @@ final class SidebarStore {
     }
 
     func hidesSpaceHeader(_ id: UUID) -> Bool {
-        !settings.showSpaceHeaderOnSingleSpace && spaceOrder.count == 1 && !isStandalone(space: id)
+        isIncognito(space: id) || (!settings.showSpaceHeaderOnSingleSpace && spaceOrder.count == 1 && !isStandalone(space: id))
     }
     func focusedSpaceID(window id: UUID?) -> UUID {
         window(id).focusedSpaceID.flatMap { spaces[$0] != nil ? $0 : nil } ?? spaceOrder.first!
@@ -900,7 +900,7 @@ final class SidebarStore {
         items[tab.id] = tab
         var p = items[parentID]!
         let at = index ?? (settings.newTabsAtTop && !pinned ? 0 : p.children.count)
-        p.children.insert(tab.id, at: min(max(0, at), p.children.count))
+        p.insertChild(tab.id, at: at)
         items[parentID] = p
         if select { selectTab(tab.id, window: window) } else { touch() }
         if leavesIncognito, let window {
@@ -1028,6 +1028,14 @@ final class SidebarStore {
         if it.isEmptyTab != wasEmpty { revision &+= 1 }
         // The document leaves incognito windows' tabs out.
         sidebarFile.save(document, delay: 2)
+    }
+
+    func setPageHeading(_ heading: String?, for id: UUID) {
+        guard var item = items[id], var tab = item.tab, tab.pageHeading != heading, tab.liveItemURL == nil else { return }
+        tab.pageHeading = heading
+        item.data = .tab(tab)
+        items[id] = item
+        if !isIncognito(item: id) { sidebarFile.save(document, delay: 2) }
     }
 
     /// The tab's page loaded its own icon, cached under `key` (#211).
@@ -1190,6 +1198,7 @@ final class SidebarStore {
         }
         guard !split.children.isEmpty, items[parent] != nil else { return nil }
         var s = SplitData()
+        s.arrangement = data.arrangement
         s.orientation = data.orientation
         s.emoji = data.emoji
         s.symbol = data.symbol
@@ -1208,7 +1217,7 @@ final class SidebarStore {
         it.parentID = parent
         items[it.id] = it
         guard var p = items[parent] else { return }
-        p.children.insert(it.id, at: min(index ?? p.children.count, p.children.count))
+        p.insertChild(it.id, at: index ?? p.children.count)
         items[parent] = p
     }
 
@@ -1375,6 +1384,11 @@ final class SidebarStore {
             split.widthFactors = total > 0 ? shares.mapValues { Double($0 / total) } : [:]
             parent.data = .split(split)
         }
+        if var split = parent.split, let tree = split.arrangement, let index = parent.children.firstIndex(of: id) {
+            split.arrangement = tree.removing(index)
+            split.orientation = split.arrangement?.axis ?? split.orientation
+            parent.data = .split(split)
+        }
         parent.children.removeAll { $0 == id }
         items[p] = parent
     }
@@ -1531,12 +1545,9 @@ final class SidebarStore {
         return parent
     }
 
-    /// The panes shown when `tabID` is selected: its split's children in pane
-    /// order, or just the tab itself.
-    /// The most panes a split holds: Arc's four, or eight with Settings ▸ Links ▸ "More than four
-    /// panes in a split" on (GitHub #498, `SplitPaneLimit`).
     var splitPaneLimit: Int { SplitPaneLimit.maximum(morePanes: settings.splitMorePanes) }
 
+    /// The panes shown when `tabID` is selected: its split's children in pane order, or the tab itself.
     func paneTabIDs(for tabID: UUID) -> [UUID] {
         if let split = splitContaining(tabID) { return split.children.filter { items[$0]?.isTab == true } }
         return [tabID]
@@ -1695,11 +1706,7 @@ final class SidebarStore {
         tab.data = .tab(page)
         items[tab.id] = tab
         var sp = items[split.id]!
-        if let orientation, sp.children.count == 1, var data = sp.split {
-            data.orientation = orientation
-            sp.data = .split(data)
-        }
-        sp.children.insert(tab.id, at: min(max(0, index ?? (idx + 1)), sp.children.count))
+        sp.insertChild(tab.id, at: index ?? (idx + 1), beside: anchorPane, along: orientation)
         items[split.id] = sp
         if select { selectTab(tab.id, window: window) } else { touch() }
         return tab
@@ -1707,8 +1714,7 @@ final class SidebarStore {
 
     /// A page's "Open Link in Split View" (#257): the link opens in a new pane right after the
     /// page it was clicked in (`tabID`), in that tab's split or a new one, and is the open pane.
-    /// Nil when the split already has its most panes, Arc's four or Cra's eight (`splitPaneLimit`; the
-    /// window says "Cannot Add New Pane").
+    /// Returns nil when the split has reached the configured limit.
     @discardableResult
     func openLinkInSplit(_ url: String, from tabID: UUID, window: UUID? = nil, select: Bool = true) -> SidebarItem? {
         guard items[tabID]?.isTab == true, paneTabIDs(for: tabID).count < splitPaneLimit else { return nil }
@@ -1717,25 +1723,26 @@ final class SidebarStore {
 
     /// Join a tab to the anchor's split, creating the split if needed. A pinned tab may already
     /// have several copies there, so return the ID allocated for this insertion.
-    func insertSplitPane(_ tabID: UUID, beside anchorID: UUID, at index: Int? = nil, replacing: UUID? = nil, window: UUID?) -> UUID? {
+    func insertSplitPane(_ tabID: UUID, beside anchorID: UUID, at index: Int? = nil, replacing: UUID? = nil, orientation: SplitOrientation? = nil, window: UUID?) -> UUID? {
         guard tabID != anchorID, items[anchorID]?.isTab == true, items[tabID]?.isTab == true else { return nil }
         if let split = splitContaining(anchorID) {
-            return addToSplit(split.id, tabID: tabID, at: index, replacing: replacing)
+            let adjacent = split.split?.arrangement != nil ? split.children.firstIndex(of: anchorID).map { $0 + 1 } : nil
+            return addToSplit(split.id, tabID: tabID, at: index ?? adjacent, replacing: replacing, beside: anchorID, orientation: orientation)
         }
         guard replacing == nil else { return nil }
         let before = (index ?? 1) <= 0
         let order = before ? [tabID, anchorID] : [anchorID, tabID]
         guard let split = createSplit(with: order, at: anchorID, window: window) else { return nil }
+        if let orientation, split.split?.orientation != orientation { flipSplitOrientation(split.id) }
         return before ? split.children.first : split.children.last
     }
 
     /// Add an existing tab as a pane of a split (Arc: onDropSidebarItem). A
     /// pinned or favorite tab stays where it is; a Today copy becomes the pane.
-    /// A split already holding its most panes takes nothing (#498): Arc's four, or eight with
-    /// "More than four panes in a split" on (`splitPaneLimit`), unless the tab takes the place of
-    /// one of its panes (`replacing`, a drop on a pane), which leaves right after.
+    /// At the configured limit, a drop can still replace an existing pane.
     @discardableResult
-    func addToSplit(_ splitID: UUID, tabID: UUID, at index: Int?, replacing: UUID? = nil) -> UUID? {
+    func addToSplit(_ splitID: UUID, tabID: UUID, at index: Int?, replacing: UUID? = nil,
+                    beside anchor: UUID? = nil, orientation: SplitOrientation? = nil) -> UUID? {
         guard var split = items[splitID], split.isSplit, var tab = items[tabID], tab.isTab, canShareSplit(tabID, with: splitID) else { return nil }
         if tab.parentID == splitID {
             if let index { moveWithinSplit(splitID, tabID: tabID, to: index) }
@@ -1767,7 +1774,7 @@ final class SidebarStore {
         }
         split = items[splitID]!
         let at = min(max(0, index ?? split.children.count), split.children.count)
-        split.children.insert(paneID, at: at)
+        split.insertChild(paneID, at: at, beside: replacing ?? anchor, along: orientation)
         if let replacing, var layout = split.split, let share = layout.widthFactors[replacing] {
             layout.widthFactors[paneID] = share
             split.data = .split(layout)
@@ -1779,6 +1786,14 @@ final class SidebarStore {
         }
         touch()
         return paneID
+    }
+
+    func swapPanes(_ first: UUID, _ second: UUID, in splitID: UUID) {
+        guard var split = items[splitID], split.isSplit, let i = split.children.firstIndex(of: first),
+              let j = split.children.firstIndex(of: second) else { return }
+        split.children.swapAt(i, j)
+        items[splitID] = split
+        touch()
     }
 
     func moveWithinSplit(_ splitID: UUID, tabID: UUID, to index: Int) {
@@ -1835,8 +1850,18 @@ final class SidebarStore {
         touch()
     }
 
+    func setSplitArrangement(_ tree: SplitArrangement, of splitID: UUID, panes: [UUID]) {
+        guard var split = items[splitID], var data = split.split, split.children == panes, tree.paneCount == panes.count else { return }
+        data.arrangement = tree
+        data.orientation = tree.axis ?? data.orientation
+        split.data = .split(data)
+        items[splitID] = split
+        touch()
+    }
+
     func flipSplitOrientation(_ splitID: UUID) {
         guard var split = items[splitID], var s = split.split else { return }
+        s.arrangement = s.arrangement?.transposed()
         s.orientation = s.orientation == .horizontal ? .vertical : .horizontal
         split.data = .split(s)
         items[splitID] = split
@@ -3200,7 +3225,7 @@ final class SidebarStore {
             items[it.id] = it
         }
         if var c = items[r.container] {
-            c.children.insert(r.id, at: min(r.index, c.children.count))
+            c.insertChild(r.id, at: r.index)
             items[r.container] = c
         }
         if let t = r.selected[w]?[here] { selectTab(t, window: w) } else { touch() }

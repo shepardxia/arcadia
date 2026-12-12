@@ -688,7 +688,8 @@ final class FavoritesGridView: NSView {
     /// The pane of a tile that plays, among how many and cut which way.
     private struct Playing: Equatable {
         let cell: Int
-        let count: Int
+        let ids: [UUID]
+        let arrangement: SplitArrangement?
         let vertical: Bool
     }
     /// A sidebar item dragged over the tiles and the slot held open for it (#176).
@@ -775,7 +776,7 @@ final class FavoritesGridView: NSView {
                 if let cell = panes.firstIndex(where: { p in
                     p.tab.map { MusicNotes.plays(url: $0.url, soundPlaying: soundPlaying.contains(p.id)) } ?? false
                 }) {
-                    playing[item.id] = Playing(cell: cell, count: panes.count, vertical: item.split?.orientation == .vertical)
+                    playing[item.id] = Playing(cell: cell, ids: panes.map(\.id), arrangement: item.split?.arrangement, vertical: item.split?.orientation == .vertical)
                 }
                 let cells = panes.map { p in
                     let key = p.tab?.iconKey
@@ -801,7 +802,7 @@ final class FavoritesGridView: NSView {
                     return .init(icon: icon, flip: icon != nil && favicons.glyphIsDark(forKey: badge.iconKey) == space.theme.palette.isDark)
                 }
                 let title = item.isSplit && item.title == nil ? panes.map(\.displayTitle).joined(separator: " | ") : item.displayTitle
-                models.append((item.id, FavoriteTileModel(title: title, cells: cells, vertical: item.split?.orientation == .vertical,
+                models.append((item.id, FavoriteTileModel(title: title, cells: cells, arrangement: item.split?.arrangement, vertical: item.split?.orientation == .vertical,
                                                           tileColor: item.tab?.tileColor, selected: open != nil, openCell: open,
                                                           unread: panes.contains(where: \.isUnread), focus: ui.keyboardFocusID == item.id || cells.contains { $0.id == ui.keyboardFocusID },
                                                           logoOutline: logoOutline, peek: peek)))
@@ -973,7 +974,8 @@ final class FavoritesGridView: NSView {
             if animated && t.frame != .zero && t.alphaValue > 0 { t.animator().frame = f } else { t.frame = f }
             if let v = notes[id], let p = playing[id] {
                 // The notes rise from the playing pane's icon and slide along with their tile.
-                let cells = FavoritesLayout.paneFrames(in: NSRect(origin: .zero, size: f.size), count: p.count, vertical: p.vertical, scale: window?.backingScaleFactor ?? 1)
+                let cells = FavoritesLayout.paneFrames(in: NSRect(origin: .zero, size: f.size), count: p.ids.count, vertical: p.vertical,
+                                                      scale: window?.backingScaleFactor ?? 1, arrangement: p.arrangement, ids: p.ids)
                 let field = MusicNotes.field(over: cells[min(p.cell, cells.count - 1)].offsetBy(dx: f.minX, dy: f.minY))
                 if animated && v.frame != .zero && !v.isHidden { v.animator().frame = field } else { v.frame = field }
             }
@@ -1312,6 +1314,7 @@ struct FavoriteTileModel: Equatable {
     }
     var title: String
     var cells: [Cell]
+    var arrangement: SplitArrangement?
     var vertical: Bool
     var tileColor: String?
     var selected: Bool
@@ -1715,7 +1718,8 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, SidebarDragSource {
     }
 
     private var cellFrames: [CGRect] {
-        FavoritesLayout.paneFrames(in: bounds, count: model?.cells.count ?? 1, vertical: model?.vertical == true, scale: window?.backingScaleFactor ?? 1)
+        FavoritesLayout.paneFrames(in: bounds, count: model?.cells.count ?? 1, vertical: model?.vertical == true,
+                                   scale: window?.backingScaleFactor ?? 1, arrangement: model?.arrangement, ids: model?.cells.map(\.id) ?? [])
     }
 
     /// The cell under a point; a cut belongs to the cell before it.

@@ -136,11 +136,7 @@ struct MaxPane: View {
 extension SidebarStore {
     func setMaxFeatures(_ on: Bool, profile: UUID?) async {
         if TidyTabsService.shared.currentModelAvailable {
-            settings.tidyTabs = on
-            settings.instantLinks = on
-            settings.fiveSecondPreviews = on
-            settings.tidyTabTitles = on
-            settings.tidyDownloads = on
+            settings.setLocalMaxFeatures(on)
         }
         await ChatGPTCommandSearch.shared.set(on, profile: profile, store: self)
     }

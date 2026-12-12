@@ -15,6 +15,7 @@ final class PageSplitDrop: PageDropTarget {
     }
 
     private var previewPanes: [UUID] = []
+    private var previewArrangement: SplitArrangement?
     private var previewOrientation: SplitOrientation?
     private var current: SplitDropProposal.Target?
     /// The dragged tab the press switched to, while the window shows the tab from before the
@@ -70,7 +71,7 @@ final class PageSplitDrop: PageDropTarget {
         }
         let point = Self.location(of: info, in: shell.contentContainer)
         func proposal() -> SplitDropProposal.Target? {
-            let sameLayout = layout.ids == previewPanes && shell.splitOrientation == previewOrientation
+            let sameLayout = layout.ids == previewPanes && shell.splitOrientation == previewOrientation && shell.arrangement == previewArrangement
             return SplitDropProposal.propose(at: point, ids: layout.ids, frames: shell.dropBaseFrames, orientation: shell.splitOrientation,
                                              area: layout.area, region: layout.frames[ShellView.dropRegionID], current: sameLayout ? current : nil,
                                              sidebarSide: owner.sidebarDocked, sidebarOn: shell.sidebarSide, link: payload.isLink,
@@ -126,7 +127,7 @@ final class PageSplitDrop: PageDropTarget {
             return false
         }
         let layout = owner.shell.dropLayout
-        guard layout.ids == previewPanes, owner.shell.splitOrientation == previewOrientation,
+        guard layout.ids == previewPanes, owner.shell.splitOrientation == previewOrientation, owner.shell.arrangement == previewArrangement,
               layout.ids == owner.store.visiblePaneTabIDs(in: owner.focusedSpaceID, window: owner.windowID) else {
             _ = clear(info)
             return false
@@ -167,29 +168,24 @@ final class PageSplitDrop: PageDropTarget {
         }
         let index = min(max(0, insert.index), panes.count)
         let pane: UUID
+        let targetPane = replaced ?? insert.anchor ?? anchor
+        guard panes.contains(targetPane) else { return nil }
         switch payload {
         case .tab(let id):
             guard !panes.contains(id), store.item(id)?.isTab == true else { return nil }
-            guard let joined = store.insertSplitPane(id, beside: anchor, at: index, replacing: replaced, window: window) else { return nil }
+            guard let joined = store.insertSplitPane(id, beside: targetPane, at: index, replacing: replaced,
+                                                     orientation: replaced == nil ? insert.orientation : nil, window: window) else { return nil }
             pane = joined
         case .link(let link):
-            let ref = index < panes.count ? panes[index] : panes[panes.count - 1]
-            guard let tab = store.addEmptyPane(nextTo: ref, at: index, url: link.url, title: link.title, window: window, select: false) else { return nil }
+            guard let tab = store.addEmptyPane(nextTo: targetPane, at: index, orientation: insert.orientation,
+                                               url: link.url, title: link.title, window: window, select: false) else { return nil }
             pane = tab.id
         }
-        guard let split = store.splitContaining(pane) else { return nil }
-        let others = (store.item(split.id)?.children ?? []).filter { $0 != pane }
-        var factors = SplitPaneLayout.normalizedFactors(ids: others, stored: split.split?.widthFactors ?? [:])
-        if let replaced {
+        if let replaced, let split = store.splitContaining(pane) {
+            var shares = SplitPaneLayout.normalizedFactors(ids: panes, stored: split.split?.widthFactors ?? [:])
+            shares[pane] = shares.removeValue(forKey: replaced)
             store.separateFromSplit(replaced)
-            // The page takes the replaced pane's share.
-            factors[pane] = factors.removeValue(forKey: replaced)
-            store.setSplitWidthFactors(split.id, factors.mapValues(Double.init))
-        } else {
-            if split.split?.orientation != insert.orientation { store.flipSplitOrientation(split.id) }
-            // The others keep their proportions and make room, as the region showed.
-            let shares = SplitDropProposal.panes(others.map { SplitPaneLayout.Pane(id: $0, factor: factors[$0] ?? 0) }, inserting: pane, at: insert)
-            store.setSplitWidthFactors(split.id, Dictionary(uniqueKeysWithValues: shares.map { ($0.id, Double($0.factor)) }))
+            if split.split?.arrangement == nil { store.setSplitWidthFactors(split.id, shares.mapValues(Double.init)) }
         }
         store.selectTab(pane, window: window)
         return pane
@@ -198,7 +194,8 @@ final class PageSplitDrop: PageDropTarget {
     /// The region for a new pane, or the ring on the pane a drop would replace.
     private func show(_ target: SplitDropProposal.Target, panes: [UUID]) {
         guard let shell = owner?.shell,
-              target != current || panes != previewPanes || shell.splitOrientation != previewOrientation else { return }
+              target != current || panes != previewPanes || shell.splitOrientation != previewOrientation || shell.arrangement != previewArrangement else { return }
+        previewArrangement = shell.arrangement
         previewOrientation = shell.splitOrientation
         previewPanes = panes
         current = target
@@ -271,7 +268,8 @@ final class PageSplitDrop: PageDropTarget {
         owner.refresh()
         let urls = split.children.compactMap { store.item($0)?.tab?.url }.map { $0.split(separator: "?").last.map(String.init) ?? $0 }
         let focused = store.item(pane)?.tab?.url.split(separator: "?").last.map(String.init) ?? "-"
-        let factors = SplitPaneLayout.normalizedFactors(ids: split.children, stored: store.item(split.id)?.split?.widthFactors ?? [:])
+        let factors = split.split?.arrangement?.geometry(ids: split.children, size: layout.area.size).layout.factors
+            ?? SplitPaneLayout.normalizedFactors(ids: split.children, stored: split.split?.widthFactors ?? [:])
         CraLog.note("dropSplit: split \(store.item(split.id)?.split?.orientation.rawValue ?? "-") \(urls.joined(separator: " | ")) open=\(focused) shares=\(split.children.map { String(format: "%.2f", factors[$0] ?? 0) }.joined(separator: " "))")
     }
 

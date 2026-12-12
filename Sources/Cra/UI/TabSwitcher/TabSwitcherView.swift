@@ -137,6 +137,8 @@ private final class TabSwitcherCardView: NSView {
     /// A split's panes (#554): a thumbnail each inside the frame, a favicon each under it.
     private var paneThumbs: [CALayer] = []
     private var paneIcons: [(icon: NSImageView, placeholder: NSView)] = []
+    private var arrangement: SplitArrangement?
+    private var paneIDs: [UUID] = []
     private var paneWidths: [CGFloat] = []
     private var orientation: SplitOrientation = .horizontal
 
@@ -212,6 +214,8 @@ private final class TabSwitcherCardView: NSView {
             l.backgroundColor = pane.snapshot == nil ? empty : nil
         }
         CATransaction.commit()
+        arrangement = item.arrangement
+        paneIDs = item.panes.map(\.id)
         orientation = item.orientation
         paneWidths = item.panes.map(\.width)
         while paneIcons.count < item.panes.count {
@@ -294,7 +298,7 @@ private final class TabSwitcherCardView: NSView {
         contactShadow.frame = lift.bounds
         contactShadow.shadowPath = lift.shadowPath
         thumb.frame = lift.bounds
-        let panes = SwitcherSplitLayout.paneFrames(in: M.thumbnail, widths: paneWidths, orientation: orientation)
+        let panes = SwitcherSplitLayout.paneFrames(in: M.thumbnail, widths: paneWidths, orientation: orientation, arrangement: arrangement, ids: paneIDs)
         for (l, f) in zip(paneThumbs, panes) {
             l.frame = CGRect(x: f.minX, y: M.thumbnail.height - f.maxY, width: f.width, height: f.height)
         }
@@ -307,9 +311,12 @@ private final class TabSwitcherCardView: NSView {
         favicon.frame = f
         placeholder.frame = f
         // Favicons read left to right below the card, including for stacked pages.
-        let iconColumns = orientation == .horizontal ? panes : SwitcherSplitLayout.paneFrames(in: M.thumbnail, widths: Array(repeating: 1, count: panes.count))
+        let iconsFit = CGFloat(panes.count) * M.favicon <= M.thumbnail.width - 2 * SwitcherSplitLayout.inset
+        let iconColumns = arrangement == nil && orientation == .horizontal && iconsFit ? panes
+            : SwitcherSplitLayout.paneFrames(in: M.thumbnail, widths: Array(repeating: 1, count: panes.count))
         for (views, p) in zip(paneIcons, iconColumns) {
-            let r = NSRect(x: M.thumbnailOrigin.x + p.midX - M.favicon / 2, y: f.minY, width: M.favicon, height: M.favicon)
+            let side = iconsFit ? M.favicon : min(M.favicon, p.width)
+            let r = NSRect(x: M.thumbnailOrigin.x + p.midX - side / 2, y: mid - side / 2, width: side, height: side)
             views.icon.frame = r
             views.placeholder.frame = r
         }

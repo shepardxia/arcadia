@@ -40,7 +40,7 @@ final class StatusBubbleView: NSView {
     private let overlay: OverlayState
     private let bubble = CALayer()
     private let label = NSTextField.sidebarLabel(size: 12, weight: .medium)
-    /// Settings ▸ Links' Shift-click Peek for this window's pages; false in incognito (no Peek).
+    /// Settings ▸ Links' Shift-click Peek for this window's pages.
     var littleWindowOnOptionCommandClick: () -> Bool = { false }
     var peekOnShiftClick: () -> Bool = { true }
     private var modifiers: NSEvent.ModifierFlags = []

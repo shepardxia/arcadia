@@ -1,3 +1,4 @@
+import Foundation
 import CoreGraphics
 
 /// Where a space's favorite tiles go in a grid `width` points wide (the sidebar less 8 pt each side).
@@ -61,7 +62,11 @@ public struct FavoritesLayout: Equatable {
 
     /// Pane rectangles in a saved split Favorite, in top-left coordinates. Arc 1.174
     /// wraps horizontal splits according to the tile aspect ratio and vertical ones into two rows.
-    public static func paneFrames(in bounds: CGRect, count: Int, vertical: Bool, scale: CGFloat) -> [CGRect] {
+    public static func paneFrames(in bounds: CGRect, count: Int, vertical: Bool, scale: CGFloat,
+                                  arrangement: SplitArrangement? = nil, ids: [UUID] = []) -> [CGRect] {
+        if let arrangement, arrangement.paneCount == ids.count, count == ids.count {
+            return arrangement.previewFrames(ids: ids, in: bounds, gap: 2, scale: scale)
+        }
         guard count > 0 else { return [] }
         guard count > 1, bounds.width > 0, bounds.height > 0 else { return Array(repeating: bounds, count: count) }
         let strips = vertical ? min(2, count) : max(1, Int(min(CGFloat(count), 2 * bounds.width / bounds.height)))

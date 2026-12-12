@@ -194,7 +194,7 @@ struct MemberCardFace: View {
             .padding(.bottom, 10)
             HStack(alignment: .bottom) {
                 HStack(spacing: 0) {
-                    Text(MemberCardArtwork.bundle == nil ? "CRA" : "ARC").font(.system(size: 8, weight: .bold)).padding(.horizontal, 6)
+                    Text("ARCADIA").font(.system(size: 8, weight: .bold)).padding(.horizontal, 6)
                     Group {
                         if let lines = MemberCardArtwork.image("Lines") {
                             Image(nsImage: lines).renderingMode(.template).resizable()
@@ -239,7 +239,7 @@ struct MemberCardFace: View {
                 .mask {
                     ZStack {
                         Rectangle()
-                        SegmentedC().blendMode(.destinationOut)
+                        BrandMark(size: 174, mono: true).opacity(0.72).blendMode(.destinationOut)
                     }
                     .compositingGroup()
                 }
@@ -315,37 +315,6 @@ struct MemberCardTheme {
         MemberCardTheme(light: rgb(0xd3efb9), deep: rgb(0x049361)),
         MemberCardTheme(light: rgb(0xfbe3a0), deep: rgb(0xb30883)),
     ]
-}
-
-/// Cra's C as the mark draws it (brand/cra-segments.svg): four round-capped ribbons on one circle, the opening on the
-/// right. Here very large, its centre right of and below the middle, and the ribbons overlapping by 10°.
-private struct SegmentedC: View {
-    static let center = CGPoint(x: 0.72, y: 0.70)
-    static let radius: CGFloat = 0.50, width: CGFloat = 0.27
-    static let opening = 38.0, overlap = 10.0, cut = 0.72
-
-    var body: some View {
-        GeometryReader { g in
-            let span = (360 - 2 * Self.opening + 3 * Self.overlap) / 4
-            ZStack {
-                ForEach(0..<4, id: \.self) { i in
-                    let start = Self.opening + Double(i) * (span - Self.overlap)
-                    Ribbon(start: start, end: start + span)
-                        .stroke(.black.opacity(Self.cut), style: StrokeStyle(lineWidth: g.size.height * Self.width, lineCap: .round))
-                }
-            }
-        }
-    }
-
-    private struct Ribbon: Shape {
-        let start: Double, end: Double
-        func path(in rect: CGRect) -> Path {
-            var p = Path()
-            p.addArc(center: CGPoint(x: rect.minX + rect.width * SegmentedC.center.x, y: rect.minY + rect.height * SegmentedC.center.y),
-                     radius: rect.height * SegmentedC.radius, startAngle: .degrees(start), endAngle: .degrees(end), clockwise: false)
-            return p
-        }
-    }
 }
 
 /// A round stamp in the style of Arc's anniversary stamps: two rings and what it stands for in the middle.

@@ -488,12 +488,11 @@ enum SidebarMenus {
             splitArtwork?.image(forResource: name) ?? NSImage(systemSymbolName: fallback, accessibilityDescription: nil)
         }
         func addDirections(_ orientation: SplitOrientation, enabled: Bool = true) {
-            let sides = orientation == .vertical ? [("Top", true), ("Bottom", false)] : [("Right", false), ("Left", true)]
-            for (side, before) in sides {
-                let item = add(menu, "Add " + side + " Split", enabled: enabled) {
-                    actions.addAdjacentPane(id, before, orientation)
+            for side in PaneSplitDirection.allCases where side.axis == orientation {
+                let item = add(menu, side.title, enabled: enabled) {
+                    actions.addAdjacentPane(id, side.before, side.axis)
                 }
-                item.image = icon("icon-split-add-" + side.lowercased(), fallback: "plus")
+                item.image = icon("icon-split-add-" + side.rawValue.lowercased(), fallback: "plus")
             }
         }
         guard let split = store.splitContaining(id), let index = split.children.firstIndex(of: id) else {
@@ -503,18 +502,29 @@ enum SidebarMenus {
             return menu
         }
         let vertical = split.split?.orientation == .vertical
-        for before in [true, false] {
-            let direction = vertical ? (before ? "Up" : "Down") : (before ? "Left" : "Right")
-            let side = vertical ? (before ? "top" : "bottom") : direction.lowercased()
-            let item = add(menu, "Move " + direction, enabled: before ? index > 0 : index + 1 < split.children.count) {
-                guard let panes = store.item(split.id)?.children, let from = panes.firstIndex(of: id),
-                      panes.indices.contains(before ? from - 1 : from + 1) else { return }
-                store.moveWithinSplit(split.id, tabID: id, to: before ? from - 1 : from + 2)
+        let tree = split.split?.arrangement
+        let frames = tree?.geometry(ids: split.children, size: window?.contentView?.bounds.size ?? CGSize(width: 1200, height: 800)).layout.frames
+        let axes: [SplitOrientation] = tree == nil ? [vertical ? .vertical : .horizontal] : [.horizontal, .vertical]
+        for axis in axes {
+            for before in [true, false] {
+                let direction = axis == .vertical ? (before ? "Up" : "Down") : (before ? "Left" : "Right")
+                let side = axis == .vertical ? (before ? "top" : "bottom") : direction.lowercased()
+                let neighbor: UUID?
+                if let frames {
+                    neighbor = SplitArrangement.neighbor(of: id, along: axis, before: before, ids: split.children, frames: frames)
+                } else {
+                    let next = before ? index - 1 : index + 1
+                    neighbor = split.children.indices.contains(next) ? split.children[next] : nil
+                }
+                let item = add(menu, "Move " + direction, enabled: neighbor != nil) {
+                    if let neighbor { store.swapPanes(id, neighbor, in: split.id) }
+                }
+                item.image = icon("icon-split-move-" + side, fallback: "arrow." + direction.lowercased())
             }
-            item.image = icon("icon-split-move-" + side, fallback: "arrow." + direction.lowercased())
         }
         menu.addItem(.separator())
-        addDirections(vertical ? .vertical : .horizontal, enabled: split.children.count < store.splitPaneLimit)
+        addDirections(.horizontal, enabled: split.children.count < store.splitPaneLimit)
+        addDirections(.vertical, enabled: split.children.count < store.splitPaneLimit)
         menu.addItem(.separator())
         add(menu, "Separate Tab from Split") { actions.separatePane(id) }.image =
             icon(vertical ? "icon-separate-from-split-menu-bottom" : "icon-separate-from-split", fallback: "arrow.down.left")

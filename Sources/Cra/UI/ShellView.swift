@@ -77,8 +77,8 @@ final class ShellView: NSView {
     /// Animated transitions (sidebar, pane add/remove): target page areas + duration, so page windows animate alongside.
     var onAnimatePaneFrames: (([UUID: NSRect], TimeInterval, CAMediaTimingFunction) -> Void)?
     /// The user dragged a divider and let go: new width factors per pane.
-    var onPaneResizeEnded: (([UUID: CGFloat]) -> Void)?
-    var onPaneResizeBegan: (() -> Void)?
+    var onPaneResizeEnded: (([UUID: CGFloat], SplitArrangement?) -> Void)?
+    var onPaneResizeTrackingChanged: ((Bool) -> Void)?
     /// Builds a pane's toolbar (the window controller owns the environment).
     var makeToolbar: ((UUID?) -> NSView)?
     /// Where the status bubble and find bar live (the content container, or an
@@ -100,6 +100,7 @@ final class ShellView: NSView {
 
     private(set) var paneIDs: [UUID] = []
     private(set) var paneFactors: [UUID: CGFloat] = [:]
+    private(set) var arrangement: SplitArrangement?
     private(set) var splitOrientation: SplitOrientation = .horizontal
     private(set) var focusedPaneID: UUID?
     /// A tab or link dragged over the panes (PageSplitDrop): Arc opens an empty pane where it
@@ -499,24 +500,34 @@ final class ShellView: NSView {
 
     /// Show these panes (tab ids in pane order). Empty = the no-tab state.
     /// Adding or removing panes animates like Arc (collapsed ↔ expanded).
-    func setPanes(_ ids: [UUID], factors: [UUID: CGFloat], orientation: SplitOrientation, focused: UUID?, empty: Set<UUID>, animated: Bool) {
+    /// Returns whether the displayed pane geometry changed.
+    @discardableResult
+    func setPanes(_ ids: [UUID], factors: [UUID: CGFloat], orientation: SplitOrientation, arrangement: SplitArrangement? = nil, focused: UUID?, empty: Set<UUID>, animated: Bool) -> Bool {
         let shownIDs = ids.isEmpty ? [ShellView.noTabID] : ids
         let previous = paneCards.map(\.tabID)
         let structural = previous != shownIDs || orientation != splitOrientation
+        // Refreshes can arrive while the mouse is down. Keep the live size until the
+        // drag ends, unless another edit or tab switch replaces its starting layout.
+        if let drag = paneDrag, structural || factors != drag.factors || arrangement != drag.arrangement {
+            stopPaneDrag()
+        }
+        let layoutChanged = structural || (paneDrag == nil && (paneFactors != factors || self.arrangement != arrangement))
+        if paneDrag == nil {
+            paneFactors = factors
+            self.arrangement = arrangement
+        }
         paneIDs = ids
-        paneFactors = factors
         splitOrientation = orientation
         focusedPaneID = focused ?? ids.first
         emptyPaneIDs = empty
         hasTab = !ids.isEmpty
         // A click into another pane changes only the focus; the ring moves in the same pass.
         defer { updateFocusRings() }
-        for h in handles { h.orientation = orientation }
 
         guard structural else {
             for c in paneCards { c.hasPage = c.tabID != ShellView.noTabID && !empty.contains(c.tabID) }
             needsLayout = true
-            return
+            return layoutChanged
         }
 
         // One pane before and after, a plain tab switch: the card follows the tab.
@@ -528,7 +539,7 @@ final class ShellView: NSView {
             card.toolbarColor = toolbarColors[id]
             card.hasPage = id != ShellView.noTabID && !empty.contains(id)
             needsLayout = true
-            return
+            return true
         }
 
         let oldFrames = Dictionary(uniqueKeysWithValues: paneCards.map { ($0.tabID, $0.frame) })
@@ -560,7 +571,7 @@ final class ShellView: NSView {
             h.onDragBegan = { [weak self] in self?.beginPaneDrag(index) }
             h.onDrag = { [weak self] d in self?.dragPane(index, delta: d) }
             h.onDragEnded = { [weak self] in self?.endPaneDrag() }
-            h.onDoubleClick = { [weak self] in self?.resetPaneWidths() }
+            h.onDoubleClick = { [weak self] in self?.resetPaneWidths(at: index) }
             contentContainer.addSubview(h, positioned: .below, relativeTo: sidePanel)
             handles.append(h)
         }
@@ -573,7 +584,7 @@ final class ShellView: NSView {
             for c in removed { c.removeFromSuperview() }
             needsLayout = true
             layoutSubtreeIfNeeded()
-            return
+            return true
         }
 
         // New panes grow from a collapsed sliver at their slot; closing panes shrink to one.
@@ -606,6 +617,7 @@ final class ShellView: NSView {
                 c.animator().alphaValue = 0
             }
             for (i, h) in handles.enumerated() where i < target.gaps.count {
+                h.orientation = target.gapAxes[i]
                 h.animator().frame = target.gaps[i]
             }
         } completionHandler: { [weak self] in
@@ -616,6 +628,7 @@ final class ShellView: NSView {
             self.needsLayout = true
             self.layoutSubtreeIfNeeded()
         }
+        return true
     }
 
     /// The tabs calls share (TabSharing): their cards are ringed in yellow.
@@ -648,8 +661,8 @@ final class ShellView: NSView {
 
     /// What the panes need beside the side panel: each split pane keeps its minimum.
     var sidePanelPageMinimum: Double {
-        ExtensionSidePanelWidth.pageMinimum(panes: paneCards.count, paneMinimum: Double(SplitPaneLayout.Constants.minimumPaneLength),
-                                            gap: Double(SplitPaneLayout.Constants.gap), sideBySide: splitOrientation == .horizontal)
+        ExtensionSidePanelWidth.pageMinimum(panes: arrangement?.columns ?? paneCards.count, paneMinimum: Double(SplitPaneLayout.Constants.minimumPaneLength),
+                                            gap: Double(SplitPaneLayout.Constants.gap), sideBySide: arrangement != nil || splitOrientation == .horizontal)
     }
 
     /// The panes' share of `bounds`: all of it, less the side panel and its gap on the right.
@@ -665,14 +678,26 @@ final class ShellView: NSView {
 
     private func paneLayout(in bounds: NSRect, preview: SplitDropProposal.Insert?) -> SplitPaneLayout.Result {
         let ids = paneCards.map(\.tabID)
+        let size = paneArea(in: bounds).size
+        let scale = window?.backingScaleFactor ?? 2
+        if let preview, let anchor = preview.anchor, let index = ids.firstIndex(of: anchor),
+           preview.index == index || preview.index == index + 1 {
+            let base = arrangement ?? .strip(splitOrientation, weights: ids.map { paneFactors[$0] ?? 1 })
+            var proposed = ids
+            proposed.insert(Self.dropRegionID, at: preview.index)
+            return base.splitting(index, along: preview.orientation).geometry(ids: proposed, size: size, scale: scale).layout
+        }
+        if let arrangement {
+            return arrangement.geometry(ids: ids, size: size, scale: scale).layout
+        }
         var panes = ids.map { SplitPaneLayout.Pane(id: $0, factor: paneFactors[$0] ?? (1 / CGFloat(max(1, ids.count)))) }
         var orientation = splitOrientation
         if let preview {
             panes = SplitDropProposal.panes(panes, inserting: Self.dropRegionID, at: preview)
             orientation = preview.orientation
         }
-        var layout = SplitPaneLayout(panes: panes, orientation: orientation, containerSize: paneArea(in: bounds).size)
-        layout.backingScaleFactor = window?.backingScaleFactor ?? 2
+        var layout = SplitPaneLayout(panes: panes, orientation: orientation, containerSize: size)
+        layout.backingScaleFactor = scale
         return layout.compute()
     }
 
@@ -715,6 +740,8 @@ final class ShellView: NSView {
         // dividers keep their hover behavior, and the preview accepts no mouse events.
         let path = CGMutablePath()
         for (index, gap) in layout.gaps.enumerated() where index == preview.index || index + 1 == preview.index {
+            guard layout.gapAxes[index] == preview.orientation,
+                  gap.insetBy(dx: -1, dy: -1).intersects(f) else { continue }
             let pill = SplitDraggerHandleView.pillFrame(in: gap, orientation: preview.orientation)
             path.addRoundedRect(in: pill, cornerWidth: SplitDraggerHandleView.Style.pillThickness / 2,
                                 cornerHeight: SplitDraggerHandleView.Style.pillThickness / 2)
@@ -735,7 +762,7 @@ final class ShellView: NSView {
     /// PageSplitDrop: the pane ids in order, without the region.
     var dropLayout: (ids: [UUID], frames: [UUID: CGRect], orientation: SplitOrientation, area: CGRect) {
         (paneCards.map(\.tabID).filter { $0 != ShellView.noTabID }, paneLayout(in: contentContainer.bounds).frames,
-         dropPreview?.orientation ?? splitOrientation, paneArea(in: contentContainer.bounds))
+         splitOrientation, paneArea(in: contentContainer.bounds))
     }
 
     /// The panes as they are without the drop region (where a drop is decided from).
@@ -760,36 +787,65 @@ final class ShellView: NSView {
 
     // MARK: Divider drags
 
-    private var dragStartFactors: [UUID: CGFloat] = [:]
+    private struct PaneDrag {
+        let factors: [UUID: CGFloat]
+        let arrangement: SplitArrangement?
+        let divider: SplitArrangement.Divider?
+    }
+    private var paneDrag: PaneDrag?
+
+    private func nestedDivider(at index: Int) -> SplitArrangement.Divider? {
+        let geometry = arrangement?.geometry(ids: paneIDs, size: paneArea(in: contentContainer.bounds).size,
+                                             scale: window?.backingScaleFactor ?? 2)
+        guard let dividers = geometry?.dividers, dividers.indices.contains(index) else { return nil }
+        return dividers[index]
+    }
 
     private func beginPaneDrag(_ index: Int) {
-        dragStartFactors = paneFactors
+        paneDrag = PaneDrag(factors: paneFactors, arrangement: arrangement, divider: nestedDivider(at: index))
         for c in paneCards { c.frozenWebBounds = nil }
-        onPaneResizeBegan?()
+        onPaneResizeTrackingChanged?(true)
     }
 
     private func dragPane(_ index: Int, delta: CGFloat) {
+        guard let drag = paneDrag else { return }
+        if let start = drag.arrangement, let divider = drag.divider {
+            arrangement = start.resizing(divider, by: delta)
+            layoutContentChildren()
+            return
+        }
         let ids = paneCards.map(\.tabID)
-        let panes = ids.map { SplitPaneLayout.Pane(id: $0, factor: dragStartFactors[$0] ?? (1 / CGFloat(max(1, ids.count)))) }
+        let panes = ids.map { SplitPaneLayout.Pane(id: $0, factor: drag.factors[$0] ?? (1 / CGFloat(max(1, ids.count)))) }
         let layout = SplitPaneLayout(panes: panes, orientation: splitOrientation, containerSize: paneArea(in: contentContainer.bounds).size)
         paneFactors = layout.dragging(dividerAfter: index, by: delta).factors
         layoutContentChildren()
     }
 
     private func endPaneDrag() {
-        onPaneResizeEnded?(paneFactors)
+        guard paneDrag != nil else { return }
+        stopPaneDrag()
+        onPaneResizeEnded?(paneFactors, arrangement)
     }
 
-    private func resetPaneWidths() {
-        let n = CGFloat(max(1, paneCards.count))
-        for c in paneCards { paneFactors[c.tabID] = 1 / n }
+    private func stopPaneDrag() {
+        paneDrag = nil
+        onPaneResizeTrackingChanged?(false)
+    }
+
+    private func resetPaneWidths(at index: Int) {
+        if let divider = nestedDivider(at: index) {
+            arrangement = arrangement?.resizing(divider, by: nil)
+        } else {
+            let n = CGFloat(max(1, paneCards.count))
+            for c in paneCards { paneFactors[c.tabID] = 1 / n }
+        }
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.2
             ctx.timingFunction = SplitPaneLayout.Constants.transitionTiming
             ctx.allowsImplicitAnimation = true
             layoutContentChildren(animated: true)
         }
-        onPaneResizeEnded?(paneFactors)
+        onPaneResizeEnded?(paneFactors, arrangement)
     }
 
     // MARK: Tracking
@@ -1233,6 +1289,7 @@ final class ShellView: NSView {
         for (i, h) in handles.enumerated() {
             // The drop region's gap has no handle; the others wait for the drop.
             h.isHidden = i >= layout.gaps.count || dropPreview != nil
+            if i < layout.gapAxes.count, h.orientation != layout.gapAxes[i] { h.orientation = layout.gapAxes[i] }
             if !animatingPanes, i < layout.gaps.count {
                 if animated { h.animator().frame = layout.gaps[i] } else { h.frame = layout.gaps[i] }
             }

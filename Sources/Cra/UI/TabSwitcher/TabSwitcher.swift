@@ -20,6 +20,7 @@ final class TabSwitcher {
         var space: SpaceLabel? = nil
         /// A split's panes, in pane order (#554); empty for a tab.
         var panes: [Pane] = []
+        var arrangement: SplitArrangement?
         var orientation: SplitOrientation = .horizontal
     }
 
@@ -155,8 +156,13 @@ final class TabSwitcher {
                 if panes.count != item.panes.count {
                     changed = true
                     let active = panes.first { $0.id == item.id } ?? first
+                    var arrangement = item.arrangement
+                    let kept = Set(panes.map(\.id))
+                    for i in item.panes.indices.reversed() where !kept.contains(item.panes[i].id) {
+                        arrangement = arrangement?.removing(i)
+                    }
                     card = Item(id: active.id, title: active.title, iconKey: active.iconKey, snapshot: active.snapshot,
-                                space: item.space, panes: panes.count == 1 ? [] : panes, orientation: item.orientation)
+                                space: item.space, panes: panes.count == 1 ? [] : panes, arrangement: arrangement, orientation: arrangement?.axis ?? item.orientation)
                 }
             }
             if index == selectedIndex { selection = remaining.count }

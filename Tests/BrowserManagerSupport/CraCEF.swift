@@ -43,6 +43,7 @@ open class CraBrowser {
     public let containerView: NSView
     public var hostWindow: NSWindow?
     public var currentURL: String
+    public private(set) var navigationStarts = 0
     public var currentTitle = ""
     public var isCreated = true
     public var isClosed = false
@@ -179,6 +180,7 @@ open class CraBrowser {
     public private(set) var loads: [String] = []
     public func loadURL(_ url: String) { loads.append(url) }
     public func navigate(to url: String) {
+        navigationStarts += 1
         currentURL = url
         delegate?.browser(self, didChangeURL: url)
     }

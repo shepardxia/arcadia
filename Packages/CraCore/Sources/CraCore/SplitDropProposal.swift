@@ -7,13 +7,16 @@ import Foundation
 /// While the drag is over the panes, Arc opens an empty pane, the drop region, where the tab
 /// would go, and the other panes make room for it.
 public enum SplitDropProposal {
-    /// Where the dropped page goes: a new pane at `index` among the panes, in a split laid out
-    /// `orientation` (the split's own, or the one a drop on a lone page's top or bottom gives it).
+    /// The insertion slot, the cut's axis, and the pane to subdivide.
     public struct Insert: Equatable, Sendable {
         public var index: Int
         public var orientation: SplitOrientation
 
-        public init(index: Int, orientation: SplitOrientation) {
+        /// For a drop inside an existing split, the pane that gives up part of its rectangle.
+        public var anchor: UUID?
+
+        public init(index: Int, orientation: SplitOrientation, anchor: UUID? = nil) {
+            self.anchor = anchor
             self.index = index
             self.orientation = orientation
         }
@@ -53,48 +56,39 @@ public enum SplitDropProposal {
     /// - `sidebarSide`: the sidebar sits against the area's edge (docked, not floating): its left
     ///   one, or its right one with `sidebarOn: .right` (#464).
     /// - `link`: a link, not a tab: only a pane's edges take it (`linkEdgeBand`).
-    /// - `paneLimit`: the most panes a split holds (`SplitPaneLimit`: Arc's four, or Cra's eight, #498).
+    /// - `paneLimit`: the pane limit from the user's split settings.
     ///
     /// Arc 1.173.1, measured: on a lone page the edge nearest the pointer decides, its left or
-    /// right side by side, its top or bottom stacked. In a split the pane under the pointer has
-    /// edges along the split, a fifth of it each: the first opens the region before the pane,
-    /// the other after it, and the gap between two panes opens it there. The rest of the pane,
-    /// its top and bottom too, is replaced (its ring shows); a split keeps its direction. The
+    /// right side by side, its top or bottom stacked. Within a split, all four edges subdivide
+    /// the targeted pane. Its center offers replacement for a tab dragged from the sidebar. The
     /// region, once open, keeps the drag while the pointer stays on it, so it doesn't flip back
-    /// and forth as the panes make room for it. A split of four takes no more panes.
+    /// and forth as the panes make room for it.
     public static func propose(at point: CGPoint, ids: [UUID], frames: [UUID: CGRect], orientation: SplitOrientation,
                                area: CGRect, region: CGRect?, current: Target?, sidebarSide: Bool, sidebarOn side: SidebarSide = .left,
                                link: Bool = false, paneLimit: Int = SplitPaneLimit.arc) -> Target? {
         guard !ids.isEmpty, area.contains(point) else { return nil }
         if sidebarSide, side.place(point, in: area).x < area.minX + sidebarSideBand { return nil }
         let full = ids.count >= paneLimit
-        if !full, case .insert? = current, let region,
-           region.insetBy(dx: -SplitPaneLayout.Constants.gap / 2, dy: -SplitPaneLayout.Constants.gap / 2).contains(point) {
-            // A lone page's region reaches its middle line, so a drag that crossed the middle on
-            // its way to an edge would keep the region it opened there: reaching another edge's
-            // band, a fifth of the page, wins.
-            if ids.count == 1, let f = frames[ids[0]], let edge = nearestEdge(point, in: f),
-               edge.distance <= edge.extent * paneEdgeShare, !link || edge.distance <= linkEdgeBand,
-               .insert(edge.insert) != current {
-                return .insert(edge.insert)
-            }
-            return current
-        }
         // The pane under the pointer, or in a gap the nearest one.
         let gap = SplitPaneLayout.Constants.gap
         guard let (index, f) = ids.enumerated().compactMap({ i, id in frames[id].map { (i, $0) } })
             .min(by: { distance(point, $0.1) < distance(point, $1.1) }), distance(point, f) <= gap else { return nil }
-        if ids.count == 1 {
-            guard let nearest = nearestEdge(point, in: f), !link || nearest.distance <= linkEdgeBand else { return nil }
-            return .insert(nearest.insert)
+        guard let edge = nearestEdge(point, in: f) else { return nil }
+        let band = min(edge.extent * paneEdgeShare, link ? linkEdgeBand : .greatestFiniteMagnitude)
+        let insert = Insert(index: index + edge.insert.index, orientation: edge.insert.orientation, anchor: ids.count == 1 ? nil : ids[index])
+        if !full, let held = current?.insert, let region, region.insetBy(dx: -gap / 2, dy: -gap / 2).contains(point) {
+            // Hold the preview while its panes move, but allow reaching a different edge of the
+            // original pane (e.g. crossing its left half on the way to its top).
+            if edge.distance <= band, (ids.count == 1 || held.anchor == ids[index] && held.orientation != insert.orientation) {
+                return .insert(insert)
+            }
+            return current
         }
-        let horizontal = orientation == .horizontal
-        // Along the split: from the pane's first side (left, or top) to its last.
-        let length = horizontal ? f.width : f.height
-        let along = horizontal ? point.x - f.minX : f.maxY - point.y
-        let edge = link ? min(length * paneEdgeShare, linkEdgeBand) : length * paneEdgeShare
-        if along < edge { return full ? nil : .insert(Insert(index: index, orientation: orientation)) }
-        if along > length - edge { return full ? nil : .insert(Insert(index: index + 1, orientation: orientation)) }
+        if ids.count == 1 {
+            guard !full, !link || edge.distance <= linkEdgeBand else { return nil }
+            return .insert(insert)
+        }
+        if edge.distance < band { return full ? nil : .insert(insert) }
         return link ? nil : .replace(index: index)
     }
 

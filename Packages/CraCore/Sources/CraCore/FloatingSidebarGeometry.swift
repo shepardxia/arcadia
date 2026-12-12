@@ -18,10 +18,8 @@ public enum FloatingSidebarGeometry {
     public static let leaveSlack: CGFloat = 76
     /// How much narrower than the sidebar the zone beside the window is (#350: ~256 pt for 264).
     public static let offEdgeShortfall: CGFloat = 8
-    /// How long the pointer stays in the strip before the sidebar comes out. Arc moves ~150 ms after the
-    /// pointer arrives (its own reaction takes ~35 ms of that), and an edge brushed for 86 ms doesn't
-    /// reveal at all (GitHub #293). Cra revealed on the first sample, so passing the edge made it flicker.
-    public static let revealDwell: TimeInterval = 0.1
+    /// Minimum time the pointer must stay in the edge strip to reveal the sidebar.
+    public static let revealDwell: TimeInterval = 0.070
     /// How long a pointer thrown past the left edge rests out there before the sidebar comes out, and
     /// the longest one that keeps moving waits. Arc 1.172.2 (120 fps, 11 Nov 2026, GitHub #350) starts
     /// 135–160 ms after the pointer's last move, and 218–227 ms after it crossed the edge when it keeps

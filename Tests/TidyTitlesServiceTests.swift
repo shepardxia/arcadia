@@ -33,7 +33,7 @@ enum TidyTitlesServiceTests {
     /// Executes the same drop body as the native list, with the real store and service.
     @MainActor
     private static func nativeDropOrigin() async {
-        for route in ["insert", "folder", "programmatic", "menu", "no-pin", "manual", "nested", "menu-folder", "menu-favorite"] {
+        for route in ["insert", "folder", "programmatic", "menu", "no-pin", "manual", "nested", "menu-folder", "menu-favorite", "shared-favorite"] {
             let f = Fixture()
             let source = f.store.activeWindowID
             let sid = f.store.spaceID(ofItem: f.id)!
@@ -76,9 +76,16 @@ enum TidyTitlesServiceTests {
             } else if route == "programmatic" || route == "no-pin" {
                 if route == "no-pin" { list.applyDrop(SidebarListDrop(draggedID: f.id)) }
                 f.store.pinTab(f.id)
-            } else if route == "menu-favorite" {
+            } else if route == "menu-favorite" || route == "shared-favorite" {
+                let shared = route == "shared-favorite"
+                f.store.setFavoritesShared(shared)
                 f.store.addToFavorites(f.id)
                 f.store.withPinningWindow(destination) { f.store.removeFromFavorites(f.id) }
+                if shared {
+                    await turn()
+                    expect(f.store.item(f.id) == nil && generator.count == 0, "removing a shared Favorite never starts a pinned-title request")
+                    continue
+                }
             } else if route == "menu-folder" {
                 f.store.withPinningWindow(destination) { _ = f.store.createFolder(with: ids) }
             } else if route == "menu" {

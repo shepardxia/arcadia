@@ -1,13 +1,12 @@
 import SwiftUI
 
-/// The Cra "segments" mark from brand/cra-segments.svg, rendered at build time
-/// into resources/brand (WebKit, so the multiply blends survive).
+/// The green-leaf mark without the Dock tile.
 struct BrandMark: View {
     var size: CGFloat = 48
     var mono = false
 
-    private static let colour: NSImage? = load("cra-mark@2x")
-    private static let monoImage: NSImage? = load("cra-mark-mono")
+    private static let colour: NSImage? = load("arcadia-mark")
+    static let monoImage: NSImage? = load("arcadia-mark-mono")
 
     private static func load(_ name: String) -> NSImage? {
         guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "brand") else { return nil }
@@ -20,7 +19,7 @@ struct BrandMark: View {
                 .resizable()
                 .interpolation(.high)
                 .frame(width: size, height: size)
-                .accessibilityLabel("Cra")
+                .accessibilityLabel("Arcadia")
         }
     }
 }

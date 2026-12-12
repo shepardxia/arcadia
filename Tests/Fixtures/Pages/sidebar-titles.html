@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Field Notes</title>
+<meta property="og:site_name" content="Field Notes">
+<main><h1>Estuary Almanac</h1></main>
+<script>
+  if (location.search === '?edition') document.title = 'Morning Dispatch';
+  if (location.search === '?maps') {
+    const title = document.createElement('meta');
+    title.setAttribute('property', 'og:title');
+    title.content = 'Tidal Atlas';
+    document.head.appendChild(title);
+  }
+</script>

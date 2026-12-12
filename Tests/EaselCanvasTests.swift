@@ -113,6 +113,7 @@ enum EaselCanvasTests {
         print("Easel canvas: selection, movement, editing and deletion passed")
     }
 
+    // promise: #580
     @MainActor
     static func fittedCanvas() {
         let low = Easel.Item(kind: .rectangle, frame: .init(x: 200, y: 3000, width: 100, height: 100))
@@ -256,12 +257,7 @@ enum EaselCanvasTests {
     /// layer, duplicate, copy, paste, delete and undo together. ⌘A picks them all.
     @MainActor
     static func severalItems() {
-        let saved = NSPasteboard.general.pasteboardItems?.map { item -> NSPasteboardItem in
-            let copy = NSPasteboardItem()
-            for t in item.types { if let d = item.data(forType: t) { copy.setData(d, forType: t) } }
-            return copy
-        } ?? []
-        defer { NSPasteboard.general.clearContents(); NSPasteboard.general.writeObjects(saved) }
+        AppDelegate.pasteboard.clearContents()
         let a = Easel.Item(kind: .rectangle, frame: .init(x: 100, y: 150, width: 100, height: 100))
         let b = Easel.Item(kind: .ellipse, frame: .init(x: 300, y: 150, width: 100, height: 100))
         let t = Easel.Item(kind: .text("Note", size: 18), frame: .init(x: 100, y: 450, width: 240, height: 27))
@@ -370,12 +366,7 @@ enum EaselCanvasTests {
     /// the rows a capture and a picture add, and Cut on a link card.
     @MainActor
     static func drawingAndMenus(_ window: NSWindow) {
-        let saved = NSPasteboard.general.pasteboardItems?.map { item -> NSPasteboardItem in
-            let copy = NSPasteboardItem()
-            for t in item.types { if let d = item.data(forType: t) { copy.setData(d, forType: t) } }
-            return copy
-        } ?? []
-        defer { NSPasteboard.general.clearContents(); NSPasteboard.general.writeObjects(saved) }
+        AppDelegate.pasteboard.clearContents()
         // Pictures next to the easel: a red one for links and captures, a blue icon.
         func png(_ color: NSColor, _ name: String) -> String {
             let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 20, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
@@ -489,7 +480,7 @@ enum EaselCanvasTests {
         let capRows = sheet.objectMenu(for: capture).items.map(\.title)
         precondition(capRows.suffix(3) == ["Show Live Website", "Copy Capture URL", "Set as Easel Thumbnail"], "a capture's rows: \(capRows)")
         run(sheet.objectMenu(for: capture), "Copy Capture URL")
-        precondition(NSPasteboard.general.string(forType: .string) == "https://example.com/c", "Copy Capture URL copies its page's address")
+        precondition(AppDelegate.pasteboard.string(forType: .string) == "https://example.com/c", "Copy Capture URL copies its page's address")
         run(sheet.objectMenu(for: capture), "Set as Easel Thumbnail")
         precondition(sheet.document.thumbnail == capture.id && sheet.objectMenu(for: capture).items.last?.title == "Reset to Default Thumbnail",
                      "the capture stands for the easel, and can stop")
@@ -499,15 +490,15 @@ enum EaselCanvasTests {
         // Cut on a link card: its address for other apps, and it's gone.
         _ = sheet.pick(index: 5)
         sheet.cut(nil)
-        precondition(NSPasteboard.general.string(forType: .string) == "https://example.com/a" && !sheet.document.items.contains { $0.id == link.id },
+        precondition(AppDelegate.pasteboard.string(forType: .string) == "https://example.com/a" && !sheet.document.items.contains { $0.id == link.id },
                      "Cut takes a link card, its address on the pasteboard")
         sheet.paste(nil)
         guard case .link(let back)? = sheet.document.items.last?.kind else { fatalError("Paste puts the card back") }
         precondition(back.icon != nil && back.title == "A page", "with its picture and icon")
         // Another app's crafted items naming a file outside the easel's folder paste nothing.
         let crafted = EaselClip(easel: UUID(), items: [Easel.Item(kind: .image(file: "../../../../etc/hosts"), frame: .init(x: 0, y: 0, width: 10, height: 10))])
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setData(try! JSONEncoder().encode(crafted), forType: .craEaselItems)
+        AppDelegate.pasteboard.clearContents()
+        AppDelegate.pasteboard.setData(try! JSONEncoder().encode(crafted), forType: .craEaselItems)
         let count = sheet.document.items.count
         sheet.paste(nil)
         precondition(sheet.document.items.count == count, "a pasted item may only name plain picture files")
@@ -574,12 +565,7 @@ enum EaselCanvasTests {
         // Copy and Paste: a new item beside the first; Cut takes the original away.
         sheet.mouseDown(with: mouse(.leftMouseDown, NSPoint(x: 420, y: 410), 1))
         sheet.mouseUp(with: mouse(.leftMouseUp, NSPoint(x: 420, y: 410), 1))
-        let saved = NSPasteboard.general.pasteboardItems?.map { item -> NSPasteboardItem in
-            let copy = NSPasteboardItem()
-            for t in item.types { if let d = item.data(forType: t) { copy.setData(d, forType: t) } }
-            return copy
-        } ?? []
-        defer { NSPasteboard.general.clearContents(); NSPasteboard.general.writeObjects(saved) }
+        AppDelegate.pasteboard.clearContents()
         sheet.copy(nil)
         sheet.paste(nil)
         precondition(sheet.document.items.count == 2, "Paste adds a copy")
@@ -613,17 +599,20 @@ enum EaselCanvasTests {
                      "Arc's object menu, in its order")
 
         // A pasted web address is a link card.
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("https://example.com/post", forType: .string)
+        AppDelegate.pasteboard.clearContents()
+        AppDelegate.pasteboard.setString("https://example.com/post", forType: .string)
         var fetched: String?
         EaselHooks.fetchLink = { url, done in fetched = url; done(EaselLinkMetadata(title: "Example post", summary: "Text"), nil, nil) }
         sheet.paste(nil)
         guard case .link(let link) = sheet.document.items.last?.kind else { fatalError("a pasted address becomes a link card") }
         precondition(fetched == "https://example.com/post" && link.title == "Example post" && link.summary == "Text", "the card reads the page")
-        NSPasteboard.general.setString("just words", forType: .string)
+        AppDelegate.pasteboard.setString("just words", forType: .string)
         let before = sheet.document.items.count
         sheet.paste(nil)
-        precondition(sheet.document.items.count == before, "plain text is not a link")
+        guard sheet.document.items.count == before + 1, case .text("just words", _) = sheet.document.items.last?.kind else {
+            fatalError("plain text pastes as an editable text block")
+        }
+        _ = sheet.pick(index: before - 1)
         sheet.deleteSelected()
         precondition(!sheet.document.items.contains { if case .link = $0.kind { return true }; return false }, "the link card deletes")
 

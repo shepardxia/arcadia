@@ -92,7 +92,13 @@ final class SidebarUIState {
     @ObservationIgnored weak var downloadsTray: NSView?
     /// Arc's downloads list over the bottom of the sidebar, open while the Library
     /// button (or the list) is hovered.
-    var downloadsListOpen = false
+    var downloadsListOpen = false {
+        didSet {
+            guard oldValue != downloadsListOpen else { return }
+            if downloadsListOpen { recentDownload = nil }
+            DownloadHistory.shared.readMedia()
+        }
+    }
     @ObservationIgnored var libraryHovered = false
     @ObservationIgnored var downloadsListHovered = false
     @ObservationIgnored var downloadsListWork: DispatchWorkItem?
@@ -100,6 +106,7 @@ final class SidebarUIState {
     /// Library per window and reopens it on the page last shown).
     var libraryPage: LibraryPage? {
         didSet {
+            if libraryPage == .downloads { recentDownload = nil }
             if (oldValue == nil) != (libraryPage == nil) { DownloadHistory.shared.readMedia() }
         }
     }

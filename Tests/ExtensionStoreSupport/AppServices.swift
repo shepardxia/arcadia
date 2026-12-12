@@ -31,3 +31,12 @@ enum NativeMessagingHosts {
 enum CraLog {
     static func note(_ message: String) {}
 }
+
+@MainActor
+enum InstantLinksPage {
+    static var reply: ((String, String, String?) -> String?)?
+
+    static func evaluate(_ script: String, at url: String, profilePath: String?, timeout: TimeInterval) async -> String? {
+        reply?(script, url, profilePath)
+    }
+}

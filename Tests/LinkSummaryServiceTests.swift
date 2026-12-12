@@ -225,7 +225,7 @@ import FoundationModels
                             await release.wait() // Deliberately ignores token-counter cancellation.
                         }
                         return 0
-                    }, stream: { _, _, _, _ in streams += 1; return answer })
+                    }, contextSize: 4_096, stream: { _, _, _, _ in streams += 1; return answer })
                 }, clock: clock)
             }
             await entered.wait()

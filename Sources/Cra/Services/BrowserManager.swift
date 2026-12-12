@@ -54,6 +54,7 @@ final class TabRuntime {
     var discarded = false
     /// Invalidates a pending sleep probe even when navigation returns to the same URL.
     var navigationRevision: UInt = 0
+    var pageHeadingPending = true
     /// A page that refused to sleep isn't asked again before this (nil: ask on the next pass).
     var sleepProbeAfter: Date?
     /// Why the page last refused to sleep ("" when it didn't), so the log says it once.
@@ -330,6 +331,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         }
         log(tabID, "takes over \(origin) page")
         store.updateTab(tabID, url: browser.currentURL, title: browser.currentTitle)
+        readPageHeadingIfReady(rt)
         scheduleHistorySave(tabID)
         return rt
     }
@@ -670,6 +672,8 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// The width-to-height ratio a tab's thumbnail is taken at: the switcher's card, or a split
     /// pane's place on its split's card (#554). The window sets it.
     var snapshotAspect: (UUID) -> CGFloat? = { _ in nil }
+    var wantsSpacePreview: () -> Bool = { false }
+    var updateSpacePreview: (UUID, CGImage?) -> Void = { _, _ in }
 
     /// The visible viewport, cropped to the switcher's thumbnail shape from the top.
     /// No `clip`: a clipped screenshot makes Chromium emulate the clip's size and scale on
@@ -683,18 +687,24 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         rt.snapshotWork = nil
         let thumb = TabSwitcherMetrics.thumbnail
         let aspect = snapshotAspect(id) ?? thumb.width / thumb.height
+        let includeViewport = wantsSpacePreview() && !rt.browser.isLoading
         let display = rt.pageWindow?.screen?.colorSpace?.cgColorSpace
         rt.snapshotRequest &+= 1
         let request = rt.snapshotRequest
         let revision = rt.navigationRevision
         rt.browser.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"jpeg","quality":80,"optimizeForSpeed":true}"#) { [weak self, weak rt] shot, _ in
             DispatchQueue.global(qos: .utility).async {
-                let image = shot.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
-                    .flatMap { $0["data"] as? String }.flatMap { Data(base64Encoded: $0) }.flatMap { Self.thumbnail(fromViewport: $0, aspect: aspect, display: display) }
+                let source = shot.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+                    .flatMap { $0["data"] as? String }.flatMap { Data(base64Encoded: $0) }.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+                let frame = source.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+                let image = frame.flatMap { Self.thumbnail(from: $0, aspect: aspect, display: display) }
+                // Mission Control enlarges this frame to fill the screen before the live page appears.
+                let viewport = includeViewport ? frame : nil
                 DispatchQueue.main.async {
                     if let image, let self, let rt, self.currentPageRuntime(rt.browser) === rt,
                        rt.navigationRevision == revision, rt.snapshotRequest == request {
                         rt.snapshot = image
+                        if let viewport, self.visibleTabIDs.contains(id) { self.updateSpacePreview(id, viewport) }
                     }
                     completion?()
                 }
@@ -704,9 +714,8 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
 
     /// The top of the viewport at `aspect` (width to height), centred horizontally, at most
     /// twice the thumbnail's width and height in pixels.
-    nonisolated private static func thumbnail(fromViewport data: Data, aspect: CGFloat, display: CGColorSpace?) -> (page: NSImage, switcher: NSImage)? {
-        guard aspect > 0, let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let full = CGImageSourceCreateImageAtIndex(source, 0, nil), full.width > 0, full.height > 0 else { return nil }
+    nonisolated private static func thumbnail(from full: CGImage, aspect: CGFloat, display: CGColorSpace?) -> (page: NSImage, switcher: NSImage)? {
+        guard aspect > 0, full.width > 0, full.height > 0 else { return nil }
         let thumb = TabSwitcherMetrics.thumbnail
         let w = CGFloat(full.width), h = CGFloat(full.height)
         let cw = min(w, h * aspect), ch = cw / aspect
@@ -1395,9 +1404,31 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     // MARK: CraBrowserDelegate
 
     func browser(_ browser: CraBrowser, didChangeTitle title: String) {
-        guard let id = currentPageRuntime(browser)?.tabID else { return }
-        store.updateTab(id, title: title)
-        delegate?.browserManagerDidUpdate(id)
+        guard let rt = currentPageRuntime(browser) else { return }
+        store.updateTab(rt.tabID, title: title)
+        rt.pageHeadingPending = true
+        readPageHeadingIfReady(rt)
+        delegate?.browserManagerDidUpdate(rt.tabID)
+    }
+
+    private func readPageHeadingIfReady(_ runtime: TabRuntime) {
+        let browser = runtime.browser, id = runtime.tabID, revision = runtime.navigationRevision
+        let url = browser.currentURL
+        guard runtime.pageHeadingPending, !runtime.discarded, !browser.isLoading,
+              url.hasPrefix("https://") || url.hasPrefix("http://"),
+              store.item(id)?.tab?.liveItemURL == nil else { return }
+        runtime.pageHeadingPending = false
+        browser.evaluate(inIsolatedWorld: PageScript.world, params: Self.evaluateParams(PageScript.pageHeading, userGesture: false)) { [weak self, weak runtime] result, _ in
+            guard let data = Self.stringResult(result)?.data(using: .utf8),
+                  let page = try? JSONDecoder().decode([String: String].self, from: data),
+                  page["url"] == url, let title = page["title"], let heading = page["heading"] else { return }
+            DispatchQueue.main.async {
+                guard let self, let runtime, self.currentPageRuntime(runtime.browser) === runtime,
+                      !runtime.discarded, runtime.navigationRevision == revision, let tab = self.store.item(id)?.tab,
+                      tab.url == url, tab.savedTitle == title || (title.isEmpty && tab.savedTitle == url) else { return }
+                self.store.setPageHeading(heading.isEmpty ? nil : heading, for: id)
+            }
+        }
     }
 
     func browser(_ browser: CraBrowser, didChangeMediaCapture capturing: Bool) {
@@ -1690,6 +1721,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         guard let id = currentPageRuntime(browser)?.tabID else { return }
         if findOwner?.tabID == id { stopFinding(false) }
         runtimes[id]?.navigationRevision &+= 1
+        updateSpacePreview(id, nil)
         invalidateAskOnPageDocument(for: id)
         // A quiet page that navigates leaves the player; a playlist moving on keeps its card.
         if !browser.isAudible { nowPlaying?.remove(id) }
@@ -1702,6 +1734,10 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
             favicons.store(image, forKey: home, persist: !browser.isIncognito)
         }
         store.updateTab(id, url: url)
+        if let rt = runtimes[id] {
+            rt.pageHeadingPending = true
+            readPageHeadingIfReady(rt)
+        }
         // A page's own address change (pushState) adds an entry without a load.
         scheduleHistorySave(id)
         if !browser.isIncognito { LiveFolderManager.shared.pageChanged(tab: id, to: url) }
@@ -1713,6 +1749,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         guard let id = tabID(of: browser) else { return }
         if loading, findOwner?.tabID == id { stopFinding(false) }
         if loading {
+            runtimes[id]?.pageHeadingPending = true
             runtimes[id]?.navigationRevision &+= 1
             invalidateAskOnPageDocument(for: id)
         }
@@ -1722,7 +1759,10 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
             Perf.end(.tabWake, id.uuidString)
         }
         if !loading { runtimes[id]?.progress = 0 }
-        if !loading { saveHistory(id) }
+        if !loading, let rt = runtimes[id] {
+            readPageHeadingIfReady(rt)
+            saveHistory(id)
+        }
         // Two seconds on, the page (a video player especially) has settled before it is captured.
         if !loading { scheduleSnapshot(id, after: 2) }
         if let rt = runtimes[id] { rt.toolbarSamplePending = !loading }
@@ -1825,6 +1865,8 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
             runtime.extensionPageRetry = nil
             runtime.extensionPageRetries = 0
         }
+        runtime.pageHeadingPending = true
+        readPageHeadingIfReady(runtime)
         watchProtectedVideo(id, browser)
         watchWidevineFailure(id, browser)
         guard !browser.isIncognito else { return }
@@ -2301,7 +2343,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
 
     func browser(_ browser: CraBrowser, opensPeekForURL url: String, shiftClick: Bool, newTab: Bool) -> Bool {
         guard let id = tabID(of: browser), let delegate else { return false }
-        if !browser.isIncognito, delegate.browserManagerOpensPeek(url: url, fromTab: id, pageURL: browser.currentURL, shiftClick: shiftClick, newTab: newTab) {
+        if delegate.browserManagerOpensPeek(url: url, fromTab: id, pageURL: browser.currentURL, shiftClick: shiftClick, newTab: newTab) {
             return true
         }
         guard shiftClick, let scheme = URL(string: url)?.scheme?.lowercased(),

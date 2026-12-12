@@ -1,15 +1,10 @@
 import CoreGraphics
 import Foundation
 
-/// Switching spaces with a mouse wheel over the sidebar (issue #93). macOS turns Shift + wheel
-/// into a horizontal wheel before an app sees it, so this reads a wheel's horizontal deltas, the
-/// same as a mouse's own sideways wheel; Arc 1.171 switches on both. Arc pages this way through
-/// `PageSwipeController`'s `NonGesturalScrollState {cumulativeDistance, lastEventTime,
-/// lastTriggerTime}`: quick wheel events add up, and past one line the next or previous space
-/// comes in, at most once per `cooldown` (docs/arc-reverse-engineering.md, "Shift + wheel").
+/// Mouse-wheel navigation over the sidebar. A shifted notch pages immediately. An unmodified sideways
+/// wheel accumulates a short flick, as in Arc's PageSwipeController (#93).
 public struct WheelSpaceSwitch: Sendable {
-    /// More than this many lines (AppKit's `scrollingDeltaX` for a wheel) switch: one slow
-    /// notch does nothing, a flick does (Arc: 1 line never, 2 lines always).
+    /// An unmodified sideways wheel must travel more than one line to switch.
     public static let distance: CGFloat = 1
     /// A longer gap between wheel events forgets what had added up (Arc's constant: 0.05 s;
     /// two notches 35 ms apart switch, 65 ms apart never).
@@ -24,6 +19,12 @@ public struct WheelSpaceSwitch: Sendable {
 
     public init() {}
 
+    /// AppKit can report Shift–wheel on the horizontal axis, while some drivers keep the vertical delta.
+    public static func pagingDelta(x: CGFloat, y: CGFloat, shifted: Bool) -> CGFloat {
+        if abs(x) > abs(y) { return x }
+        return shifted ? y : 0
+    }
+
     /// Feeds one wheel event of `dx` lines at `time`. Returns the page step it makes: +1 toward
     /// the next space, −1 toward the previous one, 0 none. `inverted` is the event's
     /// `isDirectionInvertedFromDevice` (natural scrolling, on by default in macOS), which flips
@@ -31,13 +32,13 @@ public struct WheelSpaceSwitch: Sendable {
     /// total XOR `inverted`: a negative `dx` from a device that isn't inverted goes to the next
     /// space, so the same wheel turn pages the same way whatever the scroll direction setting
     /// (issue #93).
-    public mutating func step(dx: CGFloat, inverted: Bool, at time: TimeInterval) -> Int {
+    public mutating func step(dx: CGFloat, inverted: Bool, at time: TimeInterval, shifted: Bool = false) -> Int {
         // Arc returns before noting the time, so the cooldown's events count for nothing.
         guard dx != 0, time - lastTriggerTime > Self.cooldown else { return 0 }
-        if time - lastEventTime > Self.pause { cumulativeDistance = 0 }
+        if shifted || time - lastEventTime > Self.pause { cumulativeDistance = 0 }
         lastEventTime = time
         cumulativeDistance += dx
-        guard abs(cumulativeDistance) > Self.distance else { return 0 }
+        guard shifted || abs(cumulativeDistance) > Self.distance else { return 0 }
         let step = (cumulativeDistance < 0) != inverted ? 1 : -1
         cumulativeDistance = 0
         lastTriggerTime = time

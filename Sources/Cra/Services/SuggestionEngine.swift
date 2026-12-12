@@ -571,7 +571,7 @@ final class SuggestionEngine {
             if score < 30 { continue }
             score += recencyBoost(entry.archivedAt) * 0.5
             out.append(Suggestion(id: index.archiveIDs[n], kind: .archived(entry.id), title: entry.item.displayTitle, subtitle: "",
-                                  url: t.url, faviconKey: t.iconKey, symbol: nil, trailing: "Restore", score: score,
+                                  url: t.url, faviconKey: t.iconKey, symbol: nil, trailing: nil, score: score,
                                   loose: text < Self.looseBelow))
         }
         return out
@@ -719,8 +719,8 @@ final class SuggestionEngine {
         for entry in store.archive.lazy.filter({ self.suggests($0, on: self.barProfile) }).prefix(incognito ? 0 : 2) {
             guard let t = entry.item.tab else { continue }
             out.append(Suggestion(id: "arch:\(entry.id)", kind: .archived(entry.id), title: entry.item.displayTitle,
-                                  subtitle: "Archived \(Self.relative(entry.archivedAt))", url: t.url, faviconKey: t.iconKey,
-                                  symbol: nil, trailing: "Restore", score: 0))
+                                  subtitle: Self.humanURL(t.url), url: t.url, faviconKey: t.iconKey,
+                                  symbol: nil, trailing: nil, score: 0))
         }
         return out
     }
@@ -762,8 +762,7 @@ final class SuggestionEngine {
         CommandBarRanking.recencyBoost(age: date.map { now.timeIntervalSince($0) })
     }
 
-    /// A scored row as the bar shows it: a tab's space, pin and address, an archived tab's age, space and
-    /// address, a visited page's address. Only the rows shown are finished: dedupe, ranking and the inline
+    /// A scored row as the bar shows it: a tab's space, pin and address, the address of a visited or archived page. Only the rows shown are finished: dedupe, ranking and the inline
     /// completion read none of this, and at 5,000 tabs a short query matched thousands of rows (#617).
     private func finished(_ s: Suggestion) -> Suggestion {
         guard s.subtitle.isEmpty else { return s }
@@ -774,10 +773,8 @@ final class SuggestionEngine {
             let spaceName = sid.flatMap { store.space($0)?.title } ?? ""
             s.spaceID = sid
             s.subtitle = [spaceName, store.isPinned(id) ? "Pinned" : "", Self.humanURL(s.url ?? "")].filter { !$0.isEmpty }.joined(separator: " · ")
-        case .archived(let id) where s.id.hasPrefix("arch:"):
-            guard let entry = store.archive.first(where: { $0.id == id }) else { break }
-            let spaceName = entry.sourceSpaceID.flatMap { store.space($0)?.title } ?? entry.sourceSpaceTitle ?? ""
-            s.subtitle = ["Archived \(Self.relative(entry.archivedAt))", spaceName, Self.humanURL(s.url ?? "")].filter { !$0.isEmpty }.joined(separator: " · ")
+        case .archived:
+            s.subtitle = Self.humanURL(s.url ?? "")
         case .history where s.id.hasPrefix("hist:"):
             s.subtitle = Self.humanURL(s.url ?? "")
             s.faviconKey = s.url.flatMap { FaviconKey.key(for: $0) }
@@ -837,7 +834,22 @@ final class SuggestionEngine {
     private func inlineCompletion(_ q: String, candidates: [Suggestion]) -> (text: String, candidateID: String)? {
         guard !q.contains(" "), q.count >= 2, !Self.looksLikeURL(q) || !q.contains("/") else { return nil }
         func completion(_ c: Suggestion) -> String? {
-            guard let url = c.url, c.score >= 90 || c.kind == .topDomain, let host = URL(string: url)?.host?.lowercased() else { return nil }
+            let requiresHomepage = c.score < 90 && c.kind != .topDomain
+            if requiresHomepage {
+                // History gives a domain prefix at least 95 × 0.8 before visit bonuses.
+                guard c.score >= 76 else { return nil }
+                switch c.kind {
+                case .history, .archived: break
+                default: return nil
+                }
+            }
+            guard let url = c.url, let address = URL(string: url), let host = address.host?.lowercased() else { return nil }
+            if requiresHomepage {
+                guard address.scheme == "https" || address.scheme == "http",
+                      address.path.isEmpty || address.path == "/",
+                      address.port == nil, address.user == nil, address.password == nil,
+                      address.query == nil, address.fragment == nil else { return nil }
+            }
             let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
             if bare.hasPrefix(q) && bare != q { return bare }
             if host.hasPrefix(q) && host != q { return host }
@@ -862,16 +874,6 @@ final class SuggestionEngine {
         for p in ["https://www.", "http://www.", "https://", "http://"] where s.hasPrefix(p) { s = String(s.dropFirst(p.count)); break }
         if s.hasSuffix("/") { s.removeLast() }
         return s
-    }
-
-    private static let relativeFormatter: RelativeDateTimeFormatter = {
-        let f = RelativeDateTimeFormatter()
-        f.unitsStyle = .short
-        return f
-    }()
-
-    static func relative(_ date: Date) -> String {
-        relativeFormatter.localizedString(for: date, relativeTo: Date())
     }
 }
 

@@ -133,7 +133,7 @@ final class InstantLinksService {
             if !Task.isCancelled { fail(id) }
             return
         }
-        let openings = InstantLinks.openings(for: plan)
+        let openings = InstantLinks.openings(for: plan, paneLimit: store.splitPaneLimit)
         guard !openings.isEmpty, !Task.isCancelled else { fail(id); return }
         lastPlan = plan
         lastOpenings = openings

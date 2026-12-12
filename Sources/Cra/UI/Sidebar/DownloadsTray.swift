@@ -24,7 +24,6 @@ extension SidebarUIState {
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated {
             guard let self else { return }
             self.downloadsListOpen = open
-            if open { DownloadHistory.shared.readMedia() }
         } }
         downloadsListWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + (open ? 0.2 : 0.07), execute: work)

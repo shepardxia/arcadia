@@ -2004,14 +2004,8 @@ final class SpaceCellView: NSView, ArcTooltipTarget {
         return true
     }
 
-    // Arc's tip: the space's name, its profile in a pill, then Go to Space N's keys for the
-    // space's place in the order (⌃1–⌃9, the user's own if rebound; none past the ninth).
     var text: String { title }
-    var keys: [String] {
-        guard let i = store.spaceOrder.firstIndex(of: spaceID), i < 9 else { return [] }
-        return KeyBindingRegistry.shared.action("space\(i + 1)")?.primary?.caps ?? []
-    }
-    var badge: String? { store.profileName(store.space(spaceID)?.profileID) }
+    var keys: [String] { [] }
     // Arc 1.171: ~0.62 s after the pointer stops (two 120 Hz recordings, 3 Nov 2026), sooner
     // than a control's tip. Cra's panel takes ~0.07 s more to reach the screen.
     var idleDelay: TimeInterval { 0.55 }
@@ -2113,7 +2107,7 @@ final class LibraryButtonView: NSView, NSDraggingSource {
             let badgeID: BadgeID?
             let path: String?
             let image: NSImage?
-            if let file = history.mediaBadge, file.date >= (download?.startedAt ?? .distantPast) {
+            if !ui.downloadsListOpen, let file = history.mediaBadge, file.date >= (download?.startedAt ?? .distantPast) {
                 badgeID = .media(file.id)
                 path = file.path
                 image = history.thumbnail(for: file.path) ?? NSWorkspace.shared.icon(forFile: file.path)

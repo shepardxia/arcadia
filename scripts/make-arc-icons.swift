@@ -1,4 +1,4 @@
-// Renders Arc's icon set with Cra's C (brand/arc-icons/<id>.svg, 1024 × 1024 on Apple's icon grid) into
+// Renders Arcadia's alternate icon set (brand/arc-icons/<id>.svg, 1024 × 1024 on Apple's icon grid) into
 // resources/app-icons/<id>.png at 512 px with its transparency, as brand/arc-icons/README.md says. WebKit draws the
 // SVG filters (shadows, blurs, glows) and masks.
 //   swift scripts/make-arc-icons.swift [id …]      all nine without ids
@@ -65,8 +65,9 @@ final class Renderer: NSObject, WKNavigationDelegate {
         view.navigationDelegate = self
         view.setValue(forIOS, forKey: "drawsBackground")
         // Only the <svg> tag's own size: the clip rectangles inside have the same attributes.
-        let tag = svg.range(of: #"width="1024" height="1024""#)!
-        var sized = svg.replacingCharacters(in: tag, with: #"style="display:block;width:100vw;height:100vw""#)
+        let mark = try! Data(contentsOf: root.appendingPathComponent("resources/brand/arcadia-mark.png"))
+        var sized = svg.replacingOccurrences(of: "<svg ", with: #"<svg style="display:block;width:100vw;height:100vw" "#)
+        sized = sized.replacingOccurrences(of: "../../resources/brand/arcadia-mark.png", with: "data:image/png;base64," + mark.base64EncodedString())
         if forIOS {
             // The iPhone's icon is the tile, square: the view shows only the tile, which loses its round.
             guard sized.components(separatedBy: squircle).count == 2 else { fatalError("\(id): no single tile to square") }

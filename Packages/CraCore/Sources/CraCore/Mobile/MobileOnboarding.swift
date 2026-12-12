@@ -15,7 +15,7 @@ public enum MobileAppIcon: String, CaseIterable, Identifiable {
 
     public var label: String {
         switch self {
-        case .segments: return "Cra"
+        case .segments: return "Arcadia"
         case .flutedGlass: return "Fluted Glass"
         case .earlyBirds: return "Early Birds"
         default: return rawValue.prefix(1).uppercased() + rawValue.dropFirst()

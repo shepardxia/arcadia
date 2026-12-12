@@ -22,8 +22,8 @@ struct LittleStripTonesTests {
           arguments: themes, [false, true])
     func theStripIsArcsGradientWhateverTheSpaceTheme(theme: SpaceTheme, systemDark: Bool) {
         let tones = LittleStripTones(target: theme, systemDark: systemDark)
-        #expect(Self.bytes(tones.left) == [0x24, 0x24, 0x38])
-        #expect(Self.bytes(tones.right) == [0x31, 0x23, 0x39])
+        #expect(Self.bytes(tones.left) == [0x25, 0x26, 0x38])
+        #expect(Self.bytes(tones.right) == [0x34, 0x25, 0x38])
     }
 
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/549"))

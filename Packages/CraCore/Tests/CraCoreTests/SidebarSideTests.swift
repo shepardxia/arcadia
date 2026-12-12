@@ -92,7 +92,7 @@ struct SidebarSideTests {
 
     /// Thrown past the right edge, the pointer brings it out there (#350's zone, mirrored).
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/464"), arguments: [(1424.1, 100.0, true), (1500.0, 100.0, true), (1676.0, 100.0, true), (1676.1, 100.0, false),
-                      (-80.0, 100.0, false), (1500.0, 9.9, false)])
+                      (-80.0, 100.0, false), (1500.0, -7.0, true), (1500.0, -7.1, false)])
     func besideTheRightEdgeIsOffTheEdge(x: Double, y: Double, off: Bool) {
         #expect(FloatingSidebarGeometry.isOffLeftEdge(CGPoint(x: x, y: y), in: bounds, sidebarWidth: 264, side: .right) == off)
     }

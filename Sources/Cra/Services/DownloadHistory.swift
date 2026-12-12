@@ -20,6 +20,7 @@ final class DownloadHistory {
     /// Arc 1.170 listed every recent download it still had on disk (four, oldest at the
     /// top); how many it shows at most was not observed.
     static let listLimit = 5
+    static let noticeDuration: TimeInterval = 3
 
     private(set) var entries: [Entry]
     /// Quick Look thumbnails by path, made on demand.
@@ -46,7 +47,7 @@ final class DownloadHistory {
         let files = screenshots + libraryFiles
         if let mediaBadge, !files.contains(mediaBadge) { clearMediaBadge() }
         guard let newest = files.max(by: { $0.date < $1.date }), newest.date > badgeReadThrough else { return }
-        let remaining = 30 - max(0, clock.now.timeIntervalSince(newest.date))
+        let remaining = Self.noticeDuration - max(0, clock.now.timeIntervalSince(newest.date))
         guard remaining > 0 else { return }
         clearMediaBadge()
         badgeReadThrough = newest.date

@@ -1,6 +1,5 @@
 import AppKit
 import WebKit
-import Observation
 import UniformTypeIdentifiers
 
 /// What the canvas asks of the rest of the app (EaselServices.swift fills these in at launch; the
@@ -936,8 +935,8 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
             }
             extra.append {
                 self.add(menu, "Copy Capture URL") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(c.url, forType: .string)
+                    AppDelegate.pasteboard.clearContents()
+                    AppDelegate.pasteboard.setString(c.url, forType: .string)
                 }
             }
         case .image:
@@ -960,7 +959,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
 
     var canPaste: Bool {
-        let pb = NSPasteboard.general
+        let pb = AppDelegate.pasteboard
         return pb.availableType(from: [.craEaselItems]) != nil || NSImage.canInit(with: pb)
             || pb.availableType(from: [.string, .rtf, .rtfd]) != nil || pb.string(forType: .URL).flatMap(Easel.webAddress) != nil
     }
@@ -1164,7 +1163,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     // MARK: Copy and paste (Arc's object menu: Cut, Copy, Paste, Duplicate)
 
     @objc func copy(_ sender: Any?) {
-        _ = copySelection(to: .general)
+        _ = copySelection(to: AppDelegate.pasteboard)
     }
 
     func copySelection(to pb: NSPasteboard) -> Bool {
@@ -1199,14 +1198,14 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
 
     @objc func cut(_ sender: Any?) {
-        if copySelection(to: .general) { deleteSelected() }
+        if copySelection(to: AppDelegate.pasteboard) { deleteSelected() }
     }
 
     @objc func delete(_ sender: Any?) { deleteSelected() }
 
     /// Paste: easel items copied in Cra, else a web address as a link card, else a picture.
     @objc func paste(_ sender: Any?) {
-        paste(from: .general)
+        paste(from: AppDelegate.pasteboard)
     }
 
     func paste(from pb: NSPasteboard) {
@@ -1719,7 +1718,7 @@ final class EaselToolbar: NSView {
     private static let names: [Easel.Tool: String] = [
         .pointer: "Select", .image: "Image", .text: "Text", .ellipse: "Ellipse", .rectangle: "Rectangle", .arrow: "Arrow", .freehand: "Draw",
     ]
-    struct Ink {
+    struct Ink: Equatable {
         var bar: NSColor
         var picked: NSColor
         var glyph: NSColor
@@ -1731,21 +1730,22 @@ final class EaselToolbar: NSView {
                           glyph: .white, hover: NSColor(srgbRed: 57 / 255, green: 58 / 255, blue: 88 / 255, alpha: 1))
     var onInk: ((Ink) -> Void)? { didSet { onInk?(ink) } }
 
+    private var themeObservation = 0
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let window { followTheme(in: window) }
-    }
-
-    private func followTheme(in window: NSWindow) {
-        let current = withObservationTracking {
-            EaselHooks.toolbarInk?(window)
-        } onChange: { [weak self, weak window] in
-            Task { @MainActor in
-                guard let self, let window, self.window === window else { return }
-                self.followTheme(in: window)
-            }
+        themeObservation &+= 1
+        guard let window else { return }
+        let generation = themeObservation
+        observeChanges(of: { [weak self, weak window] () -> Ink? in
+            guard self?.themeObservation == generation, let window else { return nil }
+            return EaselHooks.toolbarInk?(window)
+        }) { [weak self] current in
+            guard let self, let current else { return }
+            ink = current
+            onInk?(current)
+            needsDisplay = true
         }
-        if let current { ink = current; onInk?(current); needsDisplay = true }
     }
 
     /// The button under the pointer (Arc: a darker fill than the picked tool's, and the tool's key).

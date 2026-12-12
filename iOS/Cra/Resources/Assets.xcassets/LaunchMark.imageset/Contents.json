@@ -1,7 +1,7 @@
 {
   "images" : [
-    { "filename" : "cra-mark.png", "idiom" : "universal", "scale" : "1x" },
-    { "filename" : "cra-mark@2x.png", "idiom" : "universal", "scale" : "2x" }
+    { "filename" : "arcadia-mark.png", "idiom" : "universal", "scale" : "1x" },
+    { "filename" : "arcadia-mark@2x.png", "idiom" : "universal", "scale" : "2x" }
   ],
   "info" : {
     "author" : "xcode",

@@ -19,11 +19,11 @@ final class AppIconManager {
         let name: String
     }
 
-    static let defaultID = Bundle.main.object(forInfoDictionaryKey: "CraBundledIconID") as? String ?? "segments"
+    static let defaultID = Bundle.main.object(forInfoDictionaryKey: "CraBundledIconID") as? String ?? "arcadia"
     static let customID = "custom"
     static let presets = [
         Option(id: "arcadia", name: "Arcadia"),
-        Option(id: "original", name: "The Original Arc"),
+        Option(id: "original", name: "Original"),
         Option(id: "candy", name: "Candy"),
         Option(id: "hologram", name: "Hologram"),
         Option(id: "neon", name: "Neon"),
@@ -32,7 +32,7 @@ final class AppIconManager {
         Option(id: "colorful", name: "Colorful"),
     ]
     static let additionalPresets = [
-        Option(id: "segments", name: "Segments"),
+        Option(id: "segments", name: "Sand"),
         Option(id: "canary", name: "Canary"),
         Option(id: "early-birds", name: "Early Birds"),
         Option(id: "midnight", name: "Midnight"),
@@ -95,11 +95,6 @@ final class AppIconManager {
         // app-icons/segments.png is the bundled icon on the grid, for the picker; the Dock
         // gets AppIcon.icns itself (apply()).
         id == Self.customID ? customImage : imageURL(for: id).flatMap(NSImage.init(contentsOf:))
-    }
-
-    func preview(for id: String) -> NSImage? {
-        Bundle.main.url(forResource: id, withExtension: "tiff", subdirectory: "app-icons/previews")
-            .flatMap(NSImage.init(contentsOf:))
     }
 
     private func imageURL(for id: String) -> URL? {

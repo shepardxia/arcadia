@@ -140,16 +140,16 @@ enum FolderGlyphTests {
         window.contentView!.addSubview(glyph)
         let emblem = FolderEmblem(image: image())
         show(glyph, emblem: emblem)
-        let cachedSource = sourceImage(imageLayer(in: glyph.layer!)!)
         for scale: CGFloat in [1, 2, 1] {
             window.testScale = scale
             glyph.viewDidChangeBackingProperties()
             show(glyph, emblem: emblem)
             let mark = imageLayer(in: glyph.layer!)!
             let source = sourceImage(mark)
-            expect(pixelSize(source) == nativePixelSize(emblem.image),
-                   "backing scale does not resample the native source")
-            expect(source === cachedSource, "moving between displays reuses the source image")
+            expect(pixelSize(source) == CGSize(width: emblem.image.size.width * scale, height: emblem.image.size.height * scale),
+                   "the vector emblem rasterizes at the new display's resolution")
+            show(glyph, emblem: emblem)
+            expect(sourceImage(mark) === source, "redrawing on the same display reuses its rasterized image")
             expect(mark.contentsScale == scale, "the bitmap is displayed at its backing scale")
             expect(allLayers(in: glyph.layer!).dropFirst().allSatisfy { $0.contentsScale == scale },
                    "folder panels and their masks use the backing scale")

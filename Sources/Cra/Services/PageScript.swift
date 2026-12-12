@@ -31,6 +31,29 @@ enum PageScript {
     static let world = "cra"
     private static let channel = "c" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
 
+    /// Some sites give every document their brand name while publishing a separate article or video title.
+    static let pageHeading = #"""
+    (() => {
+      const clean = text => (text || '').trim().replace(/\s+/gu, ' ');
+      const key = text => clean(text).toLowerCase().replace(/[\s._-]+/gu, '');
+      const meta = selector => document.querySelector(selector)?.content;
+      const host = location.hostname.replace(/^www\./i, '');
+      const siteNames = [host, ...host.split('.').slice(0, -1), meta('meta[property="og:site_name"]'),
+                         meta('meta[name="application-name"]')].filter(Boolean).map(key);
+      const title = key(document.title);
+      const result = { url: location.href, title: document.title, heading: '' };
+      if (!title || siteNames.includes(title) || document.title === location.href) {
+        const candidates = [meta('meta[property="og:title"]'), meta('meta[name="twitter:title"],meta[property="twitter:title"]'),
+                            meta('[itemtype$="/VideoObject"] meta[itemprop="name"],meta[itemprop="headline"]'),
+                            document.querySelector('video[title]')?.title,
+                            document.querySelector('main h1, article h1')?.textContent,
+                            document.querySelector('h1')?.textContent];
+        result.heading = candidates.map(clean).find(name => name && key(name) !== title && !siteNames.includes(key(name)))?.slice(0, 512) || '';
+      }
+      return JSON.stringify(result);
+    })()
+    """#
+
     /// The page's world in WebKit: the media session wrapper.
     static let mediaSessionWrapper = """
     (() => {

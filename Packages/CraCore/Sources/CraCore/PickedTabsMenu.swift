@@ -31,8 +31,7 @@ public enum PickedTabsMenu {
         ["archive", "archiveBelow"],
     ]
 
-    /// A split holds at most four panes (Arc's); past that Open in Split View is dimmed. With
-    /// "More than four panes in a split" on, `Picks.paneLimit` is eight (#498).
+    /// The default limit for Open in Split View. The sidebar supplies the user's limit.
     public static let maxPanes = SplitPaneLimit.arc
 
     /// What the menu is opened on.

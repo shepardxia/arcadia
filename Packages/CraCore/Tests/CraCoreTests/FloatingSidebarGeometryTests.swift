@@ -80,10 +80,10 @@ struct FloatingSidebarGeometryTests {
                 "the 9 Nov spring swung 2 %")
     }
 
-    @Test func theStripWaitsATenthOfASecond() {
+    @Test func theStripWaitsSeventyMilliseconds() {
         var dwell = FloatingSidebarRevealDwell()
-        // In the strip, out of it at 10.095 (the wait starts over), back in.
-        let samples: [(Bool, Double)] = [(true, 10), (true, 10.09), (false, 10.095), (true, 10.1), (true, 10.19), (true, 10.21)]
+        // In the strip, out of it at 10.065 (the wait starts over), back in.
+        let samples: [(Bool, Double)] = [(true, 10), (true, 10.06), (false, 10.065), (true, 10.1), (true, 10.169), (true, 10.171)]
         let over = samples.map { dwell.sample(inStrip: $0.0, at: $0.1) }
         #expect(over == [false, false, false, false, false, true])
         dwell.reset()

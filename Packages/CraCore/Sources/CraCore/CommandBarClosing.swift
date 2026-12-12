@@ -15,11 +15,9 @@ public enum CommandBarClosing: Equatable, Sendable {
         case otherWindow
     }
 
-    /// Whether the bar closes when its panel loses the keys to `holder`. A click on its window or on
-    /// another Cra window closes it. Leaving Cra for another app doesn't (GitHub #551): Arc keeps the
-    /// bar open with what was typed and gives it the keys again when Cra comes back.
+    /// A focus change within the owner can dismiss its bar. A different window or app leaves the draft open.
     public static func closesBar(lostKeysTo holder: KeyHolder) -> Bool {
-        holder != .none
+        holder == .barsWindow
     }
 
     /// How long after opening the bar takes the keys back when they go: a page made behind it (⌘Return's

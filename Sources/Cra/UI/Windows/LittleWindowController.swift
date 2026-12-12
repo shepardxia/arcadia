@@ -224,8 +224,6 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     private var commandPanel: CommandBarPanel!
     private var commandHost: CommandBarView!
     private var commandBarOpenedAt = Date.distantPast
-    /// The window that took the keys from the bar and closed it (#429); nil when the bar closed itself.
-    private var commandBarLostKeysTo: CommandBarClosing.KeyHolder?
     private var commandObserving = false
     private var popup: LittlePopupPanel?
     /// The "Open in" menu last closed because Cra lost the keyboard to another app (cra://debug?littleMenu).
@@ -398,16 +396,17 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         }
 
         commandPanel = CommandBarPanel()
+        commandPanel.ownsWindow = { [weak self] window in
+            guard let self else { return false }
+            return window === self.popup || self.peekWindows.contains { $0 === window }
+        }
         commandHost = CommandBarView(controller: commandBar, favicons: app.favicons)
         commandPanel.contentView = commandHost
         commandPanel.delegate = self
         commandBar.onCommit = { [weak self] s, typed, mode in self?.handleCommit(s, typed: typed, mode: mode) }
         commandBar.onClose = { [weak self] in self?.hideCommandPanel() }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.settleActivation()
-                self?.commandBarCraCameBack()
-            }
+            MainActor.assumeIsolated { self?.settleActivation() }
         }
         commandBar.spaceName = { [weak self] id in self?.store.space(id)?.title ?? "" }
         commandBar.onNoticeSettings = { [weak self] in self?.app.showSettingsWindow(on: .profiles) }
@@ -423,11 +422,11 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             state.profileID = app.store.profileID(item: fromTab)
         } else {
             let sid = state.targetSpaceID
-            state.profileID = app.store.isIncognito(space: sid) ? nil : app.store.profile(app.store.space(sid)?.profileID)?.id
+            state.profileID = app.store.profileID(space: sid)
         }
         // Chromium, or WebKit for a DRM service; a popup host takes its opener's engine.
         let b = PageEngines.makeBrowser(frame: shell.page.bounds, url: url.map { $0.isEmpty ? "about:blank" : $0 }, delegate: self,
-                                        incognito: false, profilePath: app.store.profilePath(profile: state.profileID), opener: opener)
+                                        incognito: parent?.isIncognito == true, profilePath: app.store.profilePath(profile: state.profileID), opener: opener)
         attach(b)
         openedURL = url
         state.url = (url == "about:blank" ? "" : url) ?? ""
@@ -960,7 +959,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             // 100 ms), the bar already in it.
             window.makeKeyAndOrderFront(nil)
             rejoinPage()
-            NSApp.activate(ignoringOtherApps: true)
+            if !HitchMonitor.background { NSApp.activate(ignoringOtherApps: true) }
             openCommandBar()
             putBrowserWindowsBackOnceShown()
             return
@@ -978,7 +977,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         window.setFrame(start, display: false)
         window.makeKeyAndOrderFront(nil)
         rejoinPage()
-        NSApp.activate(ignoringOtherApps: true)
+        if !HitchMonitor.background { NSApp.activate(ignoringOtherApps: true) }
         // NSWindow frame animation (animationResizeTime is overridden to 120 ms).
         window.setFrame(final, display: true, animate: true)
         shell.frozenSize = nil
@@ -1037,7 +1036,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         pw.makeMain()
         controls.orderFront(nil)
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if !HitchMonitor.background { NSApp.activate(ignoringOtherApps: true) }
         openingPeek = true
         // The sidebar's address field takes the Peek's page (#648).
         parent.syncPeekAddress()
@@ -1385,9 +1384,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         // Little Arc's palette is dark whatever macOS uses, the card's bar with it.
         commandPanel.appearance = isCard ? NSAppearance(named: .darkAqua) : nil
         positionCommandPanel()
-        if commandPanel.parent == nil { window.addChildWindow(commandPanel, ordered: .above) }
         commandBarOpenedAt = Date()
-        commandPanel.makeKeyAndOrderFront(nil)
+        commandPanel.show(in: window, followsOwner: !isCard)
         observeCommandBar()
     }
 
@@ -1428,6 +1426,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
 
     private func hideCommandPanel() {
+        let returnFocus = commandPanel.returnsFocusOnClose
         if commandPanel.parent != nil { window?.removeChildWindow(commandPanel) }
         let panel = commandPanel!
         let bar = commandBar
@@ -1446,46 +1445,9 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             }
             return
         }
-        // Lost to another window, the keys stay there (#429).
-        let lostTo = commandBarLostKeysTo
-        commandBarLostKeysTo = nil
-        let closing: CommandBarClosing = lostTo.map { .lostKeys(to: $0) } ?? .byBar
-        guard closing.barsWindowTakesKeys else { return }
+        guard returnFocus else { return }
         window?.makeKeyAndOrderFront(nil)
         focusPage()
-    }
-
-    /// Another app came to the front with the bar open: it stays with what was typed (#551, as in Arc),
-    /// below the other app's windows rather than floating over them.
-    private func commandBarWaitsForCra() {
-        if NSApp.isActive { commandPanel.makeKeyAndOrderFront(nil); return }
-        commandPanel.level = .normal
-    }
-
-    /// Cra is in front again: the bar that waited takes the keys back. A click that brought Cra back
-    /// closes it, as any click outside the bar does (MainWindowController.commandBarCraCameBack).
-    private func commandBarCraCameBack() {
-        guard commandBar.isOpen, !isCard, window?.isVisible == true, let panel = commandPanel else { return }
-        panel.level = .floating
-        if let e = NSApp.currentEvent, [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(e.type), e.window !== panel {
-            commandBarLostTheKeys()
-            return
-        }
-        if !panel.isKeyWindow { panel.makeKeyAndOrderFront(nil) }
-    }
-
-    /// The bar's panel lost the keys, or a click went past it: a click in Cra closes the bar, another
-    /// app coming to the front doesn't (CommandBarClosing).
-    private func commandBarLostTheKeys() {
-        commandPanel.keysWent(owns: { [weak self] w in
-            guard let self else { return false }
-            return w === self.window || w === self.popup || self.peekWindows.contains { $0 === w }
-        }, finish: { [weak self] holder in
-            guard let self, self.commandBar.isOpen, !self.commandPanel.isKeyWindow else { return }
-            guard CommandBarClosing.closesBar(lostKeysTo: holder) else { self.commandBarWaitsForCra(); return }
-            self.commandBarLostKeysTo = holder
-            self.commandBar.close()
-        })
     }
 
     private func handleCommit(_ s: Suggestion?, typed: String, mode: CommandBarMode) {
@@ -1769,7 +1731,11 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         commandBar.close()
         let target: MainWindowController
         let sid: UUID
-        if spaceID == nil, let parent = peekParent {
+        if b.isIncognito {
+            guard let parent = peekParent, parent.isIncognito, spaceID == nil || spaceID == parent.focusedSpaceID else { return }
+            target = parent
+            sid = parent.focusedSpaceID
+        } else if spaceID == nil, let parent = peekParent {
             target = parent
             sid = parent.focusedSpaceID
         } else {
@@ -1789,12 +1755,12 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         window?.close()
         target.showWindow(nil)
         target.window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if !HitchMonitor.background { NSApp.activate(ignoringOtherApps: true) }
     }
 
     private func movePage(_ b: CraBrowser, to tabID: UUID, in target: MainWindowController) {
         endDevTools(of: b)
-        if !target.isIncognito && !b.isIncognito && b.profilePath == store.profilePath(item: tabID) {
+        if target.isIncognito == b.isIncognito && b.profilePath == store.profilePath(item: tabID) {
             browser = nil
             target.browsers.adopt(b, for: tabID)
             transferPermissions(for: b, to: target.browsers)
@@ -1815,7 +1781,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
 
     var extensionProfile: String { store.profile(state.profileID)?.directoryName ?? "Default" }
 
-    var extensionEntries: [ExtensionStore.Entry] { ExtensionStore.shared.entries(inProfile: extensionProfile) }
+    var extensionEntries: [ExtensionStore.Entry] { ExtensionStore.shared.entries(inProfile: extensionProfile, incognito: browser?.isIncognito == true) }
 
     private func showExtensions(from button: NSView) {
         if let pop = extensionsPopover, pop.isShown { pop.performClose(nil); return }
@@ -1843,7 +1809,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         let profile = extensionProfile
         Task { [weak self] in
             if await ExtensionActions.shared.run(id, on: browser, anchor: anchor, inDefaultProfile: profile == "Default") { return }
-            guard let self, self.browser === browser, self.extensionProfile == profile, window.isVisible,
+            guard let self, !browser.isIncognito, self.browser === browser, self.extensionProfile == profile, window.isVisible,
                   self.extensionEntries.contains(where: { $0.extensionID == id }) else { return }
             let fallback = ExtensionLaunch.Extension(id: id, popupPath: entry.popupPath, optionsPath: entry.optionsPath)
             switch ExtensionLaunch.fallback(fallback) {
@@ -1861,6 +1827,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// The indicator's menu (LittleBrowserToolbarAction.showChangeProfileMenu): every profile,
     /// the page's ticked (ChangeProfileMenuOption.isCurrent).
     func showProfileMenu(from view: NSView) {
+        guard browser?.isIncognito != true else { return }
         let menu = NSMenu()
         menu.autoenablesItems = false
         let options: [(UUID?, String)] = [(nil, store.profileName(nil))] + store.profiles.map { ($0.id, $0.name) }
@@ -1899,7 +1866,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// profile is remembered for that address's site, as Arc's domainToProfilePreferences.
     @discardableResult
     private func reload(inProfile id: UUID?) -> String? {
-        guard browser != nil else { return nil }
+        guard browser?.isIncognito != true else { return nil }
         state.profileID = id
         let address = LittleProfileChange.address(opened: openedURL, shown: currentURL, wentOn: browser?.canGoBack == true)
         store.prefs.siteProfiles.remember(id, for: address)
@@ -1915,7 +1882,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         old.delegate = nil
         if let w = old.hostWindow, w.parent === window { window?.removeChildWindow(w); w.orderOut(nil) }
         old.containerView.removeFromSuperview()
-        let b = PageEngines.makeBrowser(frame: shell.page.bounds, url: url, delegate: self, incognito: false,
+        let b = PageEngines.makeBrowser(frame: shell.page.bounds, url: url, delegate: self, incognito: old.isIncognito,
                                         profilePath: store.profilePath(profile: state.profileID))
         attach(b)
         old.close()
@@ -2106,7 +2073,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         guard let window, window.isVisible || isParked else { return }
         if isPeek {
             guard !closingPeek else { return }
-            if hasPage, !promoted, let parent = peekParent {
+            if hasPage, !promoted, let parent = peekParent, !parent.isIncognito {
                 parent.closedPeek = (currentURL, peekSourceTab, state.targetSpaceID, store.clock.now)
             }
             // Out of sight (its window closing, ⌘Q to the menu bar): nothing to animate.
@@ -2308,16 +2275,9 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             }
             return
         }
-        // While opening it takes the keys back, not from a click (#807): a click closes it.
-        let click = NSApp.currentEvent.map { [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains($0.type) && $0.window !== commandPanel } ?? false
-        if CommandBarClosing.takesKeysBack(secondsOpen: Date().timeIntervalSince(commandBarOpenedAt), byClick: click) {
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.commandBar.isOpen else { return }
-                self.commandPanel.makeKeyAndOrderFront(nil)
-            }
-            return
+        commandPanel.lostKeys(secondsOpen: Date().timeIntervalSince(commandBarOpenedAt)) { [weak self] _ in
+            self?.commandBar.close()
         }
-        commandBarLostTheKeys()
     }
 
     // MARK: CraBrowserDelegate
@@ -2414,6 +2374,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     func browser(_ browser: CraBrowser, didChangeProgress progress: Double) { state.progress = progress }
 
     func browser(_ browser: CraBrowser, didFinishLoadingURL url: String, title: String, statusCode: Int) {
+        guard !browser.isIncognito else { return }
         store.recordVisit(url: url, title: title, profile: state.profileID)
     }
 
@@ -2542,11 +2503,11 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// closing the Peek for a tab would close the page waiting on it.
     func browser(_ browser: CraBrowser, popupHostForURL url: String, inBackground background: Bool) -> CraBrowser? {
         if url.lowercased().hasPrefix("cra:") { return nil }
-        if isPeek, background {
+        if isPeek, background || browser.isIncognito {
             guard let parent = peekParent else { return nil }
-            let tab = store.createLinkTab(url, from: peekSourceTab, background: true, window: parent.windowID)
+            let tab = store.createLinkTab(url, from: peekSourceTab, background: background, window: parent.windowID)
             let host = parent.browsers.makePopupHost(for: tab.id, opener: browser)
-            parent.browserManagerOpenedInBackground(tab.id)
+            if background { parent.browserManagerOpenedInBackground(tab.id) } else { parent.browsers.show(tab.id, focus: true) }
             return host
         }
         let w = app.makeLittleWindow(url: nil, opener: browser, space: openInSpace.id)
@@ -2796,7 +2757,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         }
         return app.handleUnhandledKey(event)
     }
-    func browser(_ browser: CraBrowser, didUpdateDownload download: CraDownloadInfo) { app.main.browserManager(download: download, incognito: browser.isIncognito) }
+    func browser(_ browser: CraBrowser, didUpdateDownload download: CraDownloadInfo) { (peekParent ?? app.main)?.browserManager(download: download, incognito: browser.isIncognito) }
 
     func browser(_ browser: CraBrowser, requestsPermissionForOrigin origin: String, kinds: UInt, completion: @escaping (Bool) -> Void) {
         guard self.browser === browser else { return }

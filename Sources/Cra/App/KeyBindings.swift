@@ -40,6 +40,17 @@ enum MenuSection: String, Codable {
     case app, file, edit, view, tabs, spaces, archive, window, help, none
 }
 
+enum PaneSplitDirection: String, CaseIterable {
+    case right = "Right", left = "Left", top = "Top", bottom = "Bottom"
+
+    var actionID: String { "splitPane" + rawValue }
+    var title: String { "Add " + rawValue + " Split" }
+    var axis: SplitOrientation { self == .left || self == .right ? .horizontal : .vertical }
+    var before: Bool { self == .top || self == .left }
+
+    static func command(_ id: String?) -> Self? { allCases.first { $0.actionID == id } }
+}
+
 /// An app command. Arc keeps the same shape: identifier + name + default
 /// shortcut + the phrases type-travel matches ("typeTravelTriggers").
 struct KeyAction: Identifiable, Hashable {
@@ -350,6 +361,10 @@ final class KeyBindingRegistry {
             KeyAction(id: "copyAppInfo", name: "Copy Cra Info", section: .help, shortcuts: [], triggers: ["version", "copy info"]),
         ]
         // Arc: Switch to Split View 1–4 (⌃⇧1…4), the panes of the open split.
+        for side in PaneSplitDirection.allCases {
+            list.append(KeyAction(id: side.actionID, name: side.title, section: .view, shortcuts: [],
+                                  triggers: ["split " + side.rawValue.lowercased()]))
+        }
         for n in 1...4 {
             list.append(KeyAction(id: "splitPane\(n)", name: "Switch to Split View \(n)", section: .none,
                                   shortcuts: [Shortcut("\(n)", [.control, .shift])], inCommandBar: false))

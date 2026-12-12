@@ -81,7 +81,7 @@ enum AskOnPageLifecycleTests {
             let originalParent = store.item(moved)!.parentID!
             let original = store.document
             await first.start("Old \(edge)"); await neighbor.start("Neighbor \(edge)"); await foreign.start("Foreign \(edge)")
-            let neighborID = neighbor.service.current?.id, foreignID = foreign.service.current?.id
+            let firstID = first.service.current?.id, neighborID = neighbor.service.current?.id, foreignID = foreign.service.current?.id
             switch edge {
             case "document":
                 var changed = original
@@ -97,9 +97,10 @@ enum AskOnPageLifecycleTests {
                 expect(store.profileID(item: tab) == profile.id, "moved subtree must actually enter profile B")
                 store.moveItem(tab, to: originalParent, index: nil)
             case "split":
-                _ = store.createSplit(with: [foreign.browsers.context!.tabID, tab], at: foreign.browsers.context!.tabID)
-                expect(store.profileID(item: tab) == profile.id, "split composition must actually enter profile B")
-                store.moveItem(tab, to: originalParent, index: nil)
+                let anchor = foreign.browsers.context!.tabID
+                let split = store.createSplit(with: [anchor, tab], at: anchor)
+                expect(split == nil && store.item(tab)?.parentID == originalParent && store.profileID(item: tab) == source.profileID,
+                       "a rejected cross-profile split preserves the page and its profile")
             case "update":
                 var changed = store.space(source.id)!
                 changed.profileID = profile.id
@@ -111,8 +112,8 @@ enum AskOnPageLifecycleTests {
             default:
                 store.deleteProfile(profile.id)
             }
-            if edge == "sharing" {
-                expect(first.service.current != nil, "same-profile favorites sharing must preserve the current owner")
+            if edge == "sharing" || edge == "split" {
+                expect(firstID != nil && first.service.current?.id == firstID, "a change that preserves the page's profile keeps its request")
                 first.service.clear()
             } else {
                 expect(first.service.current == nil && first.service.messages.isEmpty,
@@ -222,14 +223,14 @@ enum AskOnPageLifecycleTests {
         store.settings = AppSettings()
         expect(first.service.messages.isEmpty && first.service.current == nil && second.service.current == nil,
             "whole-settings replacement clears completed source/history and pending work inline")
-        applyProductionMaxSwitch(store, true)
-        first.service.ask("Master switch pending", language: "English")
-        applyProductionMaxSwitch(store, false)
-        applyProductionMaxSwitch(store, true)
-        expect(first.service.current == nil && first.service.messages.isEmpty,
-            "the actual six-feature master switch write sequence cannot revive an old request")
-        expect(store.settings.tidyTabs && store.settings.tidyTabTitles && store.settings.askOnPage && store.settings.instantLinks,
-            "Ask invalidation preserves the master switch's other feature values")
+        for on in [true, false, true] {
+            store.settings.setLocalMaxFeatures(on)
+            expect(!store.settings.askOnPage && first.service.current == nil && first.service.messages.isEmpty,
+                "the Max master switch leaves the retired Ask feature off and its history empty")
+            let local = [store.settings.tidyTabs, store.settings.tidyTabTitles, store.settings.instantLinks,
+                         store.settings.tidyDownloads, store.settings.fiveSecondPreviews]
+            expect(local.allSatisfy { $0 == on }, "every local Max feature follows the master switch")
+        }
     }
 
     // promise: #393

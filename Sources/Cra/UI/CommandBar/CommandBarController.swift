@@ -522,29 +522,84 @@ final class CommandBarController {
 
 /// Borderless floating panel that can take keyboard focus.
 final class CommandBarPanel: NSPanel {
-    /// The panel lost the keys: tells `finish` which window holds them, which decides whether the bar
-    /// closes (#551) and where the keys go (#429). A click says at once, so a click on the bar's own
-    /// window still closes the bar and focuses its page before the click lands; anything else (⌘`, the Window menu) is read once AppKit has handed the keys over.
-    /// `owns` is true for the bar's window and the windows that belong to it (its page, its Peek).
-    @MainActor
-    func keysWent(owns: @escaping (NSWindow) -> Bool, finish: @escaping (CommandBarClosing.KeyHolder) -> Void) {
-        func holder(_ w: NSWindow?) -> CommandBarClosing.KeyHolder {
-            guard let w, w !== self else { return .none }
-            var x: NSWindow? = w
-            while let c = x {
-                if owns(c) { return .barsWindow }
-                x = c.parent
-            }
-            return .otherWindow
+    /// Additional windows in the owner's group, such as its Peek.
+    var ownsWindow: (NSWindow) -> Bool = { _ in false }
+    private(set) var waitingForOwner = false
+    private var followsOwner = false
+    private var focusGeneration: UInt = 0
+
+    func show(in owner: NSWindow, followsOwner: Bool = true) {
+        self.followsOwner = followsOwner
+        waitingForOwner = false
+        level = .floating
+        if parent == nil { owner.addChildWindow(self, ordered: .above) }
+        makeKeyAndOrderFront(nil)
+    }
+
+    private func holder(of window: NSWindow?) -> CommandBarClosing.KeyHolder {
+        guard var current = window, current !== self else { return .none }
+        while true {
+            // Another bar (including one in a Peek) has its own editing session.
+            if current is CommandBarPanel { return .otherWindow }
+            if current === parent || ownsWindow(current) { return .barsWindow }
+            guard let next = current.parent else { return .otherWindow }
+            current = next
         }
+    }
+
+    var returnsFocusOnClose: Bool {
+        !waitingForOwner && CommandBarClosing.lostKeys(to: holder(of: NSApp.keyWindow)).barsWindowTakesKeys
+    }
+
+    func lostKeys(secondsOpen: Double, dismiss: @escaping (TimeInterval?) -> Void) {
         let event = NSApp.currentEvent
-        if let event, [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type), let clicked = event.window {
-            finish(holder(clicked))
-            return
+        let clicked = event.flatMap {
+            [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains($0.type) ? $0.window : nil
         }
-        DispatchQueue.main.async {
-            finish(NSApp.isActive ? holder(NSApp.keyWindow) : .none)
+        let generation = focusGeneration
+        func settle(_ window: NSWindow?) {
+            guard parent != nil, !isKeyWindow, generation == focusGeneration, !waitingForOwner else { return }
+            guard CommandBarClosing.closesBar(lostKeysTo: holder(of: window)) else {
+                waitForOwner()
+                return
+            }
+            if CommandBarClosing.takesKeysBack(secondsOpen: secondsOpen, byClick: clicked != nil) {
+                makeKeyAndOrderFront(nil)
+            } else {
+                dismiss(event?.type == .leftMouseDown ? event?.timestamp : nil)
+            }
         }
+        if let clicked {
+            settle(clicked)
+        } else {
+            // AppKit announces resignation before installing the next key window.
+            DispatchQueue.main.async { settle(NSApp.isActive ? NSApp.keyWindow : nil) }
+        }
+    }
+
+    @objc private func waitForOwner() {
+        guard followsOwner, parent != nil else { return }
+        waitingForOwner = true
+        level = .normal
+    }
+
+    @objc private func keyWindowChanged() {
+        guard waitingForOwner, parent != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, waitingForOwner, let parent, parent.isVisible, parent.attachedSheet == nil,
+                  NSApp.isActive, isVisible, let key = NSApp.keyWindow,
+                  key === self || holder(of: key) == .barsWindow else { return }
+            waitingForOwner = false
+            level = .floating
+            if key !== self { makeKeyAndOrderFront(nil) }
+        }
+    }
+
+    override func becomeKey() {
+        focusGeneration &+= 1
+        waitingForOwner = false
+        level = .floating
+        super.becomeKey()
     }
 
     override var canBecomeKey: Bool { true }
@@ -575,5 +630,9 @@ final class CommandBarPanel: NSPanel {
         isMovableByWindowBackground = false
         animationBehavior = .utilityWindow
         collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(waitForOwner), name: NSApplication.didResignActiveNotification, object: NSApp)
+        center.addObserver(self, selector: #selector(keyWindowChanged), name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        center.addObserver(self, selector: #selector(keyWindowChanged), name: NSWindow.didBecomeKeyNotification, object: nil)
     }
 }

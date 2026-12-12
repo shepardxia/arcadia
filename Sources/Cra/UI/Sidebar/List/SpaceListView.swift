@@ -114,7 +114,6 @@ final class SpaceListView: NSView, SidebarDragSource {
     private let pinnedHighlight = CALayer()
     private let todayHighlight = CALayer()
     private let dropLine = CAShapeLayer()
-    private let jumpPill = SidebarJumpPill()
     private var syncQueued = false
     enum RevealTarget {
         case folder(UUID)
@@ -196,8 +195,6 @@ final class SpaceListView: NSView, SidebarDragSource {
             h.alphaValue = 0
             addSubview(h)
         }
-        jumpPill.onClick = { [weak self] in self?.scrollToSelected() }
-        addSubview(jumpPill)
         for l in [pinnedHighlight, todayHighlight] {
             l.cornerRadius = 10
             l.zPosition = -1
@@ -230,7 +227,6 @@ final class SpaceListView: NSView, SidebarDragSource {
         bottomHairline.frame = NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)
         relayoutIfResized()
         updateHairlines(animated: false)
-        updateJumpPill(animated: false)
     }
 
     /// A legacy scroller ("Show scroll bars: Always") takes its width from the clip view; the clip
@@ -634,7 +630,6 @@ final class SpaceListView: NSView, SidebarDragSource {
         refreshHover()
         scrollToRenaming()
         if wasSynced { revealActiveRow() } else { lastActive = activeRowKey() }
-        updateJumpPill(animated: synced)
     }
 
     private static func fits(_ v: SidebarRowView, _ k: Kind) -> Bool {
@@ -875,50 +870,21 @@ final class SpaceListView: NSView, SidebarDragSource {
             self?.refreshHover()
         }
         updateHairlines(animated: true)
-        updateJumpPill(animated: true)
         refreshHover()
     }
 
-    // MARK: Jump to the open tab (Dia)
-
-    /// The selected tab's row (a split row when the tab is in one) and the item IDs whose
-    /// favicons stand for it. A tab in a closed folder has no row: the folder stands in for it.
-    private func selectedRow() -> (row: Row, tabs: [UUID])? {
-        for row in rows where row.selected {
-            guard let id = row.itemID else { continue }
-            if row.kind == .tab { return (row, [id]) }
-            if row.kind == .split { return (row, store.children(of: id).filter(\.isTab).map(\.id)) }
+    /// A selected tab can appear as its split row or a containing folder.
+    private func selectedRow() -> Row? {
+        if let row = rows.first(where: { $0.selected && $0.itemID != nil && ($0.kind == .tab || $0.kind == .split) }) {
+            return row
         }
         guard let id = store.selectedTabID(in: spaceID, window: ui.windowID) else { return nil }
         var parent = store.item(id)?.parentID
         while let p = parent {
-            if let row = rows.first(where: { $0.key == .item(p) }) { return (row, [id]) }
+            if let row = rows.first(where: { $0.key == .item(p) }) { return row }
             parent = store.item(p)?.parentID
         }
         return nil
-    }
-
-    /// Dia's TabOverflowGeometryTracker: the pill shows while the selected row is wholly
-    /// past an edge of the visible list, at that edge.
-    private func updateJumpPill(animated: Bool) {
-        let visible = scrollView.contentView.bounds
-        var edge: SidebarJumpPill.Edge?
-        var tabs: [UUID] = []
-        if let (row, ids) = selectedRow(), visible.height > 0 {
-            let f = placed(row)
-            if f.maxY <= visible.minY { edge = .top } else if f.minY >= visible.maxY { edge = .bottom }
-            tabs = ids
-        }
-        let icons = tabs.map { id -> (image: NSImage?, flip: Bool, key: String?) in
-            let key = store.item(id)?.tab?.iconKey
-            return (favicons.image(forKey: key), favicons.glyphIsDark(forKey: key) == true, key)
-        }
-        jumpPill.show(edge: edge, icons: icons, animated: animated && window != nil)
-        guard let edge else { return }
-        let size = SidebarJumpPill.size(icons: min(3, icons.count))
-        let y = edge == .top ? SidebarJumpPill.inset : bounds.height - SidebarJumpPill.inset - size.height
-        let frame = NSRect(x: ((bounds.width - size.width) / 2).rounded(), y: y, width: size.width, height: size.height)
-        if jumpPill.frame != frame { jumpPill.frame = frame }
     }
 
     static func reveal(_ target: RevealTarget, for ui: SidebarUIState, space: UUID) {
@@ -928,7 +894,7 @@ final class SpaceListView: NSView, SidebarDragSource {
         }
     }
 
-    /// Testing: the jump pill's click on the focused space's list.
+    /// Scroll the focused space to its selected tab for the debug command.
     static func jumpToSelected(for ui: SidebarUIState, space: UUID) {
         for l in all.allObjects where l.ui === ui && l.spaceID == space { l.scrollToSelected() }
     }
@@ -992,7 +958,7 @@ final class SpaceListView: NSView, SidebarDragSource {
 
     /// Scrolls the selected tab to the middle of the list (as far as the list allows).
     private func scrollToSelected() {
-        guard let (row, _) = selectedRow() else { return }
+        guard let row = selectedRow() else { return }
         scrollTo(row)
     }
 
@@ -1501,7 +1467,6 @@ final class SpaceListView: NSView, SidebarDragSource {
                 // target's place: on a pinned tab it is a pinned split (#180).
                 target = store.canShareSplit(id, with: rid) ? .split(with: rid, leading: p.x < r.frame.midX) : nil
             } else if middle && isTab && item.isSplit {
-                // A full split takes no more (#498): Arc's four, or eight with more panes on.
                 target = item.children.count < store.splitPaneLimit && store.canShareSplit(id, with: rid) ? .into(rid) : nil
             } else if middle && !combines {
                 // Arc 1.173.1 takes nothing on a tab's middle (measured: no line, no tab, the tab kept its page).

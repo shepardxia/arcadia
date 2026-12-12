@@ -152,7 +152,7 @@ struct AdditionalLinkSettings: View {
                                       isOn: $store.settings.splitMiddleClickAddsPane)
                     SettingsCardDivider()
                     SettingsToggleRow("More than four panes in a split",
-                                      detail: "A split view holds up to \(SplitPaneLimit.more) panes instead of Arc’s four.",
+                                      detail: "Add as many panes as you want to one split view.",
                                       isOn: $store.settings.splitMorePanes)
                 }
             }

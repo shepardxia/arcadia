@@ -76,7 +76,7 @@ enum TidyTabsModelTests {
     }
 
     private static func realSamples() async throws {
-        #if canImport(FoundationModels)
+        #if canImport(FoundationModels) && compiler(>=6.3)
         if #available(macOS 26.4, *) {
             let model = SystemLanguageModel.default
             guard model.availability == .available else {
@@ -130,8 +130,10 @@ enum TidyTabsModelTests {
                           "newer SDK uses context that fits an ordinary 60-tab English batch beyond the fallback byte cap")
                 }
             }
+            return
         }
         #endif
+        print("Real token-count samples require the macOS 26.4 SDK and runtime")
     }
 
     private static func check(_ condition: @autoclosure () -> Bool, _ message: String) {

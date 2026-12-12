@@ -1037,7 +1037,12 @@ enum BrowserManagerLifecycleTests {
         let id = store.createTab(url: "https://example.test/thumbnail").id
         manager.show(id, focus: false)
         let old = manager.runtime(for: id)!
-        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8,
+        var spacePreview: CGImage?
+        manager.updateSpacePreview = { tab, image in
+            expect(tab == id, "Space preview belongs to the captured tab")
+            spacePreview = image
+        }
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1920, pixelsHigh: 1080, bitsPerSample: 8,
                                       samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                       bytesPerRow: 0, bitsPerPixel: 0)!
         let pixels = bitmap.representation(using: .png, properties: [:])!.base64EncodedString()
@@ -1046,6 +1051,16 @@ enum BrowserManagerLifecycleTests {
             old.browser.reply(to: "Page.captureScreenshot", with: "{\"data\":\"\(pixels)\"}")
         }
         expect(old.snapshot != nil, "a live page still receives its rendered thumbnail")
+        expect(spacePreview == nil, "ordinary windows do not generate an extra Space preview")
+        manager.wantsSpacePreview = { true }
+        await withCheckedContinuation { continuation in
+            manager.captureSnapshot(id) { continuation.resume() }
+            old.browser.reply(to: "Page.captureScreenshot", with: "{\"data\":\"\(pixels)\"}")
+        }
+        expect(spacePreview?.width == bitmap.pixelsWide && spacePreview?.height == bitmap.pixelsHigh,
+               "enlarging the fullscreen Space preview preserves the captured pixel dimensions")
+        manager.browser(old.browser, didChangeURL: "https://example.test/next")
+        expect(spacePreview == nil, "a new URL clears the previous document's Space preview")
         await withCheckedContinuation { continuation in
             manager.captureSnapshot(id) { continuation.resume() }
             manager.unload(id)

@@ -203,7 +203,8 @@ struct EaselThumbnailTests {
 }
 
 struct EaselTextColourTests {
-    @Test func onlyShapesShowThePalette() {
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/658"))
+    func onlyShapesShowThePalette() {
         let text = Easel.Item.Kind.text("Hello", size: 24)
         #expect(!Easel.pickerApplies(to: [text]))
         #expect(!Easel.pickerApplies(to: [text, .text("Hi", size: 18)]))

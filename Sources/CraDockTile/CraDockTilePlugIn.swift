@@ -42,8 +42,9 @@ final class CraDockTilePlugIn: NSObject, NSDockTilePlugIn {
     private func selectedImage() -> NSImage? {
         guard let app, let id = app.bundleIdentifier as CFString? else { return nil }
         CFPreferencesAppSynchronize(id)
-        let bundled = app.object(forInfoDictionaryKey: "CraBundledIconID") as? String ?? "segments"
-        guard let selected = CFPreferencesCopyAppValue("appIcon" as CFString, id) as? String, selected != bundled else { return nil }
+        let bundled = app.object(forInfoDictionaryKey: "CraBundledIconID") as? String ?? "arcadia"
+        let selected = CFPreferencesCopyAppValue("appIcon" as CFString, id) as? String ?? bundled
+        guard selected == "arcadia" || selected != bundled else { return nil }
         if selected == "custom" {
             return (CFPreferencesCopyAppValue("appIconCustomPath" as CFString, id) as? String).flatMap(NSImage.init(contentsOfFile:))
         }

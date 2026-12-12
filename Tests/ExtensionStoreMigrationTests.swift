@@ -352,7 +352,51 @@ enum ExtensionStoreMigrationTests {
         }
     }
 
-    static func main() throws {
+    static func importedIncognitoAccess() async throws {
+        var store: ExtensionStore!
+        var attempts = 0
+        let id = ExtensionStore.chromiumID(key: key, folder: fixture)
+        defer { InstantLinksPage.reply = nil }
+        try run("imported-incognito") { install in
+            try install.liveSettings(install.settings(), profile: "Default")
+            let other = AppPaths.chromiumCache.appendingPathComponent("Profile 1")
+            try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+            try install.liveSettings([id: ["location": 1, "incognito": true]], profile: "Profile 1")
+            store = ExtensionStore()
+            InstantLinksPage.reply = { script, url, profile in
+                attempts += 1
+                check(profile == nil && url == "chrome://extensions/" && script.contains(id),
+                      "only Default needs Chromium to apply its imported choice")
+                return attempts == 1 ? nil : "[\"\(id)\"]"
+            }
+            store.stageImportedIncognitoAccess(id: id, profiles: ["Default", "Profile 1"])
+            store.reload()
+        }
+        let file = AppPaths.file("pending-extension-incognito.json")
+        func pending() throws -> [String: Set<String>] {
+            try JSONDecoder().decode([String: Set<String>].self, from: Data(contentsOf: file))
+        }
+        // Each evaluation and its completion run on this actor. Wait for the observable
+        // result with a deadline so a missing attempt reports a failure instead of hanging.
+        func waitFor(_ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(2)
+            while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(1)) }
+        }
+        try await waitFor { attempts > 0 }
+        let remaining = try pending()
+        check(attempts == 1 && remaining == ["Default": [id]],
+              "overlapping reloads issue one request and a temporary failure stays pending in its profile")
+        store.reload()
+        try await waitFor { !FileManager.default.fileExists(atPath: file.path) }
+        check(attempts == 2 && !FileManager.default.fileExists(atPath: file.path),
+              "the next reload retries the failed choice and clears it once Chromium accepts")
+        store.reload()
+        await Task.yield()
+        check(attempts == 2, "a completed import never reapplies a later-revoked choice")
+    }
+
+    static func main() async throws {
+        try await importedIncognitoAccess()
         try sharedExtensions()
         try removedCopiesStayRemoved()
         try pinnedComeOnlyFromAnImportedBrowser()

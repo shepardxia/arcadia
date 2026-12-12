@@ -237,6 +237,11 @@ final class LinkSummaryPanel: NSPanel {
     /// The pointer on the card, or in the gap it crosses from the link to the card.
     var containsPointer: Bool { isOpen && cardFrame.insetBy(dx: -2, dy: -10).contains(NSEvent.mouseLocation) }
 
+    private var hostIsVisible: Bool {
+        guard let parent else { return false }
+        return parent.isVisible && parent.occlusionState.contains(.visible)
+    }
+
     private func targetFrame() -> NSRect {
         let size = cardView.fittingCardSize()
         // The screen the window is on; a window on none (moved off every display) keeps its card
@@ -289,8 +294,8 @@ final class LinkSummaryPanel: NSPanel {
         let wasAbove = above
         let target = targetFrame()
         guard target != frame else { return }
-        if wasAbove != above {
-            // Moving a growing panel across the link would intercept its own pointer.
+        if wasAbove != above || !hostIsVisible {
+            // Crossing the link would intercept its pointer. A hidden host may receive no animation frames.
             setFrame(target, display: true)
             layoutShell()
             return
@@ -327,7 +332,7 @@ final class LinkSummaryPanel: NSPanel {
     /// its link) edge.
     private func squash(from: CGFloat, to: CGFloat, opacity: [Float], at times: [Double], duration: Double,
                         timing: CAMediaTimingFunctionName, completion: (() -> Void)?) {
-        guard let layer = shell.layer else { completion?(); return }
+        guard hostIsVisible, let layer = shell.layer else { completion?(); return }
         let h = shell.bounds.height
         let edge: CGFloat = above ? -1 : 1  // layer y is up: +1 keeps the top edge, -1 the bottom
         func transform(_ s: CGFloat) -> CATransform3D {

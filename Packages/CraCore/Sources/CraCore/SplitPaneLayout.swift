@@ -16,6 +16,7 @@ public struct SplitPaneLayout {
         public var frames: [UUID: CGRect] = [:]
         /// Gap rects between consecutive panes (the dragger handle lives here), in pane order.
         public var gaps: [CGRect] = []
+        public var gapAxes: [SplitOrientation] = []
         /// Factors after clamping to the minimum size; sum to 1.
         public var factors: [UUID: CGFloat] = [:]
     }
@@ -76,10 +77,19 @@ public struct SplitPaneLayout {
         return out
     }
 
+    /// Keep at least half of each equal slot for its pane when dividers would crowd the content.
+    public static func fittedGap(_ preferred: CGFloat, in length: CGFloat, paneCount: Int) -> CGFloat {
+        min(preferred, max(0, length) / (2 * CGFloat(max(1, paneCount))))
+    }
+
+    private var axisLength: CGFloat { orientation == .horizontal ? containerSize.width : containerSize.height }
+
+    private var dividerLength: CGFloat { Self.fittedGap(gap, in: axisLength, paneCount: panes.count) }
+
     // In a column each slot owns the divider below it. In a row the dividers
     // come out before the panes share the width.
     private var availableLength: CGFloat {
-        orientation == .horizontal ? max(0, containerSize.width - gap * CGFloat(max(0, panes.count - 1))) : containerSize.height
+        orientation == .horizontal ? max(0, axisLength - dividerLength * CGFloat(max(0, panes.count - 1))) : axisLength
     }
 
     public func compute() -> Result {
@@ -103,18 +113,17 @@ public struct SplitPaneLayout {
         var flexible = Array(panes.indices)
         var available = total
         while !flexible.isEmpty {
-            let constrained = flexible.filter { lengths[$0] < minimum }
+            let constrained = Set(flexible.filter { lengths[$0] < minimum })
             guard !constrained.isEmpty else { break }
-            for i in constrained {
-                lengths[i] = minimum
-                available -= minimum
-            }
+            for i in constrained { lengths[i] = minimum }
+            available -= minimum * CGFloat(constrained.count)
             flexible.removeAll { constrained.contains($0) }
             let weight = flexible.reduce(CGFloat.zero) { $0 + factors[$1] }
             guard weight > 0 else { break }
             for i in flexible { lengths[i] = available * factors[i] / weight }
         }
 
+        let gap = dividerLength
         var cursor: CGFloat = 0
         for (i, pane) in panes.enumerated() {
             let divider = i + 1 < n ? (horizontal ? gap : min(gap, lengths[i])) : 0
@@ -131,6 +140,7 @@ public struct SplitPaneLayout {
             result.frames[pane.id] = frame
             result.factors[pane.id] = total > 0 ? lengths[i] / total : 0
             if i < n - 1 {
+                result.gapAxes.append(orientation)
                 let gapStart = end
                 let gapEnd = snap(cursor + cardLength + divider)
                 if horizontal {

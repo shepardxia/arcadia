@@ -657,11 +657,18 @@ final class ImportFlowModel {
         var failed: [String] = []
         for ext in chosen {
             let profiles = targetProfiles(of: ext)
+            let access = Set(ext.incognitoProfiles.intersection(ext.sourceProfiles).map { importedProfiles.craFolder(forSource: $0) })
+            let newAccess = access.filter { profile in
+                !ExtensionStore.shared.entries.contains { $0.extensionID == ext.id && $0.isInstalled(inProfile: profile) }
+            }
             if let profiles { CraLog.note("import: extension \(ext.id) for \(profiles.sorted().joined(separator: ", "))") }
             let ok = await Task.detached(priority: .userInitiated) { () -> Bool in
                 (try? ExtensionStore.importExtension(ext, profiles: profiles)) != nil
             }.value
-            if ok { importedExtensionCount += 1 } else { failed.append(ext.name) }
+            if ok {
+                importedExtensionCount += 1
+                ExtensionStore.shared.stageImportedIncognitoAccess(id: ext.id, profiles: newAccess)
+            } else { failed.append(ext.name) }
         }
         if importedExtensionCount > 0 { store.settings.chromeEngine = true }
         categories[i].detail = count(importedExtensionCount, "extension")

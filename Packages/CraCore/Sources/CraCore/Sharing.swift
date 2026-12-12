@@ -188,6 +188,8 @@ public struct UsageStats: Codable, Equatable, Sendable {
         "downloadLocations", "newDocumentApps", "profileAutoArchive", "hasSeenImportPrompt", "toolbarDefaultMigrated", "newTabButtonDefaultMigrated", "commandBarScopeMigrated",
         "autoArchiveDays", "shareUsageStats", "askedToShare", "autoHideToolbar", "autoHideLittleWindowToolbar", "autoHidePeekToolbar",
         "commandBarSiteColor", "sidebarSide", "customBlocklists", "disabledCustomBlocklists", "edgeToEdgeRoundedCorners", "pageMargin", "translucentSidebar", "nowPlayingTint",
+        "memberCardVariation", "showLibraryCaptures", "dragToCaptureDisabled", "enableFutureMaxFeatures", "sharedQuotesEnabled",
+        "saveCaptureToLibrary", "showUnlockedIconBanner", "chatGPTSearches",
     ]
 
     public static func changedSettings(_ settings: AppSettings) -> [String: String] {

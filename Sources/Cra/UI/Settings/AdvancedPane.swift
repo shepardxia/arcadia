@@ -62,7 +62,7 @@ struct AdditionalBrowserSettings: View {
         @Bindable var updater = SoftwareUpdater.shared
         let newLittleWindow = KeyBindingRegistry.shared.action("newLittleWindow")?.primary?.display ?? "⌥⌘N"
         VStack(alignment: .leading, spacing: 0) {
-            SettingsHeader("Cra").padding(.top, 20)
+            SettingsHeader("Arcadia").padding(.top, 20)
             SettingsFeatureCard {
                 // The switch is Arc's General ▸ "Automatically update my Arc".
                 SettingsPlainRow("Updates",
@@ -192,11 +192,11 @@ struct AdditionalBrowserSettings: View {
                     VStack(alignment: .leading, spacing: 3) {
                         // A click copies the version with its build and engine, for a bug report (GitHub #461).
                         Button(action: actions.copyVersion) {
-                            Text("Cra \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev")")
+                            Text("Arcadia \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev")")
                                 .font(.system(size: 14, weight: .semibold))
                         }
                         .buttonStyle(.plain)
-                        .help("Copy the Cra version")
+                        .help("Copy the Arcadia version")
                         .editorPointer(.link)
                         Text(EngineVersion.label(chromium: CraCEFRuntime.chromiumVersion(), cef: CraCEFRuntime.cefVersion()))
                             .font(.system(size: 12)).foregroundStyle(.secondary)

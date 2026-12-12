@@ -241,7 +241,8 @@ struct InstantLinksTests {
         #expect(InstantLinks.openings(for: Self.raw(.folder, [s("a"), s("b")])) == [s("a"), s("b")])
     }
 
-    @Test func aSplitHasFourPanesAtMost() {
+    @Test func aSplitRespectsThePaneSetting() {
+        #expect(InstantLinks.openings(for: Self.raw(.split, [s("recipes", 10)]), paneLimit: SplitPaneLimit.more) == [s("recipes", 10)])
         #expect(InstantLinks.openings(for: Self.raw(.split, [s("lasagna recipes", 5)])) == [s("lasagna recipes", 4)])
         #expect(InstantLinks.openings(for: Self.raw(.split, [s("a", 3), s("b", 3)])) == [s("a", 3), s("b", 1)])
         #expect(InstantLinks.openings(for: Self.raw(.split, [s("a"), s("b")])) == [s("a"), s("b")])

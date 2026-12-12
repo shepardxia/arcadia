@@ -280,19 +280,23 @@ enum LinkSummaryModel {
         let model = SystemLanguageModel.default
         let session = LanguageModelSession(model: model, instructions: LinkSummaryPrompt.instructions)
         let prompt = input.prompt
+        var counter = count
+        var size = contextSize
         #if compiler(>=6.3)
         if #available(macOS 26.4, *) {
-            let size = contextSize ?? model.contextSize
-            let count = count ?? tokenCount
+            counter = counter ?? tokenCount
+            size = size ?? model.contextSize
+        }
+        #endif
+        if let counter, let size {
             var tokens = 0
             for component in [TokenInput.instructions(LinkSummaryPrompt.instructions), .prompt(prompt),
                               .schema(HoverCardAnswer.generationSchema)] {
-                tokens += try await count(component)
+                tokens += try await counter(component)
                 try Task.checkCancellation()
             }
             guard LinkSummaryPrompt.fitsContext(inputTokens: tokens, contextSize: size) else { throw overflow() }
         }
-        #endif
         // Earlier systems have no token API: the model's own exceededContextWindowSize starts the
         // compact retry instead.
         try Task.checkCancellation()

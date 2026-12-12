@@ -40,4 +40,12 @@ struct SwitcherSplitLayoutTests {
         #expect(SwitcherSplitLayout.paneAspect(in: thumb, widths: [0.5, 0.5], pane: 2) == nil)
         #expect(SwitcherSplitLayout.paneFrames(in: thumb, widths: [0, 0]).count == 2, "zero shares split evenly")
     }
+
+    @Test(arguments: [SplitOrientation.horizontal, .vertical])
+    func manyThumbnailsFitInsideTheCard(_ orientation: SplitOrientation) {
+        let frames = SwitcherSplitLayout.paneFrames(in: thumb, widths: Array(repeating: 1, count: 64), orientation: orientation)
+        let inner = CGRect(origin: .zero, size: thumb).insetBy(dx: SwitcherSplitLayout.inset, dy: SwitcherSplitLayout.inset)
+        #expect(frames.count == 64)
+        #expect(frames.allSatisfy { !$0.isEmpty && inner.contains($0) })
+    }
 }

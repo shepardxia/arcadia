@@ -11,12 +11,13 @@ struct SplitPaneOptionsTests {
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/498"))
     func aSplitHoldsArcsFourUnlessMorePanesIsOn() {
         #expect(SplitPaneLimit.maximum(morePanes: false) == 4)
-        #expect(SplitPaneLimit.maximum(morePanes: true) == 8)
+        #expect(SplitPaneLimit.maximum(morePanes: true) == Int.max)
         #expect(SplitPaneLimit.canAdd(to: 3, morePanes: false))
         #expect(!SplitPaneLimit.canAdd(to: 4, morePanes: false), "Arc's four")
         #expect(SplitPaneLimit.canAdd(to: 4, morePanes: true))
         #expect(SplitPaneLimit.canAdd(to: 7, morePanes: true))
-        #expect(!SplitPaneLimit.canAdd(to: 8, morePanes: true))
+        #expect(SplitPaneLimit.canAdd(to: 8, morePanes: true))
+        #expect(SplitPaneLimit.canAdd(to: 128, morePanes: true))
     }
 
     /// A tab dragged to a full split's edge opens no region at four, and does with the setting on.
@@ -30,14 +31,14 @@ struct SplitPaneOptionsTests {
         #expect(SplitDropProposal.propose(at: side, ids: ids, frames: t.four, orientation: .horizontal, area: t.area,
                                           region: nil, current: nil, sidebarSide: false,
                                           paneLimit: SplitPaneLimit.maximum(morePanes: true))
-            == .insert(.init(index: 4, orientation: .horizontal)))
+            == .insert(.init(index: 4, orientation: .horizontal, anchor: t.d)))
     }
 
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/498"))
     func openInSplitViewTakesUpToTheLimit() {
         #expect(!PickedTabsMenu.isEnabled("openInSplitView", for: .init(count: 5)))
-        #expect(PickedTabsMenu.isEnabled("openInSplitView", for: .init(count: 5, paneLimit: 8)))
-        #expect(!PickedTabsMenu.isEnabled("openInSplitView", for: .init(count: 9, paneLimit: 8)))
+        #expect(PickedTabsMenu.isEnabled("openInSplitView", for: .init(count: 5, paneLimit: SplitPaneLimit.more)))
+        #expect(PickedTabsMenu.isEnabled("openInSplitView", for: .init(count: 12, paneLimit: SplitPaneLimit.more)))
     }
 
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/498"))

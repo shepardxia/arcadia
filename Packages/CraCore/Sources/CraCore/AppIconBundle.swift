@@ -41,7 +41,8 @@ public enum AppIconBundle {
     /// the bundle's icon can then still be the icon picked before, so Segments picked after Original kept Original
     /// (Victor, 23 Nov 2026).
     public static func dockImage(picked: String, defaultID: String, bundleIconStale: Bool) -> String? {
-        picked != defaultID || bundleIconStale ? picked : nil
+        // Pass the translucent Arcadia tile through to the Dock as drawn.
+        picked == "arcadia" || picked != defaultID || bundleIconStale ? picked : nil
     }
 
     /// Whether the app sets NSApp.applicationIconImage at all: only to give the Dock a picture, or to take back one

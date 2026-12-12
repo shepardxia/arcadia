@@ -1815,15 +1815,11 @@ final class FolderRowView: SidebarRowView, NSTextFieldDelegate {
         needsLayout = true
         guard !observingCount else { return }
         observingCount = true
-        withObservationTracking {
-            _ = store.revision
-        } onChange: { [weak self] in
-            Task { @MainActor in
-                guard let self else { return }
-                self.observingCount = false
-                if let label = self.accessory as? NSTextField, let model = self.model, let list = self.list {
-                    self.updateCount(label, folder: model.id, store: list.store)
-                }
+        _ = observeNextChange(of: { store.revision }) { [weak self] in
+            guard let self else { return }
+            observingCount = false
+            if let label = accessory as? NSTextField, let model, let list {
+                updateCount(label, folder: model.id, store: list.store)
             }
         }
     }
@@ -2118,9 +2114,6 @@ final class SplitRowView: SidebarRowView, NSTextFieldDelegate, ArcTooltipTarget 
         super.layout()
         guard let m = model, !cells.isEmpty else { return }
         let fill = fillRect
-        let gap = SplitRowMetrics.cellGap
-        let n = CGFloat(cells.count)
-        let w = (fill.width - 2 * SplitRowMetrics.cellInset - (n - 1) * gap) / n
         let button = closeButton.isHidden ? nil
             : NSRect(x: fill.maxX - SplitRowMetrics.buttonInset - SplitRowMetrics.button, y: (bounds.height - SplitRowMetrics.button) / 2,
                      width: SplitRowMetrics.button, height: SplitRowMetrics.button)
@@ -2143,6 +2136,14 @@ final class SplitRowView: SidebarRowView, NSTextFieldDelegate, ArcTooltipTarget 
             return
         }
         var x = fill.minX + SplitRowMetrics.cellInset
+        var available = max(0, fill.width - 2 * SplitRowMetrics.cellInset)
+        let n = CGFloat(cells.count)
+        // If the row button would cover an entire cell, fit all cells before it.
+        if let button, available / n <= fill.maxX - button.minX + SplitRowMetrics.cellToButton {
+            available = max(0, button.minX - SplitRowMetrics.cellToButton - x)
+        }
+        let gap = SplitPaneLayout.fittedGap(SplitRowMetrics.cellGap, in: available, paneCount: cells.count)
+        let w = (available - (n - 1) * gap) / n
         for (i, c) in cells.enumerated() {
             if i > 0 {
                 let scale = window?.backingScaleFactor ?? 2
@@ -2323,6 +2324,7 @@ final class SplitCellView: NSView, ArcTooltipTarget {
         self.row = row
         super.init(frame: .zero)
         wantsLayer = true
+        clipsToBounds = true
         pill.cornerRadius = SplitRowMetrics.pillRadius
         pill.cornerCurve = .continuous
         pill.actions = ["backgroundColor": NSNull(), "position": NSNull(), "bounds": NSNull(), "hidden": NSNull()]
@@ -2337,7 +2339,7 @@ final class SplitCellView: NSView, ArcTooltipTarget {
     override var mouseDownCanMoveWindow: Bool { false }
     // Presses go to the row, which knows which pane they are on; the close button keeps its own.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        if let close, close.frame.contains(convert(point, from: superview)) { return close }
+        if let close, !close.isHidden, close.frame.contains(convert(point, from: superview)) { return close }
         return nil
     }
 
@@ -2397,12 +2399,14 @@ final class SplitCellView: NSView, ArcTooltipTarget {
             captureDot.setFrameOrigin(NSPoint(x: inset + (slot - d) / 2, y: (h - d) / 2))
         }
         let fx = inset + (captureDot == nil ? 0 : slot)
-        favicon.frame = NSRect(x: fx, y: (h - CraMetrics.favicon) / 2, width: CraMetrics.favicon, height: CraMetrics.favicon)
+        let iconSize = min(bounds.width, CraMetrics.favicon)
+        favicon.frame = NSRect(x: min(fx, (bounds.width - iconSize) / 2), y: (h - iconSize) / 2, width: iconSize, height: iconSize)
         var right = bounds.width
         if let close {
             let s = SplitRowMetrics.button
+            close.isHidden = right < s + 2 * SplitRowMetrics.paneButtonInset
             close.frame = NSRect(x: right - SplitRowMetrics.paneButtonInset - s, y: (h - s) / 2, width: s, height: s)
-            right = close.frame.minX
+            if !close.isHidden { right = close.frame.minX }
         }
         let th = titleLabel.intrinsicContentSize.height
         let x = fx + CraMetrics.favicon + SplitRowMetrics.titleGap

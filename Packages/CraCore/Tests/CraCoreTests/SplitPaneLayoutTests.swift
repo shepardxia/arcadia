@@ -97,4 +97,22 @@ struct SplitPaneLayoutTests {
         #expect(narrow.dragging(dividerAfter: 1, by: 40).factors == f)
         #expect(lengths(ids, factors: f, width: 700).allSatisfy { abs($0 - 167.5) <= 0.5 })
     }
+
+    @Test(arguments: [SplitOrientation.horizontal, .vertical])
+    func crowdedPanesAndGapsStayInsideTheWindow(_ orientation: SplitOrientation) {
+        let panes = (0..<64).map { _ in SplitPaneLayout.Pane(id: UUID(), factor: 1) }
+        let bounds = CGRect(x: 0, y: 0, width: 600, height: 400)
+        let result = SplitPaneLayout(panes: panes, orientation: orientation, containerSize: bounds.size).compute()
+        let frames = panes.compactMap { result.frames[$0.id] }
+        #expect(frames.count == panes.count)
+        #expect(result.gaps.count == panes.count - 1)
+        #expect((frames + result.gaps).allSatisfy { !$0.isEmpty && bounds.contains($0) })
+        for (i, gap) in result.gaps.enumerated() {
+            if orientation == .horizontal {
+                #expect(frames[i].maxX == gap.minX && gap.maxX == frames[i + 1].minX)
+            } else {
+                #expect(frames[i].minY == gap.maxY && gap.minY == frames[i + 1].maxY)
+            }
+        }
+    }
 }

@@ -36,3 +36,13 @@ cra://action/closeTab
 wait 1
 cra://debug?selectedTab=third
 expect-log selected tab third: none$
+
+# A Favorite kept loaded by ⌘W still belongs in the undo history.
+cra://debug?key=z,6,1048576
+wait 1
+cra://debug?selectedTab=undo-first
+expect-log selected tab undo-first: \S+n=fav1$
+cra://debug?key=z,6,1048576
+wait 1
+cra://debug?selectedTab=undo-second
+expect-log selected tab undo-second: \S+n=fav2$

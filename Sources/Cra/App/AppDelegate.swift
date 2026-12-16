@@ -1339,30 +1339,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
     }
 
+    private func archiveDestination(for entry: ArchivedItem, from window: UUID?) -> UUID {
+        if window == nil, let candidate = store.archiveRestoreWindow(for: entry, from: nil), !store.isStandalone(window: candidate) {
+            let space = store.archiveRestoreSpace(for: entry, window: candidate)
+            return useNormalWindow(forSpace: space).windowID
+        }
+        if let existing = store.archiveRestoreWindow(for: entry, from: window) { return existing }
+        let normal = openNewWindow()
+        normal.commandBar.close()
+        return normal.windowID
+    }
+
     @discardableResult
     func restoreArchivedTab(_ id: UUID, from window: UUID?, bringForward: Bool = false) -> Bool {
         guard let entry = store.archive.first(where: { $0.id == id }) else { return false }
-        let preferred: UUID?
-        if window == nil, let candidate = store.archiveRestoreWindow(for: entry, from: nil), !store.isStandalone(window: candidate) {
-            let space = store.archiveRestoreSpace(for: entry, window: candidate)
-            preferred = useNormalWindow(forSpace: space).windowID
-        } else {
-            preferred = window
-        }
-        let destination: UUID
-        if let existing = store.archiveRestoreWindow(for: entry, from: preferred) {
-            destination = existing
-        } else {
-            let normal = openNewWindow()
-            normal.commandBar.close()
-            destination = normal.windowID
-        }
+        let destination = archiveDestination(for: entry, from: window)
         guard store.restoreArchived(id, window: destination) != nil else { return false }
         if bringForward || destination != window {
-            store.activeWindowID = destination
-            mainWindows.first { $0.windowID == destination }?.showWindow(nil)
+            showArchiveDestination(destination)
         }
         return true
+    }
+
+    private func showArchiveDestination(_ destination: UUID) {
+        store.activeWindowID = destination
+        mainWindows.first { $0.windowID == destination }?.showWindow(nil)
     }
 
     @discardableResult
@@ -4361,12 +4362,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 return nil
             }
             guard let self, event.modifierFlags.intersection([.command, .control]).isEmpty == false,
-                  let window = event.window else { return event }
+                  let window = event.window ?? NSApp.keyWindow else { return event }
             // The command bar's own panel keeps its keys (its field's ⌘A, ⌘Z…) but ⌘W, which goes to the
             // bar's window: in a window with no tab the File menu hides Close Tab and the panel has no close
             // button of its own, so ⌘W went nowhere (#644).
             let fromBar = window === self.main?.openCommandPanel
-            guard window.windowController is MainWindowController || window === self.main.window || fromBar else { return event }
+            guard window.windowController is MainWindowController || window === self.main?.window || fromBar else { return event }
             if !fromBar, self.undoClosedTab(event) { return nil }
             guard let action = self.bindings.action(for: event), !fromBar || action.id == "closeTab" else { return event }
             // Let the menu bar take it first (normal path); only act when it cannot. A row the menu hides
@@ -4713,14 +4714,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// pointer (`pointer`, screen coordinates; the mouse's own unless a test gives one) and closes back into it (#944).
     /// `undo` is ⌘Z's (undoClosedTab): after Delete Folder it brings the folder back with its tabs at once. In an
     /// Incognito window it brings back the tab closed there last, kept in memory only (#1369).
-    func reopenClosedTab(pointer: NSPoint? = nil, undo: Bool = false) {
-        let peek = main.closedPeek.map { ReopenClosedTab.ClosedPeek(url: $0.url, tabID: $0.tabID, closedAt: $0.at) }
-        let outcome = store.reopenLastClosed(in: main.windowID, peek: peek, undo: undo)
-        if case .peek(let url, let tabID)? = outcome {
-            main.closedPeek = nil
-            if let tabID, store.item(tabID) != nil { store.selectTab(tabID, window: main.windowID) }
-            openPeek(url: url, over: main, fromTab: tabID, reopenedAt: pointer ?? NSEvent.mouseLocation)
+    @discardableResult
+    func reopenClosedTab(pointer: NSPoint? = nil, undo: Bool = false) -> Bool {
+        guard let browser = main else { return false }
+        let source = browser.windowID
+        var target = source
+        let outcome = store.reopenLastClosed(in: source, peek: browser.restorablePeek, undo: undo) { entry in
+            target = self.archiveDestination(for: entry, from: source)
+            return target
         }
+        guard let outcome else { return false }
+        if target != source { showArchiveDestination(target) }
+        guard case .peek(let url, let tabID) = outcome else { return true }
+        let destination = store.settings.reopenClosedTabCurrentSpaceOnly ? browser.focusedSpaceID : browser.closedPeek?.spaceID
+        browser.closedPeek = nil
+        if let tabID {
+            store.selectTab(tabID, window: source, in: destination)
+            guard browser.selectedTabID == tabID else { return false }
+        } else if let destination {
+            store.focusSpace(destination, window: source)
+            guard browser.focusedSpaceID == destination else { return false }
+        }
+        openPeek(url: url, over: browser, fromTab: tabID ?? browser.selectedTabID, reopenedAt: pointer ?? NSEvent.mouseLocation)
+        return true
     }
 
     private func folderHistoryWindow(_ window: NSWindow) -> MainWindowController? {
@@ -4776,21 +4792,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             applyFolderHistory(in: window, redo: redo)
             return true
         }
-        guard !redo, !textFieldHasKey(event), !easelHasKey(event) else { return false }
-        // The last thing to undo may be a tidy (Arc's "Undo Tidy Tabs"); a tab closed since comes first.
+        guard !redo, main != nil, !easelHasKey(event) else { return false }
+        if textFieldHasKey(event) { return undoNewGroupFromNameField(event) }
+        if undoNewGroup() { return true }
         if keyLittleWindow == nil, store.undoTidy(in: main.focusedSpaceID) { return true }
         if undoRemoveFavorite() { return true }
-        perform("reopenClosedTab")
+        guard reopenClosedTab(undo: true) else { return false }
+        store.recordCommandUse("reopenClosedTab")
         return true
     }
 
     /// ⌘Z's undo of New Group with Tab or New Group with N Tabs in the front window, unless a Peek closed since comes back
     /// first. A name field still open on the group closes as Escape closes it, whether or not it has the keyboard.
     private func undoNewGroup() -> Bool {
-        guard keyLittleWindow == nil else { return false }
-        let group = store.groupToUndo
-        let peek = main.closedPeek.map { ReopenClosedTab.ClosedPeek(url: $0.url, tabID: $0.tabID, closedAt: $0.at) }
-        guard store.undoNewGroup(peek: peek) else { return false }
+        guard keyLittleWindow == nil, let group = store.groupToUndo, store.isInSpace(group, main.focusedSpaceID),
+              store.undoNewGroup(peek: main.restorablePeek) else { return false }
         if main.sidebarUI.renamingID == group { main.sidebarUI.renamingID = nil }
         return true
     }
@@ -4798,7 +4814,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// ⌘Z typed in the name field New Group opens, before a name is typed there: the group goes. Any other ⌘Z in a text
     /// field is the field's.
     private func undoNewGroupFromNameField(_ event: NSEvent) -> Bool {
-        let typed = ((event.window ?? NSApp.keyWindow)?.firstResponder as? NSText)?.string ?? ""
+        guard let typed = ((event.window ?? NSApp.keyWindow)?.firstResponder as? NSText)?.string else { return false }
         let group = store.groupToUndo
         return TabGroupEdits.undoesFromNameField(renaming: main.sidebarUI.renamingID, typed: typed, made: group,
                                                  name: group.flatMap { store.item($0)?.title }) && undoNewGroup()
@@ -4935,27 +4951,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             case .window: main.window?.performClose(nil)
             }
         case "closeWindow": main.window?.performClose(nil)
-        case "reopenClosedTab":
-            guard !main.isIncognito else { break }  // incognito tabs leave nothing to restore
-            // Arc: ⇧⌘T brings back the tab closed last, whether pinned, archived or a closed Peek.
-            let peek = main.restorablePeek
-            let source = main.windowID
-            let outcome = store.reopenLastClosed(in: source, peek: peek) { id in
-                self.restoreArchivedTab(id, from: source)
-            }
-            if case .peek(let url, let tabID)? = outcome {
-                let destination = store.settings.reopenClosedTabCurrentSpaceOnly ? main.focusedSpaceID : main.closedPeek?.spaceID
-                main.closedPeek = nil
-                if let tabID, store.item(tabID)?.isTab == true {
-                    store.selectTab(tabID, window: source, in: destination)
-                    guard store.selectedTabID(window: source) == tabID else { break }
-                    openPeek(url: url, over: main, fromTab: tabID)
-                } else if let destination, store.space(destination) != nil {
-                    store.focusSpace(destination, window: source)
-                    guard main.focusedSpaceID == destination else { break }
-                    openPeek(url: url, over: main, fromTab: main.selectedTabID)
-                }
-            }
+        case "reopenClosedTab": reopenClosedTab()
         case "copyURL":
             // Arc: "Copy the current tab's URL without trackers"; with tabs picked in the sidebar,
             // every picked tab's, one per line ("Copied item links", #322).

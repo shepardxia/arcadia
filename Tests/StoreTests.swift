@@ -92,6 +92,7 @@ enum StoreTests {
         historyFromBeforeProfilesTakesThemFromChromium()
         persistenceFaults()
         incognitoStaysOffDisk()
+        incognitoReopensItsClosedTabs()
         chromePagesLeaveIncognito()
         incognitoKeepsItsSpacesProfile()
         mcpExcludesPrivateTabs()
@@ -128,6 +129,13 @@ enum StoreTests {
         reopenClosedTabs()
         reopenClosedPinnedTabs()
         reopenClosedTabInThisSpaceOnly()
+        reopenClosedTabKeepingTheSelection()
+        reopenClosedTabWhereItWas()
+        reopenClosedTabAfterTheListChanged()
+        commandZTakesBackANewGroup()
+        reopenAndUndoBringBackAClosedGroup()
+        reopenAndUndoBringBackACommandClickGroupThatWentWithItsTab()
+        closeAndCommandWOnCardsReopenTheGroupWhole()
         duplicateFavoritesAndSplits()
         windowsShareTheSidebar()
         clearTodayArchivesInOnePass()
@@ -3632,6 +3640,7 @@ enum StoreTests {
     private static func removedFavoriteComesBackOnUndo() {
         let clock = ManualScheduler()
         let store = AppComposition(clock: clock).store
+        store.setFavoritesShared(false)
         let sid = store.createSpace(title: "Undo Favorites", emoji: "↩️").id
         let list = store.space(sid)!.favoritesContainerID
         func favorites() -> [UUID] { store.children(of: list).map(\.id) }
@@ -6091,6 +6100,15 @@ enum StoreTests {
         expect(store.reopenLastClosed() == .archived(hovered) && store.selectedTabID == open
                && store.children(of: space.todayContainerID).map(\.id) == order,
                "on, it comes back in its place and the open tab stays open")
+        close(hovered)
+        let source = store.activeWindowID
+        let undone = store.reopenLastClosed(in: source, undo: true) { entry in
+            expect(entry.id == hovered, "the app receives the closed tab to choose its window")
+            return source
+        }
+        expect(undone == .archived(hovered) && store.selectedTabID == open
+               && store.children(of: space.todayContainerID).map(\.id) == order,
+               "⌘Z keeps the position and selection when the app chooses the window")
         close(open)
         expect(store.selectedTabID != open, "⌘W on the open tab opens another")
         expect(store.reopenLastClosed() == .archived(open) && store.selectedTabID == open,

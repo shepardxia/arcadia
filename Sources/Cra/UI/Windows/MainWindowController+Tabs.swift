@@ -263,16 +263,15 @@ extension MainWindowController {
             // One playing sound unloads like a pinned tab, so a video in it stops (#803).
             switch CloseSuccessor.pinnedClose(isFavorite: store.isFavorite(id), fromItsMenu: fromItsMenu,
                                               audible: audible, awayFromPinnedPage: !away.isEmpty) {
-            case .deselectKeepingPage:
+            case .deselectKeepingPage, .deselectGoingHome:
                 store.favoritesClosedWithCmdW.formUnion(panes)
-                if wasSelected { store.selectTab(store.closeSuccessor(ofDeselectedFavorite: id, window: windowID), window: windowID) }
-                CraLog.note("close tab: favorite deselected, its page kept")
-                return
-            case .deselectGoingHome:
-                store.favoritesClosedWithCmdW.formUnion(panes)
-                if wasSelected { store.selectTab(store.closeSuccessor(ofDeselectedFavorite: id, window: windowID), window: windowID) }
+                if wasSelected, let selected = selectedTabID {
+                    // The page stays loaded, so undo only needs to reselect the Favorite in its Space.
+                    store.recordClosedPinnedTab(selected, sourceSpaceID: focusedSpaceID)
+                    store.selectTab(store.closeSuccessor(ofDeselectedFavorite: id, window: windowID), window: windowID)
+                }
                 for p in away { resetPinnedTab(p) }
-                CraLog.note("close tab: favorite deselected, back to its pinned page")
+                CraLog.note(away.isEmpty ? "close tab: favorite deselected, its page kept" : "close tab: favorite deselected, back to its pinned page")
                 return
             case .unloadToPinnedPage:
                 break

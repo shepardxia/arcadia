@@ -30,6 +30,18 @@ expect-log today order reopened: \S+n=d \| \S+n=c \| \S+n=b \| \S+n=a$
 cra://debug?selectedTab=reopened
 expect-log selected tab reopened: \S+n=b$
 
+# Close the same tab again. ⌘Z should restore both its position and its selection.
+cra://action/closeTab
+wait 1
+cra://debug?todayOrder=before-undo
+expect-log today order before-undo: \S+n=d \| \S+n=c \| \S+n=a$
+cra://debug?key=z,6,1048576
+wait 2
+cra://debug?todayOrder=undone
+expect-log today order undone: \S+n=d \| \S+n=c \| \S+n=b \| \S+n=a$
+cra://debug?selectedTab=undone
+expect-log selected tab undone: \S+n=b$
+
 # Three closed in turn from different places come back, newest first, each where it was.
 cra://debug?selectTab=n=c
 wait 1

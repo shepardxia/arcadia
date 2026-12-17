@@ -26,12 +26,10 @@ public enum SidebarGlass {
     public static let darkReduced = SidebarBackdrop(source: .none, dim: 1, liftTop: 0.12, liftBottom: 0.12)
     public static let lightReduced = SidebarBackdrop(source: .none, dim: 1, liftTop: 0.9, liftBottom: 0.9)
 
-    /// Whether the glass is its dark one, with the sidebar's text light over it: the space's Light or Dark, Auto as
-    /// macOS shows and View ▸ Appearance over both, the way Arc's appearance picks its material
-    /// (SpaceTheme.usesLightMaterial). The colours stay as they are on either glass. Until GitHub #1144 the colours
-    /// picked it, so the theme editor's sun and moon changed nothing in the sidebar under the glass.
+    /// Translucent sidebars use the theme's appearance for both the glass and its text.
+    /// PageTint supplies the page's appearance and clears the browser override for tinted pages.
     public static func isDark(_ theme: SpaceTheme, systemDark: Bool, forcedDark: Bool? = nil) -> Bool {
-        !theme.usesLightMaterial(systemDark: systemDark, forcedDark: forcedDark)
+        !SpaceTheme.isLight(theme.appearance, systemDark: systemDark, forcedDark: forcedDark)
     }
 
     /// What the docked sidebar's backdrop layer draws (ShellView). In full screen nothing is behind

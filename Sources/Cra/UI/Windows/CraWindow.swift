@@ -185,6 +185,15 @@ final class CraWindow: NSWindow {
         // sees it, and the page would make it Escape before the menu's Stop Loading.
         if event.type == .keyDown, AgentPill.isTakeOverKey(event),
            (windowController as? MainWindowController)?.takeOverFromAgent() == true { return }
+        // The open tab switcher (⌃Tab held) has every key, a page's too, which reach here past the app's monitors (#1611).
+        if event.type == .keyDown, (windowController as? MainWindowController)?.tabSwitcher.takesKey(event) == true { return }
+        // ⌥⌘⌫ in the home page's search deletes the selected visited page, as the ⌘T bar's panel does (#779): the field
+        // editor never turns it into a command.
+        if event.type == .keyDown, SuggestionDeletion.isShortcut(keyCode: event.keyCode, modifiers: event.modifierFlags.rawValue),
+           let main = windowController as? MainWindowController, main.homeShown, main.homePage.searching, main.commandBar.isOpen {
+            _ = main.commandBar.delete()
+            return
+        }
         // Esc or a click outside a sidebar ⌃Space slid out sends it back (#1094); a click goes on to what it hit.
         if [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type),
            (windowController as? MainWindowController)?.endKeyRevealIfAsked(by: event) == true { return }
@@ -231,22 +240,57 @@ final class CraWindow: NSWindow {
     struct DockedLibraryControls: Equatable {
         var offset: CGFloat
         var opacity: CGFloat
+        var showsSpaceRow = false
     }
+
+    private var spaceLightImages: [NSImage]?
 
     var dockedLibraryControls: DockedLibraryControls? {
         didSet {
             guard dockedLibraryControls != oldValue else { return }
+            let sidebar = (contentView as? ShellView)?.sidebarHost as? SidebarView
+            guard !styleMask.contains(.fullScreen), !leavingFullScreen else {
+                sidebar?.showSpaceTitlePreview(nil)
+                return
+            }
+            if dockedLibraryControls?.showsSpaceRow == true {
+                if spaceLightImages == nil { spaceLightImages = captureSpaceLightImages() }
+                sidebar?.showSpaceTitlePreview(spaceLightImages)
+            } else {
+                sidebar?.showSpaceTitlePreview(nil)
+                if dockedLibraryControls == nil { spaceLightImages = nil }
+            }
             positionTrafficLights()
-            guard !styleMask.contains(.fullScreen), !leavingFullScreen else { return }
-            let opacity = dockedLibraryControls?.opacity ?? (appliedTrafficLightsHidden ? 0 : 1)
-            for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-                guard let button = standardWindowButton(type) else { continue }
-                // At zero, use AppKit's hidden state, not alpha zero: ⌘M still
-                // needs its native minimize button to have nonzero alpha.
+            let preview = dockedLibraryControls?.showsSpaceRow == true && sidebar?.hasSpaceTitlePreview == true
+            let opacity = preview ? 0 : dockedLibraryControls?.opacity ?? (appliedTrafficLightsHidden ? 0 : 1)
+            for button in nativeSpaceLights {
+                // AppKit still needs nonzero alpha on its hidden Minimize button.
                 button.alphaValue = opacity > 0 ? opacity : 1
                 button.isHidden = opacity == 0
             }
         }
+    }
+
+    private var nativeSpaceLights: [NSButton] {
+        let types: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        return types.compactMap { standardWindowButton($0) }
+    }
+
+    private func captureSpaceLightImages() -> [NSImage]? {
+        let buttons = nativeSpaceLights
+        guard buttons.count == 3 else { return nil }
+        let images = buttons.compactMap { button -> NSImage? in
+            let wasHidden = button.isHidden, alpha = button.alphaValue
+            defer { button.isHidden = wasHidden; button.alphaValue = alpha }
+            button.isHidden = false
+            button.alphaValue = 1
+            guard let rep = button.bitmapImageRepForCachingDisplay(in: button.bounds) else { return nil }
+            button.cacheDisplay(in: button.bounds, to: rep)
+            let image = NSImage(size: button.bounds.size)
+            image.addRepresentation(rep)
+            return image
+        }
+        return images.count == buttons.count ? images : nil
     }
 
     /// Entering or leaving full screen changes whether the lights show (#308), so they are

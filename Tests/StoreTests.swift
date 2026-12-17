@@ -25,146 +25,243 @@ enum StoreTests {
         setenv("CRA_PHI_DIR", URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/Phi").path, 1)
         setenv("CRA_CREST_DIR", URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/Crest").path, 1)
 
-        try arcImport()
-        try arcKeepsAnyAddress()
-        try importedTabsKeepTheirOwnIcons()
-        try arcIconsBeyondTheSidebarCache()
-        try diaImport()
-        try diaIconsFromItsDatabase()
-        try ardiaImport()
-        try phiImport()
-        try arcImportReport()
-        try arcSpacesOnOneProfileCountTheirFavoritesOnce()
-        try arcArchiveBeyondItsLimitIsListed()
-        try arcTabThatIsNoLiveItemIsListed()
-        try diaImportReport()
-        try ardiaImportReport()
-        try yabImportReport()
-        try yabFavoritesCountAsYabHoldsThem()
-        try arcCraAddressesAreListed()
-        diaSidebarCraAddressesAreListed()
-        try diaLegacyLeftOutAreListed()
-        chromiumImportReport()
-        firefoxImportReport()
-        zenImportReport()
-        try safariImportReport()
-        try yabImport()
-        try yabOwnIcons()
-        pinPickerReadsTheImportsIconStores()
-        iconFilesAreDecodedSmall()
-        faviconDatabaseLookup()
-        try chromiumAndFirefoxPlansBringIcons()
-        try yabKeepsAnyAddress()
-        chromiumProfile()
-        try firefoxImport()
-        try zenImport()
-        try safariImport()
-        deletedBrowserStillImports()
-        protectedBrowserAsksForFullDiskAccess()
-        importListReadsNothingInsideABrowsersFolder()
-        signedInChromeProfileImports()
-        chromiumManifestV2Import()
-        zenFaviconSize()
-        autoArchive()
-        autoArchiveCounts()
-        longAutoArchive()
-        profileAutoArchive()
-        tabSleepCadence()
-        tabRestTimes()
-        integrity()
-        liveFolderExpiry()
-        pluginFolderResults()
-        liveRepositoryFiltering()
-        liveRepositoryMenus()
-        liveFolderExpiryKeepsNavigatedPages()
-        mergedPullRequestsLeaveAnUpdatedFolder()
-        closedPullRequestsLeaveFromTheirOwnPages()
-        closedPullRequestsStayOutAcrossRefreshes()
-        gitLabHiddenItems()
-        gitLabFolderExpiryAndDeletion()
-        gitLabMultipleServers()
-        liveFoldersRejectStandaloneSpaces()
-        gitLabProfileChangeClearsResults()
-        gitLabFolderMovesRejectDuplicateServers()
-        gitLabProfileChangeKeepsNavigatedPages()
-        stampsUseTheClock()
-        visitsRememberTheirProfile()
-        historyFromBeforeProfilesTakesThemFromChromium()
-        persistenceFaults()
-        incognitoStaysOffDisk()
-        incognitoReopensItsClosedTabs()
-        chromePagesLeaveIncognito()
-        incognitoKeepsItsSpacesProfile()
-        mcpExcludesPrivateTabs()
-        pinnedURL()
-        tabFavicons()
-        folderSymbols()
-        moveTabToSpace()
-        moveFolderToSpace()
-        unpackNestedFolderIntoToday()
-        folderPeek()
-        folderPeekAfterClosing()
-        collapsedPinnedPeek()
-        closeSuccessor()
-        favoritesEmptyState()
-        favoriteDropEligibility()
-        sharedFavorites()
-        removedFavoriteComesBackOnUndo()
-        profileTabsSpaceBySpace()
-        newDocumentApps()
-        themePreview()
-        try arcSpacesWithoutAThemeShareOneDefault()
-        try arcItemListedTwice()
-        try arcLiveFolderImportsLive()
-        try arcSpaceWithoutAnIconImportsAsADot()
-        try arcSpaceIconTabGlyphImports()
-        try arcStubContainerBeforeTheSpaces()
-        littleWindowProfile()
-        tidyTabs()
-        tidyExistingGroupIdentity()
-        tidyConsideredSnapshots()
-        tidySingletonGroups()
-        pinHook()
-        dropOnPinnedTabSplits()
-        reopenClosedTabs()
-        reopenClosedPinnedTabs()
-        reopenClosedTabInThisSpaceOnly()
-        reopenClosedTabKeepingTheSelection()
-        reopenClosedTabWhereItWas()
-        reopenClosedTabAfterTheListChanged()
-        commandZTakesBackANewGroup()
-        reopenAndUndoBringBackAClosedGroup()
-        reopenAndUndoBringBackACommandClickGroupThatWentWithItsTab()
-        closeAndCommandWOnCardsReopenTheGroupWhole()
-        duplicateFavoritesAndSplits()
-        windowsShareTheSidebar()
-        clearTodayArchivesInOnePass()
-        settingsSync()
-        syncLeavesBlankWindowsOnTheirMac()
-        blankWindows()
-        blankWindowWithoutItsWindow()
-        tornOffTabMovesToABlankWindow()
-        tornOffTabKeepsItsProfile()
-        archiveTabsBelow()
-        archiveTabsAboveAndOthers()
-        splitIconAndReset()
-        numberedSidebarItems()
-        clearTodayKeepsSelectedAndPlaying()
-        tabsMenuCountsStopEarly()
-        allFoldersExpanded()
-        dropIntoFolderGoesOnTop()
-        revealInSidebar()
-        oneWindowAtLaunch()
-        openLinkInSplit()
-        fullSplitTakesNoMorePanes()
-        largeSplitSurvivesReload()
-        nestedSplitSurvivesEdits()
-        backToReferrer()
-        recentTabsTakeBackgroundTabs()
-        recentTabsInAllSpacesGoBack()
-        recentCardsKeepSplitsWhole()
-        incognitoSpaceKeepsItsContext()
-        newWindowsTakeTheLastSidebarChoice()
+        // scripts/test-store.sh runs the tests in `apart` in processes of their own, beside the rest.
+        let arguments = CommandLine.arguments
+        if arguments.contains("--parts") { return print(apart.map(\.name).joined(separator: "\n")) }
+        if let i = arguments.firstIndex(of: "--part") {
+            guard i + 1 < arguments.count, let part = apart.first(where: { $0.name == arguments[i + 1] }) else {
+                FileHandle.standardError.write(Data("FAIL: --part names none of \(apart.map(\.name))\n".utf8))
+                exit(2)
+            }
+            part.run()
+            return print("Store, \(part.name): \(checks) checks passed")
+        }
+
+        // Every n-th test from the k-th with --rest k/n: scripts/test-store.sh runs the rest as n processes at once,
+        // beside the parts in `apart` (each test sets up its own store and clock; one process ran them all in ~10 s).
+        let rest: [@MainActor () throws -> Void] = [
+            { try arcImport() },
+            { try arcKeepsAnyAddress() },
+            { try importedTabsKeepTheirOwnIcons() },
+            { try arcIconsBeyondTheSidebarCache() },
+            { try diaImport() },
+            { try diaIconsFromItsDatabase() },
+            { try importBringsTypedAddresses() },
+            { try zenAndFirefoxBringTypedAddresses() },
+            { try ardiaImport() },
+            { try phiImport() },
+            { try crestImport() },
+            { try arcImportReport() },
+            { try arcSpacesOnOneProfileCountTheirFavoritesOnce() },
+            { try arcArchiveBeyondItsLimitIsListed() },
+            { try arcTabThatIsNoLiveItemIsListed() },
+            { try diaImportReport() },
+            { try ardiaImportReport() },
+            { try yabImportReport() },
+            { try yabFavoritesCountAsYabHoldsThem() },
+            { try arcCraAddressesAreListed() },
+            { diaSidebarCraAddressesAreListed() },
+            { try diaLegacyLeftOutAreListed() },
+            { chromiumImportReport() },
+            { firefoxImportReport() },
+            { zenImportReport() },
+            { try safariImportReport() },
+            { try yabImport() },
+            { try yabOwnIcons() },
+            { pinPickerReadsTheImportsIconStores() },
+            { iconFilesAreDecodedSmall() },
+            { faviconDatabaseLookup() },
+            { try chromiumAndFirefoxPlansBringIcons() },
+            { plansReadOffTheMainThread() },
+            { planLoaderReadsOffMainAndKeepsTheLastPick() },
+            { try yabKeepsAnyAddress() },
+            { chromiumProfile() },
+            { try firefoxImport() },
+            { try zenImport() },
+            { try safariImport() },
+            { try bookmarksFileImport() },
+            { bookmarksFileIsAlwaysOfferedAndTakesAFile() },
+            { deletedBrowserStillImports() },
+            { protectedBrowserAsksForFullDiskAccess() },
+            { importListReadsNothingInsideABrowsersFolder() },
+            { signedInChromeProfileImports() },
+            { chromiumManifestV2Import() },
+            { zenFaviconSize() },
+            { autoArchive() },
+            { restoredWithoutSelectingOutlivesTheNextArchivePass() },
+            { autoArchiveCounts() },
+            { longAutoArchive() },
+            { profileAutoArchive() },
+            { tabSleepCadence() },
+            { tabRestTimes() },
+            { integrity() },
+            { liveFolderExpiry() },
+            { pluginFolderResults() },
+            { liveRepositoryFiltering() },
+            { liveRepositoryMenus() },
+            { liveFolderExpiryKeepsNavigatedPages() },
+            { mergedPullRequestsLeaveAnUpdatedFolder() },
+            { closedPullRequestsLeaveFromTheirOwnPages() },
+            { closedPullRequestsStayOutAcrossRefreshes() },
+            { gitLabHiddenItems() },
+            { gitLabFolderExpiryAndDeletion() },
+            { gitLabMultipleServers() },
+            { liveFoldersRejectStandaloneSpaces() },
+            { gitLabProfileChangeClearsResults() },
+            { gitLabFolderMovesRejectDuplicateServers() },
+            { gitLabProfileChangeKeepsNavigatedPages() },
+            { stampsUseTheClock() },
+            { visitsRememberTheirProfile() },
+            { littleWindowArchiveKeepsItsProfile() },
+            { aLateTitleRetitlesTheVisit() },
+            { historyFromBeforeProfilesTakesThemFromChromium() },
+            { persistenceFaults() },
+            { incognitoStaysOffDisk() },
+            { incognitoReopensItsClosedTabs() },
+            { chromePagesLeaveIncognito() },
+            { incognitoKeepsItsSpacesProfile() },
+            { blankWindowKeepsItsSpacesProfile() },
+            { mcpExcludesPrivateTabs() },
+            { pinnedURL() },
+            { tabFavicons() },
+            { folderSymbols() },
+            { folderSystemSymbols() },
+            { moveTabToSpace() },
+            { moveTabToFolder() },
+            { moveFolderToSpace() },
+            { folderPeek() },
+            { folderPeekAfterClosing() },
+            { collapsedPinnedPeek() },
+            { foldersArePerWindow() },
+            { closeSuccessor() },
+            { closeSuccessorWalksFurtherBack() },
+            { closedFolderLoadedTabsOnClose() },
+            { favoritesEmptyState() },
+            { sharedFavorites() },
+            { selectSharedFavoriteInSpace() },
+            { removedFavoriteComesBackOnUndo() },
+            { profileTabsSpaceBySpace() },
+            { newDocumentApps() },
+            { themePreview() },
+            { try arcSpacesWithoutAThemeShareOneDefault() },
+            { try arcItemListedTwice() },
+            { try arcLiveFolderImportsLive() },
+            { linkGroupsFormAndGo() },
+            { pinnedLinkGroupsGather() },
+            { aClosedTabsLinksEndItsOpenersList() },
+            { pinnedLinkTabsLineUpInToday() },
+            { aCommandClickGroupThatGetsAFolderStays() },
+            { try arcSplitViewsImportAsSplits() },
+            { try arcSpaceWithoutAnIconImportsAsADot() },
+            { try arcSpaceIconTabGlyphImports() },
+            { try arcStubContainerBeforeTheSpaces() },
+            { littleWindowProfile() },
+            { tidyTabs() },
+            { tidyExistingGroupIdentity() },
+            { tidyConsideredSnapshots() },
+            { tidySingletonGroups() },
+            { tidyTabsGroupOpensAndClosesOnCards() },
+            { tidyTabsIntoAClosedGroupKeepsTheOpenTabInSight() },
+            { aTabPickedWhileCardsAreOffIsInSightWhenTheyAreBack() },
+            { aGroupKeepsTheColorPicked() },
+            { aCustomGroupColorIsKeptAndJoinsTheRecentColors() },
+            { groupsStayInTodayOnCards() },
+            { aGroupSitsInsideAGroupInToday() },
+            { aCommandClickGroupThatGetsAGroupStays() },
+            { aGroupKeepsTheIconPicked() },
+            { newGroupWithTabStaysWithOneTab() },
+            { moveToGroupGoesToTheEnd() },
+            { closeAndDeleteArchiveAGroupsTabs() },
+            { todaysArchiveTakesTheGroupsItEmpties() },
+            { clearAndArchiveTabsBelowOrAboveTakeTheGroupsTheyEmpty() },
+            { commandWOnAGroupsLastTabTakesTheGroup() },
+            { closeAndCommandWOnCardsReopenTheGroupWhole() },
+            { aNameFromTidyGroupNamesIsNoRename() },
+            { pickedTabsBecomeAGroupOnCards() },
+            { newFolderMakesAnEmptyGroupInTodayOnCards() },
+            { newFolderGoesToTheEndOfPinned() },
+            { pinAndUnpinMoveAGroupAcrossTheLine() },
+            { duplicateCopiesAGroupBelowIt() },
+            { separateTabsLeaveTheTabsInTheGroupsPlace() },
+            { commandZTakesBackANewGroup() },
+            { pinHook() },
+            { dropOnPinnedTabSplits() },
+            { undoPickedTabsInTheirWindow() },
+            { reopenClosedTabs() },
+            { reopenClosedPinnedTabs() },
+            { reopenClosedTabInThisSpaceOnly() },
+            { reopenClosedTabKeepingTheSelection() },
+            { reopenedUnselectedTabOutlastsTheNextArchivePass() },
+            { reopenClosedTabWhereItWas() },
+            { reopenClosedTabAfterTheListChanged() },
+            { reopenAndUndoBringBackAClosedGroup() },
+            { reopenAndUndoBringBackACommandClickGroupThatWentWithItsTab() },
+            { duplicateFavoritesAndSplits() },
+            { tabContainersFollowTheirTabs() },
+            { optionDragCopiesTab() },
+            { windowsShareTheSidebar() },
+            { clearTodayArchivesInOnePass() },
+            { settingsSync() },
+            { twoUsersOfOneMacSync() },
+            { syncKeepsChangesHereWhenTheOtherMacWroteFromAnOlderBundle(exchanged: true) },
+            { syncKeepsChangesHereWhenTheOtherMacWroteFromAnOlderBundle(exchanged: false) },
+            { syncKeepsTheSelectedTodayTabInPlace() },
+            { syncKeepsASplitMadeWhileTheOtherMacLooked() },
+            { thinSplitsGoOnLoad() },
+            { syncLeavesBlankWindowsOnTheirMac() },
+            { blankWindows() },
+            { blankWindowWithoutItsWindow() },
+            { tornOffTabMovesToABlankWindow() },
+            { tornOffTabKeepsItsProfile() },
+            { archiveTabsBelow() },
+            { archiveTabsAboveAndOthers() },
+            { splitIconAndReset() },
+            { numberedSidebarItems() },
+            { collapsedShortcutTabs() },
+            { clearTodayKeepsSelectedAndPlaying() },
+            { clearTodayCanClearLastTabAndUndoEachPass() },
+            { tabsMenuCountsStopEarly() },
+            { allFoldersExpanded() },
+            { dropIntoFolderGoesOnTop() },
+            { dropOnCollapsedSpaceNamePins() },
+            { revealInSidebar() },
+            { oneWindowAtLaunch() },
+            { openLinkInSplit() },
+            { openLinkInSplitAddsAtTheEnd() },
+            { fullSplitTakesNoMorePanes() },
+            { favoriteDropEligibility() },
+            { unpackNestedFolderIntoToday() },
+            { largeSplitSurvivesReload() },
+            { nestedSplitSurvivesEdits() },
+            { backToReferrer() },
+            { recentTabsTakeBackgroundTabs() },
+            { recentTabsOnlyThisSession() },
+            { recentTabsKeepTheLaunchTabLeftBySpace() },
+            { recentTabsInAllSpacesGoBack() },
+            { recentCardsKeepSplitsWhole() },
+            { incognitoSpaceKeepsItsContext() },
+            { newWindowsTakeTheLastSidebarChoice() },
+            { rerouteTabKeepsOriginSelection() },
+        ]
+        var k = 1, n = 1
+        if let i = arguments.firstIndex(of: "--rest") {
+            let kn = i + 1 < arguments.count ? arguments[i + 1].split(separator: "/").compactMap { Int($0) } : []
+            guard kn.count == 2, kn[1] >= 1, (1...kn[1]).contains(kn[0]) else {
+                FileHandle.standardError.write(Data("FAIL: --rest takes k/n\n".utf8)); exit(2)
+            }
+            k = kn[0]; n = kn[1]
+        }
+        for (j, test) in rest.enumerated() where j % n == k - 1 {
+            try test()
+            // Each test starts from an empty data folder. A store's save lands 0.4 s after its change if the store is
+            // still alive then, so on a slow runner a test that took longer left archive.json behind for the next one in
+            // this process (littleWindowArchiveKeepsItsProfile then saw Arc's archived example.com/old/1, CI 7 Dec 2026).
+            waitForPersistenceWrites()
+            let files = (try? FileManager.default.contentsOfDirectory(at: AppPaths.supportDir, includingPropertiesForKeys: [.isRegularFileKey])) ?? []
+            for file in files where (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
         print("Store: \(checks) checks passed")
     }
 
@@ -3171,6 +3268,52 @@ enum StoreTests {
         expect(store.integrityProblems().isEmpty, "the sidebar stays sound")
     }
 
+    /// A opens 1 and 2, 1 opens 1a and 1b, A opens 3, and 1 closes. 1a and 1b are no longer in A's list, so A's next
+    /// link goes right below A, above them, as Arc 1.177.0 puts it (LinkTabPlacement.afterList). Its Archive entry, which
+    /// says A opened 1, doesn't keep them in the list.
+    @MainActor
+    private static func aClosedTabsLinksEndItsOpenersList() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let sid = store.createSpace(title: "Closed opener", emoji: "🔗", focus: false).id
+        guard let today = store.space(sid)?.todayContainerID else { return expect(false, "set up: the space Closed opener") }
+        // What BrowserManager does with a ⌘-click with "Open background tabs below the current tab" on.
+        func click(from tab: UUID, _ url: String) -> SidebarItem? {
+            guard let slot = store.linkTabSlot(below: tab, afterEarlierLinks: true) else { return nil }
+            return store.createTab(url: url, in: sid, select: false, parent: slot.parent, index: slot.index, referrer: tab)
+        }
+        let a = store.createTab(url: "https://a.example/", in: sid, select: false)
+        guard let one = click(from: a.id, "https://one.example/"), click(from: a.id, "https://two.example/") != nil,
+              click(from: one.id, "https://one.example/a") != nil, click(from: one.id, "https://one.example/b") != nil,
+              click(from: a.id, "https://three.example/") != nil else { return expect(false, "set up: A's links have a slot below it") }
+        store.archiveTab(one.id, reason: .manual)
+        let at = store.children(of: today).map(\.id).firstIndex(of: a.id) ?? -1
+        let slot = store.linkTabSlot(below: a.id, afterEarlierLinks: true)
+        expect(slot?.parent == today && slot.map { $0.index - at } == 1, "A's next link goes right below A, above 1a")
+    }
+
+    /// A pinned tab's links line up in its space's Today, as Arc 1.177.0 reads them: the first goes where new tabs go, and
+    /// with P ⌘-clicking 1 and 2, 1 ⌘-clicking 1a and 1b, and P ⌘-clicking 3, Today reads 1, 1a, 1b, 2, 3.
+    @MainActor
+    private static func pinnedLinkTabsLineUpInToday() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let sid = store.createSpace(title: "Pinned links", emoji: "📌", focus: false).id
+        guard let today = store.space(sid)?.todayContainerID else { return expect(false, "set up: the space Pinned links") }
+        let p = store.createTab(url: "https://pinned.example/", in: sid, pinned: true, select: false)
+        // What BrowserManager does with a ⌘-click with "Open background tabs below the current tab" on.
+        func click(from tab: UUID, _ url: String) -> UUID {
+            let slot = store.linkTabSlot(below: tab, afterEarlierLinks: true)
+            return store.createTab(url: url, in: sid, select: false, parent: slot?.parent, index: slot?.index, referrer: tab).id
+        }
+        expect(store.linkTabSlot(below: p.id, afterEarlierLinks: true) == nil, "the first link goes where new tabs go")
+        let one = click(from: p.id, "https://one.example/")
+        let two = click(from: p.id, "https://two.example/")
+        let oneA = click(from: one, "https://one.example/a"), oneB = click(from: one, "https://one.example/b")
+        let three = click(from: p.id, "https://three.example/")
+        let order = store.children(of: today).map(\.id)
+        let at = order.firstIndex(of: one) ?? order.endIndex
+        expect(Array(order[at...].prefix(5)) == [one, oneA, oneB, two, three], "Today reads 1, 1a, 1b, 2, 3")
+    }
+
     /// Settings ▸ Links ▸ "Group links you ⌘-click": a ⌘-click group that gets a folder inside it, by New Folder Inside or
     /// by a drag, is the person's from then on, as a renamed one is (LinkGroupFolder.taking). It stays when its tabs go,
     /// holding the folder, where a ⌘-click group would go at one row and leave the folder in its place.
@@ -4065,6 +4208,42 @@ enum StoreTests {
         expect(store.selectedTabID(in: a.id, window: window.id).map { ![t1.id, t2.id, t3.id].contains($0) } ?? true, "source selection does not follow moved tab")
         store.moveTab(folder.id, toSpace: b.id, window: nil)
         expect(store.children(of: b.pinnedContainerID).map(\.id) == [existing.id, folder.id] && store.children(of: folder.id).map(\.id) == [t1.id, nested.id, t3.id], "moving to own space does nothing")
+    }
+
+    // promise: #1664
+    /// Each window keeps its own open and closed folders, as in Arc (#1664, Arc 1.177 checked 14 Dec 2026): a folder
+    /// closed in one window stays open in the other, the tab a closed folder keeps in sight is that window's, and a new
+    /// window opens with the folders of the window it was opened from.
+    @MainActor
+    private static func foldersArePerWindow() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let today = store.focusedSpace.todayContainerID
+        let folder = store.createFolder(named: "F", in: today)
+        let inside = store.createTab(url: "https://example.com/inside", select: false, parent: folder.id)
+        let loose = store.createTab(url: "https://example.com/loose", select: false)
+        let first = store.activeWindowID
+        store.selectTab(loose.id, window: first)
+        store.setExpanded(folder.id, true)
+        let second = store.addWindow(spaceID: store.focusedSpaceID, frame: nil).id
+        store.activeWindowID = second
+        expect(store.isExpanded(folder.id), "a new window opens with the folders of the window it was opened from")
+        store.setExpanded(folder.id, false)
+        expect(!store.isExpanded(folder.id), "closed in the second window")
+        store.activeWindowID = first
+        expect(store.isExpanded(folder.id), "closing it in the second window leaves it open in the first")
+        expect(Set(store.shownTabs(under: today)) == [inside.id, loose.id], "so the first window's list still shows its tabs")
+
+        store.activeWindowID = second
+        store.selectTab(inside.id, window: second)
+        expect(store.peekedTabs(in: folder.id).map(\.id) == [inside.id] && Set(store.shownTabs(under: today)) == [inside.id, loose.id],
+               "the second window keeps the tab it opened in sight under its closed folder")
+        store.activeWindowID = first
+        store.setExpanded(folder.id, false)
+        expect(store.peekedTabs(in: folder.id).isEmpty && store.shownTabs(under: today) == [loose.id],
+               "the first window, showing another tab, keeps none in sight when it closes the folder")
+        store.setExpanded(folder.id, true)
+        store.activeWindowID = second
+        expect(!store.isExpanded(folder.id), "opening it again in the first leaves the second's closed")
     }
 
     // promise: #105
@@ -5582,9 +5761,47 @@ enum StoreTests {
         expect(store.integrityProblems().isEmpty, "and the sidebar stays sound")
     }
 
+    // promise: #1649
+    /// Arc's New Folder (Tabs menu, command bar, + menu, a space's menu) puts an empty folder named New Folder at the end of
+    /// the space's Pinned, below its pinned tabs and folders, open, as Arc 1.177.0 does; it was put first. A collapsed
+    /// Pinned opens for it, an empty Pinned gets it as its one row, and the next one goes below it. Only that space's
+    /// Pinned changes. With "New folders at the top" on, it goes first.
+    @MainActor
+    private static func newFolderGoesToTheEndOfPinned() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let sid = store.createSpace(title: "New folders", emoji: "📁").id
+        let other = store.createSpace(title: "Elsewhere", emoji: "🌿").id
+        guard let space = store.space(sid), let elsewhere = store.space(other) else { return expect(false, "set up: two spaces") }
+        let pinned = space.pinnedContainerID
+        guard let first = store.newFolder(inSpace: sid) else { return expect(false, "New Folder makes a folder") }
+        expect(store.children(of: pinned).map(\.id) == [first.id], "an empty Pinned gets it as its one row")
+
+        let a = store.createTab(url: "https://a.example/new-folder", in: sid, select: false).id
+        let b = store.createTab(url: "https://b.example/new-folder", in: sid, select: false).id
+        store.moveItem(a, to: pinned, index: nil)
+        store.moveItem(b, to: pinned, index: nil)
+        store.togglePinnedCollapsed(sid)
+        expect(store.isPinnedCollapsed(sid), "set up: Pinned collapsed")
+        guard let second = store.newFolder(inSpace: sid), let made = store.item(second.id) else {
+            return expect(false, "a second New Folder makes a folder")
+        }
+        expect(store.children(of: pinned).map(\.id) == [first.id, a, b, second.id], "at the end of Pinned, below what is there")
+        expect(made.title == "New Folder" && made.children.isEmpty && store.isExpanded(second.id), "named New Folder, empty, open")
+        expect(!store.isPinnedCollapsed(sid), "a collapsed Pinned opens, so its row and name field show")
+        expect(store.children(of: elsewhere.pinnedContainerID).isEmpty, "another space's Pinned gets nothing")
+
+        // "New folders at the top" (Cra's own): the next one goes first instead.
+        let atTop = store.settings.newFoldersAtTop
+        store.settings.newFoldersAtTop = true
+        defer { store.settings.newFoldersAtTop = atTop }
+        guard let third = store.newFolder(inSpace: sid) else { return expect(false, "New Folder with the setting on makes a folder") }
+        expect(store.children(of: pinned).map(\.id) == [third.id, first.id, a, b, second.id], "with New folders at the top, first in Pinned")
+        expect(store.integrityProblems().isEmpty, "and the sidebar stays sound")
+    }
+
     /// Open folders on cards: New Folder in the + menu, the Tabs menu, a space's menu and the command bar is New Group, an empty
     /// group named Group N at the top of Today, open; none in an incognito space. With cards off it makes nothing, and
-    /// New Folder puts a folder at the top of Pinned, as on main.
+    /// New Folder puts a folder at the end of Pinned.
     @MainActor
     private static func newFolderMakesAnEmptyGroupInTodayOnCards() {
         let store = AppComposition(clock: ManualScheduler()).store
@@ -5611,8 +5828,9 @@ enum StoreTests {
 
         store.settings.folderCards = false
         expect(store.newGroupPlace(inSpace: sid) == nil && store.newGroup(inSpace: sid) == nil, "with cards off it makes nothing")
-        let folder = store.createFolder(named: "New Folder", in: space.pinnedContainerID, index: 0)
-        expect(store.children(of: space.pinnedContainerID).first?.id == folder.id, "and New Folder puts a folder at the top of Pinned, as on main")
+        let folder = store.newFolder(inSpace: sid)
+        expect(folder != nil && store.children(of: space.pinnedContainerID).last?.id == folder?.id,
+               "and New Folder puts a folder at the end of Pinned, as Arc does (newFolderGoesToTheEndOfPinned)")
         expect(store.integrityProblems().isEmpty, "and the sidebar stays sound")
     }
 
@@ -5937,6 +6155,26 @@ enum StoreTests {
                "two pinned tabs combine in the target's folder, with no new folder and no copy")
         expect(store.children(of: space.pinnedContainerID).map(\.id) == [first.id, split.id, folder.id], "the dropped tab left its slot")
         expect(store.integrityProblems().isEmpty, "and the sidebar stays sound")
+    }
+
+    @MainActor
+    private static func undoPickedTabsInTheirWindow() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let space = store.createSpace(title: "Picks", emoji: "📁")
+        let source = store.window().id
+        let other = store.addWindow(spaceID: space.id, frame: nil).id
+        let parent = space.todayContainerID
+        let first = store.createTab(url: "https://first.example/", in: space.id, parent: parent, index: 0, window: source)
+        let middle = store.createTab(url: "https://middle.example/", in: space.id, parent: parent, index: 1, window: other)
+        let last = store.createTab(url: "https://last.example/", in: space.id, parent: parent, index: 2, window: source)
+        store.keepClosedPicks([first.id, last.id], front: last.id)
+        store.archiveTabs([first.id, last.id], reason: .manual, window: source)
+        store.reopenLastClosed(in: source, undo: true)
+        expect(store.children(of: parent).map(\.id) == [first.id, middle.id, last.id], "one ⌘Z restores picked tabs in order")
+        expect(store.selectedTabID(window: source) == last.id && store.selectedTabID(window: other) == middle.id,
+               "the picked tab returns to the foreground only in its own window")
+        expect(store.takeReopenedPicks() == [first.id, last.id] && store.takeReopenedPicks().isEmpty,
+               "only the restoring window receives the original picks")
     }
 
     // promise: #21
@@ -6561,6 +6799,62 @@ enum StoreTests {
         expect(store.integrityProblems().isEmpty, "and the sidebar stays sound")
     }
 
+    // promise: #1535
+    /// Tab containers (#1535): a tab in one loads in the container's Chromium folder; a link's tab, a duplicate and an
+    /// ⌥-drag copy stay in it, a tab from nothing has none, and removing the container puts its tabs back in the space's
+    /// profile. The sidebar file keeps them.
+    @MainActor
+    private static func tabContainersFollowTheirTabs() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let sid = store.createSpace(title: "Containers", emoji: "📦").id
+        guard let space = store.space(sid) else { return expect(false, "the space is made") }
+        let mail = store.createTab(url: "https://mail.example.com/", title: "Mail", in: sid)
+        let spacePath = store.profilePath(item: mail.id)
+        let offered = store.containersForMenu
+        expect(offered.map(\.name) == ["Personal", "Work", "Banking", "Shopping"] && store.tabContainers == offered,
+               "containers are on from the start: Settings and Move to Container list Firefox's four (#1535, Victor 14 Dec)")
+        expect(store.document.tabContainers == nil && store.chromiumFolders.allSatisfy { !$0.hasPrefix("Container ") },
+               "untouched, the sidebar file keeps no list and no container has a folder")
+        guard let work = offered.first(where: { $0.name == "Work" }) else { return expect(false, "Work is offered") }
+        store.moveTabs([mail.id], to: work, offered: offered)
+        expect(store.tabContainers.map(\.name) == ["Personal", "Work", "Banking", "Shopping"]
+               && store.document.tabContainers?.map(\.id) == offered.map(\.id), "picking one keeps the four, now in the file")
+        expect(store.container(ofItem: mail.id)?.id == work.id
+               && store.profilePath(item: mail.id) == AppPaths.chromiumCache.appendingPathComponent(work.directoryName).path,
+               "the tab's pages load in Work's own folder")
+        expect(store.chromiumFolders.contains(work.directoryName)
+               && store.chromiumProfilePaths.contains(AppPaths.chromiumCache.appendingPathComponent(work.directoryName, isDirectory: true).path),
+               "and the settings Cra keeps in each profile reach it")
+        let link = store.createTab(url: "https://mail.example.com/inbox", in: sid, select: false, referrer: mail.id)
+        expect(store.container(ofItem: link.id)?.id == work.id, "a link's tab stays in its opener's container")
+        let fresh = store.createTab(url: "https://mail.example.com/new", in: sid, select: false)
+        expect(store.container(ofItem: fresh.id) == nil && store.profilePath(item: fresh.id) == spacePath, "a new tab has none")
+        let copy = store.duplicateTab(mail.id)
+        expect(copy.flatMap { store.container(ofItem: $0.id) }?.id == work.id, "a duplicate stays in it")
+        let dragged = store.copyTab(mail.id, to: space.todayContainerID, index: 0)
+        expect(dragged.flatMap { store.container(ofItem: $0.id) }?.id == work.id, "an ⌥-drag copy too")
+        let reloaded = (try? JSONEncoder().encode(store.document)).flatMap { try? JSONDecoder().decode(SidebarDocument.self, from: $0) }
+        expect(reloaded?.tabContainers?.map(\.id) == store.tabContainers.map(\.id)
+               && reloaded?.items.first { $0.id == mail.id }?.tab?.containerID == work.id, "the sidebar file keeps them")
+        store.setContainer(nil, forTabs: [link.id])
+        expect(store.container(ofItem: link.id) == nil && store.profilePath(item: link.id) == spacePath, "No Container takes a tab out")
+        let travel = store.addContainer(name: "  ", color: .turquoise)
+        expect(travel.name == "Container" && store.tabContainers.last?.id == travel.id, "New Container with no name is \"Container\"")
+        var renamed = travel
+        renamed.name = "Travel"
+        renamed.color = .purple
+        store.updateContainer(renamed)
+        expect(store.container(travel.id)?.name == "Travel" && store.container(travel.id)?.color == .purple, "Settings renames and recolours it")
+        store.removeContainer(work.id)
+        expect(store.container(ofItem: mail.id) == nil && store.profilePath(item: mail.id) == spacePath
+               && !store.tabContainers.contains { $0.id == work.id },
+               "removing the container puts its tabs back in the space's profile")
+        for c in store.tabContainers { store.removeContainer(c.id) }
+        let emptied = (try? JSONEncoder().encode(store.document)).flatMap { try? JSONDecoder().decode(SidebarDocument.self, from: $0) }
+        expect(emptied?.tabContainers == [] && TabContainerRule.shown(saved: emptied?.tabContainers).isEmpty,
+               "with every container removed the list stays empty after a relaunch; the starters don't come back")
+    }
+
     // promise: #600
     /// Arc's Duplicate on a tab's, a favorite's and a split's menu (#600), checked in Arc 1.173.1:
     /// the copy goes right after the original, in the same list (a pinned tab's copy is pinned), and
@@ -6941,6 +7235,7 @@ enum StoreTests {
         syncKeepsAClosedTabClosedAfterTwoWritesThere()
         syncKeepsASettingChangedBeforeTheOtherMacWrote()
         syncCarriesOutPinsFromThePhone()
+        syncPutsTabsLeftOnThePhoneInToday()
     }
 
     /// Tests that run in processes of their own, at the same time as the rest (scripts/test-store.sh): each takes
@@ -7922,6 +8217,60 @@ enum StoreTests {
         syncA.disable()
     }
 
+    /// Send Tabs to Your Mac (u/VonkOne, Reddit 14 Dec 2026): a tab left on the phone lands at the top of the Space's
+    /// Today as the phone's tab, follows the page the phone leaves it on next, and stops following once browsed on the
+    /// Mac; a request this Mac handled is never carried out again.
+    @MainActor
+    private static func syncPutsTabsLeftOnThePhoneInToday() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cra-sync-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let clock = ManualScheduler()
+        let store = SidebarStore(clock: clock)
+        let space = store.orderedSpaces[0]
+        let mine = store.createTab(url: "https://mac.example/", in: space.id, pinned: false, select: false)
+        // The Today it lands on: this Mac's tab and any tab an earlier test in this process left in the shared data
+        // folder, which a store made here loads. One left there failed `== [tab, mine]` with CI's message (14-15 Dec).
+        let today = store.children(of: space.todayContainerID).map(\.id)
+        let sync = SettingsSyncService(store: store, clock: clock, device: "Studio", deviceID: "studio")
+        expect(sync.enable(folder: folder) == .synced, "the Mac writes its bundle")
+        let bundle = folder.appendingPathComponent(SettingsSync.folderName)
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+        let file = bundle.appendingPathComponent(PhonePins.fileName(device: "PHONE-1"))
+        let tab = UUID()
+        let left = PhonePins.Request.today(tabID: tab, url: "https://phone.example/a", title: "A", spaceID: space.id, at: clock.now)
+        try? encoder.encode(PhonePins(requests: [left])).write(to: file)
+
+        clock.advance(by: 10)
+        sync.poll()
+        expect(today.contains(mine.id) && store.children(of: space.todayContainerID).map(\.id) == [tab] + today,
+               "the phone's tab is on top of Today")
+        expect(store.item(tab)?.tab?.url == "https://phone.example/a" && store.item(tab)?.tab?.savedTitle == "A", "with its page and title")
+
+        let next = PhonePins.Request.update(tabID: tab, url: "https://phone.example/b", title: "B", fromURL: "https://phone.example/a",
+                                            at: clock.now)
+        try? encoder.encode(PhonePins(requests: [left, next])).write(to: file)
+        clock.advance(by: 10)
+        sync.poll()
+        expect(store.item(tab)?.tab?.url == "https://phone.example/b" && store.item(tab)?.tab?.savedTitle == "B", "it follows the phone's page")
+        expect(store.children(of: space.todayContainerID).count == today.count + 1, "added once")
+
+        store.updateTab(tab, url: "https://mac.example/elsewhere", title: "Elsewhere")
+        let again = PhonePins.Request.update(tabID: tab, url: "https://phone.example/c", title: "C", fromURL: "https://phone.example/b",
+                                             at: clock.now)
+        try? encoder.encode(PhonePins(requests: [left, next, again])).write(to: file)
+        clock.advance(by: 10)
+        sync.poll()
+        expect(store.item(tab)?.tab?.url == "https://mac.example/elsewhere", "browsed on the Mac: left alone")
+
+        store.archiveTab(tab, reason: .manual)
+        clock.advance(by: 10)
+        sync.poll()
+        expect(store.item(tab) == nil, "closed on the Mac, it stays closed while the phone's file still holds it")
+        expect(store.integrityProblems().isEmpty, "the sidebar is sound")
+        sync.disable()
+    }
+
     @MainActor
     private static func syncEasels() {
         syncCarriesAnEaselAndItsPicture()
@@ -7980,6 +8329,7 @@ enum StoreTests {
         syncWritesThroughACraLinkTheUserMade()
         syncWritesThroughACraLinkSetUpOnAnOlderCra()
         syncPrunesATempFileAWriteLeftBehind()
+        syncRemovesProviderConflictCopies()
         syncReadsNoPictureThroughALinkSwappedInWhileTheTaskWaits()
         syncReadsNoFIFOSwappedInWhileTheTaskWaits()
         syncReadsNoFIFONamedAsAnEaselFile()
@@ -8392,6 +8742,31 @@ enum StoreTests {
         macs.clockA.advance(by: 10); macs.syncA.poll()
         let kept = left.filter { FileManager.default.fileExists(atPath: $0.path) }.map(\.lastPathComponent)
         expect(kept.isEmpty, "the next write removes the temp files left behind (\(kept))")
+    }
+
+    // promise: #1562
+    /// Two macOS users of one Mac on a OneDrive folder (Discord #help, 11 Dec): OneDrive kept every write that crossed the
+    /// other's as `sidebar-<computer>-<n>.json` and the folder filled with them. The next write removes the providers'
+    /// copies of the bundle's four files, and leaves the iPhone's pin file, the easels and a file of the user's.
+    @MainActor
+    private static func syncRemovesProviderConflictCopies() {
+        let macs = EaselMacs()
+        defer { macs.done() }
+        let copies = ["sidebar-hector's mbp.json", "sidebar-hector's mbp-44.json", "manifest-hector's mbp-34.json",
+                      "settings-hector's mbp.json", "sidebar (Studio's conflicted copy 2026-12-11).json", "keybindings 2.json",
+                      "manifest.sync-conflict-20261211-184200-ABCDEFG.json"]
+        let kept = ["phone-pins-iPhone.json", "notes.json"]
+        for name in copies + kept { try? Data("{}".utf8).write(to: macs.bundle.appendingPathComponent(name)) }
+        let folder = macs.bundle.appendingPathComponent("sidebar 3.json", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let tab = macs.a.createTab(url: "https://example.com/a-change-to-write")
+        macs.clockA.advance(by: 10); macs.syncA.poll()
+        let names = Set((try? FileManager.default.contentsOfDirectory(atPath: macs.bundle.path)) ?? [])
+        expect(names.isDisjoint(with: copies), "the next write removes the providers' conflict copies (\(names.intersection(copies).sorted()))")
+        expect(names.isSuperset(of: kept + ["sidebar 3.json"] + [SettingsSync.manifestName] + SettingsSync.fileNames),
+               "and leaves the bundle, the iPhone's pins, a file of the user's and a folder (\(names.sorted()))")
+        macs.clockB.advance(by: 10); macs.syncB.poll()
+        expect(macs.b.item(tab.id)?.tab?.url == "https://example.com/a-change-to-write", "the other Mac still applies the bundle")
     }
 
     /// Settings turns Export… and Import… off while one runs, and back on once it answers.
@@ -9246,6 +9621,30 @@ enum StoreTests {
         expect(before != nil && (try? Data(contentsOf: file)) == before, "and sync writes no file for it: the canvas saves it")
     }
 
+    @MainActor
+    private static func syncKeepsTheSelectedTodayTabInPlace() {
+        let macs = EaselMacs()
+        defer { macs.done() }
+        let shared = macs.a.createTab(url: "https://example.com/shared")
+        macs.syncAToB()
+        macs.clockA.advance(by: 15)
+        macs.clockB.advance(by: 10)
+        let active = macs.a.createTab(url: "https://example.com/active", index: 0)
+        let other = macs.b.createTab(url: "https://example.com/other", index: 1)
+        macs.syncB.poll()
+        // A delayed bundle whose parents have all aged out of the first Mac's history.
+        guard var manifest = macs.manifest else { return expect(false, "the second Mac wrote a bundle") }
+        manifest.parentIDs = [UUID()]
+        macs.write(manifest)
+        macs.syncA.poll()
+        macs.syncB.poll()
+        expect(macs.a.selectedTabID == active.id, "sync keeps the current tab selected")
+        for store in [macs.a, macs.b] {
+            expect(store.item(store.focusedSpace.todayContainerID)?.children == [active.id, shared.id, other.id],
+                   "the active tab stays at the top of Today on both Macs after the round trip")
+        }
+    }
+
     // promise: #921
     /// The dead tab reported on X (27 Nov 2026): two tabs made into a split on one Mac while the other
     /// Mac looked at them. The merge gave each tab the other Mac's parent, Today, and kept the split with
@@ -9768,6 +10167,8 @@ enum StoreTests {
         store.items.notify(inside.id)
         expect(count == 2 && !hidden.changed, "counting a peeked pin and Today must not read hidden folder tabs")
         let other = store.addWindow(spaceID: space.id, frame: nil)
+        expect(!store.isPinnedCollapsed(space.id, window: other.id), "the new window starts with Pinned expanded")
+        store.togglePinnedCollapsed(space.id, window: other.id)
         expect(store.listedPinnedItems(in: space, window: other.id).isEmpty, "the new window has no peeked pin")
         expect(!store.recentTabsInAllSpaces(limit: 20, window: other.id).contains(pinned.id), "the all-spaces switcher skips pins hidden in its window")
         store.moveItem(today.id, to: folder.id, index: 0)
@@ -9919,6 +10320,36 @@ enum StoreTests {
         store.selectTab(f.id)
         store.clearToday(sid, playing: [])
         expect(store.children(of: today).map(\.id) == [paneSplit.id], "a split with the selected pane stays whole")
+        expect(store.integrityProblems().isEmpty, "the sidebar stays sound")
+    }
+
+    @MainActor
+    private static func clearTodayCanClearLastTabAndUndoEachPass() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let sid = store.createSpace(title: "Clear in two passes", emoji: "🧹").id
+        let today = store.space(sid)!.todayContainerID
+        let a = store.createTab(url: "https://a.example/", in: sid, select: false, parent: today, index: 0)
+        let b = store.createTab(url: "https://b.example/", in: sid, parent: today, index: 1)
+        let c = store.createTab(url: "https://c.example/", in: sid, select: false, parent: today, index: 2)
+        func rows() -> [UUID] { store.children(of: today).map(\.id) }
+        store.clearToday(sid, playing: [])
+        expect(rows() == [b.id] && store.selectedTabID == b.id, "first Clear keeps the selected tab")
+        expect(!store.todayHasClearable(sid, playing: [b.id]), "a playing last tab is still protected")
+        let first = store.window().id
+        let other = store.addWindow(spaceID: sid, frame: nil).id
+        store.selectTab(b.id, window: other)
+        expect(!store.todayHasClearable(sid, playing: [], windowID: first), "protect a selected tab shown in another window")
+        store.selectTab(nil, window: other)
+        expect(store.todayHasClearable(sid, playing: [], windowID: first), "second Clear is offered for the last selected tab")
+        store.clearToday(sid, playing: [], windowID: first)
+        expect(rows().isEmpty, "second Clear takes the last tab")
+        store.reopenLastClosed(in: first, undo: true)
+        expect(rows() == [b.id] && store.selectedTabID(window: first) == b.id, "first undo restores just the last tab")
+        store.reopenLastClosed(in: first, undo: true)
+        expect(rows() == [a.id, b.id, c.id] && store.selectedTabID(window: first) == b.id, "next undo restores the prior batch and order")
+        store.clearToday(sid, playing: [], windowID: first)
+        store.reopenLastClosed(in: first)
+        expect(rows().count == 2, "Reopen Closed Tab still restores one tab")
         expect(store.integrityProblems().isEmpty, "the sidebar stays sound")
     }
 
@@ -10086,6 +10517,66 @@ enum StoreTests {
         expect(store.addToFavorites(today.id, in: sid), "the tab moves into the Favorites grid")
         store.revealInSidebar(today.id)
         expect(store.isPinnedCollapsed(sid), "revealing a Favorite keeps the separate pinned list collapsed")
+    }
+
+    // promise: #1576
+    /// After a launch ⌃Tab lists only tabs shown in this session: the last session's tabs had no previews (Arc lists
+    /// nothing until a tab is clicked). The tab on screen since launch counts once another is picked.
+    @MainActor
+    private static func recentTabsOnlyThisSession() {
+        let earlierClock = ManualScheduler()
+        let earlier = AppComposition(clock: earlierClock).store
+        let sid = earlier.createSpace(title: "Last session", emoji: "🕰️").id
+        let a = earlier.createTab(url: "https://example.com/a", in: sid)
+        earlierClock.advance(by: 1)
+        let b = earlier.createTab(url: "https://example.com/b", in: sid)
+        earlierClock.advance(by: 1)
+        let c = earlier.createTab(url: "https://example.com/c", in: sid)
+        earlierClock.advance(by: 1)
+        earlier.selectTab(a.id)
+        expect(earlier.recentTabs(in: sid, limit: .max) == [a.id, c.id, b.id], "in that session ⌃Tab lists all three")
+        earlier.saveAll()
+
+        let clock = ManualScheduler()
+        clock.advance(by: 30 * 86_400)
+        let store = AppComposition(clock: clock).store
+        expect(store.focusedSpaceID == sid && store.selectedTabID(in: sid) == a.id, "the relaunch shows the tab left on screen")
+        expect(store.recentTabs(in: sid, limit: .max) == [a.id],
+               "after the relaunch ⌃Tab lists the tab on screen, not the last session's others")
+        clock.advance(by: 1)
+        store.selectTab(b.id)
+        expect(store.recentTabs(in: sid, limit: .max) == [b.id, a.id], "a tab picked now joins, and the one on screen before it stays")
+        expect(!store.recentTabs(in: sid, limit: .max).contains(c.id), "the one not shown since stays out")
+    }
+
+    // promise: #1576
+    /// The tab on screen since launch, left by switching space (⌘2, a swipe, the space dots) rather than by picking
+    /// another tab, was shown this session too: ⌃Tab, which lists every space's tabs, keeps it.
+    @MainActor
+    private static func recentTabsKeepTheLaunchTabLeftBySpace() {
+        let earlierClock = ManualScheduler()
+        let earlier = AppComposition(clock: earlierClock).store
+        let first = earlier.createSpace(title: "First", emoji: "1️⃣").id
+        let x = earlier.createTab(url: "https://example.com/x", in: first)
+        earlierClock.advance(by: 1)
+        let second = earlier.createSpace(title: "Second", emoji: "2️⃣").id
+        let y = earlier.createTab(url: "https://example.com/y", in: second)
+        earlierClock.advance(by: 1)
+        earlier.focusSpace(first)
+        earlier.selectTab(x.id)
+        earlier.saveAll()
+
+        let clock = ManualScheduler()
+        clock.advance(by: 30 * 86_400)
+        let store = AppComposition(clock: clock).store
+        expect(store.focusedSpaceID == first && store.selectedTabID(in: first) == x.id, "the relaunch shows the tab left on screen")
+        clock.advance(by: 1)
+        store.focusSpace(second)
+        expect(store.recentTabsInAllSpaces(limit: .max).contains(x.id),
+               "after ⌘2 ⌃Tab still lists the tab that was on screen since launch")
+        clock.advance(by: 1)
+        store.focusSpace(first)
+        expect(store.recentTabsInAllSpaces(limit: .max).contains(y.id), "and the other space's tab shown since, once left the same way")
     }
 
     /// Arc's ⌃Tab after a ⌘-click: the tab the link opened in the background is next after the

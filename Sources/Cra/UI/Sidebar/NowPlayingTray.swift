@@ -198,7 +198,7 @@ final class NowPlayingTrayView: NSView {
     private let favicons: FaviconCache
     private var cards: [UUID: any NowPlayingCard] = [:]
     private var order: [UUID] = []
-    /// The key of each agent tab's card in `cards` (Settings ▸ Agents ▸ Agent card in the sidebar): its own, as the same
+    /// The key of each agent tab's card in `cards` (Settings ▸ AI ▸ Agents ▸ Agent card in the sidebar): its own, as the same
     /// tab can have a playing card too.
     private var agentKeys: [UUID: UUID] = [:]
     private var expanded = false
@@ -211,6 +211,8 @@ final class NowPlayingTrayView: NSView {
     private var observation = 0
     private var drawerID: UUID?
     private var colors = NowPlayingColors(themeColor: nil, dark: true)
+    /// The actual last fill of a media card fading out because its page is shown.
+    private(set) var debugLastHiddenFill: String?
     /// The number of cards changed: the sidebar gives the list more or less room.
     var onCountChange: (() -> Void)?
     var shownCount: Int { order.count }
@@ -264,10 +266,17 @@ final class NowPlayingTrayView: NSView {
     /// translucent sidebar (`floatingGlass` in the auto-hiding sidebar's panel, #1114).
     func setTheme(_ hex: String?, dark: Bool, tint: NowPlayingTint = .arc, ground: NSColor? = nil,
                   glass: (r: Double, g: Double, b: Double, a: Double)? = nil,
-                  floatingGlass: (r: Double, g: Double, b: Double, a: Double)? = nil) {
+                  floatingGlass: (r: Double, g: Double, b: Double, a: Double)? = nil,
+                  retainingColorsFor incoming: Set<UUID> = []) {
         colors = NowPlayingColors(themeColor: hex, dark: dark, tint: tint, ground: ground, glass: glass,
                                   floatingGlass: floatingGlass)
-        for var c in cards.values { c.colors = colors }
+        // The visibility observer may not have removed the returning tab's card yet.
+        // Keep its old colours through the fade; surviving and newly made cards use the new palette.
+        let onScreen = ui.nowPlaying.onScreen
+        for (id, card) in cards where !incoming.contains(id) && !onScreen.contains(id) {
+            var card = card
+            card.colors = colors
+        }
     }
 
     /// cra://debug's readout: the cards' fill now ("#RRGGBB"), and " glass=#RRGGBB@alpha" over a capture of
@@ -338,6 +347,7 @@ final class NowPlayingTrayView: NSView {
             card.apply(card: a)
         }
         for (id, card) in cards where !ids.contains(id) {
+            if ui.nowPlaying.onScreen.contains(id) { debugLastHiddenFill = card.colors.fillHex }
             cards[id] = nil
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.15
@@ -406,6 +416,26 @@ final class NowPlayingTrayView: NSView {
             return "\(name)=" + (hit === card ? "card" : hit.map { String(describing: type(of: $0)) } ?? "nothing")
         }
         return spots.joined(separator: " ") + " moves=\(card.mouseDownCanMoveWindow ? 1 : 0)"
+    }
+
+    private var frontIsland: NowPlayingIslandCardView? { order.reversed().lazy.compactMap { self.cards[$0] as? NowPlayingIslandCardView }.first }
+
+    /// cra://debug?nowPlayingHits=<label>: what a click on the front island's artwork, title, artist, times and bottom edge
+    /// lands on ("card", or the class of the view that would take it instead), and whether a press on the card can drag
+    /// the window (#1657).
+    var debugIslandHits: String {
+        guard let card = frontIsland, let frameView = window?.contentView?.superview else { return "none" }
+        let spots = card.debugSpots.map { name, p -> String in
+            let hit = frameView.hitTest(frameView.convert(card.convert(p, to: nil), from: nil))
+            return "\(name)=" + (hit === card ? "card" : hit.map { String(describing: type(of: $0)) } ?? "nothing")
+        }
+        return spots.joined(separator: " ") + " moves=\(card.mouseDownCanMoveWindow ? 1 : 0)"
+    }
+
+    /// cra://debug?nowPlayingClick=<spot>: that spot of the front island, in its window's coordinates.
+    func debugIslandSpot(_ name: String) -> NSPoint? {
+        guard let card = frontIsland, let p = card.debugSpots.first(where: { $0.0 == name })?.1 else { return nil }
+        return card.convert(p, to: nil)
     }
 
     /// cra://debug?agentCardTakeOver=1: Take Over in the front windowless card's menu.
@@ -813,6 +843,12 @@ final class NowPlayingCardView: NSView, NowPlayingCard {
         // The title row is above the visible part of a resting card.
         guard frame.contains(point) else { return nil }
         return super.hitTest(point)
+    }
+
+    var debugReadout: String {
+        let glass = fill.isGlass ? " glass" + (fill.ground == .behindWindow ? "" : "/\(fill.ground.rawValue)") : ""
+        let overlay = fill.overlaySizeReadout.map { " overlay=\($0)" } ?? ""
+        return "arc h=\(Int(frame.height.rounded()))\(glass) cover=\(fill.coverReadout)\(overlay)"
     }
 }
 

@@ -14,20 +14,37 @@ extension MainWindowController {
     /// (#663); ⌘L and the rest keep the centred bar.
     /// Arc's ⌥⌘G (gptMessage, #828): the ⌘T bar scoped to ChatGPT, or the plain bar with the switch off.
     func newChatGPTMessage() {
+        let scope = { [weak self] in
+            guard let self, self.commandBar.isOpen,
+                  ChatGPTCommandBar.newMessage(enabled: self.store.settings.chatGPTInCommandBar) == .scopedToChatGPT else { return }
+            self.commandBar.openScoped(to: ChatGPTCommandBar.site)
+        }
         openCommandBar(.newTab)
-        guard commandBar.isOpen, ChatGPTCommandBar.newMessage(enabled: store.settings.chatGPTInCommandBar) == .scopedToChatGPT else { return }
-        commandBar.openScoped(to: ChatGPTCommandBar.site)
+        // With New tab opens ▸ Home Page the bar opens on the New Tab's box a turn later: scoped then.
+        if homeTabBarPending { afterHomeTabBar = scope } else { scope() }
     }
 
     /// `group`: the group whose + row opened the bar (Open folders on cards); its new tab goes at the group's end.
     func openCommandBar(_ mode: CommandBarMode, fromSidebarAddress: Bool = false, group: UUID? = nil) {
         guard let window else { return }
+        // The bar takes the popup's focus, which closes it: its row then closes it rather than opening it again (#1654).
+        if !commandBar.isOpen { popupUnderCommandBar = ExtensionPopupWindow.shownExtensionID }
         // The bar takes over from the sidebar's address field edited in place (#344).
         (shell.sidebarHost as? SidebarView)?.endAddressEditing()
         // A click on the address that closed the bar leaves it closed (Arc, GitHub #88).
         if mode == .editURL, NSApp.currentEvent?.type == .leftMouseUp,
            commandBarClosingClick.isClosingClick(lastMouseDown: ProcessInfo.processInfo.systemUptime
                 - CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)) {
+            return
+        }
+        // Settings ▸ Tabs ▸ "New tab opens": Home Page makes a New Tab that shows the home page, and the bar opens on its
+        // box once it is on screen.
+        let newTab = HomePage.newTab(opens: store.settings.newTabOpens, homeShown: homeShown,
+                                     forGroup: group != nil, standalone: isStandalone)
+        if mode == .newTab, !fromSidebarAddress, newTab == .homeTab {
+            // A bar open elsewhere goes first: what's asked of the new one (a ChatGPT scope, a query) waits for it.
+            if commandBar.isOpen { commandBar.close() }
+            openHomeTab()
             return
         }
         // An empty split pane gets Arc's "Search or Enter URL…" bar; the result fills the pane.
@@ -37,12 +54,22 @@ extension MainWindowController {
         let effectiveMode: CommandBarMode = (mode == .editURL && (selectedTab == nil || fillingEmptyPane)) ? .newTab : mode
         commandBarAnchor = fromSidebarAddress ? (shell.sidebarHost as? SidebarView)?.addressFrameOnScreen : nil
         commandBar.compact = commandBarAnchor != nil
-        // Arc's ⌘L on a page that shows the developer bar edits it in place, the suggestions across the card.
-        let devBar = (shell.focusedCard?.toolbarHost as? PaneToolbarView)?.addressBarOnScreen.flatMap { $0.developer ? $0 : nil }
-        commandBarOverDeveloperBar = DeveloperBarPanel.opens(editingURL: effectiveMode == .editURL && !fromSidebarAddress && prefill != nil,
-                                                            barIsDeveloper: devBar != nil, barShown: devBar != nil)
-        commandPanel.hasShadow = commandBarOverDeveloperBar || commandBar.compact
-        if commandPanel.hasShadow { commandShadow.dismiss() }
+        // Arc's ⌘L on a page that shows the developer bar edits it in place, the suggestions across the card; with "Show
+        // suggestions under the toolbar’s address" on, any toolbar's does, and a click on its address (ToolbarAddressPanel).
+        let devBar = (shell.focusedCard?.toolbarHost as? PaneToolbarView)?.addressBarOnScreen
+        commandBarOverDeveloperBar = ToolbarAddressPanel.opens(editingURL: effectiveMode == .editURL && !fromSidebarAddress && prefill != nil,
+                                                               barShown: devBar != nil, developer: devBar?.developer == true,
+                                                               enabled: store.settings.suggestionsUnderToolbarAddress)
+        // On the home page the bar opens on its box (CraCore HomePage), except from the sidebar's address, and except ⌘T from
+        // a folder's + row: Arc's bar over it (the page's own box and keys still open its search).
+        let arcBarOverPage = mode == .newTab && !homeSearchFromPage && newTab == .bar
+        commandBarOnHome = homeShown && !fromSidebarAddress && !commandBarOverDeveloperBar && homePage.boxOnScreen != nil && !arcBarOverPage
+        // One presentation at a time. The panel takes over from the page's own search when that is open: left open, the
+        // panel's close went to it and the panel stayed on screen over the page that loaded (Victor, 11 Dec 2026; scenario
+        // home-page-switch-to-command-bar). The page's search takes over from a panel on screen (the sidebar address's,
+        // then ⌘T or ⌘L): the panel goes.
+        if !commandBarOnHome, homePage.searching { homePage.endSearch() }
+        if commandBarOnHome, commandPanel?.isVisible == true { orderOutCommandPanel() }
         commandBar.developer = commandBarOverDeveloperBar ? devBar.map {
             CommandBarDeveloperInput(glyphCenterX: $0.glyphCenterX - $0.bar.minX, textX: $0.textX - $0.bar.minX, glyph: $0.glyph,
                                      glyphTint: $0.tint, topRadius: $0.cardRadius, inputHeight: $0.bar.height, font: $0.font)
@@ -61,6 +88,15 @@ extension MainWindowController {
         // Arc draws the New Tab row as the active one while the bar makes a new tab; the
         // sidebar scrolls to it (SpaceListView.revealActiveRow). A group's new tab goes elsewhere.
         sidebarUI.newTabPlaceholderActive = effectiveMode == .newTab && !fillingEmptyPane && group == nil
+        // On the home page the bar is the page's own search: its field and rows drawn in the page, no panel.
+        if commandBarOnHome {
+            commandBar.attached = false
+            if !HitchMonitor.background { NSApp.activate(ignoringOtherApps: true) }
+            // ⌘T on the home page is a new tab's page: it plays in again, as one opened fresh does.
+            if mode == .newTab, !homeSearchFromPage, group == nil { homePage.appear(first: true) }
+            homePage.beginSearch(commandBar)
+            return
+        }
         // Centred in the window, also when opened from the toolbar; from the sidebar's address, Arc's
         // panel over the top of the sidebar, as wide as the address (#663).
         commandBar.attached = false
@@ -111,6 +147,12 @@ extension MainWindowController {
             commandPanel.setFrame(NSRect(x: anchor.minX, y: anchor.maxY - h, width: commandBar.panelWidth, height: h), display: true)
             return
         }
+        if commandBarOnHome, let box = homePage.boxOnScreen {
+            // Its field on the home page's box; the rows hang below it, over the row of sites.
+            let h = CommandBarView.height(forRows: commandBar.rowPlaces)
+            commandPanel.setFrame(NSRect(x: box.minX, y: box.maxY - h, width: box.width, height: h), display: true)
+            return
+        }
         let h = CommandBarView.height(forRows: commandBar.rowPlaces)
         let wf = window.frame
         if let id = commandBarPaneID, let card = shell.card(for: id) {
@@ -141,37 +183,57 @@ extension MainWindowController {
         commandShadow.place(under: commandPanel, inside: window)
     }
 
-    func hideCommandPanel() {
-        commandBarPaneID = nil
-        commandShadow.dismiss()
-        if let pending = pendingSplitPane {
-            pendingSplitPane = nil
-            // Return closes the panel before committing its selection. Let navigation or an
-            // existing tab fill the pane first. Escape leaves the provisional pane unused.
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.store.item(pending.empty)?.tab?.url == "",
-                      let split = self.store.splitContaining(pending.empty) else { return }
-                if self.selectedTabID == pending.empty, split.children.contains(pending.anchor) {
-                    self.store.selectTab(pending.anchor, window: self.windowID)
-                }
-                self.store.archiveTab(pending.empty, reason: .manual, window: self.windowID)
-            }
-        }
-        sidebarUI.newTabPlaceholderActive = false
-        let returnFocus = commandPanel.returnsFocusOnClose
-        if commandPanel.parent != nil { window?.removeChildWindow(commandPanel) }
-        let panel = commandPanel!
-        // Let CommandBarView's fade-out (0.08 s) play before the panel goes away.
+    /// The bar's panel off screen, back at its own level.
+    func orderOutCommandPanel() {
+        guard let panel = commandPanel else { return }
+        if panel.parent != nil { window?.removeChildWindow(panel) }
         panel.orderOut(nil)
         panel.level = .floating
-        if returnFocus { focusAfterCommandBar() }
+    }
+
+    func hideCommandPanel() {
+        defer { homeBarClosed(escaped: commandBar.closingByEscape, typed: commandBar.query) }
+        sidebarUI.newTabPlaceholderActive = false
+        if homePage.searching {
+            homePage.endSearch()
+            // The page's search has no panel; one on screen anyway goes as well, never left over the page.
+            guard commandPanel?.isVisible == true else {
+                commandBarLostKeysTo = nil
+                commandBarEmptyPane = nil
+                return
+            }
+        }
+        orderOutCommandPanel()
+        // Add Split View's empty pane goes with a bar dismissed without a pick, as in Arc (#1226); a pick fills it.
+        let emptyPane = commandBarEmptyPane
+        commandBarEmptyPane = nil
+        let stillEmpty = emptyPane.map { store.item($0)?.isEmptyTab == true && store.splitContaining($0) != nil } ?? false
+        if let pane = EmptyPaneBar.paneToClose(openedFor: emptyPane, closing: commandBar.closing, stillEmpty: stillEmpty) {
+            closeSplitPane(pane)
+            refresh()
+        }
+        // Lost to another window (a click in window 2 while ⌘L was open in window 1), the keys stay
+        // there: taking them back went on sending typing to this window's page (#429).
+        let lostTo = commandBarLostKeysTo
+        commandBarLostKeysTo = nil
+        let closing: CommandBarClosing = lostTo.map { .lostKeys(to: $0) } ?? .byBar
+        if closing.barsWindowTakesKeys { focusAfterCommandBar() }
     }
 
     /// Another app came to the front with the bar open: it stays with what was typed (#551, as in Arc),
     /// below the other app's windows rather than floating over them.
     private func commandBarWaitsForCra() {
         if NSApp.isActive { commandPanel.makeKeyAndOrderFront(nil); return }
-        commandPanel.level = .normal
+        commandPanel.waitsBehindOtherApps(over: window)
+    }
+
+    /// Cra stopped being the active app with the bar open: it waits under the app now in front (#551), whatever became
+    /// of its keys. Waiting hung on the panel losing them, and at times it didn't, or took them back as Cra left (the
+    /// 0.6 s grace after ⌘T): the bar stayed floating over the other app (Discord, nyx).
+    func commandBarCraLeft() {
+        guard commandBar.isOpen, let panel = commandPanel, panel.isVisible, panel.level != .normal else { return }
+        CraLog.note("command bar: Cra left with the bar open; it waits for Cra")
+        panel.waitsBehindOtherApps(over: window)
     }
 
     /// Cra is in front again: the bar that waited takes the keys back. A click that brought Cra back
@@ -179,6 +241,10 @@ extension MainWindowController {
     /// panel could lose them, so it never hears of that click otherwise.
     func commandBarCraCameBack() {
         guard commandBar.isOpen, let panel = commandPanel else { return }
+        if CommandBarClosing.keysOnCraBack(barInPage: commandBarOnHome && homePage.searching) == .pageField {
+            if let field = homePage.search?.field, field.currentEditor() == nil { window?.makeFirstResponder(field) }
+            return
+        }
         panel.level = .floating
         if let e = NSApp.currentEvent, [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(e.type), e.window !== panel {
             commandBarLostTheKeys()
@@ -327,9 +393,12 @@ extension MainWindowController {
     }
 
     /// A tab opened behind the page, from the bar or from a page (#543): with the sidebar out the
-    /// new row shows there; hidden, Arc says so in its toast.
+    /// list scrolls to the new row, as Arc's and Dia's do (SidebarReveal); hidden, Arc says so in its toast.
     func toastBackgroundTab(_ id: UUID) {
         let space = store.spaceID(ofItem: id)
+        if SidebarReveal.showsOpenedTab(sidebarVisible: sidebarVisible, tabSpace: space, shownSpace: focusedSpaceID) {
+            SpaceListView.showOpenedTab(id, ui: sidebarUI)
+        }
         guard let text = BackgroundTabToast.text(sidebarVisible: sidebarVisible, tabSpace: space, shownSpace: focusedSpaceID,
                                                  tabSpaceTitle: space.flatMap { store.space($0)?.title }) else { return }
         backgroundTabToasts += 1
@@ -474,16 +543,16 @@ extension MainWindowController {
 
     /// Arc's toast at the top right of the page (ShinyToast): Cra's confirmations.
     func showToast(_ text: String, subtitle: String? = nil, keyCap: (keys: String, after: String)? = nil, action: ShinyToast.Action? = nil,
-                   onTap: (() -> Void)? = nil) {
+                   accessory: ShinyToast.Action? = nil, onTap: (() -> Void)? = nil) {
         guard let window else { return }
         let page = shell.webContainer.convert(shell.webContainer.bounds, to: nil)
         slowResponseToastTab = nil
         protectedVideoPromptUp = false
         announcedBackgroundTabs.removeAll()
-        toast.show(text, subtitle: subtitle, keyCap: keyCap, action: action, page: page, in: window, theme: focusedSpace.theme, onTap: onTap)
+        toast.show(text, subtitle: subtitle, keyCap: keyCap, action: action, accessory: accessory, page: page, in: window, theme: focusedSpace.theme, onTap: onTap)
     }
 
-    /// Settings ▸ Agents ▸ "Show the pill only on pages the agent works in" (MCPServer.pillPerPage, Discussion #1123),
+    /// Settings ▸ AI ▸ Agents ▸ "Show the pill only on pages the agent works in" (MCPServer.pillPerPage, Discussion #1123),
     /// off by default: one pill per window (#579), its face over the other tabs.
     var agentPillPerPage: Bool { MCPServer.shared.pillPerPage }
 }

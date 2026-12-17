@@ -62,6 +62,15 @@ public enum FolderPeek {
         let kept = Set(peeked)
         return tabsInside().filter { kept.contains($0) || isLoaded($0) }
     }
+
+    /// What Arc's − on a closed folder ("Close This Folder", #1493) closes with one press: the tabs it keeps in sight
+    /// (`shown`) and every other tab inside it whose page is loaded, in sidebar order (`tabsInside`, nested folders
+    /// included). Arc keeps only the open tab in sight, but its − closes the folder's other open tabs as well (gdHabits'
+    /// recording, 14 Dec 2026), so none of them comes into sight in its place and asks for another press.
+    public static func closedByMinus<ID: Hashable>(inSight: [ID], isLoaded: (ID) -> Bool, tabsInside: [ID]) -> [ID] {
+        let kept = Set(inSight)
+        return tabsInside.filter { kept.contains($0) || isLoaded($0) }
+    }
 }
 
 /// A missing entry is a fully closed folder. Arc stores this map in each window's expandedItems.
@@ -77,15 +86,14 @@ public enum FolderDisclosure: Codable, Equatable {
 
 public extension WindowSession {
     subscript(folder id: UUID) -> FolderDisclosure? {
-        get { expandedItems?[id] }
+        get {
+            if folders.expandedFolders.contains(id) { return .expanded }
+            return folders.peekedFolders[id].map(FolderDisclosure.peeked)
+        }
         set {
-            if let newValue {
-                if expandedItems == nil { expandedItems = [:] }
-                expandedItems?[id] = newValue
-            } else {
-                expandedItems?[id] = nil
-                if expandedItems?.isEmpty == true { expandedItems = nil }
-            }
+            folders.setExpanded(id, newValue == .expanded, tabGroup: false)
+            if case .peeked(let tabs) = newValue { folders.peekedFolders[id] = tabs }
+            else { folders.peekedFolders[id] = nil }
         }
     }
 

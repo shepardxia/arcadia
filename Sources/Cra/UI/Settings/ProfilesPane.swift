@@ -125,6 +125,7 @@ struct ProfilesPane: View {
                 .padding(.vertical, 5)
             }
 
+            AdditionalProfileSettings(nav: nav, actions: actions).padding(.top, 14)
         }
         .id("\(profileID?.uuidString ?? "default")-\(nav.shown)")  // read again each time Settings comes up: Chromium's page may have changed them
         .foregroundStyle(Color(nsColor: SettingsPalette.rowText))
@@ -275,15 +276,9 @@ struct AdditionalProfileSettings: View {
     @State private var spellCheckChanges = 0
 
     var body: some View {
-        @Bindable var nav = nav
         let profileID = store.profile(nav.profileSelection)?.id
         DisclosureGroup("Additional profile settings") {
             VStack(alignment: .leading, spacing: 0) {
-                Picker("Profile", selection: $nav.profileSelection) {
-                    Text(store.profileName(nil)).tag(nil as UUID?)
-                    ForEach(store.profiles) { Text($0.name).tag(Optional($0.id)) }
-                }
-                .fixedSize().padding(.vertical, 8)
                 SettingsCard {
                     languageRow(profileID: profileID)
                     SettingsCardDivider()

@@ -27,16 +27,24 @@ public struct ToolbarComposition: Equatable, Sendable {
 
     /// The bar's ← → and ↻ are 15.5 pt medium, where Cra drew them 15 pt regular: 16 pt semibold read a little too big
     /// and too bold, and 17 pt heavy much too bold (Victor's eye on 9 Dec 2026, #1400). The sidebar's header draws its
-    /// ← → ↻ the same; the toggle stays regular, already as heavy as Arc's, and so does the site's lock.
+    /// ← → ↻ the same, and the toggle takes their weight (#1597); the site's lock stays regular.
     public static let navigationGlyphPointSize: Double = 15.5
     /// A narrow sidebar's ← → ••• shrink with their 28 pt boxes, as Arc's do: on Victor's capture of both (9 Dec 2026,
     /// #1400) Arc's ← is 57 px wide beside the toggle and 50 px in the narrowest sidebar, 0.88 of it.
     public static let narrowNavigationGlyphPointSize: Double = 13.5
     public static let navigationGlyphWeight: GlyphWeight = .medium
+    /// The sidebar toggle is medium, as heavy as the ← → ↻ beside it, in the bar and in the sidebar's header. Regular read
+    /// lighter and smaller than Arc's toggle on Risengan's side-by-side recordings of both (#1597; Victor chose medium,
+    /// 13 Dec 2026, over the regular of #1400).
+    public static let toggleGlyphWeight: GlyphWeight = .medium
     /// A narrow sidebar's arrows are semibold, where its regular views keep them medium: bold read too heavy on them
     /// (Victor's eye, 9 Dec 2026, #1400). Its ••• take bold.
     public static let narrowNavigationGlyphWeight: GlyphWeight = .semibold
     public static let narrowMoreGlyphWeight: GlyphWeight = .bold
+    /// The sidebar's address pill draws its Copy URL, Reader and Extensions glyphs as heavy as the ← → ↻ beside them:
+    /// regular, they read thinner than the navigation (#1475), and the bar's own address field already draws its link
+    /// medium. Their sizes (14 and 15 pt) stay.
+    public static let urlPillGlyphWeight: GlyphWeight = navigationGlyphWeight
 
     /// An SF Symbol weight, so the app decides the drawing from CraCore without importing AppKit.
     public enum GlyphWeight: String, Equatable, Sendable { case regular, medium, semibold, bold, heavy }

@@ -134,15 +134,12 @@ final class NowPlayingIslandCardView: NSView, NowPlayingCard {
         lineMask.startPoint = CGPoint(x: 0, y: 0.5)
         lineMask.endPoint = CGPoint(x: 1, y: 0.5)
         lineBox.addSubview(line)
-        lineBox.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(lineClicked)))
         end.onClick = { [weak self] in self?.act(.togglePlayback) }
         for v in [restCover, lineBox, end, restMicrophone, restCamera] as [NSView] { rest.addSubview(v) }
         addSubview(rest)
 
         // Open.
         cover.onClick = { [weak self] in self?.act(.show) }
-        let titleClick = NSClickGestureRecognizer(target: self, action: #selector(lineClicked))
-        title.addGestureRecognizer(titleClick)
         scrubber.onSeek = { [weak self] fraction in
             guard let self, let d = self.model?.media?.duration else { return }
             self.act(.seek(NowPlayingIsland.seekTarget(fraction: fraction, duration: d)))
@@ -166,8 +163,6 @@ final class NowPlayingIslandCardView: NSView, NowPlayingCard {
     }
 
     required init?(coder: NSCoder) { fatalError() }
-
-    @objc private func lineClicked() { act(.show) }
 
     private func act(_ action: NowPlaying.Action) {
         switch action {
@@ -290,6 +285,15 @@ final class NowPlayingIslandCardView: NSView, NowPlayingCard {
         show(trailing, transport.trailing, enabled: transport.trailing == .skipAhead || m.hasNext)
     }
 
+    /// Whether the open card keeps its progress row's room: the page gives a length, or says it is live (#1666). A page
+    /// with no length to read gets a card without the row, not an empty band over the buttons. A call keeps its card.
+    private var hasProgressRow: Bool { model?.call != nil || model?.clock?.duration != nil }
+
+    /// The open card's height at a width: shorter by the progress row when there is none (#1666).
+    func openHeight(width: CGFloat) -> CGFloat? {
+        CGFloat(NowPlayingIsland.openLayout(width: Double(width), progressRow: hasProgressRow).height)
+    }
+
     /// The progress row from the clock, moved on to `now` (the tray ticks it while the card is open).
     func tick(now: TimeInterval) {
         switch model?.call != nil ? .hidden : NowPlayingIsland.progress(model?.clock, at: now) {
@@ -364,7 +368,7 @@ final class NowPlayingIslandCardView: NSView, NowPlayingCard {
         // The open card, top down, pinned to the card's bottom with the drawer under the buttons; laid out for
         // its width (NowPlayingIsland.openLayout): narrower than 220 pt the artwork shrinks and Picture in Picture
         // goes under close, and only under 160 pt does the title go under the artwork.
-        let fit = NowPlayingIsland.openLayout(width: Double(w))
+        let fit = NowPlayingIsland.openLayout(width: Double(w), progressRow: hasProgressRow)
         let full = CGFloat(fit.height)
         let drawer = drawerOpen ? NowPlayingIslandMetrics.tray.drawerHeight : 0
         open.frame = NSRect(x: 0, y: 0, width: w, height: full + drawer)
@@ -408,18 +412,60 @@ final class NowPlayingIslandCardView: NSView, NowPlayingCard {
         if drawerOpen { slider.frame = NSRect(x: 8, y: full + 6.5, width: w - 16, height: 20) }
     }
 
+    // The card takes every click its controls don't, and a press on it can't move the window (#1657): the artist, a plain label
+    // with no click of its own, passed a click on it up past the island, which took nothing, and the tab row behind
+    // the island was selected. The words go back to the tab here, the title's, the artist's and the resting line's alike.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard frame.contains(point) else { return nil }
+        let (part, view) = part(at: point)
+        return NowPlayingIsland.click(on: part) == .control ? view : self
+    }
+
+    /// The part of the card at `point` (in its superview's coordinates, as hitTest's), and the view AppKit finds there.
+    private func part(at point: NSPoint) -> (part: NowPlayingIsland.Part, view: NSView?) {
         let p = convert(point, from: superview)
         // At rest only the rest row answers; the open card's controls under it are faded out.
-        if !opened, rest.frame.contains(p), !rest.isHidden { return rest.hitTest(convert(p, to: rest.superview)) ?? self }
-        return super.hitTest(point)
+        let hit = !opened && rest.frame.contains(p) && !rest.isHidden ? rest.hitTest(p) : super.hitTest(point)
+        var v = hit
+        while let view = v, view !== self {
+            if view === title { return (.title, hit) }
+            if view === artist { return (.artist, hit) }
+            if view === lineBox { return (.line, hit) }
+            if view is SidebarGlyphButton || view is NowPlayingCoverView || view is NowPlayingIslandEndButton || view === scrubber
+                || view === slider { return (.control, hit) }
+            v = view.superview
+        }
+        return (.background, hit)
+    }
+
+    /// The part the press began on: the release makes its click.
+    private var pressed: NowPlayingIsland.Part?
+    override var mouseDownCanMoveWindow: Bool { false }
+    /// The words take the click that brings Cra forward, as their labels did; on the rest of the card it does nothing.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        pressed = superview.map { part(at: $0.convert(event.locationInWindow, from: nil)).part }
+    }
+    override func mouseUp(with event: NSEvent) {
+        defer { pressed = nil }
+        guard let part = pressed, NowPlayingIsland.click(on: part) == .backToTab,
+              bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        act(.show)
+    }
+
+    /// For cra://debug?nowPlayingHits and nowPlayingClick: the open card's artwork, title, artist and times, and its bottom
+    /// edge under the buttons, in the card's coordinates.
+    var debugSpots: [(String, NSPoint)] {
+        [("cover", NSPoint(x: cover.frame.midX, y: cover.frame.midY)), ("title", NSPoint(x: title.frame.minX + 6, y: title.frame.midY)),
+         ("artist", NSPoint(x: artist.frame.minX + 6, y: artist.frame.midY)),
+         ("times", NSPoint(x: elapsed.frame.minX + 6, y: elapsed.frame.midY))].map { ($0.0, open.convert($0.1, to: self)) }
+            + [("edge", NSPoint(x: bounds.midX, y: 2))]
     }
 
     /// The open card's arrangement for its width: "beside" (the title beside the artwork) or "stacked", the
     /// artwork's size, and "pip-under" when Picture in Picture sits under close.
     private var layoutReadout: String {
-        let fit = NowPlayingIsland.openLayout(width: Double(bounds.width))
+        let fit = NowPlayingIsland.openLayout(width: Double(bounds.width), progressRow: hasProgressRow)
         return "\(fit.stacked ? "stacked" : "beside")/\(Int(fit.cover))\(fit.pipUnderClose ? "/pip-under" : "")"
     }
 
@@ -517,8 +563,8 @@ final class NowPlayingIslandEndButton: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        for t in trackingAreas where t.owner === self { removeTrackingArea(t) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        // From the pointer, also when it is already inside (#1546).
+        trackPointer()
     }
 
     override func mouseEntered(with event: NSEvent) { hovering = true }
@@ -650,5 +696,13 @@ final class NowPlayingIslandScrubber: NSView {
         }
         dragging = nil
         needsDisplay = true
+    }
+}
+
+extension NowPlayingIslandEndButton: PointerHovering {
+    var pointerHovered: Bool { hovering }
+    func pointerHoverChecked(_ inside: Bool) {
+        guard hovering != inside else { return }
+        hovering = inside
     }
 }

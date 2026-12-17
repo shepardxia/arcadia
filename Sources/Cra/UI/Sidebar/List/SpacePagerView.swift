@@ -14,7 +14,8 @@ final class SpacePagerView: NSView {
     private let actions: SidebarActions
     private let favicons: FaviconCache
     private let strip = NSView()
-    private var columns: [UUID: NSView] = [:]
+    private var columns: [UUID: SpaceColumnView] = [:]
+    private var tintedFavorites: Set<UUID> = []
     /// The page the strip was placed at, and the width it was placed with.
     private var placedIndex = 0
     private var placedWidth: CGFloat = 0
@@ -89,14 +90,18 @@ final class SpacePagerView: NSView {
             // The settle starts now rather than at the next layout, which comes after the space change's
             // work, so the release can hand it to the render server before that work holds the main thread (#1069).
             let ids = store.pagedSpaces(window: ui.windowID).map(\.id)
-            if placedWidth > 0, placedWidth == bounds.width, ids.allSatisfy({ columns[$0] != nil }) { placeStrip() }
+            if placedWidth > 0, placedWidth == bounds.width, ids.allSatisfy({ columns[$0] != nil }) {
+                let index = ids.firstIndex(of: store.focusedSpaceID(window: ui.windowID)) ?? 0
+                placeStrip(at: index, from: presentedPage)
+            }
             needsLayout = true
             return
         }
         if placedSwipe == 0 { SpaceListView.endHover(for: ui) }
         // Under the fingers the strip follows at once, without a layout pass. The swipe counts
         // from the space shown, which a release can change before this view lays out.
-        let index = store.pagedSpaces(window: ui.windowID).map(\.id).firstIndex(of: store.focusedSpaceID(window: ui.windowID)) ?? placedIndex
+        let focused = store.focusedSpaceID(window: ui.windowID)
+        let index = store.pagedSpaces(window: ui.windowID).firstIndex { $0.id == focused } ?? placedIndex
         stopSettle()
         place(index: index, offset: -swipe * placedWidth)
         placedSwipe = swipe
@@ -116,6 +121,18 @@ final class SpacePagerView: NSView {
     private var settleOffset: CGFloat {
         guard settling != nil, let layer = strip.layer, let shown = layer.presentation() else { return 0 }
         return shown.position.x - layer.position.x
+    }
+
+    /// The page currently on screen, including a partially completed spring.
+    private var presentedPage: CGFloat? {
+        placedWidth > 0 ? -(strip.frame.minX + settleOffset) / placedWidth : nil
+    }
+
+    /// Columns with at least a point on screen, for the material readout during a space switch.
+    var debugOnscreenColumns: [SpaceColumnView] {
+        guard let page = presentedPage else { return [] }
+        let viewport = CGRect(x: page * placedWidth, y: 0, width: placedWidth, height: bounds.height)
+        return columns.values.filter { $0.frame.intersection(viewport).width >= 1 }
     }
 
     /// How far left of its page the strip stands now, for a scenario's reading.
@@ -143,30 +160,51 @@ final class SpacePagerView: NSView {
         func list(_ i: Int) -> UUID? { ids.indices.contains(i) ? store.space(ids[i])?.favoritesContainerID : nil }
         let shared = moving && list(left) != nil && list(left) == list(left + 1)
         for (i, id) in ids.enumerated() {
-            guard let column = columns[id] as? SpaceColumnView else { continue }
+            guard let column = columns[id] else { continue }
             guard shared, i == left || i == left + 1 else { column.holdFavorites(shift: 0, shown: true); continue }
             let dx = column.frame.minX + strip.frame.minX
             column.holdFavorites(shift: -dx, shown: i == Int(shown.rounded()))
         }
     }
 
-    /// A settle from the page beside `index` that shows the same favorites: only the landing page's copy shows, and
-    /// it runs the strip's spring backwards, so on screen the tiles stay still (#154).
+    var debugSharedFavoriteTint: String {
+        let fills = tintedFavorites.compactMap { columns[$0]?.debugFavoriteSwipeFill }.sorted()
+        return fills.isEmpty ? "rest" : fills.joined(separator: ",")
+    }
+
+    /// Both copies of a shared list use the same tint, so the handoff between them doesn't change the fill.
+    func followSharedFavoriteTint(from: Space, to: Space, palette: SpacePalette, target: SpacePalette,
+                                  progress: Double, settleVelocity: Double?) {
+        let moving = progress > 0 && from.id != to.id && from.favoritesContainerID == to.favoritesContainerID
+        let next: Set<UUID> = moving ? [from.id, to.id] : []
+        for id in tintedFavorites.subtracting(next) {
+            let landing = id == from.id
+            columns[id]?.setFavoriteSwipeTint(nil, settlingTo: landing ? palette : nil,
+                                              velocity: landing ? settleVelocity : nil)
+        }
+        tintedFavorites = next
+        if moving {
+            let tint = FavoriteSwipeTint(from: palette, to: target, progress: progress)
+            for id in next { columns[id]?.setFavoriteSwipeTint(tint) }
+        }
+    }
+
+    /// A settle onto `index` across pages that all show its favorites (the one beside it, or every page a jump past the
+    /// next space crosses, #1488): only the landing page's copy shows, and it runs the strip's spring backwards, so on
+    /// screen the tiles stay still (#154).
     private func holdFavoritesStill(index: Int, from x: CGFloat, spring: CASpringAnimation) -> Bool {
         let ids = store.pagedSpaces(window: ui.windowID).map(\.id)
-        let beside = x > 0 ? index - 1 : index + 1
-        guard ids.indices.contains(index), ids.indices.contains(beside),
-              let list = store.space(ids[index])?.favoritesContainerID,
-              list == store.space(ids[beside])?.favoritesContainerID,
-              let landing = columns[ids[index]] as? SpaceColumnView,
-              let other = columns[ids[beside]] as? SpaceColumnView else { return false }
-        other.holdFavorites(shift: 0, shown: false)
+        guard placedWidth > 0, ids.indices.contains(index),
+              let crossed = SpaceSettleFavorites.held(from: Double(CGFloat(index) - x / placedWidth), to: index,
+                                                      lists: ids.map { store.space($0)?.favoritesContainerID }),
+              let landing = columns[ids[index]] else { return false }
+        for i in crossed where i != index { columns[ids[i]]?.holdFavorites(shift: 0, shown: false) }
         landing.holdFavorites(shift: 0, shown: true)
         landing.holdFavoritesStill(against: spring, from: x)
         return true
     }
 
-    private func column(for id: UUID) -> NSView {
+    private func column(for id: UUID) -> SpaceColumnView {
         if let c = columns[id] { return c }
         let host = SpaceColumnView(spaceID: id, store: store, ui: ui, actions: actions, favicons: favicons)
         columns[id] = host
@@ -185,22 +223,26 @@ final class SpacePagerView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         strip.setFrameSize(NSSize(width: CGFloat(max(1, ids.count)) * width, height: height))
+        // Prepare the destination, its swipe neighbors, and both edges of the page currently
+        // on screen. A second jump can reverse the spring before the first one lands.
+        let index = ids.firstIndex(of: store.focusedSpaceID(window: ui.windowID)) ?? 0
+        let shown = presentedPage
+        let origin = shown ?? CGFloat(index)
+        let glassPages = min(index - 1, Int(floor(origin)))...max(index + 1, Int(ceil(origin)))
         for (i, id) in ids.enumerated() {
             let f = NSRect(x: CGFloat(i) * width, y: 0, width: width, height: height)
             let c = column(for: id)
+            c.prepareControlGlass(glassPages.contains(i))
             if c.frame != f { c.frame = f }
         }
         CATransaction.commit()
-        placeStrip()
+        placeStrip(at: index, from: shown)
     }
 
     /// The strip where the space shown and the swipe put it: under the fingers, settling onto a page the space
     /// changed to, or at rest.
-    private func placeStrip() {
+    private func placeStrip(at index: Int, from shown: CGFloat?) {
         let width = bounds.width
-        let index = store.pagedSpaces(window: ui.windowID).map(\.id).firstIndex(of: store.focusedSpaceID(window: ui.windowID)) ?? 0
-        // Where the strip shows now, in pages (mid-settle too).
-        let shown = placedWidth > 0 ? -(strip.frame.minX + settleOffset) / placedWidth : nil
         let swipe = ui.spaceSwipe
         let moved = index != placedIndex || placedSwipe != 0
         placedIndex = index
@@ -260,14 +302,21 @@ final class SpacePagerView: NSView {
         // Tiles both pages share stand where they were, however far the strip has gone (#154).
         let ids = store.pagedSpaces(window: ui.windowID).map(\.id)
         if settling.heldFavorites, ids.indices.contains(settling.index),
-           let landing = columns[ids[settling.index]] as? SpaceColumnView {
+           let landing = columns[ids[settling.index]] {
             let drift = abs(settleOffset + landing.favoritesHoldOffset)
             CraLog.note("space settle: the shared favorites stood \(Int(drift.rounded())) pt from their place, the strip \(Int(abs(settleOffset).rounded())) pt from its page")
+            // One copy on screen: a jump past the next space left the starting page's sliding out under it (#1488).
+            let x = strip.frame.minX + settleOffset
+            let copies = columns.values
+                .filter { $0.showsFavorites && $0.frame.minX + x + $0.favoritesHoldOffset < bounds.width
+                    && $0.frame.maxX + x + $0.favoritesHoldOffset > 0 }.count
+            CraLog.note("space settle: \(copies) of the shared favorites' copies showed")
         }
     }
 
     private func finishSettle() {
         let index = settling?.index ?? placedIndex
+        if let settling, abs(settling.x0) > placedWidth { needsLayout = true }
         stopSettle()
         place(index: index, offset: 0)
         holdSharedFavorites()
@@ -276,11 +325,13 @@ final class SpacePagerView: NSView {
             ui.endSpaceSettle(generation)
         }
         SpaceListView.refreshHover(for: ui)
+        // The Library's slide and a swipe move every row and button under a resting pointer (#1546).
+        PointerHover.sweep(window: window)
     }
 
     private func stopSettle() {
         if settling?.heldFavorites == true {
-            for case let column as SpaceColumnView in columns.values { column.endFavoritesHold() }
+            for column in columns.values { column.endFavoritesHold() }
         }
         settling = nil
         strip.layer?.removeAnimation(forKey: Self.settleKey)

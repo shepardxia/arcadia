@@ -84,8 +84,11 @@
 #   click page-top double       the same 5 pt into the focused page's top (#685)
 #   click page-top move         the pointer only moves there: off the sidebar wherever the hand left it, for a scenario
 #                               about what the pointer outside it does (#531)
+#   click screen-top move       the pointer only moves to the middle of the top edge of the key window's screen, where
+#                               macOS slides a full-screen window's title bar down (#1651)
 #   click toolbar-button <key>  a real click the same way on the focused page's toolbar button <key>, e.g. captureWindow (#1295)
 #   click sidebar-empty         a real click the same way on the docked sidebar's empty space, under its rows (#722)
+#   click sidebar-sliders       a real click the same way on the sidebar address field's Site Control Center button (#1514)
 #   click pane <n>              a real click the same way on the middle of the n-th split pane's page, from 1 (#1226)
 #   click pip                   a real click the same way on the Picture in Picture window, clear of its buttons (#1411)
 #   click row <id> [move]       a real click the same way on the middle of the sidebar row (or favorite) for that item; with `move`
@@ -110,6 +113,9 @@
 #                               and a copy of it one version on takes its place; with `chrome`, that copy's engine
 #                               is on another Chrome too (Versions/<chrome> moved), so new pages can't start (the
 #                               recorder's "launch failed" then counts as no crash)
+#   info-plist-unreadable      Cra's Info.plist can't be read by the account running it (mode 000), as for an app copied
+#                               in by another account without read access for this one: macOS then can't name the app
+#                               (no bundle identifier). The scenario runs its own copy of the app, as replace-app does
 #   ends-a-page                the scenario ends a page's process itself (Task Manager's End task, #855): a renderer
 #                               the recorder saw "killed" then counts as no crash
 #   requires screen            takes over the screen (CRA_SCENARIO_SCREEN=1); cra://debug?activate=1 there also brings the
@@ -120,7 +126,8 @@
 #   requires alone <why>       runs by itself after the others in `all`, never beside them (runs_in_lane)
 #   port <n>                   serve ${PAGE} on a fixed port (snapshots show the address)
 # The fixture server answers an address with ?delay=<s> (or &delay=<s>) that many seconds late, and /auth with an
-# HTTP sign-in (401 Basic) until the browser sends a user name and password, and /redirect?to=<path> with a 302 there.
+# HTTP sign-in (401 Basic) until the browser sends a user name and password, and /redirect?to=<path> with a 302 there,
+# and /fresh with a page titled "fresh <n>", n the times the server has answered it, that a browser must ask about again.
 # ${FIXTURES}, ${ORIGIN} (that server's http://127.0.0.1:<port>, which also answers a POST with 204,
 # logs it to server.log and keeps its body in posts/), ${PAGE} (Tests/Fixtures/Pages/page.html from a local server, so it has a host
 # for developer mode and tab sleep), ${WEBKIT} (that server as http://localhost:<port>, a host the
@@ -135,7 +142,8 @@
 # (Tests/Fixtures/TabsQueryExtension) and ${CAPTURE_EXTENSION_ID} (Tests/Fixtures/CaptureExtension) and
 # ${POPUP_CONTEXT_EXTENSION_ID} (Tests/Fixtures/PopupContextExtension) and ${COMMANDS_EXTENSION_ID}
 # (Tests/Fixtures/CommandsExtension) and ${POPUP_ALERT_EXTENSION_ID} (Tests/Fixtures/PopupAlertExtension) and
-# ${UNLOCK_POPUP_EXTENSION_ID} (Tests/Fixtures/UnlockPopupExtension) and ${POPUP_LAYOUT_EXTENSION_ID}
+# ${UNLOCK_POPUP_EXTENSION_ID} (Tests/Fixtures/UnlockPopupExtension) and ${SLOW_POPUP_EXTENSION_ID}
+# (Tests/Fixtures/SlowPopupExtension) and ${POPUP_LAYOUT_EXTENSION_ID}
 # (Tests/Fixtures/PopupLayoutExtension) expand,
 # and ${STALL}, an address on 127.0.0.1 that takes connections and never answers (a download
 # that never ends), and ${TRICKLE}, one that answers with a 10 MB file to save, sends the first
@@ -164,6 +172,7 @@ POPUP_LAYOUT_EXTENSION_ID="$(cat "$FIXTURES/PopupLayoutExtension/ID")"
 COMMANDS_EXTENSION_ID="$(cat "$FIXTURES/CommandsExtension/ID")"
 POPUP_ALERT_EXTENSION_ID="$(cat "$FIXTURES/PopupAlertExtension/ID")"
 UNLOCK_POPUP_EXTENSION_ID="$(cat "$FIXTURES/UnlockPopupExtension/ID")"
+SLOW_POPUP_EXTENSION_ID="$(cat "$FIXTURES/SlowPopupExtension/ID")"
 
 if [ "${1:-}" = "all" ]; then
   # CRA_SCENARIO_SHARD=k/n runs every n-th scenario from the k-th (1-based), so n jobs share the list: one job
@@ -220,9 +229,10 @@ if [ "${1:-}" = "all" ]; then
 fi
 
 # web-features: every scenario Tests/web-features.tsv names (docs/web-features.md), what scripts/release.sh runs on
-# a release's build. Those that run without the screen go CRA_LANES at a time (default 6; most of a scenario is waiting,
-# so 3 lanes took 552 s and 6 about half), at most three of them starting at once (CRA_LAUNCH_SLOTS), the screen ones
-# one by one after them (CRA_SCENARIO_SCREEN=1). build/scenarios/web-features.txt says how it went, with the engine.
+# a release's build. Those that may run beside others (runs_in_lane) go CRA_LANES at a time (default 6; most of a
+# scenario is waiting, so 3 lanes took 552 s and 6 about half), at most three of them starting at once
+# (CRA_LAUNCH_SLOTS); the screen ones (CRA_SCENARIO_SCREEN=1) and those that require alone, a fixed port or a snapshot
+# one by one after them, as in `all`. build/scenarios/web-features.txt says how it went, with the engine.
 if [ "${1:-}" = "web-features" ]; then
   names=$(python3 -I scripts/web-features.py --scenarios) || exit 2
   mkdir -p build/scenarios
@@ -230,7 +240,7 @@ if [ "${1:-}" = "web-features" ]; then
   RESULTS="$(mktemp /tmp/cra-web-features.XXXXXX)"
   quiet=() screen=()
   for n in $names; do
-    if grep -q '^requires screen' "Tests/Scenarios/$n.scenario"; then screen+=("$n"); else quiet+=("$n"); fi
+    if runs_in_lane "Tests/Scenarios/$n.scenario"; then quiet+=("$n"); else screen+=("$n"); fi
   done
   run_one() { "$1" "$2" > "build/scenarios/$2.out" 2>&1; echo "$2 $?" >> "$3"; }
   export -f run_one
@@ -326,12 +336,14 @@ fi
 
 OUT="$ROOT/build/scenarios/$NAME${CRA_FLAGS:+-${CRA_FLAGS//[^a-z]/}}"
 rm -rf "$OUT" && mkdir -p "$OUT"
-# replace-app replaces the app it runs, so that is a copy of the build.
-if grep -q '^replace-app' "$FILE"; then
+# replace-app replaces the app it runs and info-plist-unreadable changes it, so that is a copy of the build.
+if grep -qE '^(replace-app|info-plist-unreadable)' "$FILE"; then
   if ! mkdir -p "$OUT/app" || ! cp -c -R "$APP" "$OUT/app/Cra.app"; then
     echo "No copy of $APP"; exit 2
   fi
   APP="$OUT/app/Cra.app"; EXE="$APP/Contents/MacOS/$(basename "$EXE")"
+  # Made readable again by cleanup, so the copy can be looked at after the run.
+  grep -q '^info-plist-unreadable$' "$FILE" && chmod 000 "$APP/Contents/Info.plist"
 fi
 # The physical path: /tmp is a link to /private/tmp, and CEF takes a profile's folder for one
 # outside root_cache_path through it (in-memory storage instead), so spaces on a profile need it.
@@ -355,6 +367,11 @@ mkdir -p "$DATA/home/Downloads"
 app_env=(env CRA_TEST_DOWNLOADS_DIR="$DATA/home/Downloads")
 while read -r _ seed json; do echo "$json" > "$DATA/$seed"; done < <(grep '^seed ' "$FILE")
 while read -r _ kv; do app_env+=("$kv"); done < <(grep '^env ' "$FILE")
+# Hover follows a resting pointer (#1546), so wherever the real one rests on this Mac would hover the copy's toolbar
+# into a snapshot. A scenario that never moves it (no click or drag) gives the copy none; hoverPointer= still places one.
+# One that takes the screen (requires screen) drives the real pointer and keys by its own hooks (dividerCursor=, space
+# previous) and keeps it: ignoring it dropped split-divider-cursor's mouse events (hover=arrow, #1417).
+grep -qE '^(click|drag|requires screen)( |$)' "$FILE" || app_env+=(CRA_TEST_IGNORE_POINTER=1)
 if grep -q '^home$' "$FILE"; then
   app_env+=(CFFIXED_USER_HOME="$DATA/home")
 fi
@@ -427,6 +444,36 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             body = f"<title>signed in as {html.escape(user)}</title>ok".encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        # /picture: a picture host as Reddit's preview.redd.it is (#1545): asked with the page it was clicked on as the
+        # referrer, the picture; asked with none (an address loaded afresh), a redirect to the comment it's in.
+        if self.path.startswith("/picture"):
+            ref = self.headers.get("Referer", "")
+            print(f"picture: referred by {ref}" if ref else "picture: no referrer", flush=True)
+            if not ref:
+                self.send_response(302)
+                self.send_header("Location", "/page.html?n=comment-page")
+                self.end_headers()
+                return
+            body = b"<title>the picture</title><img alt=picture>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        # /fresh: a page that changes on the server, as an inbox does, that browsers keep but must ask about again
+        # (no-cache): titled with how many times the server has answered it, so a scenario sees whether a page
+        # came from the server or from the cache; tall enough to scroll.
+        if self.path.startswith("/fresh"):
+            Handler.fresh = getattr(Handler, "fresh", 0) + 1
+            body = f"<title>fresh {Handler.fresh}</title>answer {Handler.fresh}<div style=height:5000px></div>".encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Cache-Control", "no-cache")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -556,7 +603,7 @@ WS_SERVER=$!
 disown "$WS_SERVER"
 for _ in $(seq 1 250); do WS_PORT=$(head -1 "$OUT/ws.log"); [ -n "$WS_PORT" ] && break; sleep 0.02; done
 WS="ws://127.0.0.1:${WS_PORT:?WebSocket server did not start}"
-expand() { local s="$1"; s="${s//\$\{FIXTURES\}/$FIXTURES}"; s="${s//\$\{ORIGIN\}/$ORIGIN}"; s="${s//\$\{PAGE\}/$PAGE}"; s="${s//\$\{WEBKIT\}/$WEBKIT}"; s="${s//\$\{MUSIC\}/$MUSIC}"; s="${s//\$\{WATCHED\}/$WATCHED}"; s="${s//\$\{LOCALNET\}/$LOCALNET}"; s="${s//\$\{IDN\}/$IDN}"; s="${s//\$\{IDN_UNICODE\}/$IDN_UNICODE}"; s="${s//\$\{STALL\}/$STALL}"; s="${s//\$\{TRICKLE\}/$TRICKLE}"; s="${s//\$\{WS\}/$WS}"; s="${s//\$\{COVER\}/${COVER:-}}"; s="${s//\$\{EXTENSION_ID\}/$EXTENSION_ID}"; s="${s//\$\{SIDE_PANEL_EXTENSION_ID\}/$SIDE_PANEL_EXTENSION_ID}"; s="${s//\$\{SIDE_PANEL_TABS_EXTENSION_ID\}/$SIDE_PANEL_TABS_EXTENSION_ID}"; s="${s//\$\{DOWNLOAD_EXTENSION_ID\}/$DOWNLOAD_EXTENSION_ID}"; s="${s//\$\{WEB_STORE_COPY_ID\}/$WEB_STORE_COPY_ID}"; s="${s//\$\{STORE_COPY_EXTENSION_ID\}/$STORE_COPY_EXTENSION_ID}"; s="${s//\$\{TABS_CREATE_EXTENSION_ID\}/$TABS_CREATE_EXTENSION_ID}"; s="${s//\$\{TABS_QUERY_EXTENSION_ID\}/$TABS_QUERY_EXTENSION_ID}"; s="${s//\$\{CAPTURE_EXTENSION_ID\}/$CAPTURE_EXTENSION_ID}"; s="${s//\$\{POPUP_CONTEXT_EXTENSION_ID\}/$POPUP_CONTEXT_EXTENSION_ID}"; s="${s//\$\{COMMANDS_EXTENSION_ID\}/$COMMANDS_EXTENSION_ID}"; s="${s//\$\{POPUP_ALERT_EXTENSION_ID\}/$POPUP_ALERT_EXTENSION_ID}"; s="${s//\$\{UNLOCK_POPUP_EXTENSION_ID\}/$UNLOCK_POPUP_EXTENSION_ID}"; s="${s//\$\{POPUP_LAYOUT_EXTENSION_ID\}/$POPUP_LAYOUT_EXTENSION_ID}"; printf '%s' "$s"; }
+expand() { local s="$1"; s="${s//\$\{FIXTURES\}/$FIXTURES}"; s="${s//\$\{ORIGIN\}/$ORIGIN}"; s="${s//\$\{PAGE\}/$PAGE}"; s="${s//\$\{WEBKIT\}/$WEBKIT}"; s="${s//\$\{MUSIC\}/$MUSIC}"; s="${s//\$\{WATCHED\}/$WATCHED}"; s="${s//\$\{LOCALNET\}/$LOCALNET}"; s="${s//\$\{IDN\}/$IDN}"; s="${s//\$\{IDN_UNICODE\}/$IDN_UNICODE}"; s="${s//\$\{STALL\}/$STALL}"; s="${s//\$\{TRICKLE\}/$TRICKLE}"; s="${s//\$\{WS\}/$WS}"; s="${s//\$\{COVER\}/${COVER:-}}"; s="${s//\$\{EXTENSION_ID\}/$EXTENSION_ID}"; s="${s//\$\{SIDE_PANEL_EXTENSION_ID\}/$SIDE_PANEL_EXTENSION_ID}"; s="${s//\$\{SIDE_PANEL_TABS_EXTENSION_ID\}/$SIDE_PANEL_TABS_EXTENSION_ID}"; s="${s//\$\{DOWNLOAD_EXTENSION_ID\}/$DOWNLOAD_EXTENSION_ID}"; s="${s//\$\{WEB_STORE_COPY_ID\}/$WEB_STORE_COPY_ID}"; s="${s//\$\{STORE_COPY_EXTENSION_ID\}/$STORE_COPY_EXTENSION_ID}"; s="${s//\$\{TABS_CREATE_EXTENSION_ID\}/$TABS_CREATE_EXTENSION_ID}"; s="${s//\$\{TABS_QUERY_EXTENSION_ID\}/$TABS_QUERY_EXTENSION_ID}"; s="${s//\$\{CAPTURE_EXTENSION_ID\}/$CAPTURE_EXTENSION_ID}"; s="${s//\$\{POPUP_CONTEXT_EXTENSION_ID\}/$POPUP_CONTEXT_EXTENSION_ID}"; s="${s//\$\{COMMANDS_EXTENSION_ID\}/$COMMANDS_EXTENSION_ID}"; s="${s//\$\{POPUP_ALERT_EXTENSION_ID\}/$POPUP_ALERT_EXTENSION_ID}"; s="${s//\$\{UNLOCK_POPUP_EXTENSION_ID\}/$UNLOCK_POPUP_EXTENSION_ID}"; s="${s//\$\{SLOW_POPUP_EXTENSION_ID\}/$SLOW_POPUP_EXTENSION_ID}"; s="${s//\$\{POPUP_LAYOUT_EXTENSION_ID\}/$POPUP_LAYOUT_EXTENSION_ID}"; printf '%s' "$s"; }
 # AppKit asks "reopen windows?" after a test copy was killed, and that modal blocks every command;
 # Cra restores its own windows from windows.json, so AppKit's restoration is off.
 app_args=(-ApplePersistenceIgnoreState YES)
@@ -596,6 +643,7 @@ cleanup() {
   [ -n "${BYSTANDER:-}" ] && { kill "$BYSTANDER"; wait "$BYSTANDER"; } 2>/dev/null
   kill "$SERVER" "$STALLER" "$TRICKLER" "$WS_SERVER" 2>/dev/null
   cp "$DATA"/cra*.log "$OUT/" 2>/dev/null
+  [ -f "$OUT/app/Cra.app/Contents/Info.plist" ] && chmod 644 "$OUT/app/Cra.app/Contents/Info.plist"
   [ -n "${CRA_SCENARIO_DATA:-}" ] || rm -rf "$DATA"
 }
 trap cleanup EXIT
@@ -822,7 +870,9 @@ while IFS= read -r raw || [ -n "$raw" ]; do
         little-puzzle) ask="littlePuzzle=point"; mark="little puzzle point:" ;;
         toolbar-empty) ask="toolbarDoubleClick=point"; mark="toolbar empty point:" ;;
         page-top) ask="pageTop=point"; mark="page top point:" ;;
+        screen-top) ask="screenTop=point"; mark="screen top point:" ;;
         sidebar-empty) ask="sidebarEmpty=point"; mark="sidebar empty point:" ;;
+        sidebar-sliders) ask="sidebarSliders=point"; mark="sidebar sliders point:" ;;
         pane) ask="paneMiddle=${3:-}"; mark="pane middle point:" ;;
         row) ask="rowPoint=${3:-}"; mark="row point:" ;;
         pip) ask="pipPoint=1"; mark="pip point:" ;;
@@ -832,7 +882,7 @@ while IFS= read -r raw || [ -n "$raw" ]; do
         *) problem "click: unknown target ${2:-}"; continue ;;
       esac
       count=1; [ "${3:-}" = "double" ] && count=2
-      case "${2:-}" in row|member-card) [ "${4:-}" = "move" ] && count=0 ;; page-top) [ "${3:-}" = "move" ] && count=0 ;; esac
+      case "${2:-}" in row|member-card) [ "${4:-}" = "move" ] && count=0 ;; page-top|screen-top) [ "${3:-}" = "move" ] && count=0 ;; esac
       helper click click-build.log "$ROOT/scripts/hid-click/click.m" clang -fobjc-arc -framework AppKit
       [ -x "$OUT/click" ] || { problem "the click helper did not build (click-build.log)"; continue; }
       seen=$(cat "$DATA"/cra*.log 2>/dev/null | grep -c "$mark")
@@ -844,7 +894,7 @@ while IFS= read -r raw || [ -n "$raw" ]; do
         sleep 0.2
       done
       case "$xy" in
-        [0-9]*" "[0-9]*)
+        [0-9-]*" "[0-9-]*)
           read -r -a coordinates <<< "$xy"
           out=$("$OUT/click" "$PID" "${coordinates[@]}" "$count") || problem "click $2: $out"
           echo "  $out" ;;
@@ -938,7 +988,7 @@ while IFS= read -r raw || [ -n "$raw" ]; do
       fi
       rm -rf "$APP" && mv "$next" "$APP"
       echo "  Cra.app replaced by $version${2:+ on another Chrome}" ;;
-    fresh|requires|port|seed|env|arg|extension|profile|home|home-file|data-symlink|crash-report|hold-fds|ends-a-page) ;;
+    fresh|requires|port|seed|env|arg|extension|profile|home|home-file|data-symlink|crash-report|hold-fds|ends-a-page|info-plist-unreadable) ;;
     *) problem "unknown scenario line: $line" ;;
   esac
 done < "$FILE"

@@ -54,7 +54,7 @@ built release app with a test profile. Note anything that fails in the release's
   below the find and status bars.
 - **#24:** edge to edge, there is no margin and the card is square, with the sidebar shown and
   hidden.
-- **#464:** with Settings ▸ Tabs ▸ Sidebar on the right, the sidebar and its traffic lights sit on the
+- **#464:** with Settings ▸ Design ▸ Sidebar ▸ Sidebar on the right, the sidebar and its traffic lights sit on the
   right, ⌘S slides it out to the right and back, and dragging its left edge resizes it (snap and
   drag-to-hide too). Hidden, the right edge brings it out on Arc's spring with its shadow and the
   window's rounded corners clipping it; folder, pinned-tab and favorite previews open to its left.
@@ -93,6 +93,10 @@ built release app with a test profile. Note anything that fails in the release's
   page and a pink one: its top rests 5 pt below the screen's edge and its shadow touches it all round,
   with no strip of page colour above it. macOS 26 places the panels right without the fix, so
   FloatingSidebarTests (AppKit's own constraint) and `floating-sidebar-shadow` stand in; ask the reporter.
+- **#1672 (macOS 27 only):** two Cra windows with a see-through theme over a busy wallpaper, one key: under each the
+  shadow is a soft dark fade, as under the other apps' windows, never a light box with hard edges. On 27 the window keeps
+  the system's shadow (WindowShadow.drawsShadow); the `window-shadow-macos27` scenario checks which shadow it picks with
+  the macOS 27 way forced, this is how it looks. Ask the reporter.
 - **#1238 (macOS 27 only):** with a window in macOS full screen, ⇧⌘N, then close the new window with the close
   button in the title bar macOS slides down (and once with ⇧⌘W): it leaves full screen, closes, and Mission Control
   shows no black "Fullscreen" Space left behind. macOS 26's own close takes the Space, so FullScreenWindowCloseTests
@@ -120,7 +124,7 @@ built release app with a test profile. Note anything that fails in the release's
 
 ### Sidebar, tabs and the command bar
 
-- **Discussions #637:** with Settings ▸ Tabs ▸ Tab height at 28 pt and Text size at 11 and at 14, a busy sidebar (favorites,
+- **Discussions #637:** with Settings ▸ Design ▸ Sidebar ▸ Tab size at a height of 28 pt and text sizes of 11 and 14, a busy sidebar (favorites,
   pinned folders, a split, a tab playing sound, developer-mode rows with their host line) looks tidy: titles, favicons, the
   close button and the speaker are centred and not clipped, and dragging either slider changes every open window at once.
 - **#794:** with Japanese (Romaji) input on, the Kana key (or Karabiner's ⌘ tap that sends it) switches to Japanese and Eisu back,
@@ -503,6 +507,9 @@ built release app with a test profile. Note anything that fails in the release's
   `filter-node-text-trusted-types` pin the wiring; only real YouTube shows whether uBlock Origin's current rules still
   win. If next videos stall again, check that uBO's script ran: `ytcfg.data_.INNERTUBE_CONTEXT.client.userAgent` gains
   a "; channel" marker once a stall is detected, and YouTube's `if (window.ytcsi)…js_ld` script starts with uBO's code.
+- **#1595:** signed in to Google, open a site with "Sign in with Google" (FedCM, the box at the page's top right).
+  "Continue as <name>" is blue with white text while Cra is in front, and turns grey only with another app in front.
+  `host-paints-active` pins the hidden window painting as active; only Google's real IdP shows the brand colours.
 - **#111:** reset Cra's camera access (`tccutil reset Camera <bundle id>`), open Meet, click "Use
   microphone and camera" and Allow. One Cra prompt shows, then macOS's own dialog, and nothing
   crashes.
@@ -530,6 +537,9 @@ built release app with a test profile. Note anything that fails in the release's
     now on meet.google.com (or a Slack huddle's share screen) shows macOS's own picker, not Chrome's dialog of
     thumbnails, and asks for no permission; the window or screen picked is shared, and Stop sharing ends it.
     (`page-share-screen-native-picker` shares through Chromium's fake picker: macOS's own needs a human.)
+  - extension popup passkey (#1498): on the signed build, a password manager's popup (any that calls
+    navigator.credentials.get from its popup) stays up behind macOS's passkey prompt after "Sign in with a passkey";
+    if it closes, cra.log's "extension popup closed by focus:" or "closed by Chrome:" line says which window did it.
   - web feature: passkey with Touch ID. On webauthn.io, Register and then Authenticate each show the
     passkey sheet over the page and take Touch ID.
   - iCloud Keychain passkeys (web-browser.public-key-credential, Apple approved it 8 Dec 2026;

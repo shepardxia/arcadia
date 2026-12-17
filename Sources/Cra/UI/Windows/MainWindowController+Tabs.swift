@@ -23,6 +23,11 @@ extension MainWindowController {
         let action = SidebarClose.commandW(anyToday: ids.contains { !store.isPinned($0) })
         // The open tab goes last so closing it doesn't hop through tabs about to close.
         let open = selectedTabID
+        // One ⇧⌘T or ⌘Z then brings back all of them, each at its place, with the open one in front and all of them picked,
+        // as the ⌘W found them (ReopenClosedPicks).
+        if action == .archive {
+            store.keepClosedPicks(ids.flatMap { store.isPinned($0) ? store.paneTabIDs(for: $0) : [$0] }, front: open)
+        }
         for id in ids.filter({ $0 != open }) + ids.filter({ $0 == open }) {
             if action == .keep || !store.isPinned(id) {
                 closeTab(id, asking: true, commandW: true)
@@ -297,6 +302,11 @@ extension MainWindowController {
             // A pinned split closes as one: every pane unloads and goes back to its page.
             for p in store.closePinnedTab(id, wasOpen: wasSelected, window: windowID) {
                 for w in app.mainWindows { w.browsers.unload(p); w.dropPeeks(from: p) }
+                // Back on its pinned page, it loads from the server when clicked again, as in Arc (#1476).
+                if let home = store.item(p)?.tab?.url, PageHistoryStore.shared.load(p, profileDirectory: store.profileDirectoryName(item: p))?.goesWithPinnedClose(home: home) == true {
+                    PageHistoryStore.shared.forget(p)
+                    CraLog.note("close tab: pinned page's history dropped, it loads fresh when opened")
+                }
             }
             // Arc goes back to the tab shown before this one if its page is still loaded, and
             // otherwise shows nothing (CloseSuccessor). The panes were just unloaded, so they
@@ -333,6 +343,36 @@ extension MainWindowController {
         let pages = store.tabs(under: id).map(\.id).filter { app.runtime(for: $0) != nil }
         if askPagesBeforeClosing(pages, then: { $0.store.deleteFolder(id, closing: closing) }) { return }
         store.deleteFolder(id, closing: closing)
+    }
+
+    func clearToday(_ spaceID: UUID? = nil, fromSidebar: Bool = false) {
+        let sid = spaceID ?? focusedSpaceID
+        let tabs = store.todayClearing(sid, playing: sidebarUI.audibleTabIDs, windowID: windowID)
+        guard !tabs.isEmpty else { return }
+        // The last press can now close the page on screen. Give it the same "Leave site?"
+        // protection as the tab's own close button, without changing bulk Clear.
+        // On a Spaces card that space's own tab, the one it shows, though another space is in front (#1612).
+        if tabs.count == 1, let last = tabs.first, last == store.selectedTabID(in: sid, window: windowID),
+           askPagesBeforeClosing([last], then: { window in
+               guard window.store.todayClearing(sid, playing: window.sidebarUI.audibleTabIDs, windowID: window.windowID) == [last] else { return }
+               window.store.clearToday(sid, playing: window.sidebarUI.audibleTabIDs, windowID: window.windowID)
+               if fromSidebar { window.focusChromeAfterSidebarClear() }
+           }) { return }
+        store.clearToday(sid, playing: sidebarUI.audibleTabIDs, windowID: windowID)
+        if fromSidebar { focusChromeAfterSidebarClear() }
+    }
+
+    /// The click was on browser UI, so the page must not get the next ⌘Z just because
+    /// Clear left it visible. A normal click back in the page gives it its keys again.
+    private func focusChromeAfterSidebarClear() {
+        guard let window else { return }
+        // Clear can reveal a different page (such as the last-used pinned tab). Lay
+        // that page out now without giving it focus, before the store observer does it.
+        if selectedTabID != browsers.visibleTabID { refresh(focusPageOnSelectionChange: false) }
+        embedFocusTab = nil
+        // The floating sidebar need not take key, and the renderer can be in a child window.
+        if window.isVisible, NSApp.isActive, !window.isKeyWindow { window.makeKey() }
+        window.makeFirstResponder(nil)
     }
 
     /// The row's ✕ on a tab it archives (#944): its page is asked first, as for ⌘W.
@@ -652,6 +692,11 @@ extension MainWindowController {
     /// second ⌃Space slides it back, as in Arc 1.175 (#1094; it used to dock, and the page reflowed).
     func revealSelectedTab() {
         guard let id = selectedTabID else { return }
+        if !sidebarVisible, let floating = floatingSidebar, floating.isShown,
+           FloatingSidebarKeepOut.revealPressSlidesBack(revealOut: floatingOpenedByKey) {
+            floating.hide(animated: true)
+            return
+        }
         store.revealInSidebar(store.splitContaining(id)?.id ?? id, window: windowID)
         if sidebarUI.libraryPage != nil { closeLibrary() }
         if !sidebarVisible {
@@ -719,7 +764,7 @@ extension MainWindowController {
         // clearable Today row: AppKit checks every row on each menu check, at any sidebar size.
         let count = store.visibleTabCount(in: focusedSpaceID, upTo: 2, window: windowID, including: selectedTabID)
         return TabsMenu.Facts(selection: selection, tabs: count,
-                              clearableToday: store.todayHasClearable(focusedSpaceID, playing: sidebarUI.audibleTabIDs),
+                              clearableToday: store.todayHasClearable(playing: sidebarUI.audibleTabIDs, windowID: windowID),
                               resettablePinned: !pinnedTabsAway.isEmpty,
                               window: isBlank ? .blank : isIncognito ? .incognito : .normal,
                               littleWindowInFront: littleWindowInFront, makingSpace: sidebarUI.spaceCreation != nil,
@@ -747,28 +792,38 @@ extension MainWindowController {
 
     // MARK: Tab switcher
 
-    /// ⌃Tab / ⌃⇧Tab: Arc's switcher over the space's recent tabs. ⌃⌥Tab (`allSpaces`, #467, not
-    /// in Arc): the same cards over every space's, each naming its space.
-    func cycleRecentTabs(_ delta: Int, event: NSEvent?, allSpaces: Bool = false) {
-        if tabSwitcher.isOpen {
-            tabSwitcher.move(delta)
-            return
-        }
+    /// ⌃Tab / ⌃⇧Tab: Arc's switcher over recent tabs, every space's as in Arc 1.177 (`allSpaces`, #1526), or the
+    /// space's own with "⌃Tab stays in the current Space". ⌃⌥Tab (#467, not in Arc): every space's, each card naming
+    /// its space (`labelsSpaces`); Arc's ⌃Tab cards show the page alone.
+    func cycleRecentTabs(_ delta: Int, event: NSEvent?, allSpaces: Bool = false, labelsSpaces: Bool? = nil) {
         let theme = focusedSpace.theme
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        tabSwitcher.isDark = dark
-        tabSwitcher.highlight = theme.switcherHighlight(dark: dark)
-        tabSwitcher.palette = theme.palette
-        tabSwitcher.cycle(delta, current: selectedTabID, event: event) { tabSwitcherItems(allSpaces: allSpaces) }
+        if !tabSwitcher.isOpen {
+            tabSwitcher.isDark = dark
+            tabSwitcher.highlight = theme.switcherHighlight(dark: dark)
+            tabSwitcher.palette = theme.palette
+        }
+        tabSwitcher.cycle(delta, current: selectedTabID, event: event) {
+            tabSwitcherItems(allSpaces: allSpaces, labelsSpaces: labelsSpaces ?? allSpaces)
+        }
+        // The pages on screen are the freshest thumbnails there are: retake them for their card
+        // (every pane of a split on screen).
+        guard tabSwitcher.isOpen else { return }
+        for current in browsers.visibleTabIDs {
+            browsers.captureSnapshot(current) { [weak self] in
+                guard let self else { return }
+                self.tabSwitcher.updateSnapshot(current, self.app.runtime(for: current)?.snapshot?.switcher)
+            }
+        }
     }
 
-    func tabSwitcherItems(allSpaces: Bool) -> [TabSwitcher.Item] {
+    func tabSwitcherItems(allSpaces: Bool, labelsSpaces: Bool? = nil) -> [TabSwitcher.Item] {
         openRecentCards(limit: TabSwitcherMetrics.maxItems, allSpaces: allSpaces).compactMap { card in
             let id = card.opens
             guard let it = store.item(id), let tab = it.tab else { return nil }
-            let space = allSpaces ? store.spaceID(ofItem: id, window: windowID).flatMap(store.space) : nil
+            let space = (labelsSpaces ?? allSpaces) ? store.spaceID(ofItem: id, window: windowID).flatMap(store.space) : nil
             var item = TabSwitcher.Item(id: id, title: it.displayTitle, iconKey: tab.iconKey, snapshot: app.runtime(for: id)?.snapshot?.switcher,
-                                        space: space.map { TabSwitcher.SpaceLabel(id: $0.id, title: $0.title, icon: SpaceMenuIcon.image(for: $0)) })
+                                        space: space.map { TabSwitcher.SpaceLabel(title: $0.title, icon: SpaceMenuIcon.image(for: $0)) })
             if card.isSplit {
                 let split = store.item(card.id)?.split
                 item.arrangement = split?.arrangement

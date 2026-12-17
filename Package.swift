@@ -37,7 +37,7 @@ let engineTargets: [Target] = chromiumEngine ? [
         name: "CraCEF",
         path: "Sources/CraCEF",
         exclude: ["CraCEF.mm", "CraContentBlocker.h"],
-        sources: ["ChromiumEngine.m", "ChildWindowAttach.m"],
+        sources: ["ChromiumEngine.m", "ChildWindowAttach.m", "ExceptionDiagnostics.m"],
         publicHeadersPath: "include",
         linkerSettings: [
             .unsafeFlags(["-F", engineFrameworks, "-Xlinker", "-weak_framework", "-Xlinker", "Cra Framework"]),
@@ -54,7 +54,7 @@ let engineTargets: [Target] = chromiumEngine ? [
         cxxSettings: [.unsafeFlags(cefCXXFlags + ["-fobjc-arc"])],
         linkerSettings: [
             // Cra links the framework at launch, like the helpers (Sources/CraHelper/main.cc).
-            .unsafeFlags(cefLinkerFlags + ["-F", "\(cefRoot)/Release", "-Xlinker", "-needed_framework",
+            .unsafeFlags(cefLinkerFlags + ["-F", "\(cefRoot)/Release", "-Xlinker", "-weak_framework",
                                            "-Xlinker", "Chromium Embedded Framework"]),
             .linkedLibrary("cef_dll_wrapper"),
             .linkedFramework("AppKit"),

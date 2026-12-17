@@ -29,6 +29,22 @@ struct ToolbarCompositionTests {
         #expect(ToolbarComposition.navigationGlyphWeight == .medium)
     }
 
+    /// The sidebar toggle is medium, as heavy as the ← → ↻ beside it, in the bar and in the sidebar's header: regular
+    /// read lighter and smaller than Arc's toggle (#1597, Victor's choice on 13 Dec 2026 over #1400's regular).
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1597"))
+    func theSidebarToggleTakesTheArrowsWeight() {
+        #expect(ToolbarComposition.toggleGlyphWeight == .medium)
+        #expect(ToolbarComposition.toggleGlyphWeight == ToolbarComposition.navigationGlyphWeight)
+    }
+
+    /// The sidebar's address pill: Copy URL, Reader and Extensions take the navigation's medium, where they were regular
+    /// and read thinner than the ← → ↻ beside them (PR #1475, after #1400 made the navigation medium).
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1400"))
+    func theAddressPillsButtonsTakeTheNavigationsWeight() {
+        #expect(ToolbarComposition.urlPillGlyphWeight == .medium)
+        #expect(ToolbarComposition.urlPillGlyphWeight == ToolbarComposition.navigationGlyphWeight)
+    }
+
     typealias T = ToolbarComposition
 
     private func bar(_ kind: T.Kind, split: Bool = false, sidebar: Bool = false, focused: Bool = true, hovered: Bool = false,
@@ -224,7 +240,7 @@ struct ToolbarReaderTests {
         on.showReaderButton = true
         #expect(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(on)).showReaderButton)
         #expect(UsageStats.reportedSettings.contains("showReaderButton"))
-        #expect(SettingsIndex.entries.contains { $0.title == "Show the Reader button" && $0.tab == .general })
+        #expect(SettingsIndex.entries.contains { $0.title == "Show the Reader button" && $0.page == .addressBar })
     }
 
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/1202"))

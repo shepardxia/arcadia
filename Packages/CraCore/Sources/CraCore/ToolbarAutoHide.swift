@@ -9,20 +9,36 @@ import Foundation
 /// Points are in AppKit's coordinates (y grows upward), so a card's top edge is its `maxY`.
 public enum ToolbarAutoHide {
     /// How far into the page's top the strip that brings the toolbar out reaches. The margin above
-    /// the card counts as well, so only an edge-to-edge page has to be hit this precisely.
+    /// the card counts as well, so only an edge-to-edge page has to be hit this precisely. "Show the
+    /// toolbar without waiting" keeps this same edge and skips only the pause.
     public static let revealInside: CGFloat = 6
     /// How far above the window the strip reaches, for a pointer thrown past the top edge.
     public static let revealOutside: CGFloat = 4
+    /// How far above the window a toolbar that is out stays out: the pointer may overshoot the top
+    /// edge and come back to the bar. DiaTweaks' "Show Toolbar on Hover" keeps its bar for 24 pt
+    /// past the window's top edge (Hover.m, `pointerAbovePage`), and that is what this copies. The
+    /// strip that brings a hidden bar out keeps its 4 pt, so brushing the edge still reveals nothing
+    /// by accident.
+    public static let leaveOutside: CGFloat = 24
     /// How far under the toolbar the pointer may drift before the toolbar is let go.
     public static let leaveSlack: CGFloat = 16
     /// How long the pointer rests in the strip before the toolbar comes out: a pointer on its way
     /// to the top of a page, or passing over the edge, brings nothing out.
     public static let revealDwell: TimeInterval = 0.1
+    /// The pointer waits this long in the strip before the toolbar comes out. The sidebar's
+    /// "Show the hidden sidebar without waiting" has a twin for the toolbar (#1229's pattern).
+    public static func revealWait(atOnce: Bool) -> TimeInterval { atOnce ? 0 : revealDwell }
     /// How long after the pointer left before the toolbar goes, so a hand that slips off the bar
     /// and comes back keeps it.
     public static let hideDelay: TimeInterval = 0.35
+    /// With "show the toolbar without waiting" the bar goes the moment the pointer leaves its keep
+    /// zone: no grace period, but the 80 ms slide still plays on the way out.
+    public static func hideDelay(atOnce: Bool) -> TimeInterval { atOnce ? 0 : hideDelay }
     public static let revealDuration: TimeInterval = 0.16
     public static let hideDuration: TimeInterval = 0.12
+    /// With "show the toolbar without waiting" the slide still happens, just quickly, in both directions.
+    public static func revealDuration(atOnce: Bool) -> TimeInterval { atOnce ? 0.06 : revealDuration }
+    public static func hideDuration(atOnce: Bool) -> TimeInterval { atOnce ? 0.08 : hideDuration }
 
     /// Whether the toolbar floats over the page instead of sitting above it. Only the toolbar of a
     /// page shown alone does: a split's panes keep their bars, since those say which pane is which,
@@ -68,7 +84,7 @@ public enum ToolbarAutoHide {
     /// Where the pointer keeps a toolbar that is out: on the bar, a little under it, and above it.
     public static func inKeepZone(_ point: CGPoint, card: CGRect, container: CGRect, barHeight: CGFloat) -> Bool {
         point.x >= card.minX && point.x <= card.maxX
-            && point.y >= card.maxY - barHeight - leaveSlack && point.y <= container.maxY + revealOutside
+            && point.y >= card.maxY - barHeight - leaveSlack && point.y <= container.maxY + leaveOutside
     }
 
     /// How far from the bar's bottom edge the top of something that hangs from it may be: Cra's
@@ -110,12 +126,18 @@ public enum ToolbarAutoHide {
 
 /// Whether the floating toolbar is out, from pointer samples, keyboard focus and the clock.
 ///
-/// The pointer has to rest in the strip for `revealDwell` before the toolbar comes out, and has to
-/// be away for `hideDelay` before it goes. A resting pointer sends no samples, so each sample
+/// The pointer has to rest in the strip for `revealWait` before the toolbar comes out, and has to
+/// be away for `hideDelay` (0 with "show the toolbar without waiting") before it goes. A resting
+/// pointer sends no samples, so each sample
 /// returns when to look again; `tick(at:)` is that look. Keyboard focus on one of the bar's
 /// buttons brings it out too, and keeps it out until the focus leaves (`focus(_:at:)`).
 public struct ToolbarAutoHideTracker: Equatable, Sendable {
     public private(set) var shown = false
+    /// How long the pointer rests in the strip before the bar comes out (`ToolbarAutoHide.revealWait`).
+    public var revealWait: TimeInterval = ToolbarAutoHide.revealDwell
+    /// How long the pointer stays away before the bar goes (`ToolbarAutoHide.hideDelay`, or 0 with
+    /// "show the toolbar without waiting").
+    public var hideDelay: TimeInterval = ToolbarAutoHide.hideDelay
     /// One of the bar's buttons has the keyboard focus.
     public private(set) var focused = false
     private var last: ToolbarAutoHide.Pointer = .away
@@ -139,6 +161,17 @@ public struct ToolbarAutoHideTracker: Equatable, Sendable {
     @discardableResult
     public mutating func tick(held: Bool? = nil, at now: TimeInterval) -> TimeInterval? {
         if let held { self.held = held }
+        return step(at: now)
+    }
+
+    /// A sample as if the pointer just got there: a wait in the strip starts at `now`, not when the
+    /// pointer first entered. Scenarios use it to ask what one fresh sample at a point does.
+    @discardableResult
+    public mutating func arrive(_ pointer: ToolbarAutoHide.Pointer, held: Bool = false, at now: TimeInterval) -> TimeInterval? {
+        last = pointer
+        self.held = held
+        stripSince = nil
+        awaySince = nil
         return step(at: now)
     }
 
@@ -169,7 +202,12 @@ public struct ToolbarAutoHideTracker: Equatable, Sendable {
     /// Hidden now: the toolbar stopped floating, or another tab took the card. The focus is forgotten
     /// too; whoever still sees it on the bar says so again.
     public mutating func reset() {
+        // Both waits are the setting's, not the pointer's: they stay for when the bar floats again.
+        let wait = revealWait
+        let delay = hideDelay
         self = ToolbarAutoHideTracker()
+        revealWait = wait
+        hideDelay = delay
     }
 
     private mutating func step(at now: TimeInterval) -> TimeInterval? {
@@ -179,7 +217,7 @@ public struct ToolbarAutoHideTracker: Equatable, Sendable {
             let start = awaySince ?? now
             awaySince = start
             // Compared with the time handed back, so the look asked for is never a hair too early.
-            let due = start + ToolbarAutoHide.hideDelay
+            let due = start + hideDelay
             guard now >= due else { return due }
             shown = false
             awaySince = nil
@@ -189,7 +227,7 @@ public struct ToolbarAutoHideTracker: Equatable, Sendable {
         guard last == .strip else { stripSince = nil; return nil }
         let start = stripSince ?? now
         stripSince = start
-        let due = start + ToolbarAutoHide.revealDwell
+        let due = start + revealWait
         guard now >= due else { return due }
         shown = true
         stripSince = nil

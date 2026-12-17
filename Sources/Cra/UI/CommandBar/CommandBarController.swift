@@ -124,6 +124,11 @@ final class CommandBarController {
     /// View's empty pane goes with a dismissed bar (EmptyPaneBar, #1226).
     private(set) var closing: EmptyPaneBar.Closing = .dismissed
 
+    /// Open on the home page: it lists nothing until something is typed (CraCore HomePage.listsRows). Set before `open`.
+    var quietUntilTyped = false
+    /// Set while Escape closes the bar (HomePage.escapeClosesTab).
+    var closingByEscape = false
+
     private var currentTabID: UUID? {
         window == .browser ? store.selectedTabID(window: engine.ownerWindowID) : nil
     }
@@ -306,6 +311,24 @@ extension CommandBarController {
         }
     }
 
+    /// Escape on the field (no scope to leave): the bar closes, and the home page's New Tab with nothing typed closes
+    /// with it (HomePage.escapeClosesTab).
+    func escape() {
+        closingByEscape = true
+        defer { closingByEscape = false }
+        close()
+    }
+
+    private var quiet: Bool { quietUntilTyped && !HomePage.listsRows(query: query, scoped: scope != nil) }
+
+    /// Text typed on the home page before the bar was open: it goes in with the caret after it, so typing goes on.
+    func typeIn(_ text: String) {
+        fieldText = text
+        fieldTextSelected = false
+        fieldTextVersion += 1
+        update(query: text, allowCompletion: true)
+    }
+
     /// Replace the typed text (scripting / tests).
     func setQuery(_ text: String) {
         fieldText = text
@@ -449,6 +472,13 @@ extension CommandBarController {
         pushFieldText("")
     }
 
+    /// The home page's Tabs and Actions chips (Search Scopes): the bar, just opened, in that scope.
+    func openScoped(_ to: CommandBarScope) {
+        scopeTyped = ""
+        scope = to
+        pushFieldText("")
+    }
+
     /// Backspace on the empty scoped field: back to what was typed, the hint showing again.
     func leaveScope() {
         guard scope != nil else { return }
@@ -543,6 +573,7 @@ extension CommandBarController {
 
     /// The row Return runs and the text it takes, nil when it runs nothing.
     private var target: (Suggestion?, String)? {
+        if quiet { return nil }
         let selected = result.items.indices.contains(selectedIndex) ? result.items[selectedIndex] : nil
         // No tab or action matched: Return has nowhere to go, and neither scope searches the web.
         if scope == .tabs || scope == .actions, selected == nil { return nil }
@@ -654,6 +685,10 @@ extension CommandBarController {
         if hoveredIndex != nil { hoveredIndex = nil }
         hoverGate.listChanged(pointerAt: NSEvent.mouseLocation)
         var r = r
+        if quiet {
+            r.items = []
+            r.inlineCompletion = nil
+        }
         r.items = r.items.map(inWindow)
         return r
     }
@@ -843,5 +878,15 @@ final class CommandBarPanel: NSPanel {
         DispatchQueue.main.async {
             finish(NSApp.isActive ? holder(NSApp.keyWindow) : .none)
         }
+    }
+
+    /// Another app came to the front with the bar open (#551): the bar waits at the normal level, right over its own
+    /// window, so the app in front covers it as it covers that window. At the floating level it stayed over the other
+    /// app (Discord, nyx). Ordered over its window as well: a window that isn't a child of it goes in front of every
+    /// window at its new level, the other app's too.
+    func waitsBehindOtherApps(over window: NSWindow?) {
+        level = .normal
+        guard let window, window.isVisible else { return }
+        order(.above, relativeTo: window.windowNumber)
     }
 }

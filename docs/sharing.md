@@ -71,10 +71,11 @@ count that day's users who share, per version, chip and macOS. The body is `Usag
 | `arch` | `arm64` | `x86_64` on Intel copies. |
 | `memoryGB` | `32` | Rounded. |
 | `spaces`, `profiles`, `tabs`, `extensions` | `21–50` | Ranges: 0, 1, 2–3, 4–5, 6–10, 11–20, 21–50, 51–100, 101+. |
-| `settings` | `{"httpsOnly": "true"}` | Only settings changed from the default, only those in `UsageStats.reportedSettings` (switches, choices, numbers). |
+| `settings` | `{"httpsOnly": "true"}` | Only settings changed from the default, only those in `UsageStats.reportedSettings` (switches, choices, numbers). Where links from other apps open (`defaultLinkDestination`) goes as its kind only: `mostRecentSpace`, `space` or `littleWindow`, never a space's id. |
 
 `UsageStats.unreportedSettings` lists what is never sent (sites, folders, lists, one-time
-marks). A test fails when a new setting is in neither list, so each one is a decision.
+marks). A test fails when a new setting is in neither list, also one that is unset by default,
+so each one is a decision.
 
 ## Crash reports
 
@@ -98,6 +99,12 @@ go), at most 5, newest first. Then, by the setting:
   queue, triggered, frames; no registers), `lastExceptionBacktrace`, `usedImages` (name, uuid,
   base, size, arch, bundle id and version; no path), `legacyInfo`, `sharedCache`, `bundleInfo`,
   `cpuType`, `translated`, `procName`, `procRole`, `modelCode`, `osVersion`, `uptime`.
+
+When AppKit stops Cra on an Objective-C exception, Cra ends the app itself with the exception's
+name, reason and the frames it was thrown from (image name + offset, no paths) as the termination
+reason, which macOS puts in `termination.reasons`; the name and reason are also the crashed
+thread's `queue` (`Sources/CraCEF/ExceptionDiagnostics.m`). They go through the same redaction as
+the rest of the report.
 
 Everything else in the .ips is dropped, among it `crashReporterKey` (the same for every report
 from a Mac), `sleepWakeUUID`, `bootSessionUUID`, `userID`, `incident`, `procPath`, the parent and

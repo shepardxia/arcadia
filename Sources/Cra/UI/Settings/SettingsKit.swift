@@ -4,8 +4,12 @@ import SwiftUI
 /// accessibility tree (GitHub #372): 684 × 650 pt, a toolbar of tabs from y 32 to 88, a body of 562 pt under it,
 /// cards 556 pt wide with a 64 pt margin.
 enum SettingsMetrics {
-    static let windowSize = CGSize(width: 684, height: 650)
-    /// The tabs sit 32 pt down (under the title bar); the selected one's pill is 48 pt tall and the bar ends,
+    /// Arc's 684 × 650, wider by the list of pages down the left of a tab that has them (and its hairline), so the
+    /// page beside the list is Arc's width and every pane is laid out as in Arc's window (Pacct's mockups, 11 Dec 2026).
+    static let pageWidth: CGFloat = 684
+    static let pageListWidth: CGFloat = 179
+    static let windowSize = CGSize(width: pageListWidth + 1 + pageWidth, height: 650)
+    /// The tabs sit 32 pt down (under the title bar); the selected one's pill is 47 pt tall and the bar ends,
     /// with its hairline, at y 88.
     static let tabBarTop: CGFloat = 32
     static let tabBarHeight: CGFloat = 56
@@ -139,7 +143,8 @@ private extension View {
 /// Rounded card behind grouped rows.
 struct SettingsCard<Content: View>: View {
     @ViewBuilder let content: Content
-    var body: some View { VStack(spacing: 0) { content }.settingsCardLook() }
+    @State private var id = UUID()
+    var body: some View { VStack(spacing: 0) { content }.settingsCardLook().environment(\.settingsCardID, id) }
 }
 
 /// One card row: label on the left, control on the right, 36 pt tall.
@@ -160,6 +165,7 @@ struct SettingsCardRow<Leading: View, Trailing: View>: View {
         .padding(.top, topPadding)
         .padding(.bottom, bottomPadding)
         .frame(minHeight: SettingsMetrics.cardRowHeight)
+        .settingsRowLayout(nil, pictured: false)
     }
 }
 
@@ -199,7 +205,8 @@ struct SettingsFootnote: View {
 /// The card around rows with a picture (Arc's Max card); the same look as every card.
 struct SettingsFeatureCard<Content: View>: View {
     @ViewBuilder let content: Content
-    var body: some View { VStack(spacing: 0) { content }.settingsCardLook() }
+    @State private var id = UUID()
+    var body: some View { VStack(spacing: 0) { content }.settingsCardLook().environment(\.settingsCardID, id) }
 }
 
 /// Arc frames each Max picture in white: 3 pt round an 88×56 tile with 5 pt corners.
@@ -244,7 +251,11 @@ struct SettingsFeatureRow<Picture: View, Trailing: View, Below: View>: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
-            if hasPicture { SettingsPictureFrame { picture } }
+            if hasPicture {
+                SettingsPictureFrame { picture }
+                    .onAppear { SettingsShownRows.pictureAppeared(title) }
+                    .onDisappear { SettingsShownRows.pictureDisappeared(title) }
+            }
             VStack(alignment: .leading, spacing: hasPicture ? 4 : 2) {
                 Text(title).font(.system(size: 13))
                 detail
@@ -260,6 +271,7 @@ struct SettingsFeatureRow<Picture: View, Trailing: View, Below: View>: View {
         }
         .padding(.horizontal, SettingsMetrics.cardRowInset)
         .padding(.vertical, hasPicture ? 10 : 9)
+        .settingsRowLayout(title, pictured: hasPicture)
         .settingsSearchTarget(title)
     }
 }
@@ -339,11 +351,6 @@ struct SettingsSwitchRow<Picture: View, Below: View>: View {
                 .opacity(enabled ? 1 : 0.5)
         }, below: { below })
     }
-}
-
-extension View {
-    /// A plain card row under picture rows starts where their text does (10 + 94 + 14 pt in).
-    func settingsTextColumn() -> some View { padding(.leading, 94 + 14) }
 }
 
 /// A menu under a setting's description: "After: [12 hours]".
@@ -426,6 +433,7 @@ struct SettingsSwitchLine<Note: View>: View {
                 .toggleStyle(.arcSwitch).labelsHidden()
                 .disabled(!enabled).opacity(enabled ? 1 : 0.5)
         }
+        .environment(\.settingsRowTitle, title)
         .settingsSearchTarget(title)
     }
 }
@@ -509,6 +517,7 @@ struct SettingsTileRow: View {
         } trailing: {
             Toggle(title, isOn: $isOn).toggleStyle(.arcSwitch).labelsHidden()
         }
+        .environment(\.settingsRowTitle, title)
         .settingsSearchTarget(title)
     }
 }
@@ -535,12 +544,15 @@ struct SettingsPointsSlider: View {
     var enabled = true
     /// What it reads while greyed (Margin: Edge to edge's 0 pt).
     var disabledValue: Double?
-    /// After the number: points, or nothing for a count (Favorites per row).
+    /// Points, percent, or an empty unit for a count (Favorites per row).
     var unit = "pt"
+    /// How far one notch moves it. Each step draws a tick under the slider, so keep the count near the others' 5 to 17.
+    var step: Double = 1
 
     init(_ label: String, value: Binding<Double>, range: ClosedRange<Double>, clamp: @escaping (Double) -> Double,
-         enabled: Bool = true, disabledValue: Double? = nil, unit: String = "pt") {
+         enabled: Bool = true, disabledValue: Double? = nil, unit: String = "pt", step: Double = 1) {
         self.unit = unit
+        self.step = step
         self.label = label
         self._value = value
         self.range = range
@@ -551,18 +563,18 @@ struct SettingsPointsSlider: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Slider(value: Binding(get: { clamp(value) }, set: { value = clamp($0) }), in: range, step: 1) { Text(label) }
+            Slider(value: Binding(get: { clamp(value) }, set: { value = clamp($0) }), in: range, step: step) { Text(label) }
                 .labelsHidden()
                 .controlSize(.small)
                 .frame(width: 120)
-            Text("\(Int(enabled ? clamp(value) : disabledValue ?? clamp(value)))\(unit.isEmpty ? "" : " \(unit)")")
+            Text("\(Int(enabled ? clamp(value) : disabledValue ?? clamp(value)))\(unit == "pt" ? " pt" : unit)")
                 .font(.system(size: 11).monospacedDigit())
                 .foregroundStyle(.secondary)
                 .frame(width: 32, alignment: .trailing)
         }
+        .accessibilityElement(children: .combine)
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.5)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -587,6 +599,81 @@ extension View {
 /// What a row's anchor in its pane's scroll view is called (SwiftUI `.id`), so a picked result can be scrolled to.
 private func settingsSearchAnchor(_ title: String) -> String { "settings-row:" + title }
 
+/// The rows the open Settings pane holds, by title, for `cra://debug?settingsRows` (SettingsGate hides rows).
+@MainActor
+enum SettingsShownRows {
+    private(set) static var counts: [String: Int] = [:]
+    static func contains(_ title: String) -> Bool { (counts[title] ?? 0) > 0 }
+    static func appeared(_ title: String) { counts[title, default: 0] += 1 }
+    static func disappeared(_ title: String) { counts[title] = max(0, (counts[title] ?? 0) - 1) }
+
+    /// The shown rows that carry a picture, for `cra://debug?settingsPictures` (Victor, 11 Dec 2026: rows moved into
+    /// pages had lost theirs).
+    private(set) static var pictured: [String: Int] = [:]
+    static func hasPicture(_ title: String) -> Bool { (pictured[title] ?? 0) > 0 }
+    static func pictureAppeared(_ title: String) { pictured[title, default: 0] += 1 }
+    static func pictureDisappeared(_ title: String) { pictured[title] = max(0, (pictured[title] ?? 0) - 1) }
+}
+
+// MARK: - Row layout (cra://debug?settingsLayout)
+
+private struct SettingsCardIDKey: EnvironmentKey { static let defaultValue: UUID? = nil }
+
+extension EnvironmentValues {
+    /// The card a row sits in, so `SettingsRowLayout` can tell a card's rows apart from the next card's.
+    var settingsCardID: UUID? {
+        get { self[SettingsCardIDKey.self] }
+        set { self[SettingsCardIDKey.self] = newValue }
+    }
+    /// The title a SettingsCardRow goes by in `SettingsRowLayout`, set by the row kind built on it (SettingsTileRow).
+    var settingsRowTitle: String? {
+        get { self[SettingsRowTitleKey.self] }
+        set { self[SettingsRowTitleKey.self] = newValue }
+    }
+}
+
+private struct SettingsRowTitleKey: EnvironmentKey { static let defaultValue: String? = nil }
+
+/// Where each shown card row starts and whether it carries a picture, for `cra://debug?settingsLayout`
+/// (SettingsRowAlignment says what is out of line).
+@MainActor
+enum SettingsRowLayout {
+    private(set) static var rows: [UUID: SettingsLaidOutRow] = [:]
+    static func set(_ id: UUID, _ row: SettingsLaidOutRow) { rows[id] = row }
+    static func remove(_ id: UUID) { rows[id] = nil }
+    static func problems() -> [String] { SettingsRowAlignment.problems(in: Array(rows.values)) }
+}
+
+private struct SettingsRowLayoutProbe: ViewModifier {
+    let title: String?
+    let pictured: Bool
+    @Environment(\.settingsCardID) private var card
+    @Environment(\.settingsRowTitle) private var rowTitle
+    @State private var id = UUID()
+    @State private var minX: CGFloat?
+
+    private var row: (CGFloat) -> SettingsLaidOutRow {
+        { SettingsLaidOutRow(title: title ?? rowTitle, card: card, pictured: pictured, minX: Double($0)) }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { x in
+                minX = x
+                SettingsRowLayout.set(id, row(x))
+            }
+            .onAppear { if let minX { SettingsRowLayout.set(id, row(minX)) } }
+            .onDisappear { SettingsRowLayout.remove(id) }
+    }
+}
+
+extension View {
+    /// Records the row for `SettingsRowLayout`: where it starts on the page and whether it has a picture.
+    func settingsRowLayout(_ title: String?, pictured: Bool) -> some View {
+        modifier(SettingsRowLayoutProbe(title: title, pictured: pictured))
+    }
+}
+
 private struct SettingsSearchTarget: ViewModifier {
     let title: String
     @Environment(\.settingsHighlight) private var highlight
@@ -594,6 +681,8 @@ private struct SettingsSearchTarget: ViewModifier {
     func body(content: Content) -> some View {
         let lit = highlight == title
         content
+            .onAppear { SettingsShownRows.appeared(title) }
+            .onDisappear { SettingsShownRows.disappeared(title) }
             .background {
                 RoundedRectangle(cornerRadius: SettingsMetrics.cardCorner, style: .continuous)
                     .fill(Color.settingsBlue.opacity(lit ? 0.18 : 0))

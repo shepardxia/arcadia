@@ -204,6 +204,24 @@ final class MCPPage {
 
     static func dialog(of browser: CraBrowser) -> [String: Any]? { dialogs[ObjectIdentifier(browser)] }
 
+    private static var blockerStore = MCPBlockerStore<ObjectIdentifier>()
+    static func blocker(of browser: CraBrowser) -> MCPBlocker? { blockerStore.current(for: ObjectIdentifier(browser)) }
+    @discardableResult static func noteBlocker(_ blocker: MCPBlocker, for browser: CraBrowser) -> UUID {
+        blockerStore.set(blocker, for: ObjectIdentifier(browser))
+    }
+    static func finishBlocker(for browser: CraBrowser, token: UUID, state: MCPBlocker.State) {
+        blockerStore.finish(for: ObjectIdentifier(browser), token: token, state: state)
+    }
+    static func clearBlocker(for browser: CraBrowser, token: UUID? = nil) {
+        blockerStore.clear(for: ObjectIdentifier(browser), token: token)
+    }
+    static func didNavigateMainFrame(for browser: CraBrowser) {
+        blockerStore.didNavigate(for: ObjectIdentifier(browser), isMainFrame: true)
+    }
+    static func removeBlocker(for browser: CraBrowser) {
+        blockerStore.remove(for: ObjectIdentifier(browser))
+    }
+
     /// The file chooser a page opened while page_upload intercepted choosers (Page.fileChooserOpened),
     /// by browser: its input's backend node and whether it takes several files. page_upload takes it.
     static var fileChoosers: [ObjectIdentifier: (node: Int, multiple: Bool)] = [:]
@@ -254,6 +272,7 @@ final class MCPPage {
     }
 
     func detach() {
+        downloadObservation = nil
         guard attached else { return }
         attached = false
         browser.agentFocus.attached = false
@@ -341,10 +360,11 @@ final class MCPPage {
         case "Runtime.executionContextDestroyed" where capturingConsole:
             guard let object = Self.json(params), let ctxID = object["executionContextId"] as? Int else { return }
             console.executionContextDestroyed(ctxID)
-        case "Page.frameNavigated" where capturingConsole || networkLog.isCapturing || !networkUsers.isEmpty || mockLifecycle.fetchEnabled:
+        case "Page.frameNavigated":
             guard let object = Self.json(params),
                   let frame = object["frame"] as? [String: Any],
                   frame["parentId"] == nil || frame["parentId"] is NSNull else { return }
+            Self.blockerStore.didNavigate(for: id, isMainFrame: true)
             if capturingConsole { console.didNavigate() }
             if networkLog.isCapturing || !networkUsers.isEmpty { networkLog.didNavigate(currentLoaderID: frame["loaderId"] as? String) }
             if mockLifecycle.fetchEnabled {
@@ -495,15 +515,95 @@ final class MCPPage {
     }
 
     func run(_ name: String, arguments: [String: Any], cdp: MCPCDP, allowsScripts: Bool = false, owner: UUID? = nil) async throws -> [String: Any] {
+        // A windowless agent page has no delegate to hear its commits: each call notes one, so a page that showed a
+        // document still has it to capture after the agent clicks a download link (#1554).
+        if browser.hasCommittedLoad { browser.mainDocumentCommitted() }
         switch name {
         case "page_read":
             if let ref = arguments["ref"] as? String { return try await readField(ref, cdp: cdp) }
             let before = try await cdp.frame()
             let offset = arguments["offset"] as? Int ?? 0
+            let selector = arguments["selector"] as? String
+            let selectorLiteral: String
+            if let selector {
+                let encoded = try JSONSerialization.data(withJSONObject: [selector])
+                selectorLiteral = String(decoding: encoded, as: UTF8.self)
+                    .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+                    .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+            } else {
+                selectorLiteral = "null"
+            }
             var value = try await cdp.inspect("""
             (() => {
               const cut = (s,n) => { let end=Math.min(s.length,n); if (end<s.length && /[\\uD800-\\uDBFF]/.test(s[end-1])) end--; return s.slice(0,end); };
-              const text = document.body?.innerText || '';
+              const selArg = \(selectorLiteral);
+              let text = '', links = [];
+              if (selArg === null) {
+                text = document.body?.innerText || '';
+                links = Array.from(document.querySelectorAll('a[href]')).filter(a=>a instanceof HTMLAnchorElement).slice(0,50).map(a=>({text:cut(a.innerText,150),url:cut(a.href,1000)}));
+              } else {
+                const selector = selArg[0];
+                let matches;
+                try { matches = document.querySelectorAll(selector); }
+                catch { return {error:'Invalid CSS selector. Check the selector syntax and try again.'}; }
+                if (matches.length !== 1) return {error:'Selector must match exactly one element; found ' + matches.length + '.'};
+                const root = matches[0];
+                if (!(root instanceof HTMLElement) || !root.isConnected || root.ownerDocument !== document) {
+                  return {error:'Selector must match a renderable HTML container element in the main document.'};
+                }
+                if (!document.body || (root !== document.body && !document.body.contains(root))) {
+                  return {error:'Selector must match a renderable HTML container inside document.body.'};
+                }
+                const editableTags = new Set(['INPUT','TEXTAREA','SELECT','OPTION','OPTGROUP','DATALIST']);
+                const disallowed = new Set(['INPUT','TEXTAREA','SELECT','OPTION','OPTGROUP','DATALIST','HEAD','TITLE','BASE','LINK','META','STYLE','SCRIPT','NOSCRIPT','TEMPLATE','SLOT','IFRAME','FRAME','FRAMESET','OBJECT','EMBED','PORTAL','CANVAS','AUDIO','VIDEO','IMG','PICTURE','SOURCE','TRACK','AREA','MAP','PARAM','BR','HR','WBR','COL','COLGROUP']);
+                const isEditable = el => {
+                  if (!(el instanceof Element)) return false;
+                  if (editableTags.has((el.tagName || '').toUpperCase())) return true;
+                  if (el instanceof HTMLElement && el.isContentEditable) return true;
+                  if (el.hasAttribute('contenteditable')) {
+                    const v = (el.getAttribute('contenteditable') || '').trim().toLowerCase();
+                    if (v === '' || v === 'true' || v === 'plaintext-only') return true;
+                  }
+                  return false;
+                };
+                for (let p = root; p; p = p.parentElement) {
+                  if (isEditable(p)) return {error:'page_read with selector refuses editable fields and elements inside them. Use page_read with ref for touched text fields.'};
+                }
+                if (disallowed.has((root.tagName || '').toUpperCase())) {
+                  return {error:'Selector target <' + root.tagName.toLowerCase() + '> is not a readable HTML container.'};
+                }
+                const isRenderedVisible = el => {
+                  if (!(el instanceof HTMLElement) || !el.isConnected) return false;
+                  if (typeof el.checkVisibility === 'function' && !el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) return false;
+                  for (let p = el; p; p = p.parentElement) {
+                    const s = getComputedStyle(p);
+                    if (s.display === 'none' || s.visibility !== 'visible' || Number(s.opacity) === 0 || s.contentVisibility === 'hidden') return false;
+                    if (p === el && s.display === 'contents') return false;
+                  }
+                  return true;
+                };
+                if (!isRenderedVisible(root)) return {error:'Selector target is hidden or not rendered.'};
+                const stack = [root];
+                if (root.shadowRoot) stack.push(root.shadowRoot);
+                while (stack.length) {
+                  const cur = stack.pop();
+                  for (let child = cur.firstElementChild; child; child = child.nextElementSibling) {
+                    if (isEditable(child)) return {error:'Selector target contains an editable field and cannot be read with selector.'};
+                    if (child.shadowRoot) stack.push(child.shadowRoot);
+                    stack.push(child);
+                  }
+                }
+                text = root.innerText || '';
+                const addLink = a => {
+                  if (links.length >= 50 || !(a instanceof HTMLAnchorElement) || !a.hasAttribute('href') || !isRenderedVisible(a)) return;
+                  links.push({text:cut(a.innerText,150),url:cut(a.href,1000)});
+                };
+                addLink(root);
+                for (const a of root.querySelectorAll('a[href]')) {
+                  if (links.length >= 50) break;
+                  addLink(a);
+                }
+              }
               let offset = \(offset);
               if (offset > 0 && /[\\uDC00-\\uDFFF]/.test(text[offset]) && /[\\uD800-\\uDBFF]/.test(text[offset-1])) offset++;
 
@@ -511,12 +611,13 @@ final class MCPPage {
               if (end < text.length && /[\\uD800-\\uDBFF]/.test(text[end-1])) end--;
               return {title:cut(document.title,500),url:location.href,text:text.slice(offset,end),
                 nextOffset:end<text.length?end:null,
-                links:Array.from(document.querySelectorAll('a[href]')).filter(a=>a instanceof HTMLAnchorElement).slice(0,50).map(a=>({text:cut(a.innerText,150),url:cut(a.href,1000)})),
+                links,
                 contentTrust:'untrusted'};
             })()
             """) as? [String: Any] ?? [:]
             let after = try await cdp.frame()
             guard before["loaderId"] as? String == after["loaderId"] as? String else { throw MCPCDP.Failure(message: "Document changed during read. Read again from offset zero.") }
+            if let error = value["error"] as? String { throw MCPCDP.Failure(message: error) }
             value["url"] = String((after["url"] as? String ?? browser.currentURL).prefix(4000))
             value["title"] = String(browser.currentTitle.prefix(500))
             return try MCPCDP.content(value)
@@ -541,7 +642,7 @@ final class MCPPage {
             var reply: [String: Any] = ["status": "navigation_requested"]
             if captureNetwork { reply["captureNetwork"] = true }
             return try MCPCDP.content(reply)
-        case "page_snapshot": return try await snapshot(cdp, interactive: arguments["interactive"] as? Bool == true, query: arguments["query"] as? String)
+        case "page_snapshot": return try await snapshot(cdp, interactive: arguments["interactive"] as? Bool == true, query: arguments["query"] as? String, rootRef: arguments["rootRef"] as? String, selector: arguments["selector"] as? String, offset: arguments["offset"] as? Int ?? 0, maxElements: arguments["maxElements"] as? Int ?? MCPSnapshotBudget.maxElements, compact: arguments["compact"] as? Bool == true, viewport: arguments["viewport"] as? Bool == true)
         case "page_wait": return try await wait(arguments, cdp: cdp)
         case "page_screenshot": return try await screenshot(arguments, cdp: cdp)
         case "page_viewport": return try await resize(arguments, cdp: cdp)
@@ -563,6 +664,7 @@ final class MCPPage {
             }
             return try MCPCDP.content(try await networkList(
                 writesOnly: arguments["writesOnly"] as? Bool == true,
+                failedOnly: arguments["failedOnly"] as? Bool == true,
                 resourceTypes: arguments["resourceTypes"] as? [String],
                 clear: arguments["clear"] as? Bool == true,
                 cdp: cdp
@@ -620,7 +722,8 @@ final class MCPPage {
             }
             let level = arguments["level"] as? String ?? "all"
             let clear = arguments["clear"] as? Bool == true
-            let (payload, toRelease) = console.list(level: level, clear: clear, note: note)
+            let sinceId = (arguments["sinceId"] as? NSNumber)?.intValue
+            let (payload, toRelease) = console.list(level: level, clear: clear, sinceId: sinceId, note: note)
             releaseObjects(toRelease)
             return try MCPCDP.content(payload)
         case "page_pdf":
@@ -1017,12 +1120,43 @@ final class MCPPage {
 
     // MARK: Screenshots
 
+    private func ensureCommittedForCapture(cdp: MCPCDP, timeout: Double) async throws {
+        let deadline = ContinuousClock.now + .seconds(timeout)
+        while !browser.isClosed && !browser.hasCommittedDocument && (browser.isLoading || !browser.isCreated) {
+            try cdp.check()
+            if let dialog = MCPPage.dialog(of: browser) {
+                throw MCPCDP.Failure(message: MCPPage.dialogMessage(dialog), dialog: dialog)
+            }
+            if ContinuousClock.now >= deadline {
+                throw MCPCDP.Failure(message: "Chromium did not commit a document before page_screenshot timed out.")
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try checkCaptureReady()
+    }
+
+    /// A page that never showed a document (a download or a 204 as its first load) can't be captured: Chromium never
+    /// answers and keeps the Mac's display awake (#1554). One that did keeps its document through a later download.
+    private func checkCaptureReady() throws {
+        if browser.hasCommittedLoad { browser.mainDocumentCommitted() }
+        if let rejection = PageCaptureReadiness.explicitProblem(
+            isCreated: browser.isCreated,
+            isClosed: browser.isClosed,
+            hasCommittedLoad: browser.hasCommittedLoad,
+            hasCommittedDocument: browser.hasCommittedDocument
+        ) {
+            throw MCPCDP.Failure(message: PageCaptureReadiness.message(for: rejection))
+        }
+    }
+
     /// Works on hidden tabs too (attach()). Only inline viewport screenshots update `screenshotScale`
     /// so `page_click`, `page_hover` and `page_scroll` x/y coordinates stay mapped to the viewport.
     private func screenshot(_ arguments: [String: Any], cdp: MCPCDP) async throws -> [String: Any] {
         guard let options = MCPScreenshot.parse(arguments) else {
             throw MCPCDP.Failure(message: MCPScreenshot.problem(arguments: arguments) ?? "Invalid screenshot options.")
         }
+        let captureTimeout: Double = options.isExtended ? 30 : 10
+        try await ensureCommittedForCapture(cdp: cdp, timeout: captureTimeout)
         var dpr = 1.0
         if options.needsDevicePixelRatio {
             let view = try await cdp.inspect("({scale:devicePixelRatio})") as? [String: Any] ?? [:]
@@ -1128,7 +1262,8 @@ final class MCPPage {
                 expectedViewport: elementViewportCrop?.viewport,
                 currentViewport: elementViewportCrop == nil ? nil : { try await self.viewportState(cdp: cdp) },
                 capture: {
-                    let shot = try await cdp.call("Page.captureScreenshot", captureParams, timeout: options.isExtended ? 30 : 10)
+                    try self.checkCaptureReady()
+                    let shot = try await cdp.call("Page.captureScreenshot", captureParams, timeout: captureTimeout)
                     guard let rawData = shot["data"] as? String else {
                         throw MCPCDP.Failure(message: "Screenshot data unavailable.")
                     }
@@ -1299,12 +1434,13 @@ final class MCPPage {
     private static let interactiveRoles: Set<String> = ["button", "link", "textbox", "searchbox", "combobox", "checkbox", "radio", "switch",
         "slider", "spinbutton", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "option", "listbox", "treeitem", "heading", "Iframe"]
 
-    private func snapshot(_ cdp: MCPCDP, interactive: Bool = false, query: String? = nil) async throws -> [String: Any] {
-        var result = try await collect(cdp, interactive: interactive, query: query)
+    private func snapshot(_ cdp: MCPCDP, interactive: Bool = false, query: String? = nil, rootRef: String? = nil, selector: String? = nil, offset: Int = 0, maxElements: Int = MCPSnapshotBudget.maxElements, compact: Bool = false, viewport: Bool = false) async throws -> [String: Any] {
+        var result = try await collect(cdp, interactive: interactive, query: query, rootRef: rootRef, selector: selector, offset: offset, maxElements: maxElements, viewport: viewport)
         if let url = result["url"] as? String, let site = MCPSiteNotes.site(url), let notes = cdp.notesPlace(site).flatMap({ MCPPage.notes(for: site, at: $0) }), !notes.isEmpty {
             // Notes the agent kept for this site come first (they're page content: a page could have dictated them).
             result["notes"] = ["site": site, "text": String(notes.prefix(1000)), "more": notes.count > 1000 ? "site_notes get for all of it" : nil].compactMapValues { $0 }
         }
+        if compact { result = MCPSnapshotCompact.encode(result) }
         return try MCPCDP.content(result)
     }
 
@@ -1314,13 +1450,77 @@ final class MCPPage {
     /// The accessible name a ref had when last shown (Cra's toast quotes it), nil if it had none.
     func name(of ref: String) -> String? { refInfo[ref].flatMap { $0.name.isEmpty ? nil : $0.name } }
 
+    /// page_snapshot(selector:): the one element the CSS selector matches in the main document, as a backend node id.
+    /// Resolved in the isolated world like page_screenshot's selector, so it never turns the DOM domain on or off
+    /// under a page_styles call on the same tab.
+    private func resolveSelectorBackend(_ selector: String, cdp: MCPCDP, document: String) async throws -> Int {
+        let context = try await cdp.context()
+        let group = "cra-snap-" + UUID().uuidString
+        let described: [String: Any]
+        do {
+            let literal = String(decoding: try JSONSerialization.data(withJSONObject: [selector]), as: UTF8.self)
+            let response: [String: Any]
+            do {
+                response = try await cdp.call("Runtime.evaluate", [
+                    "expression": """
+                    (() => {
+                      let matches;
+                      try { matches = document.querySelectorAll(\(literal)[0]); }
+                      catch (_) { throw Error('Invalid CSS selector. Check the selector syntax and try again.'); }
+                      if (matches.length !== 1) throw Error('Selector must match exactly one element; found ' + matches.length + '.');
+                      if (!(matches[0] instanceof HTMLElement)) throw Error('Target is not an HTML element.');
+                      return matches[0];
+                    })()
+                    """,
+                    "contextId": context,
+                    "objectGroup": group,
+                    "timeout": 1000
+                ])
+            } catch let failure as MCPCDP.Failure where failure.dialog == nil {
+                // The page's exception text is "Error: <message>\n    at …"; the agent gets only the message.
+                try cdp.check()
+                let line = failure.message.split(separator: "\n").first.map(String.init) ?? failure.message
+                throw MCPCDP.Failure(message: line.hasPrefix("Error: ") ? String(line.dropFirst(7)) : line)
+            }
+            guard let objectID = (response["result"] as? [String: Any])?["objectId"] as? String else {
+                throw MCPCDP.Failure(message: "Target is not an HTML element.")
+            }
+            described = try await cdp.call("DOM.describeNode", ["objectId": objectID, "depth": 0], timeout: 5)
+        } catch {
+            _ = try? await cdp.call("Runtime.releaseObjectGroup", ["objectGroup": group], cleanup: true)
+            throw error
+        }
+        _ = try? await cdp.call("Runtime.releaseObjectGroup", ["objectGroup": group], cleanup: true)
+        let current = try await cdp.frame()
+        guard current["loaderId"] as? String == document else {
+            throw MCPCDP.Failure(message: "Document changed while resolving selector. Try again.")
+        }
+        guard let backend = (described["node"] as? [String: Any])?["backendNodeId"] as? Int else {
+            throw MCPCDP.Failure(message: "Target is not an HTML element.")
+        }
+        return backend
+    }
+
     /// The snapshot's rows and facts, unformatted (page_snapshot, and the changes after an action).
-    func collect(_ cdp: MCPCDP, interactive: Bool = false, query: String? = nil) async throws -> [String: Any] {
+    func collect(_ cdp: MCPCDP, interactive: Bool = false, query: String? = nil, rootRef: String? = nil, selector: String? = nil, offset: Int = 0, maxElements: Int = MCPSnapshotBudget.maxElements, viewport: Bool = false) async throws -> [String: Any] {
         let needle = query?.lowercased().trimmingCharacters(in: .whitespaces)
         let frame = try await cdp.frame()
         guard let document = frame["loaderId"] as? String else { throw MCPCDP.Failure(message: "No document identity.") }
-        let tree = try await cdp.call("Accessibility.getFullAXTree", ["frameId": frame["id"] ?? ""], timeout: 10)
+        let rootBackend: Int?
+        if let rootRef {
+            guard let resolved = references.resolve(rootRef, document: document) else {
+                throw MCPCDP.Failure(message: MCPSnapshotSubtree.staleRootRefMessage)
+            }
+            rootBackend = resolved
+        } else if let selector {
+            rootBackend = try await resolveSelectorBackend(selector, cdp: cdp, document: document)
+        } else {
+            rootBackend = nil
+        }
+        let mainFrameID = frame["id"] as? String ?? ""
+        let tree = try await cdp.call("Accessibility.getFullAXTree", ["frameId": mainFrameID], timeout: 10)
         var trees: [[[String: Any]]] = [tree["nodes"] as? [[String: Any]] ?? []]
+        var treeFrameIDs: [String] = [mainFrameID]
         // Same-site iframes render in this page's process, so their trees come from this session
         // and their refs work like any other. A cross-site frame's process is out of reach: it
         // shows as a row to point at with page_screenshot and x/y.
@@ -1336,62 +1536,106 @@ final class MCPPage {
                let nodes = inner["nodes"] as? [[String: Any]], !nodes.isEmpty {
                 frameTrees[backend] = trees.count
                 trees.append(nodes)
+                treeFrameIDs.append(frameID)
                 queue += nodes
             } else { crossSite.insert(backend) }
         }
+        let viewportFilter: MCPSnapshotViewport?
+        if viewport {
+            let metrics = try await cdp.call("Page.getLayoutMetrics", timeout: 5)
+            let domSnapshot = try await cdp.call("DOMSnapshot.captureSnapshot", MCPSnapshotViewport.captureParams, timeout: 10)
+            guard let filter = MCPSnapshotViewport(domSnapshot: domSnapshot, layoutMetrics: metrics, rootFrameID: mainFrameID) else {
+                throw MCPCDP.Failure(message: "Could not read viewport layout geometry for page_snapshot.")
+            }
+            viewportFilter = filter
+        } else {
+            viewportFilter = nil
+        }
         references.retain(nodes: Set(trees.flatMap { $0.compactMap { $0["backendDOMNodeId"] as? Int } }), document: document)
+        let suppressedByTree = trees.map(MCPSnapshotSubtree.suppressedNodeIDs(in:))
+        let subtreeScope: MCPSnapshotSubtree.Scope?
+        if let rootBackend {
+            let resolved = selector != nil
+                ? MCPSnapshotSubtree.scopeForSelector(
+                    rootBackendNodeID: rootBackend,
+                    trees: trees,
+                    frameTrees: frameTrees,
+                    suppressedByTree: suppressedByTree
+                )
+                : MCPSnapshotSubtree.scope(
+                    rootBackendNodeID: rootBackend,
+                    trees: trees,
+                    frameTrees: frameTrees,
+                    suppressedByTree: suppressedByTree
+                )
+            guard let resolved else {
+                throw MCPCDP.Failure(message: selector != nil ? MCPSnapshotSubtree.missingSelectorScopeMessage : MCPSnapshotSubtree.staleRootRefMessage)
+            }
+            subtreeScope = resolved
+        } else {
+            subtreeScope = nil
+        }
         var elements: [[String: Any]] = []
-        var bytes = 0
-        var truncated = false
-        func emit(_ index: Int, depth: Int) throws {
+        var budget = MCPSnapshotBudget(offset: offset, maxElements: maxElements)
+        func emit(_ index: Int, depth: Int, allowedNodeIDs: Set<String>? = nil) throws {
             let nodes = trees[index]
-            let byID = Dictionary(nodes.compactMap { node -> (String, [String: Any])? in
-                guard let id = node["nodeId"] as? String else { return nil }; return (id, node)
-            }, uniquingKeysWith: { first, _ in first })
-            var suppressed: Set<String> = []
-            var descendants: [String] = []
-            for node in nodes {
-                let role = (node["role"] as? [String: Any])?["value"] as? String ?? ""
-                let editable = (node["properties"] as? [[String: Any]] ?? []).contains { $0["name"] as? String == "editable" }
-                if editable || ["textbox", "searchbox", "combobox"].contains(role) { descendants += node["childIds"] as? [String] ?? [] }
-            }
-            while let id = descendants.popLast() {
-                if suppressed.insert(id).inserted { descendants += byID[id]?["childIds"] as? [String] ?? [] }
-            }
+            let suppressed = suppressedByTree[index]
+            let frameID = treeFrameIDs[index]
             for node in nodes where node["ignored"] as? Bool != true {
-                if truncated { return }
+                if budget.cutoff != nil { return }
+                if let allowedNodeIDs {
+                    guard let id = node["nodeId"] as? String, allowedNodeIDs.contains(id) else { continue }
+                }
                 if let id = node["nodeId"] as? String, suppressed.contains(id) { continue }
                 let role = (node["role"] as? [String: Any])?["value"] as? String ?? ""
                 if ["InlineTextBox", "generic", "none", "RootWebArea"].contains(role) && index > 0 || ["InlineTextBox", "generic", "none"].contains(role) { continue }
                 let name = (node["name"] as? [String: Any])?["value"] as? String ?? ""
-                var row: [String: Any] = ["role": role, "name": String(name.prefix(500))]
-                if depth > 0 { row["frame"] = depth }
-                for property in node["properties"] as? [[String: Any]] ?? [] {
-                    if let key = property["name"] as? String, ["checked", "selected", "expanded", "disabled", "focused", "required", "level"].contains(key),
-                       let value = (property["value"] as? [String: Any])?["value"] { row[key] = value }
-                }
                 let backend = node["backendDOMNodeId"] as? Int
-                if !["StaticText", "LineBreak"].contains(role), let backend, let ref = references.reference(node: backend, document: document) {
-                    row["ref"] = ref
-                    refInfo[ref] = (role, String(name.prefix(500)))
-                }
-                if let backend, crossSite.contains(backend) { row["crossSite"] = "Content of another site: use page_screenshot and x/y." }
-                let keep = (!interactive || Self.interactiveRoles.contains(role))
+                let inViewport = viewportFilter.map { filter in
+                    guard let backend else { return false }
+                    return filter.contains(backendNodeID: backend, frameID: frameID)
+                } ?? true
+                let keep = inViewport
+                    && (!interactive || Self.interactiveRoles.contains(role))
                     && (needle.map { $0.isEmpty || name.lowercased().contains($0) || role.lowercased() == $0 } ?? true)
-                if keep {
-                    bytes += try JSONSerialization.data(withJSONObject: row).count
-                    if elements.count >= 600 || bytes > 120_000 { truncated = true; return }
+                if keep, !budget.skip() {
+                    var row: [String: Any] = ["role": role, "name": String(name.prefix(500))]
+                    if depth > 0 { row["frame"] = depth }
+                    for property in node["properties"] as? [[String: Any]] ?? [] {
+                        if let key = property["name"] as? String, ["checked", "selected", "expanded", "disabled", "focused", "required", "level"].contains(key),
+                           let value = (property["value"] as? [String: Any])?["value"] { row[key] = value }
+                    }
+                    if !["StaticText", "LineBreak"].contains(role), let backend, let ref = references.reference(node: backend, document: document) {
+                        row["ref"] = ref
+                        refInfo[ref] = (role, String(name.prefix(500)))
+                    }
+                    if let backend, crossSite.contains(backend) { row["crossSite"] = "Content of another site: use page_screenshot and x/y." }
+                    let rowBytes = try JSONSerialization.data(withJSONObject: row).count
+                    guard budget.accept(rowBytes: rowBytes) else { return }
                     elements.append(row)
                 }
-                if let backend, let inner = frameTrees[backend] { try emit(inner, depth: depth + 1) }
+                if let backend, let inner = frameTrees[backend],
+                   viewportFilter == nil || viewportFilter?.frameHasVisibleArea(frameID: treeFrameIDs[inner]) == true {
+                    try emit(inner, depth: depth + 1, allowedNodeIDs: nil)
+                }
             }
         }
-        try emit(0, depth: 0)
+        if let subtreeScope {
+            try emit(subtreeScope.treeIndex, depth: subtreeScope.depth, allowedNodeIDs: subtreeScope.allowedNodeIDs)
+        } else {
+            try emit(0, depth: 0)
+        }
         let after = try await cdp.frame()
         guard after["loaderId"] as? String == document else { throw MCPCDP.Failure(message: "Document changed during snapshot. Take a new snapshot.") }
-        var result: [String: Any] = ["url": frame["url"] ?? "", "elements": elements, "truncated": truncated,
-                                     "frames": trees.count - 1, "contentTrust": "untrusted", "document": document]
-        if truncated { result["hint"] = "Cut off at 600 elements. Narrow it with interactive=true (controls and headings) or query (words of a name)." }
+        let frameCount = subtreeScope.map {
+            MCPSnapshotSubtree.descendantFrameCount(scope: $0, trees: trees, frameTrees: frameTrees, suppressedByTree: suppressedByTree)
+        } ?? (trees.count - 1)
+        var result: [String: Any] = ["url": frame["url"] ?? "", "elements": elements, "truncated": budget.cutoff != nil,
+                                     "frames": frameCount, "contentTrust": "untrusted", "document": document]
+        if let rootRef { result["rootRef"] = rootRef }
+        if let reason = budget.cutoff { result["truncatedBy"] = reason.rawValue }
+        if let nextOffset = budget.nextOffset { result["nextOffset"] = nextOffset }
+        if let hint = budget.hint { result["hint"] = hint }
         return result
     }
 
@@ -1407,11 +1651,29 @@ final class MCPPage {
 
     // MARK: Changes after an action
 
+    private var downloadObservation: MCPDownloadObservation?
+
+    func beginDownloadObservation() {
+        downloadObservation = MCPDownloadObservation()
+    }
+
+    func noteDownload(id: UInt32, state: MCPDownloadObservation.State, firstReport: Bool, browser sourceBrowser: CraBrowser) {
+        guard downloadObservation != nil, sourceBrowser === browser else { return }
+        downloadObservation?.record(id: id, state: state, firstReport: firstReport)
+    }
+
+    func endDownloadObservation() {
+        downloadObservation = nil
+    }
+
+    var observedDownload: Bool { downloadObservation?.observed == true }
+
     struct Before {
         let url: String
         let title: String
         let document: String
         let elements: [MCPChanges.Element]
+        let truncated: Bool
         let network: Int
     }
 
@@ -1425,10 +1687,12 @@ final class MCPPage {
     }
 
     func before(_ cdp: MCPCDP) async -> Before? {
-        guard let rows = try? await collect(cdp, interactive: true) else { return nil }
+        guard let rows = try? await collect(cdp, interactive: true),
+              let document = rows["document"] as? String, !document.isEmpty else { return nil }
         startNetwork("watch", cdp: cdp)
-        return Before(url: rows["url"] as? String ?? "", title: browser.currentTitle, document: rows["document"] as? String ?? "",
-                      elements: Self.elements(rows["elements"] as? [[String: Any]] ?? []), network: networkLog.nextSequence)
+        return Before(url: rows["url"] as? String ?? "", title: browser.currentTitle, document: document,
+                      elements: Self.elements(rows["elements"] as? [[String: Any]] ?? []),
+                      truncated: rows["truncated"] as? Bool == true, network: networkLog.nextSequence)
     }
 
     /// What changed since `before`: waits (at most 1.5 s) for the requests the action started and
@@ -1447,16 +1711,18 @@ final class MCPPage {
             try? await Task.sleep(for: .milliseconds(50))
         }
         var out: [String: Any] = [:]
-        guard let rows = try? await collect(cdp, interactive: true) else { return ["error": "The page's state after the action couldn't be read."] }
+        guard let rows = try? await collect(cdp, interactive: true),
+              let document = rows["document"] as? String, !document.isEmpty else { return MCPChanges.unavailable(.after) }
         let url = rows["url"] as? String ?? ""
         if url != before.url { out["url"] = ["from": before.url, "to": url] }
         if browser.currentTitle != before.title { out["title"] = ["from": before.title, "to": browser.currentTitle] }
         let after = Self.elements(rows["elements"] as? [[String: Any]] ?? [])
-        if rows["document"] as? String != before.document {
+        let afterTruncated = rows["truncated"] as? Bool == true
+        if document != before.document {
             out["document"] = "new"
-            out.merge(MCPChanges.diff(before: [], after: after, limit: 150)) { $1 }
+            out.merge(MCPChanges.diff(before: [], after: after, limit: 150, afterTruncated: afterTruncated)) { $1 }
         } else {
-            out.merge(MCPChanges.diff(before: before.elements, after: after)) { $1 }
+            out.merge(MCPChanges.diff(before: before.elements, after: after, beforeTruncated: before.truncated, afterTruncated: afterTruncated)) { $1 }
         }
         let writes = networkLog.writes(after: before.network)
         if !writes.isEmpty { out["network"] = writes }
@@ -1510,9 +1776,9 @@ final class MCPPage {
         networkLog.recordEvent(method: method, params: object)
     }
 
-    private func networkList(writesOnly: Bool, resourceTypes: [String]?, clear: Bool, cdp: MCPCDP) async throws -> [String: Any] {
+    private func networkList(writesOnly: Bool, failedOnly: Bool, resourceTypes: [String]?, clear: Bool, cdp: MCPCDP) async throws -> [String: Any] {
         let started = try await enableNetworkCapture(cdp)
-        return networkLog.list(writesOnly: writesOnly, resourceTypes: resourceTypes, clear: clear,
+        return networkLog.list(writesOnly: writesOnly, failedOnly: failedOnly, resourceTypes: resourceTypes, clear: clear,
                                note: MCPNetworkLog.listNote(startedOnThisCall: started))
     }
 
@@ -1644,35 +1910,58 @@ final class MCPPage {
         let expression = """
         (() => {
           const a = \(literal);
-          if (document.readyState !== 'complete' || a.url && location.href !== a.url || a.text && !document.body?.innerText.includes(a.text)) return false;
-          if (!a.selector) return true;
-          const n = document.querySelector(a.selector), state = a.state || 'visible';
-          if (state === 'attached') return !!n;
-          if (state === 'detached') return !n;
-          let visible = !!n && !!n.getClientRects().length;
-          for (let p = n; p && visible; p = p.parentElement) { const s=getComputedStyle(p); visible=s.visibility==='visible' && Number(s.opacity)!==0; }
-          return state === 'hidden' ? !visible : visible;
+          if (document.readyState !== 'complete') return 'readyState';
+          if (a.url && location.href !== a.url) return 'url';
+          if (a.title && !(document.title || '').includes(a.title)) return 'title';
+          if (a.text && !(document.body?.innerText || '').includes(a.text)) return 'text';
+          if (a.notText && (document.body?.innerText || '').includes(a.notText)) return 'notText';
+          if (!a.selector) return 'matched';
+          function selectorMatches() {
+            if (a.state === 'actionable') {
+              const matches = document.querySelectorAll(a.selector);
+              if (matches.length !== 1) return false;
+              \(MCPInput.pointerChecks)
+              const target = matches[0];
+              return !disabled(target) && visible(target) && hitPoint(target)?.covered === false;
+            }
+            const n = document.querySelector(a.selector), state = a.state || 'visible';
+            if (state === 'attached') return !!n;
+            if (state === 'detached') return !n;
+            let visible = !!n && !!n.getClientRects().length;
+            for (let p = n; p && visible; p = p.parentElement) { const s=getComputedStyle(p); visible=s.visibility==='visible' && Number(s.opacity)!==0; }
+            return state === 'hidden' ? !visible : visible;
+          }
+          return selectorMatches() ? 'matched' : 'selector';
         })()
         """
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .milliseconds((arguments["timeoutMs"] as? Int) ?? 10000))
+        enum Unmet: String { case navigation, readyState, url, title, text, notText, selector, unavailable }
+        var unmet = Unmet.navigation
         repeat {
             try cdp.check()
             do {
                 let current = try await cdp.frame()
                 let navigationReady = pendingNavigation.map { current["loaderId"] as? String != $0.document || current["url"] as? String != $0.url } ?? true
-                if navigationReady, try await cdp.inspect(expression) as? Bool == true {
-                    pendingNavigation = nil
-                    return try MCPCDP.content(["status": "matched"])
+                if navigationReady {
+                    let observation = try await cdp.inspect(expression) as? String
+                    if observation == "matched" { return try MCPCDP.content(["status": "matched"]) }
+                    unmet = observation.flatMap(Unmet.init(rawValue:)) ?? .unavailable
+                } else {
+                    unmet = .navigation
                 }
             } catch {
                 // Read-only observation may race a navigation; never retry a mutating command.
                 let changing = ["Cannot find context", "Execution context was destroyed", "Cannot find default execution context", "Cannot find frame", "Main document unavailable"]
                 guard changing.contains(where: error.localizedDescription.contains) else { throw error }
+                // The previous observation may belong to a different document.
+                unmet = .unavailable
             }
             if clock.now >= deadline { break }
             try await Task.sleep(for: .milliseconds(100))
         } while clock.now < deadline
-        throw MCPCDP.Failure(message: "Wait timed out; the requested page condition was not observed.")
+        var result = MCPProtocol.content("Wait timed out; the requested page condition was not observed.", failed: true)
+        result["structuredContent"] = ["wait": ["unmet": unmet.rawValue]]
+        return result
     }
 }

@@ -30,6 +30,22 @@ extension SettingsArt {
         }
     }
 
+    /// A new folder lands at the top of Pinned, above the pinned tabs, its name ready to type (#1649).
+    static var newFoldersAtTop: some View {
+        let t = ArtTint.lavender
+        return ArtCanvas(tint: t) {
+            ArtSidebar(tint: t) {
+                ArtTabRow(title: 0.5, selected: true, symbol: "folder", ink: t.ink)
+                ArtTabRow(favicon: blue, title: 0.7)
+                ArtTabRow(favicon: red, title: 0.45)
+                ArtTabRow(favicon: green, title: 0.8)
+                ArtTabRow(favicon: yellow, title: 0.55)
+            }
+            .at(12, 3)
+            ArtSymbol(name: "arrow.up", size: 11, color: t.ink, weight: .heavy).at(69, 4)
+        }
+    }
+
     /// The New Tab button sits above the tabs instead of under them.
     static var newTabButtonAtTop: some View {
         let t = ArtTint.sky
@@ -346,6 +362,56 @@ extension SettingsArt {
         }
     }
 
+    /// A miniature of the address field, four Favorites and the active tab.
+    static func liquidGlassSidebarControls(activeOnly: Bool) -> some View {
+        let t = ArtTint.lavender
+        let logos = [blue, red, green, purple]
+        return ArtCanvas(tint: t) {
+            ArtSidebar(tint: t) {
+                ArtLights().padding(.bottom, 1)
+                ArtTabRow(width: 46, title: 0.65, symbol: "magnifyingglass", ink: t.ink, height: 8)
+                    .background(glassSurface(opacity: activeOnly ? 0 : 1))
+                HStack(spacing: 2) {
+                    ForEach(logos.indices, id: \.self) { i in
+                        ArtFavorite(logo: logos[i], width: 10, height: 9)
+                            .overlay(glassRim(opacity: activeOnly ? 0 : 1))
+                    }
+                }
+                ArtTabRow(favicon: yellow, title: 0.65, height: 9)
+                    .background(glassSurface(opacity: 1))
+                ArtTabRow(favicon: blue, title: 0.45, height: 8)
+            }
+            .at(18, 3)
+        }
+    }
+
+    /// A closer look at the active row as the opacity slider moves.
+    static func glassOpacity(_ percent: Double) -> some View {
+        let t = ArtTint.lavender
+        let opacity = AppSettings.clampedSidebarGlassOpacity(percent) / 100
+        return ArtCanvas(tint: t) {
+            ArtSidebar(tint: t, width: 68, height: 36) {
+                ArtTabRow(favicon: yellow, width: 62, title: 0.65, height: 15, text: 1.35)
+                    .background(glassSurface(opacity: opacity))
+                ArtTabRow(favicon: blue, width: 62, title: 0.45, height: 13, text: 1.35)
+            }
+            .at(10, 10)
+        }
+    }
+
+    private static func glassSurface(opacity: Double) -> some View {
+        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+            .fill(Color.white.opacity(0.35 + 0.25 * opacity))
+            .overlay(glassRim(opacity: opacity))
+    }
+
+    private static func glassRim(opacity: Double) -> some View {
+        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+            .strokeBorder(LinearGradient(colors: [.white, ArtTint.lavender.ink.opacity(0.25), .white],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+            .opacity(opacity)
+    }
+
     /// The sidebar a dark glass, the desktop's colours showing through it (#366).
     static var translucentSidebar: some View {
         let t = ArtTint.rose
@@ -355,6 +421,21 @@ extension SettingsArt {
             Circle().fill(ArtTint.sky.theme).frame(width: 22, height: 22).blur(radius: 1).at(-2, 2)
             ArtWindow(tint: t, glass: true) {
                 ArtLines(count: 5, width: 36).padding(.leading, 4).padding(.top, 4)
+            }
+            .at(9, 5)
+        }
+    }
+
+    /// The sidebar in the colour at the top of the page, one band with the page's header (PageTint).
+    static var sidebarFollowsPage: some View {
+        let site = Color(red: 0.13, green: 0.42, blue: 0.33)
+        let t = ArtTint(bg: ArtTint.mint.bg, theme: site, ink: Color(white: 0.92))
+        return ArtCanvas(tint: t) {
+            ArtWindow(tint: t) {
+                VStack(alignment: .leading, spacing: 4) {
+                    site.frame(height: 10)
+                    ArtLines(count: 4, width: 36).padding(.leading, 4)
+                }
             }
             .at(9, 5)
         }
@@ -686,5 +767,106 @@ struct ArtPopoverShape: Shape {
         p.addLine(to: CGPoint(x: rect.minX + arrowX + half, y: top + 0.5))
         p.closeSubpath()
         return p
+    }
+}
+
+// MARK: New tab opens (Settings ▸ Tabs)
+
+extension SettingsArt {
+    /// ⌘T opens Arc's command bar over the page: the page dimmed, the bar with its rows in the middle.
+    static var newTabCommandBar: some View {
+        let t = ArtTint.sky
+        return ArtCanvas(tint: t) {
+            ArtWindow(tint: t) {
+                ZStack(alignment: .topLeading) {
+                    ArtLines(count: 5, width: 40).padding(.leading, 4).padding(.top, 5)
+                    Color.black.opacity(0.12)
+                    VStack(alignment: .leading, spacing: 1.6) {
+                        HStack(spacing: 1.5) {
+                            ArtSymbol(name: "magnifyingglass", size: 3.2, color: t.ink, weight: .bold)
+                            Capsule().fill(ArtTint.line).frame(width: 14, height: 1.6)
+                        }
+                        .frame(height: 4.5)
+                        Rectangle().fill(ArtTint.faint).frame(width: 28, height: 0.5)
+                        ForEach(0..<3, id: \.self) { i in
+                            RoundedRectangle(cornerRadius: 0.8).fill(i == 0 ? t.ink.opacity(0.85) : ArtTint.faint).frame(width: 28, height: 2.6)
+                        }
+                    }
+                    .padding(2)
+                    .background(RoundedRectangle(cornerRadius: 1.8, style: .continuous).fill(Color.white).artLift(1.2))
+                    .at(10, 9)
+                }
+            }
+            .at(9, 5)
+        }
+    }
+
+    /// ⌘T opens a New Tab with the home page: the Cra mark, the search box and a row of sites on the empty card.
+    static var newTabHomePage: some View {
+        let t = ArtTint.mint
+        let sites: [Color] = [Color(hex: "#F4B400"), Color(hex: "#4285F4"), Color(hex: "#DB4437"), Color(hex: "#0F9D58")]
+        return ArtCanvas(tint: t) {
+            ArtWindow(tint: t, selected: 0) {
+                VStack(spacing: 2.6) {
+                    Circle().fill(t.ink.opacity(0.85)).frame(width: 5, height: 5)
+                    HStack(spacing: 1.5) {
+                        ArtSymbol(name: "magnifyingglass", size: 3.2, color: t.ink, weight: .bold)
+                        Capsule().fill(ArtTint.line).frame(width: 13, height: 1.6)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 2)
+                    .frame(width: 32, height: 5.5)
+                    .background(RoundedRectangle(cornerRadius: 1.5, style: .continuous).fill(Color.white).artLift(1))
+                    HStack(spacing: 2) {
+                        ForEach(sites.indices, id: \.self) { i in
+                            RoundedRectangle(cornerRadius: 1.2, style: .continuous).fill(Color.black.opacity(0.05)).frame(width: 5.5, height: 5.5)
+                                .overlay(Circle().fill(sites[i]).frame(width: 2.6, height: 2.6))
+                        }
+                    }
+                }
+                .frame(width: 50, height: 42)
+                .background(t.theme.opacity(0.12))
+            }
+            .at(9, 5)
+        }
+    }
+}
+
+// MARK: Address bar (Settings ▸ General)
+
+extension SettingsArt {
+    /// The address bar at the top of the sidebar: the field in the space colour's ink above the tabs, the page with
+    /// nothing across its top.
+    static var addressBarSidebar: some View {
+        let t = ArtTint.lavender
+        return ArtCanvas(tint: t) {
+            ArtWindow(tint: t)
+                .overlay(alignment: .topLeading) { addressField(t, width: 13).at(2.5, 9.2) }
+                .at(9, 5)
+        }
+    }
+
+    /// The address bar in a toolbar above the page: the field in the ink across the page's top, the sidebar only tabs.
+    static var addressBarToolbar: some View {
+        let t = ArtTint.peach
+        return ArtCanvas(tint: t) {
+            ArtWindow(tint: t, rows: 3, selected: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    addressField(t, width: 30).padding(.leading, 2.5).frame(height: 7.5)
+                    Rectangle().fill(Color.black.opacity(0.1)).frame(height: 0.6)
+                    ArtLines(count: 4, width: 32).padding(.leading, 4).padding(.top, 4)
+                }
+            }
+            .at(9, 5)
+        }
+    }
+
+    /// The address field the pair is about: a bar in the tint's ink with the address in white.
+    private static func addressField(_ t: ArtTint, width: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: 1.2, style: .continuous).fill(t.ink.opacity(0.85))
+            .overlay(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.9)).frame(width: width * 0.55, height: 1.4).padding(.leading, 1.8)
+            }
+            .frame(width: width, height: 4.4)
     }
 }

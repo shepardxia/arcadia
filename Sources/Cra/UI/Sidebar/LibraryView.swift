@@ -128,7 +128,7 @@ final class LibraryView: NSView {
 
     private func apply() {
         // The icons take Arc's maxContrastColor and cutoutColor of the space's theme.
-        let tones = LibraryRailTile.iconColors(theme: store.focusedSpace(window: ui.windowID).theme.shown, dark: palette.isDark)
+        let tones = LibraryRailTile.iconColors(theme: ui.shownTheme(of: store.focusedSpace(window: ui.windowID)).shown, dark: palette.isDark)
         func ink(_ c: RGB) -> NSColor { NSColor(srgbRed: min(1, max(0, c.r)), green: min(1, max(0, c.g)), blue: min(1, max(0, c.b)), alpha: 1) }
         rail.tones = (ink(tones.lines), ink(tones.inside))
         spaces?.accent = accent
@@ -431,8 +431,8 @@ private final class LibraryRailButton: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        for t in trackingAreas where t.owner === self { removeTrackingArea(t) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        // From the pointer, also when it is already inside (#1546).
+        trackPointer()
     }
 
     override func mouseEntered(with event: NSEvent) { hovering = true }
@@ -516,6 +516,9 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
     var switchKnob = NSColor.white
     private var query = ""
     private var rows: [Row] = []
+    private var mediaHiddenObserver: NSObjectProtocol?
+    /// Its rows re-check the pointer as they scroll under it (#1546).
+    private var scrollHover: NSObjectProtocol?
     /// This page's files at MediaScanner: each window's Media page reads its own search's.
     private let mediaPage = UUID()
     /// The width the grid rows were last sized for.
@@ -632,11 +635,13 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         addSubview(empty)
         observeFilterChoices()
         observe()
+        scrollHover = PointerHover.followScrolling(scroll)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     deinit {
+        if let scrollHover { NotificationCenter.default.removeObserver(scrollHover) }
         // Its files and its walk, if one waits, are no one's now.
         let page = mediaPage
         Task { @MainActor in MediaScanner.shared.forget(page) }
@@ -1069,6 +1074,8 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
 
     func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
         rowView.clipsToBounds = false
+        // A reused row keeps the shade it had where it was: it takes the pointer's word where it is now (#1546).
+        PointerHover.sweep(rowView)
     }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
@@ -1533,8 +1540,8 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        for t in trackingAreas where t.owner === self { removeTrackingArea(t) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+        // From the pointer, also when it is already inside (#1546).
+        trackPointer()
     }
 
     override func mouseEntered(with event: NSEvent) { hovering = true }
@@ -1675,5 +1682,21 @@ private struct EaselExportCard: View {
         .padding(14)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         .padding(8)
+    }
+}
+
+extension LibraryItemCell: PointerHovering {
+    var pointerHovered: Bool { hovering }
+    func pointerHoverChecked(_ inside: Bool) {
+        guard hovering != inside else { return }
+        hovering = inside
+    }
+}
+
+extension LibraryRailButton: PointerHovering {
+    var pointerHovered: Bool { hovering }
+    func pointerHoverChecked(_ inside: Bool) {
+        guard hovering != inside else { return }
+        hovering = inside
     }
 }

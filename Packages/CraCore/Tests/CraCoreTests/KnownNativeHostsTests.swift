@@ -155,6 +155,26 @@ struct KnownNativeHostsTests {
                 "one linked from Chrome, or the one the person copied into Cra's folder, stays")
     }
 
+    static let enpassHelper = "/Applications/Enpass.app/Contents/Helpers/EnpassNMHost.app/Contents/MacOS/EnpassNMHost"
+
+    /// Enpass installs its host's manifest only into the browsers it knows, so in Cra, with nothing imported from one of
+    /// them, the extension found no `io.enpass.enpassnmhost` and showed "Error 403: the Enpass app denied access to the
+    /// data". Cra writes the manifest Enpass writes for Chrome: its EnpassNMHost inside Enpass.app and the Web Store
+    /// extension.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1473"))
+    func enpassInstalledGetsItsManifestWithoutAnImport() throws {
+        let written = KnownNativeHosts.manifests(linked: [], exists: { $0 == Self.enpassHelper })
+        #expect(written.map(\.file) == ["io.enpass.enpassnmhost.json"])
+        let data = try #require(written.first?.data)
+        let manifest = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(manifest["name"] as? String == "io.enpass.enpassnmhost")
+        #expect(manifest["path"] as? String == Self.enpassHelper)
+        #expect(manifest["type"] as? String == "stdio")
+        #expect(manifest["allowed_origins"] as? [String] == ["chrome-extension://kmcfomidfpdkfieipokbalgegidffkal/"])
+        #expect(KnownNativeHosts.manifests(linked: ["io.enpass.enpassnmhost.json"], exists: { $0 == Self.enpassHelper }).isEmpty,
+                "one linked from Chrome, or the one the person copied into Cra's folder, stays")
+    }
+
     static let home = "/Users/someone"
     static let claudeHost = "/Users/someone/.claude/chrome/chrome-native-host"
 
@@ -187,7 +207,7 @@ struct KnownNativeHostsTests {
     static let allThree: (String) -> Bool = { [helper, bitwardenProxy, claudeHost].contains($0) }
 
     /// Claude Code drives the browser through the Claude in Chrome extension, so Cra writes its manifest only while
-    /// Settings ▸ Agents ▸ Allow local agents to control Cra is on, the switch that keeps Cra's own agent access off
+    /// Settings ▸ AI ▸ Agents ▸ Allow local agents to control Cra is on, the switch that keeps Cra's own agent access off
     /// (docs/mcp.md). Off, which is the default, there is no Claude manifest; 1Password and Bitwarden need no setting.
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/920"))
     func claudeCodeOnlyWhileLocalAgentsAreAllowedPasswordManagersEitherWay() {

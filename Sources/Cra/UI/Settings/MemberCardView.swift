@@ -6,7 +6,8 @@ import SwiftUI
 struct MemberPane: View {
     @Environment(SidebarStore.self) private var store
     private let system = SystemIntegration.shared
-    @State private var sharing = false
+    @Bindable var nav: SettingsNavigation
+    let actions: SettingsActions
 
     var body: some View {
         ScrollView(.vertical) {
@@ -20,8 +21,11 @@ struct MemberPane: View {
                 HStack(alignment: .top, spacing: 34) {
                     MemberCardColumn(variation: store.settings.memberCardVariation)
                         .frame(width: MemberCardFace.size.width)
-                    ShareCraCard { sharing = true }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 20) {
+                        ShareCraCard { nav.sharing = true }
+                        YourDataSection(actions: actions)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.top, 28)
             }
@@ -31,7 +35,40 @@ struct MemberPane: View {
         .scrollIndicators(.automatic)
         .settingsSearchTarget("Member Card")
         .onAppear { system.refresh() }
-        .sheet(isPresented: $sharing) { ShareCraSheet() }
+        .sheet(isPresented: $nav.sharing) { ShareCraSheet() }
+    }
+}
+
+/// Your data: import from another browser, and the two exports (bookmarks, and Arc 1.176's Export Data).
+private struct YourDataSection: View {
+    let actions: SettingsActions
+    @Environment(SidebarStore.self) private var store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsHeader("Your data")
+            SettingsFeatureCard {
+                SettingsPlainRow("Import from another browser",
+                                 detail: importDetail,
+                                 trailing: { Button("Import…") { actions.importData() } })
+                SettingsCardDivider()
+                SettingsPlainRow("Export spaces and pinned tabs",
+                                 detail: "Save every space’s favorites, pinned tabs and folders as a bookmarks file that Chrome, Safari, Firefox and other browsers can import.",
+                                 trailing: { Button("Export…") { SidebarExport.run(store, in: NSApp.keyWindow) } })
+                SettingsCardDivider()
+                // Arc 1.176's Export Data (GitHub #1200).
+                SettingsPlainRow("Export spaces and tabs as text",
+                                 detail: "Save every space, with its favorites, pinned tabs, folders and Today tabs, as one Markdown file, as Arc’s Export Data does.",
+                                 trailing: { Button("Export Data") { SidebarExport.runDataExport(store, in: NSApp.keyWindow) } })
+            }
+        }
+    }
+
+    private var importDetail: String {
+        let names = ImportSource.allCases.filter { !$0.kind.takesExportedFile && $0.isAvailable }.map(\.name)
+        return names.isEmpty
+            ? "Bring bookmarks, open tabs, passwords and sign-ins over from Safari."
+            : "Bring spaces, tabs, folders, favorites, passwords, sign-ins and extensions over from \(names.joined(separator: ", ")), Safari and more."
     }
 }
 
@@ -61,15 +98,57 @@ private struct DefaultBrowserBanner: View {
 
 /// First run offers another design. Settings offers a clipboard copy of the saved design. The card turns toward the
 /// pointer and lights its art there, as Arc's does (MemberCardTilt); the buttons and the picture they make stay flat.
+/// A small editor for the name on the card: Done trims it, "Reset" clears it, and an empty name
+/// means the macOS name too (Discussion #1585).
+private struct MemberNameEditor: View {
+    @Binding var name: String?
+    @Binding var showing: Bool
+    @State private var draft: String
+    private let macName = NSFullUserName()
+
+    init(name: Binding<String?>, showing: Binding<Bool>) {
+        self._name = name
+        self._showing = showing
+        _draft = State(initialValue: name.wrappedValue ?? "")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Name on your card").font(.headline)
+            TextField("Full name", text: $draft, prompt: Text(macName))
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 240)
+            HStack {
+                Button("Reset") { name = nil; showing = false }
+                    .help("Use your macOS full name")
+                Spacer()
+                Button("Cancel") { showing = false }
+                Button("Done") {
+                    let trimmed = draft.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                    name = trimmed.isEmpty ? nil : trimmed
+                    showing = false
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(16)
+        .frame(width: 280)
+    }
+}
+
 struct MemberCardColumn: View {
 
+    @Environment(SidebarStore.self) private var store
+    @State private var showingNameEditor = false
     let variation: UInt
     var randomize: (() -> Void)?
     private var isFirstRun: Bool { randomize != nil }
     @State private var copied = false
 
     private var card: MemberCard {
-        MemberCard(fullName: NSFullUserName(), since: Self.joined, now: Date(), variation: variation)
+        let card = MemberCard(fullName: isFirstRun ? NSFullUserName() : store.memberFullName, since: Self.joined, now: Date(), variation: variation)
+        MemberCardHover.shared.name = card.name
+        return card
     }
 
     /// The day Cra's data folder was made: the first time Cra ran on this Mac with this profile.
@@ -98,6 +177,13 @@ struct MemberCardColumn: View {
                 } else {
                     Button { copy(card) } label: { Image(systemName: copied ? "checkmark" : "doc.on.doc") }
                         .help("Copy your card")
+                    Button { showingNameEditor = true } label: { Image(systemName: "pencil") }
+                        .help("Edit the name on your card")
+                        .popover(isPresented: $showingNameEditor) {
+                            MemberNameEditor(name: Binding(get: { store.settings.memberName },
+                                                           set: { store.settings.memberName = $0 }),
+                                             showing: $showingNameEditor)
+                        }
                 }
             }
             .buttonStyle(.plain)
@@ -467,6 +553,7 @@ private struct ArtLight: View {
 @MainActor
 @Observable
 final class MemberCardHover {
+    @ObservationIgnored var name = ""
     static let shared = MemberCardHover()
     var point: CGPoint?
     /// Reduce Motion as a scenario sets it (nil: the system's setting).

@@ -84,21 +84,13 @@ final class FavoritePreviewCard {
 
     func leave(_ tile: NSView) {
         guard self.tile === tile else { return }
-        if panel == nil {
-            dismiss(animated: false)
-        } else {
-            scheduleClose()
-        }
+        showWork?.cancel()
+        scheduleClose()
     }
 
     /// The tile was clicked, or its window went: the card goes at once.
     func cancel(_ tile: NSView) {
         guard self.tile === tile else { return }
-        dismiss(animated: false)
-    }
-
-    func cancel(in pager: NSView) {
-        guard tile?.isDescendant(of: pager) == true else { return }
         dismiss(animated: false)
     }
 
@@ -195,8 +187,8 @@ final class FavoritePreviewCard {
         }
         switch SidebarTabPreview.card(for: target.favorite) {
         case .calendar, .notionCalendar, .outlookCalendar:
-            // Show the timeline during the first fetch; contentChanged fills in the events.
-            let state = calendarState(target) ?? LiveCalendarClient.State()
+            // Arc's card shows its timeline whether or not the fetch worked; Cra waits for a first answer.
+            guard let state = calendarState(target) else { return nil }
             let service = SidebarTabPreview.card(for: target.favorite) == .outlookCalendar ? "Outlook" : "Google Calendar"
             return AnyView(CalendarPreviewView(state: state, now: Date(), service: service, actions: calendarActions(target)))
         case .pullRequest:
@@ -263,18 +255,6 @@ final class FavoritePreviewCard {
     private func showIfReady() {
         guard wantsShow, panel == nil, let tile, let window = tile.window, let view = content() else { return }
         let p = PreviewPanel(content: view)
-        position(p, at: tile, in: window)
-        window.addChildWindow(p, ordered: .above)
-        p.open()
-        panel = p
-        let size = p.cardFrame.size
-        CraLog.note("preview card shown: \(Int(size.width))x\(Int(size.height))\(target?.beside == nil ? "" : " pinned")")
-    }
-
-    /// cra://debug?previewFill (#992): the shown card's background colour, or "none".
-    func debugFill(out: String? = nil) -> String { panel?.debugFill(out: out) ?? "none" }
-
-    private func position(_ p: PreviewPanel, at tile: NSView, in window: NSWindow) {
         let t = window.convertToScreen(tile.convert(tile.bounds, to: nil))
         if let list = target?.beside, list.window === window {
             // A pinned tab: right of the sidebar as Arc's folder preview is, level with the row,
@@ -289,12 +269,19 @@ final class FavoritePreviewCard {
             // With the sidebar on the right, its right edge 4 pt in from the tile's left one (#464).
             p.place(cardTopLeft: NSPoint(x: window.sidebarSide.cardMinX(beside: t, gap: -4, width: p.cardFrame.width), y: t.minY + 3.5))
         }
+        window.addChildWindow(p, ordered: .above)
+        p.open()
+        panel = p
+        let size = p.cardFrame.size
+        CraLog.note("preview card shown: \(Int(size.width))x\(Int(size.height))\(target?.beside == nil ? "" : " pinned")")
     }
 
+    /// cra://debug?previewFill (#992): the shown card's background colour, or "none".
+    func debugFill(out: String? = nil) -> String { panel?.debugFill(out: out) ?? "none" }
+
     private func refreshPanel() {
-        guard let panel, let view = content(), let tile, let window = tile.window else { return }
+        guard let panel, let view = content() else { return }
         panel.replace(view)
-        position(panel, at: tile, in: window)
     }
 
     // MARK: Testing
@@ -393,11 +380,7 @@ extension FavoritePreviewCard.Target {
                            open: @escaping (String) -> Void, openNewTab: @escaping (String) -> Void) -> Self {
         var t = Self(favorite: url, profilePath: store.profilePath(item: id), open: open, openNewTab: openNewTab,
                      turnOff: { SidebarTabPreview.card(for: url)?.turnOff(&store.settings) })
-        t.recentPages = { [weak store] in
-            guard let store else { return [] }
-            let profile = store.profileID(item: id)
-            return RecentPagesPreview.pages(for: url, history: store.history.values.compactMap { $0.scoped(to: profile) })
-        }
+        t.recentPages = { [weak store] in store.map { RecentPagesPreview.pages(for: url, history: Array($0.history.values)) } ?? [] }
         t.favicon = { [weak favicons] page in
             guard let favicons else { return nil }
             return favicons.image(for: page) ?? FaviconKey.key(for: page).flatMap { favicons.image(forKey: FaviconKey.siteKey(of: $0)) }
@@ -513,49 +496,24 @@ private struct MeetingReminderView: View {
 
 // MARK: - Panel
 
-/// The card's window: no key, no title, the card inset by room for its shadow; it scales and
-/// fades as Arc's does (the window's own shadow couldn't follow the scale, so the card draws one).
-private final class PreviewPanel: NSPanel {
-    static let margin: CGFloat = 24
-    private let card = NSView()
-    private let blur = NSVisualEffectView()
+private final class PreviewPanel: HoverCardPanel {
     private var host: NSHostingView<AnyView>
 
     init(content: AnyView) {
         host = FirstMouseHostingView(rootView: content)
-        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        backgroundColor = .clear
-        isOpaque = false
-        hasShadow = false
-        level = .floating
-        acceptsMouseMovedEvents = true
-        becomesKeyOnlyIfNeeded = true
-        animationBehavior = .none
-        let root = TrackingView()
-        root.wantsLayer = true
-        contentView = root
-        card.wantsLayer = true
+        // Grow from a point near the tile, measured from Arc’s frames.
+        super.init(anchor: CGPoint(x: 0.33, y: 0.86),
+                   opening: (FavoritePreviewMotion.openScale, FavoritePreviewMotion.openDuration),
+                   closing: (FavoritePreviewMotion.closeScale, FavoritePreviewMotion.closeDuration),
+                   onEnter: { FavoritePreviewCard.shared.pointerEnteredCard() },
+                   onExit: { FavoritePreviewCard.shared.pointerLeftCard() })
         card.layer?.shadowColor = NSColor.black.cgColor
         card.layer?.shadowOpacity = 0.35
         card.layer?.shadowRadius = 10
         card.layer?.shadowOffset = CGSize(width: 0, height: -4)
-        root.addSubview(card)
-        blur.appearance = NSAppearance(named: .darkAqua)
-        blur.material = .hudWindow
-        blur.blendingMode = .behindWindow
-        blur.state = .active
-        blur.alphaValue = 0.4
-        blur.maskImage = NSImage.roundedMask(radius: CardStyle.radius)
-        card.addSubview(blur)
         card.addSubview(host)
         fit()
     }
-
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
-
-    /// The card on screen (the window is larger, for the shadow).
-    var cardFrame: NSRect { frame.insetBy(dx: Self.margin, dy: Self.margin) }
 
     /// cra://debug?previewFill (#992): the card's colour as drawn, as #RRGGBB, 5 pt below its top three quarters of
     /// the way across, where every card shows only its background.
@@ -575,17 +533,9 @@ private final class PreviewPanel: NSPanel {
 
     private func fit() {
         let size = host.fittingSize
-        let m = Self.margin
-        setContentSize(NSSize(width: size.width + 2 * m, height: size.height + 2 * m))
-        card.frame = NSRect(x: m, y: m, width: size.width, height: size.height)
-        blur.frame = card.bounds
+        setCardSize(size)
         host.frame = card.bounds
-        card.layer?.shadowPath = CGPath(roundedRect: card.bounds, cornerWidth: CardStyle.radius, cornerHeight: CardStyle.radius, transform: nil)
-        (contentView as? TrackingView)?.cardRect = card.frame
-    }
-
-    func place(cardTopLeft p: NSPoint) {
-        setFrameTopLeftPoint(NSPoint(x: p.x - Self.margin, y: p.y + Self.margin))
+        card.layer?.shadowPath = CGPath(roundedRect: card.bounds, cornerWidth: 10, cornerHeight: 10, transform: nil)
     }
 
     func replace(_ view: AnyView) {
@@ -593,60 +543,6 @@ private final class PreviewPanel: NSPanel {
         host.rootView = view
         fit()
         setFrameTopLeftPoint(top)
-    }
-
-    /// Arc's opening: from about 80 % about a point near the tile, fading in, some 4 frames. A card that hangs
-    /// from a window goes right above it: ordered to the front, it took a browser window in the background over
-    /// the app in use with it (#758).
-    func open() {
-        if let parent { order(.above, relativeTo: parent.windowNumber) } else { orderFront(nil) }
-        guard let layer = card.layer else { return }
-        setAnchor(layer)
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 0
-        fade.toValue = 1
-        var animations: [CAAnimation] = [fade]
-        if !ReduceMotion.isOn {
-            let grow = CABasicAnimation(keyPath: "transform.scale")
-            grow.fromValue = FavoritePreviewMotion.openScale
-            grow.toValue = 1
-            animations.append(grow)
-        }
-        let group = CAAnimationGroup()
-        group.animations = animations
-        group.duration = FavoritePreviewMotion.openDuration
-        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        layer.add(group, forKey: "open")
-    }
-
-    func close(animated: Bool) {
-        parent?.removeChildWindow(self)
-        guard animated, let layer = card.layer else { orderOut(nil); return }
-        setAnchor(layer)
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self] in self?.orderOut(nil) }
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 1
-        fade.toValue = 0
-        let shrink = CABasicAnimation(keyPath: "transform.scale")
-        shrink.fromValue = 1
-        shrink.toValue = ReduceMotion.isOn ? 1 : FavoritePreviewMotion.closeScale
-        let group = CAAnimationGroup()
-        group.animations = [fade, shrink]
-        group.duration = FavoritePreviewMotion.closeDuration
-        group.timingFunction = CAMediaTimingFunction(name: .easeIn)
-        group.fillMode = .forwards
-        group.isRemovedOnCompletion = false
-        layer.add(group, forKey: "close")
-        CATransaction.commit()
-    }
-
-    /// The scale's fixed point: a third of the way in, near the top (measured from Arc's frames).
-    private func setAnchor(_ layer: CALayer) {
-        let anchor = CGPoint(x: 0.33, y: 0.86)
-        let f = card.frame
-        layer.anchorPoint = anchor
-        layer.position = CGPoint(x: f.minX + anchor.x * f.width, y: f.minY + anchor.y * f.height)
     }
 }
 
@@ -656,32 +552,15 @@ private final class FirstMouseHostingView: NSHostingView<AnyView> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-/// Tells the card's controller when the pointer comes onto the card and leaves it.
-private final class TrackingView: NSView {
-    var cardRect: NSRect = .zero { didSet { updateTrackingAreas() } }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        for t in trackingAreas where t.owner === self { removeTrackingArea(t) }
-        addTrackingArea(NSTrackingArea(rect: cardRect, options: [.mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil))
-    }
-
-    override func mouseEntered(with event: NSEvent) { MainActor.assumeIsolated { FavoritePreviewCard.shared.pointerEnteredCard() } }
-    override func mouseExited(with event: NSEvent) { MainActor.assumeIsolated { FavoritePreviewCard.shared.pointerLeftCard() } }
-}
-
 // MARK: - Views
 
 /// The card's colours for the Mac's appearance: Arc's light card in Light mode, its dark one in Dark (CraCore
 /// FavoritePreviewTones, #992). Read when the card's views are made, which is each time it shows.
 private enum CardStyle {
-    static let radius: CGFloat = 12
     static var tones: FavoritePreviewTones { FavoritePreviewTones(dark: SystemAppearance.shared.isDark) }
     static func color(_ i: FavoritePreviewTones.Ink) -> Color { Color(.sRGB, red: i.rgb.r, green: i.rgb.g, blue: i.rgb.b, opacity: i.alpha) }
-    static let fill = Color(white: 17 / 255).opacity(0.88)
-
-    static let edge = Color(white: 60 / 255)
-
+    static var fill: Color { color(tones.fill) }
+    static var edge: Color { color(tones.edge) }
     static var line: Color { color(tones.line) }
     static var text: Color { color(tones.text) }
     static var secondary: Color { color(tones.secondary) }
@@ -689,11 +568,9 @@ private enum CardStyle {
     static var muted: Color { color(tones.muted) }
 
     static func card<V: View>(_ v: V) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .circular)
-        return v.background(shape.fill(fill))
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(.white.opacity(0.23), lineWidth: 1))
-            .overlay(shape.strokeBorder(edge, lineWidth: 0.5))
+        v.background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(fill))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(edge, lineWidth: 1))
     }
 }
 
@@ -753,16 +630,17 @@ private struct GmailPreviewView: View {
         if inbox.mails.isEmpty { empty } else { list }
     }
 
-    /// In Arc's 240 pt mail card the leaf wraps onto a second centered line.
+    /// Arc's "exhale" card (docs/screenshots/arc-gmail-preview-empty.png): 240 pt wide, the line
+    /// centred 23.5 pt down, the leaf 38.5 pt, the card 62.5 pt tall.
     private var empty: some View {
         CardStyle.card(
-            Text("\(GmailPreview.emptyText) 🍃")
-                .font(.system(size: 13))
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.white.opacity(0.7))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(16)
-                .frame(width: 240))
+            VStack(spacing: -2) {
+                Text(GmailPreview.emptyText).font(.system(size: 13)).multilineTextAlignment(.center)
+                Text("🍃").font(.system(size: 14))
+            }
+            .foregroundStyle(CardStyle.muted)
+            .padding(.vertical, 15.5).padding(.horizontal, 16)
+            .frame(width: 240))
     }
 
     private var list: some View {

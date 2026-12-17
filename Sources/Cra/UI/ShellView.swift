@@ -53,6 +53,27 @@ final class ShellView: NSView {
     let resizeHandle = ResizeHandleView()
     /// The content area (card minus nothing): holds the pane cards and handles.
     let contentContainer = NSView()
+    /// A Peek fades the page above this fill, even where the material skips blur under an opaque card.
+    private let peekGround = NSView()
+    private var peekGroundRelease: DispatchWorkItem?
+    var hasPeekGround: Bool { !peekGround.isHidden }
+
+    func setPeekGround(_ color: NSColor?, after duration: TimeInterval) {
+        peekGroundRelease?.cancel()
+        peekGroundRelease = nil
+        if let color {
+            peekGround.frame = contentContainer.frame
+            peekGround.layer?.cornerRadius = paneCornerRadius
+            peekGround.layer?.backgroundColor = color.withAlphaComponent(1).cgColor
+            peekGround.isHidden = false
+        } else if duration > 0 {
+            let release = DispatchWorkItem { [weak self] in self?.peekGround.isHidden = true }
+            peekGroundRelease = release
+            DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: release)
+        } else {
+            peekGround.isHidden = true
+        }
+    }
     /// Pane cards in pane order (one card, `noTabID`, when nothing is selected).
     private(set) var paneCards: [PaneCardView] = []
     private var handles: [SplitDraggerHandleView] = []
@@ -147,6 +168,8 @@ final class ShellView: NSView {
     var isDarkTheme = false {
         didSet {
             for c in paneCards { c.isDark = isDarkTheme }
+            for h in handles { h.darkSpace = isDarkTheme }
+            if isDarkTheme != oldValue { updateFocusRings() }
             refreshLoadingInk()
         }
     }
@@ -224,6 +247,8 @@ final class ShellView: NSView {
     var pageMargin = PageMargin.arc { didSet { if pageMargin != oldValue { needsLayout = true } } }
     /// The card's inset from the window's edges as it stands: 0 where it fills the window.
     var cardInset: CGFloat { CGFloat(PageMargin.inset(margin: pageMargin, fillsWindow: fillsWindow)) }
+    /// The gap between split panes: Arc's 10 pt at Arc's margin, thinner with the margin (#1521).
+    var splitGap: CGFloat { CGFloat(PageMargin.splitGap(margin: pageMargin, fillsWindow: fillsWindow)) }
     /// Settings ▸ Sidebar on the right (GitHub #464): the window's layout in a mirror (SidebarSide).
     var sidebarSide: SidebarSide = .left {
         didSet {
@@ -273,10 +298,19 @@ final class ShellView: NSView {
     /// toolbar hidden (View ▸ Show Toolbar is disabled while a split is open, GitHub #178).
     var panesShowBars: Bool { barsShown(panes: paneCards.count, fullscreen: contentFullscreen) }
     private func barsShown(panes: Int, fullscreen: Bool) -> Bool { !fullscreen && (showToolbar || panes > 1) }
-    /// Settings ▸ Tabs ▸ "Hide the toolbar until the pointer reaches the top of the page", for the
-    /// page on screen (AppSettings.hidesToolbar(above:)): a lone card's bar floats over its page and
-    /// the pointer at the card's top brings it out (ToolbarAutoHide).
+    /// Settings ▸ Design ▸ Pages ▸ "Hide the toolbar until you need it", for the page on screen
+    /// (AppSettings.hidesToolbar(above:)): a lone card's bar floats over its page and the pointer at
+    /// the card's top brings it out (ToolbarAutoHide).
     var autoHideToolbar = false { didSet { if autoHideToolbar != oldValue { needsLayout = true } } }
+    /// Settings ▸ Design ▸ Pages ▸ "Show the toolbar without waiting": the floating bar comes out on
+    /// the first pointer sample in the strip and goes on the first one away, with no waits at all;
+    /// only the quick slide still plays in both directions.
+    var revealToolbarAtOnce = false {
+        didSet {
+            toolbarTracker.revealWait = ToolbarAutoHide.revealWait(atOnce: revealToolbarAtOnce)
+            toolbarTracker.hideDelay = ToolbarAutoHide.hideDelay(atOnce: revealToolbarAtOnce)
+        }
+    }
     /// Whether the card's bar floats over its page instead of sitting above it.
     var toolbarFloats: Bool { floats(panes: paneCards.count, fullscreen: contentFullscreen) }
     private func floats(panes: Int, fullscreen: Bool) -> Bool {
@@ -678,6 +712,9 @@ final class ShellView: NSView {
         vibrancyLift.isHidden = true
         addSubview(vibrancyLift)
         addSubview(backgroundHost)
+        peekGround.wantsLayer = true
+        peekGround.isHidden = true
+        addSubview(peekGround)
         contentContainer.wantsLayer = true
         contentContainer.layer?.backgroundColor = NSColor.clear.cgColor
         addSubview(contentContainer)
@@ -808,6 +845,7 @@ final class ShellView: NSView {
         }
         while handles.count < max(0, paneCards.count - 1) {
             let h = SplitDraggerHandleView(frame: .zero)
+            h.darkSpace = isDarkTheme
             let index = handles.count
             h.onDragBegan = { [weak self] in self?.beginPaneDrag(index) }
             h.onDrag = { [weak self] d in self?.dragPane(index, delta: d) }
@@ -887,6 +925,8 @@ final class ShellView: NSView {
             case .shared: .systemYellow
             }
             if c.focusRing != ring { c.focusRing = ring }
+            c.focusGlow = SplitPaneLook.glow(panes: paneCards.count, focused: c.tabID == ringID, fullscreen: contentFullscreen,
+                                             darkSpace: isDarkTheme)
         }
     }
 
@@ -945,6 +985,7 @@ final class ShellView: NSView {
         }
         if let stacks, stacks.isStacked {
             var layout = SplitStackLayout(ids: stacks.order, stacks: stacks, orientation: orientation, containerSize: size)
+            layout.gap = splitGap
             layout.backingScaleFactor = window?.backingScaleFactor ?? 2
             layout.fullscreenPane = contentFullscreen ? contentFullscreenTabID : nil
             return layout.compute()
@@ -957,6 +998,7 @@ final class ShellView: NSView {
             return gridLayout(panes.map(\.id), orientation: orientation, size: size, factors: gridFactors).compute()
         }
         var layout = SplitPaneLayout(panes: panes, orientation: orientation, containerSize: size)
+        layout.gap = splitGap
         layout.backingScaleFactor = window?.backingScaleFactor ?? 2
         layout.fullscreenPane = contentFullscreen ? contentFullscreenTabID : nil
         return layout.compute()
@@ -964,6 +1006,7 @@ final class ShellView: NSView {
 
     private func gridLayout(_ ids: [UUID], orientation: SplitOrientation, size: CGSize, factors: SplitGridFactors) -> SplitGridLayout {
         var layout = SplitGridLayout(ids: ids, orientation: orientation, containerSize: size, factors: factors)
+        layout.gap = splitGap
         layout.backingScaleFactor = window?.backingScaleFactor ?? 2
         layout.fullscreenPane = contentFullscreen ? contentFullscreenTabID : nil
         return layout
@@ -1021,7 +1064,7 @@ final class ShellView: NSView {
         if dropDividerInk.superlayer == nil { contentContainer.layer?.addSublayer(dropDividerInk) }
         dropDividerInk.frame = contentContainer.bounds
         dropDividerInk.path = path
-        dropDividerInk.fillColor = SplitDraggerHandleView.Style.pillColor.cgColor
+        dropDividerInk.fillColor = NSColor.white.withAlphaComponent(CGFloat(SplitPaneLook.pillWhite(darkSpace: isDarkTheme, hovered: true))).cgColor
         CATransaction.commit()
         dropRegion.cornerRadius = paneCornerRadius
         if animated { dropRegion.animator().frame = f } else if dropRegion.frame != f { dropRegion.frame = f }
@@ -1105,7 +1148,8 @@ final class ShellView: NSView {
     private func paneDrag(_ index: Int, delta: CGFloat) -> (snapped: Bool, apply: () -> Void)? {
         let ids = paneCards.map(\.tabID)
         if let start = dragStartStacks {
-            let layout = SplitStackLayout(ids: ids, stacks: start, orientation: splitOrientation, containerSize: paneArea(in: contentContainer.bounds).size)
+            var layout = SplitStackLayout(ids: ids, stacks: start, orientation: splitOrientation, containerSize: paneArea(in: contentContainer.bounds).size)
+            layout.gap = splitGap
             let dividers = layout.compute().dividers
             guard dividers.indices.contains(index) else { return nil }
             let moved = layout.draggingSnap(dividers[index], by: delta)
@@ -1120,7 +1164,8 @@ final class ShellView: NSView {
             return (moved.snapped, { [weak self] in self?.gridFactors = moved.factors })
         }
         let panes = ids.map { SplitPaneLayout.Pane(id: $0, factor: dragStartFactors[$0] ?? (1 / CGFloat(max(1, ids.count)))) }
-        let layout = SplitPaneLayout(panes: panes, orientation: splitOrientation, containerSize: paneArea(in: contentContainer.bounds).size)
+        var layout = SplitPaneLayout(panes: panes, orientation: splitOrientation, containerSize: paneArea(in: contentContainer.bounds).size)
+        layout.gap = splitGap
         let moved = layout.dragging(dividerAfter: index, by: delta)
         return (moved.snapped, { [weak self] in self?.paneFactors = moved.factors })
     }
@@ -1220,6 +1265,7 @@ final class ShellView: NSView {
 
     private func reveal(_ card: PaneCardView, _ shown: Bool, animated: Bool) {
         guard card.toolbarRevealed != shown else { return }
+        card.toolbarQuickSlide = revealToolbarAtOnce
         card.setToolbarRevealed(shown, animated: animated)
         refreshLoadingInk()
         onFloatingToolbarChange?(animated)
@@ -1333,7 +1379,8 @@ final class ShellView: NSView {
         let cardOnScreen = window.convertToScreen(card.convert(card.bounds, to: nil))
         let followers = toolbarFollowers()
         return (window.childWindows ?? []).contains { child in
-            child.isVisible && child.alphaValue > 0 && !followers.contains { $0 === child }
+            // The window's drawn shadow is round all of it, under the bar too, and hangs from nothing.
+            !(child is DrawnShadowPanel) && child.isVisible && child.alphaValue > 0 && !followers.contains { $0 === child }
                 && ToolbarAutoHide.hangsFromBar(child.frame, card: cardOnScreen, barHeight: card.toolbarHeight)
         }
     }
@@ -1393,6 +1440,9 @@ final class ShellView: NSView {
             let where_ = ToolbarAutoHide.classify(p, card: convert(card.frame, from: card.superview), container: bounds,
                                                   barHeight: card.toolbarHeight, shown: toolbarTracker.shown,
                                                   followers: toolbarFollowerFrames())
+            // A fresh sample, so a scenario sees whether the bar comes out at once at this point.
+            toolbarTracker.arrive(where_, at: toolbarNow())
+            reveal(card, toolbarTracker.shown, animated: true)
             return "toolbar \(command): \(where_) out=\(toolbarTracker.shown ? 1 : 0)"
         }
         return "toolbar \(command): floats=\(floatingCard != nil ? 1 : 0) out=\(toolbarTracker.shown ? 1 : 0) "
@@ -1595,6 +1645,7 @@ final class ShellView: NSView {
             resizeHandle.isHidden = f.handle.isEmpty || !sidebarResizable
         }
         contentContainer.frame = f.content
+        if hasPeekGround { peekGround.frame = f.content; peekGround.layer?.cornerRadius = f.cornerRadius }
         if sidebarSide == .right { (window as? CraWindow)?.positionTrafficLights() }
         placeLoadingIndicator(over: f.content)
         cardCornerRadius = f.cornerRadius
@@ -1885,6 +1936,7 @@ final class ShellView: NSView {
         let content = SidebarSlidePage.frame(from: s.fromContent, to: s.toContent, progress: p)
         if !sidebarDetached { sidebarHost.frame = SidebarSlidePage.frame(from: s.fromSidebar, to: s.toSidebar, progress: p) }
         contentContainer.frame = content
+        if hasPeekGround { peekGround.frame = content }
         loadingIndicator.frame = loadingIndicatorFrame(over: content)
         layoutContentChildren()
         slideAlongside?(p)
@@ -1906,6 +1958,8 @@ final class ShellView: NSView {
         endSlideReadout()
         onSidebarSlideFrame?()
         finishSlideCompanions()
+        // What slid out from under a resting pointer, or under it, gets no mouseExited or mouseEntered (#1546).
+        PointerHover.sweep(window: window)
     }
 
     /// Logged as "sidebar slide: page moved N pt" for the sidebar-slide scenario.
@@ -1958,100 +2012,3 @@ extension NSWindow {
         return .left
     }
 }
-
-/// Thin vertical strip between sidebar and content that drags the width.
-final class ResizeHandleView: NSView {
-    var onDrag: ((CGFloat) -> Void)?
-    var onBegin: (() -> Void)?
-    /// Translation and signed native pan velocity, positive toward a wider sidebar.
-    var onResize: ((_ translation: CGFloat, _ speed: CGFloat) -> Void)?
-    var onEnd: ((_ translation: CGFloat) -> Void)?
-    var onCancel: (() -> Void)?
-    var onDoubleClick: (() -> Void)?
-    var side: SidebarSide = .left
-    private var lastTranslation: CGFloat = 0
-    private(set) var dragging = false
-    private var tracking: NSTrackingArea?
-    private var escapeMonitor: Any?
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        let pan = NSPanGestureRecognizer(target: self, action: #selector(resize(_:)))
-        addGestureRecognizer(pan)
-        let reset = NSClickGestureRecognizer(target: self, action: #selector(resetWidth))
-        reset.numberOfClicksRequired = 2
-        addGestureRecognizer(reset)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    @objc private func resetWidth() { onDoubleClick?() }
-
-    /// The window is movable by its background; this strip must own its drags.
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
-
-    /// A page window or the floating sidebar's panel is usually not key, so track
-    /// always and set the cursor ourselves.
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let t = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .cursorUpdate, .activeAlways], owner: self, userInfo: nil)
-        addTrackingArea(t)
-        tracking = t
-    }
-
-    override func cursorUpdate(with event: NSEvent) { NSCursor.resizeLeftRight.set() }
-    override func mouseEntered(with event: NSEvent) { NSCursor.resizeLeftRight.set() }
-    override func mouseExited(with event: NSEvent) { if !dragging { NSCursor.arrow.set() } }
-
-    @objc private func resize(_ pan: NSPanGestureRecognizer) {
-        let reference = window?.contentView
-        let translation = side.place(dx: pan.translation(in: reference).x)
-        switch pan.state {
-        case .began:
-            dragging = true
-            lastTranslation = 0
-            onBegin?()
-            escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak pan] event in
-                guard event.keyCode == 53, let self, dragging else { return event }
-                finish(translation: nil)
-                pan?.isEnabled = false
-                pan?.isEnabled = true
-                return nil
-            }
-            fallthrough
-        case .changed, .ended:
-            guard dragging else { return }
-            let released = pan.state == .ended
-            // AppKit can deliver the final movement with mouse-up. Apply it before saving the width.
-            if !released || translation != lastTranslation {
-                if let onResize { onResize(translation, side.place(dx: pan.velocity(in: reference).x)) }
-                else { onDrag?(translation - lastTranslation) }
-                lastTranslation = translation
-            }
-            if released { finish(translation: translation) }
-            else { NSCursor.resizeLeftRight.set() }
-        case .cancelled, .failed: finish(translation: nil)
-        default: break
-        }
-    }
-
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow !== window { finish(translation: nil) }
-        super.viewWillMove(toWindow: newWindow)
-    }
-
-    private func finish(translation: CGFloat?) {
-        guard dragging else { return }
-        dragging = false
-        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor); self.escapeMonitor = nil }
-        if let translation { onEnd?(translation) } else { onCancel?() }
-        superview?.needsLayout = true
-        if let window, !bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) { NSCursor.arrow.set() }
-    }
-
-}
-
-

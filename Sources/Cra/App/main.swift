@@ -16,8 +16,13 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--mcp" {
 }
 // The agent tools from a shell, one command per connection (MCPCommandLine), on the browser's own socket.
 if CommandLine.arguments.count >= 2, CommandLine.arguments[1] == "--cli" {
-    MCPConnection.command(Array(CommandLine.arguments.dropFirst(2)), path: AppPaths.file("mcp.sock").path)
+    MCPConnection.command(Array(CommandLine.arguments.dropFirst(2)),
+                          path: AppPaths.file("mcp.sock").path,
+                          readOnlyPath: { AppPaths.readOnlyFile("mcp.sock").path })
 }
+
+// No AutoFill panel flashing over the command bar or any other field of Cra's (AutoFillHeuristics).
+AutoFillHeuristics.turnOff()
 
 MainActor.assumeIsolated {
     // Start-up phases count from here, before AppDelegate decodes the data folder's files.
@@ -153,7 +158,11 @@ MainActor.assumeIsolated {
     let macOS = ChromiumStartFeatures.macOSMajor(environment: ProcessInfo.processInfo.environment,
                                                  actual: ChromiumStartFeatures.major(productVersion: productVersion)
                                                      ?? ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
-    CraCEFRuntime.setEnabledFeatures(ChromiumStartFeatures.atStart(macOSMajor: macOS))
+    // Page banners on UNUserNotificationCenter only where macOS can name the app: elsewhere it raises and Cra ends.
+    let notificationsUsable = ChromiumStartFeatures.notificationCenterUsable(bundleIdentifier: Bundle.main.bundleIdentifier,
+                                                                             bundlePath: Bundle.main.bundlePath)
+    if !notificationsUsable { CraLog.note("Notifications: macOS can't read Cra's bundle identifier; page banners are off") }
+    CraCEFRuntime.setEnabledFeatures(ChromiumStartFeatures.atStart(macOSMajor: macOS, notificationCenterUsable: notificationsUsable))
     CraCEFRuntime.runMessageLoop()
     if !ready { didNotStart() }
     PerfRecorder.quit()

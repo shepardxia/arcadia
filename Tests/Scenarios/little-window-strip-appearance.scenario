@@ -1,3 +1,4 @@
+# promise: #1178
 # Little Arc keeps its gradient when the page changes colour and follows an appearance change in place.
 budget rss=700 stalls50=20
 seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "defaultLinkDestination": {"littleWindow": {}}, "websiteAppearance": "dark"}

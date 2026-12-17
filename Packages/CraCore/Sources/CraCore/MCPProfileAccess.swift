@@ -1,6 +1,6 @@
 import Foundation
 
-/// Settings ▸ Agents ▸ Profiles agents can access (Discussion #1183): which browser profiles local agents may use. All
+/// Settings ▸ AI ▸ Agents ▸ Profiles agents can access (Discussion #1183): which browser profiles local agents may use. All
 /// profiles, the default, is how agents always worked, and covers profiles added later. Unchecked, each profile has its
 /// own box and only the checked ones count: an agent then sees no tab, space, history entry or site note of another
 /// profile, can't act in one, and new profiles start unchecked. Profiles are keyed as history keys them
@@ -24,6 +24,43 @@ public struct MCPProfileAccess: Equatable, Sendable {
 
     public func allows(_ profile: UUID?) -> Bool {
         allowed?.contains(Self.key(profile)) ?? true
+    }
+
+    /// The sidebar listing has already excluded private tabs and windowless pages.
+    public func allowsOpener(_ source: UUID, profile sourceProfile: UUID?, of child: UUID, profile childProfile: UUID?,
+                             listed: Set<UUID>) -> Bool {
+        source != child && listed.contains(source) && listed.contains(child)
+            && sourceProfile == childProfile && allows(childProfile)
+    }
+
+    /// A live sidebar tab considered at the end of an action's `changes` window.
+    public struct ObservedTab: Equatable, Sendable {
+        public let id: UUID
+        public let profile: UUID?
+        public let opener: UUID?
+        public init(id: UUID, profile: UUID?, opener: UUID?) {
+            self.id = id; self.profile = profile; self.opener = opener
+        }
+    }
+
+    /// New live child tabs of `parent` visible in `after` that did not exist in `beforeAllTabIDs`.
+    /// `beforeAllTabIDs` must include every existing sidebar tab regardless of profile access so a
+    /// permission change mid-action never turns an older tab into an apparent new child.
+    /// Preserves `after`'s sidebar order and deduplicates; this reports co-occurrence in the
+    /// observation window and does not claim the action caused the opening.
+    public func observedChildTabIds(of parent: UUID, profile parentProfile: UUID?,
+                                    beforeAllTabIDs: Set<UUID>, after: [ObservedTab]) -> [String] {
+        let listed = Set(after.map(\.id))
+        var emitted: Set<UUID> = []
+        var result: [String] = []
+        for tab in after {
+            guard !beforeAllTabIDs.contains(tab.id),
+                  tab.opener == parent,
+                  allowsOpener(parent, profile: parentProfile, of: tab.id, profile: tab.profile, listed: listed),
+                  emitted.insert(tab.id).inserted else { continue }
+            result.append(tab.id.uuidString)
+        }
+        return result
     }
 
     /// Whether agents can use any of `profiles` (Default included by the caller), so Settings can say none is checked.
@@ -118,7 +155,7 @@ public enum MCPNotesLocation: Equatable, Sendable {
 }
 
 extension MCPSettings {
-    /// Settings ▸ Agents ▸ Profiles agents can access in mcp.json: `profiles` lists the checked profiles, absent for All
+    /// Settings ▸ AI ▸ Agents ▸ Profiles agents can access in mcp.json: `profiles` lists the checked profiles, absent for All
     /// profiles (every mcp.json from before Discussion #1183); `rememberedProfiles` is the selection All profiles
     /// replaced. A `profiles` that isn't a list of keys gives agents no profile until the user checks one: a file damaged
     /// by hand or by another app must not open up profiles the user had closed.

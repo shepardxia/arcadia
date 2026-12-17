@@ -16,6 +16,17 @@ struct DownloadBinTests {
         #expect(DownloadBin.ink == RGB(0x2A / 255.0, 0x2E / 255.0, 0xFF / 255.0))
     }
 
+    /// With "Ask Where to Save Each File" the animation and the bin wait for the save panel's answer: a download with no
+    /// file name yet is still asking, and one cancelled there never gets one. Cra threw the file at the Library button
+    /// while the panel was open, and after Cancel. A profile that doesn't ask has nothing to wait for (#491's bin).
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1645"))
+    func theAnimationWaitsForTheSavePanel() {
+        #expect(!DownloadBin.flies(asksWhereToSave: true, hasFileName: false))
+        #expect(DownloadBin.flies(asksWhereToSave: true, hasFileName: true))
+        #expect(DownloadBin.flies(asksWhereToSave: false, hasFileName: false))
+        #expect(DownloadBin.flies(asksWhereToSave: false, hasFileName: true))
+    }
+
     /// A click on the indicator opens Downloads, never a Finder window; without a download up, the page last shown.
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/1172"))
     func aClickOnTheIndicatorOpensDownloads() {
@@ -49,5 +60,18 @@ struct DownloadBinTests {
         #expect(!DownloadBin.hidingTakesBin(.live(cancelled), binID: 8, binPath: "/d/other.zip"))
         #expect(!DownloadBin.hidingTakesBin(.finished(file), binID: 3, binPath: "/d/b.pdf"))
         #expect(!DownloadBin.hidingTakesBin(.finished(DownloadList.Entry(id: UUID(), path: "", date: now)), binID: 3, binPath: ""))
+    }
+
+    /// A Little Window's download lands on the main window's Library button. With that window full screen on another
+    /// Space, Cra still threw the glyph at it: the flight's panel, a child window, brought the window into view for a
+    /// moment. The glyph only flies at a window on the Space in front with its Library button shown.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1459"))
+    func theGlyphFliesOnlyAtAWindowOnTheSpaceInFront() {
+        #expect(DownloadBin.flies(windowVisible: true, onActiveSpace: true, libraryShown: true))
+        // Full screen on another Space: visible to AppKit, but not in front.
+        #expect(!DownloadBin.flies(windowVisible: true, onActiveSpace: false, libraryShown: true))
+        // Minimised or hidden, or the sidebar (and its Library button) out of sight.
+        #expect(!DownloadBin.flies(windowVisible: false, onActiveSpace: false, libraryShown: true))
+        #expect(!DownloadBin.flies(windowVisible: true, onActiveSpace: true, libraryShown: false))
     }
 }

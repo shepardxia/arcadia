@@ -25,6 +25,8 @@ final class FloatingSidebarController {
     /// Nothing may send the sidebar away on its own (requestAutomaticHide): a folder's preview beside it
     /// still belongs to it, or the window has no tab (SidebarPresentation.mayRetract, GitHub #483).
     var staysShown: () -> Bool = { false }
+    /// Capture (⇧⌘2) is up over this window's page: the pointer at the edge leaves the sidebar in (#1583).
+    var capturing: () -> Bool = { false }
     /// Settings ▸ General ▸ "Floating sidebar outline" (#1277): whether the panel draws its edge line at all.
     var outline: () -> Bool = { true }
     /// Out whatever the pointer does, for a scenario on screen (cra://debug?floatingSidebar=hold), where
@@ -133,6 +135,7 @@ final class FloatingSidebarController {
         activation.forEach(NotificationCenter.default.removeObserver)
         panelMoves.forEach(NotificationCenter.default.removeObserver)
         displayOptions.map(NotificationCenter.default.removeObserver)
+        sheetObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
     private var poll: Timer?
@@ -165,10 +168,12 @@ final class FloatingSidebarController {
     /// Reduce transparency changes the panel's lift (GitHub #156).
     private var displayOptions: NSObjectProtocol?
 
-    /// Chromium's child windows cover the shell, so its tracking areas miss some moves.
-    /// In front, sample the pointer on a timer. In the background,
-    /// mouse events start the wait, and a timer runs only until that wait is over.
-    /// A continuous 30 Hz timer was most of the run loop's background wake-ups (#136).
+    /// Chromium's child windows cover the shell, so its tracking areas miss some moves: the app's mouse events
+    /// (a local monitor, and a global one for the pointer over other apps' windows) bring each move instead. A
+    /// timer looks 30 times a second only while the pointer waits at the edge, where a resting pointer sends
+    /// nothing. In front a slow one goes on as a backstop, for a window that moves under a still pointer.
+    /// A continuous 30 Hz timer was most of the run loop's background wake-ups (#136), and in front, with the
+    /// sidebar hidden, most of the browser process's wake-ups (#1068).
     func install() {
         guard activation.isEmpty else { return }
         // A selection can finish at the edge between two pointer samples.
@@ -191,11 +196,11 @@ final class FloatingSidebarController {
             }
         }
         activation.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshPolling() }
+            MainActor.assumeIsolated { self?.refreshPointerTracking() }
         })
         for name in [NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
             activation.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refreshPolling() }
+                MainActor.assumeIsolated { self?.refreshPointerTracking() }
             })
         }
         for name in [NSMenu.didBeginTrackingNotification, NSMenu.didEndTrackingNotification] {
@@ -218,6 +223,53 @@ final class FloatingSidebarController {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshBackdrop() }
         }
+        // A sheet on the window dims the sidebar and holds its clicks, as Arc's in-window sidebar is (#1519).
+        sheetObservers = [(NSWindow.willBeginSheetNotification, true), (NSWindow.didEndSheetNotification, false)].map { name, up in
+            center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.sheetUp = up
+                    self?.refreshSheetCover(animated: true)
+                }
+            }
+        }
+    }
+
+    private var sheetObservers: [NSObjectProtocol] = []
+    /// A sheet hangs on the browser window: from its willBegin to its didEnd (#1519).
+    private(set) var sheetUp = false
+    /// Over the sidebar while a sheet is up: macOS's dim, and it takes the clicks (#1519).
+    private let sheetCover = SheetCoverView()
+
+    /// Lays the cover over the sidebar, or takes it away, for the sheet and the sidebar as they are now.
+    private func refreshSheetCover(animated: Bool) {
+        let covers = FloatingSidebarUnderSheet.covers(sheetOpen: sheetUp, sidebarDetached: shell.sidebarDetached)
+        if covers {
+            let dark = window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let dim = FloatingSidebarUnderSheet.dim(dark: dark)
+            sheetCover.layer?.backgroundColor = NSColor(white: dim.white, alpha: dim.alpha).cgColor
+            if sheetCover.superview !== slider || slider.subviews.last !== sheetCover {
+                sheetCover.frame = slider.bounds
+                slider.addSubview(sheetCover, positioned: .above, relativeTo: nil)
+            }
+        }
+        guard covers != sheetCover.covering else { return }
+        sheetCover.covering = covers
+        if covers { sheetCover.alphaValue = 0 }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = animated ? FloatingSidebarUnderSheet.fade : 0
+            sheetCover.animator().alphaValue = covers ? 1 : 0
+        }
+    }
+
+    /// For a scenario: the cover as it stands and what a click at the sidebar's middle reaches (#1519).
+    var sheetCoverReadout: String {
+        let alpha = sheetCover.covering ? (sheetCover.layer?.backgroundColor.flatMap { NSColor(cgColor: $0)?.alphaComponent } ?? 0) : 0
+        var hit = "none"
+        if let content = panel?.contentView {
+            let middle = slider.convert(NSPoint(x: slider.bounds.midX, y: slider.bounds.midY), to: content.superview)
+            hit = content.hitTest(middle).map { $0 === sheetCover ? "cover" : "sidebar" } ?? "none"
+        }
+        return "cover=\(sheetCover.covering ? "on" : "off") alpha=\(String(format: "%.2f", alpha)) hit=\(hit)"
     }
 
     /// Whether Cra is the active app, as the activation notifications last said.
@@ -225,12 +277,18 @@ final class FloatingSidebarController {
 
     private func refreshPointerTracking() {
         guard !activation.isEmpty else { return }
-        let needsPointer = isShown || sidebarHidden()
-        setPolling(needsPointer && (appActive || waitingAtEdge))
-        setBackgroundMonitoring(needsPointer && !appActive)
+        let needsPointer = !window.isMiniaturized && (isShown || sidebarHidden())
+        // Only the focused window needs an idle timer. An exposed edge can finish a dwell in any window.
+        let backstop = appActive && (isKey || isShown)
+        setPolling(needsPointer && (backstop || waitingAtEdge), every: waitingAtEdge ? Self.edgePoll : Self.backstopPoll)
+        setPointerMonitoring(needsPointer)
     }
 
-    private func setBackgroundMonitoring(_ on: Bool) {
+    /// The timer's beat while the pointer waits at the edge, and in front otherwise, where events bring the moves.
+    static let edgePoll: TimeInterval = 1.0 / 30
+    static let backstopPoll: TimeInterval = 1.0 / 4
+
+    private func setPointerMonitoring(_ on: Bool) {
         if !on {
             backgroundMonitors.forEach(NSEvent.removeMonitor)
             backgroundMonitors.removeAll()
@@ -245,7 +303,9 @@ final class FloatingSidebarController {
         }) {
             backgroundMonitors.append(monitor)
         }
-        if let monitor = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
+        // Cra's own drags too (a selection pulled to the edge), which the 30 Hz timer used to see in front.
+        let local = mask.union([.leftMouseDragged, .rightMouseDragged, .otherMouseDragged])
+        if let monitor = NSEvent.addLocalMonitorForEvents(matching: local, handler: { [weak self] event in
             MainActor.assumeIsolated { self?.pointerMoved() }
             return event
         }) {
@@ -253,15 +313,8 @@ final class FloatingSidebarController {
         }
     }
 
-    /// The pointer matters only while Cra is active and the sidebar is hidden (it may come out) or out
-    /// floating (it may leave). With the sidebar anchored, the timer was most of an idle Cra's
-    /// wake-ups with its window in front.
-    private func refreshPolling() {
-        setPolling(appActive && !window.isMiniaturized && (isShown || (sidebarHidden() && isKey)))
-    }
-
-    private func setPolling(_ on: Bool) {
-        guard on != (poll != nil) else { return }
+    private func setPolling(_ on: Bool, every interval: TimeInterval) {
+        guard on != (poll != nil) || (on && poll?.timeInterval != interval) else { return }
         poll?.invalidate()
         poll = nil
         guard on else {
@@ -271,14 +324,18 @@ final class FloatingSidebarController {
             return
         }
         // Fired on the main run loop, so no hop to the main actor: one wake-up per tick, not two.
-        poll = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+        poll = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.pointerMoved() }
         }
-        poll?.tolerance = 0.01
+        poll?.tolerance = min(0.01, interval / 4)
     }
 
     /// Whether the timer is sampling the pointer.
     var isPolling: Bool { poll != nil }
+    /// The timer's beat, nil while it is off.
+    var pollInterval: TimeInterval? { poll?.timeInterval }
+    /// Whether mouse events bring the pointer's moves.
+    var isMonitoringPointer: Bool { !backgroundMonitors.isEmpty }
 
     /// The anchored sidebar was shown or hidden, or a page entered or left full screen.
     func sidebarVisibilityChanged() { refreshPointerTracking() }
@@ -305,11 +362,32 @@ final class FloatingSidebarController {
     /// Whether the pointer at a screen point is over this window; the tests stand one in for a window off every screen.
     var pointerOverWindow: ((CGPoint) -> Bool)?
 
+    /// The window server's topmost window at a screen point below a window number (0: all of them); the tests stand in
+    /// a stack of their own.
+    var windowNumberAt: (CGPoint, Int) -> Int = { NSWindow.windowNumber(at: $0, belowWindowWithWindowNumber: $1) }
+    /// Whether a window number is the Dock's bar; the tests stand one in.
+    var isDockBar: (Int) -> Bool = FloatingSidebarController.isDockBar
+
     private func pointerHitsWindow(at screenPoint: CGPoint) -> Bool {
         if let pointerOverWindow { return pointerOverWindow(screenPoint) }
-        // AppKit accounts for windows of other apps and panels that let clicks through.
-        let number = NSWindow.windowNumber(at: screenPoint, belowWindowWithWindowNumber: 0)
+        // AppKit accounts for windows of other apps and panels that let clicks through. The Dock's bar is seen through
+        // (#1528): with the Dock hidden on the sidebar's side, the push to the edge brings it up over the strip, and Arc's
+        // sidebar comes out under it. Cra's own windows stop the walk before the window server is asked about them.
+        let number = FloatingSidebarCover.cover(top: windowNumberAt(screenPoint, 0),
+                                                below: { [windowNumberAt] in windowNumberAt(screenPoint, $0) },
+                                                seesThrough: { [isDockBar] n in NSApp.window(withWindowNumber: n) == nil && isDockBar(n) })
         return owns(NSApp.window(withWindowNumber: number))
+    }
+
+    /// Whether a window is the Dock's bar: the Dock's, on the Dock's layer. Its owner and layer need no screen
+    /// recording permission.
+    static func isDockBar(_ number: Int) -> Bool {
+        guard number > 0,
+              let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(number)) as? [[String: Any]])?.first,
+              let pid = info[kCGWindowOwnerPID as String] as? pid_t,
+              let layer = info[kCGWindowLayer as String] as? Int else { return false }
+        let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first?.processIdentifier
+        return FloatingSidebarCover.seesThrough(ownedByDock: pid == dock, layer: layer)
     }
 
     /// One look at the pointer, in the shell's coordinates: the poll's, wherever the pointer is on
@@ -325,6 +403,7 @@ final class FloatingSidebarController {
             return
         }
         if !isShown, pointerStillThere(p) { return }
+        if !isShown, !pointerMayReveal() { return }
         if !isShown {
             let t = now()
             let focused = isKey
@@ -358,7 +437,7 @@ final class FloatingSidebarController {
     /// another app came to the front. It goes unless something keeps it out. The sidebar button and the
     /// window's own actions call `hide` and don't ask.
     func requestAutomaticHide() {
-        guard isShown, !resizeHandle.dragging, !staysShown(), !heldOut else { return }
+        guard isShown, !resizeHandle.dragging, panel?.keepsSidebarForSpaceMenu(at: now()) != true, !staysShown(), !heldOut else { return }
         hide(animated: true)
     }
 
@@ -375,6 +454,31 @@ final class FloatingSidebarController {
 
     private func resignedActive() {
         resignedActive(pointerAt: shell.convert(window.convertPoint(fromScreen: mouseLocation), from: nil))
+    }
+
+    /// The shell saw the pointer move in the strip: a sample toward the same wait as the poll's, so a
+    /// moving pointer can't skip it (#293).
+    /// One look at the pointer while the sidebar is in. Arriving in the strip stages the sidebar (in its
+    /// panel, tucked out of sight), so the costly part of a reveal happens during the wait: done at the
+    /// reveal, it held the first frame back ~90 ms. Leaving before the wait is over puts it back.
+    func edgeSample(inStrip: Bool) {
+        // The wait runs from the sample, not from after the staging: that takes ~90 ms on the main thread.
+        dwell.wait = revealWait()
+        wait(atEdge: inStrip, over: dwell.sample(inStrip: inStrip, at: now()), why: "the edge strip", at: pointerInShell)
+    }
+
+    func edgeHovered() {
+        guard !isShown, sidebarHidden(), isKey, !pointerStillThere(pointerInShell), pointerMayReveal() else { return }
+        edgeSample(inStrip: true)
+    }
+
+    /// Whether the pointer may bring the sidebar out now; while it may not, a wait at the edge starts over (#1583).
+    private func pointerMayReveal() -> Bool {
+        if FloatingSidebarGeometry.pointerMayReveal(capturing: capturing()) { return true }
+        dwell.reset()
+        offEdge.reset()
+        if staged { unstage() }
+        return false
     }
 
     /// The sidebar went away with no move of the pointer (a swipe out of the Library, ⇧⌘L or Esc out of a
@@ -945,6 +1049,9 @@ final class FloatingSidebarController {
     private var groundSwipe: GroundSwipe?
     private var shadeSwipe: SidebarBackdrop?
     private var uncalibratedSwipe = false
+    // Keep the already-live light material behind the moving tint. The opaque
+    // endpoint covers it without replacing the native blur with a pale fill.
+    private var lightSwipeMaterial: SpacePalette?
     private var groundSettle: DispatchWorkItem?
     private var restingBackdropRefresh: DispatchWorkItem?
     private var groundHandoffPending = false
@@ -966,6 +1073,25 @@ final class FloatingSidebarController {
             coverFade = nil
             if progress > 0 {
                 let a = renderedGround(from), b = renderedGround(to)
+                if a == nil, b == nil, !from.glass, !to.glass, !ReduceTransparency.shared.isOn {
+                    let fromLight = usesNativeLightBacking(from), toLight = usesNativeLightBacking(to)
+                    if fromLight && toLight {
+                        // Only the tint changes. Inserting a flat cover here made
+                        // the page's material return a second time after the swipe.
+                        if groundSwipe != nil || shadeSwipe != nil || lightSwipeMaterial != nil || uncalibratedSwipe {
+                            finishGroundSwipe(using: from)
+                        }
+                        return
+                    }
+                    if from.vibrant != to.vibrant, fromLight || toLight {
+                        if groundSwipe != nil || shadeSwipe != nil { resetGroundSwipe() }
+                        lightSwipeMaterial = fromLight ? from : to
+                        uncalibratedSwipe = false
+                        refreshBackdrop()
+                        return
+                    }
+                }
+                lightSwipeMaterial = nil
                 if let a, let b, a.source == b.source {
                     groundSettle?.cancel()
                     groundSettle = nil
@@ -1005,6 +1131,10 @@ final class FloatingSidebarController {
                 }
             }
             if groundSwipe != nil || shadeSwipe != nil { finishGroundSwipe() }
+            if lightSwipeMaterial != nil {
+                lightSwipeMaterial = nil
+                refreshBackdrop()
+            }
             // Even two uncalibrated themes can reveal the page while their tints slide past each other.
             if uncalibratedSwipe != (progress > 0) {
                 uncalibratedSwipe = progress > 0
@@ -1013,7 +1143,7 @@ final class FloatingSidebarController {
             return
         }
         guard settling, groundSettle == nil else { return }
-        if uncalibratedSwipe {
+        if uncalibratedSwipe || lightSwipeMaterial != nil {
             // The tint is still moving after the fingers lift. Keep the opaque
             // backing until the tint settles, even when returning to the same Space.
             if restingBackdropRefresh == nil { refreshAfterGroundSettles(velocity: velocity) }
@@ -1072,6 +1202,7 @@ final class FloatingSidebarController {
             let heldColor = self.uncalibratedSwipe && !self.opaqueCover.isHidden
                 ? self.opaqueCover.layer?.backgroundColor : nil
             self.uncalibratedSwipe = false
+            self.lightSwipeMaterial = nil
             self.refreshBackdrop()
             if let heldColor, self.opaqueCover.isHidden, !self.blur.isHidden,
                !ReduceTransparency.shared.isOn, !self.palette().glass {
@@ -1095,18 +1226,20 @@ final class FloatingSidebarController {
         animation.fromValue = 1
         animation.toValue = 0
         animation.duration = 0.15
+        animation.isRemovedOnCompletion = false
+        animation.fillMode = .forwards
         animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        CATransaction.setCompletionBlock { [weak self, weak fade] in
-            MainActor.assumeIsolated {
-                guard let self, let fade, self.coverFade === fade else { return }
-                self.coverFade = nil
-                fade.removeFromSuperlayer()
-            }
-        }
         parent.insertSublayer(fade, below: tint)
         fade.add(animation, forKey: "spaceCoverFade")
+        // AppKit can commit immediately while the panel is moving between windows.
+        // Keep the outgoing layer for the whole fade, unless a new swipe replaces it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + animation.duration) { [weak self, weak fade] in
+            guard let self, let fade, self.coverFade === fade else { return }
+            self.coverFade = nil
+            fade.removeFromSuperlayer()
+        }
         CATransaction.commit()
     }
 
@@ -1127,8 +1260,15 @@ final class FloatingSidebarController {
         groundSwipe = nil
         shadeSwipe = nil
         uncalibratedSwipe = false
+        lightSwipeMaterial = nil
         ground.layer?.removeAnimation(forKey: Self.groundSettleKey)
         ground.cancelShadeAnimation()
+    }
+
+    private func usesNativeLightBacking(_ pal: SpacePalette) -> Bool {
+        pal.vibrant && !pal.glass
+            && !SidebarBackdrop.floatingMaterialDark(paletteDark: pal.isDark, overMaterial: pal.solid,
+                                                     lightMaterial: pal.lightMaterial)
     }
 
     private func calibratedGround(_ pal: SpacePalette) -> SidebarBackdrop? {
@@ -1204,8 +1344,9 @@ final class FloatingSidebarController {
         let reduce = ReduceTransparency.shared.isOn
         let mixedGround = groundSwipe.flatMap { renderedGround($0.calibrated) }
         let mix = mixedGround == nil ? nil : groundSwipe
-        let material = mix?.base ?? pal
-        let docked = shadeSwipe ?? mixedGround ?? renderedGround(pal)
+        let preparedLight = !pal.glass && !reduce ? lightSwipeMaterial : nil
+        let material = preparedLight ?? mix?.base ?? pal
+        let docked = shadeSwipe ?? mixedGround ?? (preparedLight == nil ? renderedGround(pal) : nil)
         let dark = SidebarBackdrop.floatingMaterialDark(paletteDark: material.isDark, overMaterial: material.solid, lightMaterial: material.lightMaterial)
         let glassOverPage = material.glass && !reduce
         let amount = glassOverPage ? Self.glassLift(dark: dark)
@@ -1287,6 +1428,17 @@ final class FloatingSidebarController {
     /// cra://debug?floatingSidebarColour=<label> (#1304): what the window server shows a quarter of the way up the panel,
     /// over the bottom of the list (an empty patch in a short space), "RRGGBB", with the ground drawn under the colour.
     func finishMaterialHandoff(to spaceID: UUID) {
+        if lightSwipeMaterial != nil, restingBackdropRefresh != nil {
+            let landed = palette()
+            if usesNativeLightBacking(landed) {
+                // The live material is already the destination's. Don't wait for
+                // the tint's old timer to reselect the same backing after the tab swap.
+                restingBackdropRefresh?.cancel()
+                restingBackdropRefresh = nil
+                lightSwipeMaterial = nil
+                refreshBackdrop(using: landed)
+            }
+        }
         if groundSettle != nil {
             // Leave the running blend alone. Another Space can take over before it ends,
             // so retire it against the most recent content actually handed off.
@@ -1394,6 +1546,8 @@ final class FloatingSidebarController {
         slide(shown: true, entering: tucked, fromScreenX: interruptedX) { [weak self] in
             guard let self, self.transitionGeneration == generation, self.isShown else { return }
             self.setRevealRoom(0)
+            // Its buttons slid in under a resting pointer (#1546).
+            PointerHover.sweep(window: self.window)
             then?()
         }
     }
@@ -1463,6 +1617,8 @@ final class FloatingSidebarController {
         resizeHandle.isHidden = !shell.sidebarResizable
         slider.addSubview(resizeHandle, positioned: .above, relativeTo: nil)
         shell.sidebarDetached = true
+        // A sheet already up when the sidebar comes out covers it from the start (#1519).
+        refreshSheetCover(animated: false)
         shell.floatingSidebar = true
         attachPanels(p, s)
         // Ordering a titled panel can bring it onto the active screen. Keep it with its parent,
@@ -1512,6 +1668,8 @@ final class FloatingSidebarController {
             for l in [self.slider.layer, self.shadowView.layer] { l?.removeAnimation(forKey: Self.slideKey) }
             self.detachPanels()
             self.reattach(floating: false)
+            // Its buttons slid out from under a resting pointer (#1546).
+            PointerHover.sweep(window: self.window)
         }
         guard animated else { finish(); return }
         slide(shown: false) { finish() }
@@ -1541,6 +1699,7 @@ final class FloatingSidebarController {
         host.autoresizingMask = []
         shell.addSubview(host, positioned: .below, relativeTo: shell.resizeHandle)
         shell.sidebarDetached = false
+        refreshSheetCover(animated: false)
         shell.floatingSidebar = floating
         shell.needsLayout = true
         shell.layoutSubtreeIfNeeded()
@@ -1683,6 +1842,28 @@ class FloatingSidebarPanelBase: NSPanel {
 final class FloatingSidebarShadowPanel: FloatingSidebarPanelBase {}
 
 final class FloatingSidebarPanel: FloatingSidebarPanelBase {
+    // AppKit may stop tracking before delivering the selected row action. The editor
+    // takes over from this brief hold when it appears; cancellation otherwise expires.
+    private static let spaceMenuHandoffDelay: TimeInterval = 0.18
+
+    private weak var trackingSpaceMenu: NSMenu?
+    private var spaceMenuHandoffUntil: TimeInterval = 0
+
+    func keepsSidebarForSpaceMenu(at time: TimeInterval) -> Bool {
+        trackingSpaceMenu != nil || time < spaceMenuHandoffUntil
+    }
+
+    func spaceMenuWillOpen(_ menu: NSMenu) {
+        trackingSpaceMenu = menu
+        spaceMenuHandoffUntil = 0
+    }
+
+    func spaceMenuDidClose(_ menu: NSMenu, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard trackingSpaceMenu === menu else { return }
+        trackingSpaceMenu = nil
+        spaceMenuHandoffUntil = time + Self.spaceMenuHandoffDelay
+    }
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
@@ -1700,6 +1881,41 @@ final class FloatingSidebarPanel: FloatingSidebarPanelBase {
     /// its browser window is in use: the sidebar looks part of the window in use, as it is.
     @objc(hasKeyAppearance)
     func keyAppearance() -> Bool { WindowLights.appKitKeyAppearance(self) || parent.map(WindowLights.drawActive) == true }
+
+    /// A press in the sidebar while Cra is in the background brings its browser window into use, as Arc's does
+    /// (FloatingSidebarClick, #1491): the panel doesn't activate the app, so clicks there left the window unfocused.
+    /// Before the click is handled, so a context menu or a popover it opens comes up in an app in use. Harnesses
+    /// replace both hooks.
+    static var focusBrowserWindow: (NSWindow) -> Void = { browser in
+        NSApp.activate(ignoringOtherApps: true)
+        browser.makeKey()
+    }
+    static var craIsActive: () -> Bool = { NSApp.isActive }
+    /// Whether Cra was in use when the last press reached the panel, before that press brought it forward: a row's
+    /// click from behind goes by it (PageFirstClick.floatingSidebarClick, #1070), not by an activation already on
+    /// its way.
+    private(set) var craWasActiveAtPress = true
+
+    override func sendEvent(_ event: NSEvent) {
+        let press = [NSEvent.EventType.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type)
+        if press { craWasActiveAtPress = Self.craIsActive() }
+        if press, let browser = parent,
+           FloatingSidebarClick.focusesBrowserWindow(isMouseDown: true, craIsActive: craWasActiveAtPress,
+                                                     onTrafficLights: onTrafficLights(event)) {
+            Self.focusBrowserWindow(browser)
+        }
+        super.sendEvent(event)
+    }
+
+    private func onTrafficLights(_ event: NSEvent) -> Bool {
+        guard let frame = contentView?.superview else { return false }
+        var v = frame.hitTest(frame.convert(event.locationInWindow, from: nil))
+        while let view = v {
+            if view is FloatingTrafficLights { return true }
+            v = view.superview
+        }
+        return false
+    }
 
     private static let keyStateChanged = NSSelectorFromString("_windowChangedKeyState")
     private var watchers: [NSObjectProtocol] = []
@@ -1824,4 +2040,33 @@ final class FloatingTrafficLights: NSView {
         guard let browserWindow else { return }
         if NSApp.currentEvent?.modifierFlags.contains(.option) == true { browserWindow.zoom(nil) } else { browserWindow.toggleFullScreen(nil) }
     }
+}
+
+/// The dim over the floating sidebar while a sheet hangs on its window (#1519): it takes every click, scroll and
+/// hover the sidebar's rows would, as AppKit's sheet dim does for the window under it.
+final class SheetCoverView: NSView {
+    var covering = false
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        autoresizingMask = [.width, .height]
+        alphaValue = 0
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        covering && frame.contains(point) ? self : nil
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {}
+    override func rightMouseDown(with event: NSEvent) {}
+    override func otherMouseDown(with event: NSEvent) {}
+    override func mouseDragged(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
+    override func scrollWheel(with event: NSEvent) {}
+    override func menu(for event: NSEvent) -> NSMenu? { nil }
 }

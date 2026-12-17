@@ -25,6 +25,7 @@ public final class CraDownloadInfo { public init() {} }
 /// The runtime switches BrowserManager's helpers read.
 @MainActor
 public enum CraCEFRuntime {
+    public static func responds(to _: Selector) -> Bool { false }
     public static var hosting = true
     public static func chromeHosting() -> Bool { hosting }
     public static func supportsSparePages() -> Bool { hosting }
@@ -48,7 +49,7 @@ open class CraBrowser {
     public var isCreated = true
     public var isClosed = false
     public var isLoading = false
-    public var hasCommittedLoad = false
+    public var hasCommittedLoad = true
     public var isInPictureInPicture = false
     public var isPictureInPicturePlaying = false
     public var isCapturingMedia = false
@@ -90,10 +91,12 @@ open class CraBrowser {
 
     /// An extension's page made as a side panel's is, no tab to its extension (#265; the page window that stands in
     /// for a popup, #1378).
+    public static var extensionPageCreated: ((CraBrowser) -> Void)?
     public private(set) var isExtensionSidePanel = false
     public convenience init(frame: NSRect, extensionSidePanelURL url: String, delegate: CraBrowserDelegate?, profilePath: String?) {
         self.init(frame: frame, url: url, delegate: delegate, incognito: false, profilePath: profilePath)
         isExtensionSidePanel = true
+        Self.extensionPageCreated?(self)
     }
 
     /// A page made ahead for the next tab (SparePages); `takenURL` is what the tab that took it loads.

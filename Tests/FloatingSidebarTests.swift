@@ -17,7 +17,10 @@ enum FloatingSidebarTests {
         ReduceTransparency.shared.force(false)
         groundFollowsTheWindow()
         groundKeepsItsBlurWhileTheGroupResolves()
+        groundIsOpaqueUnderItsCapture()
         opaqueCoverSurvivesPaletteChanges()
+        nativeLightMaterialSurvivesSpaceSwipe()
+        equivalentLightMaterialsDoNotNeedACover()
         backdropReconcilesAfterPageHandoff()
         sharedGroundFollowsAndSettles()
         mixedGroundFinishesAndCancels()
@@ -40,10 +43,12 @@ enum FloatingSidebarTests {
         sidebar.show()
         expect(sidebar.isShown && shell.sidebarDetached, "show attaches the sidebar to its panel")
         let panel = window.childWindows!.first { $0 is FloatingSidebarPanel }!
+        spaceMenuHoldsTheFloatingSidebar(window: window, sidebar: sidebar, panel: panel as! FloatingSidebarPanel)
         windowButtonGroup(panel: panel, window: window, sidebar: sidebar)
         lightsFollowTheBrowserWindow(panel: panel, window: window)
         buttonsOutliveTheirWindow()
         arcsReveal(window: window, sidebar: sidebar, panel: panel)
+        clicksFocusTheWindow(panel: panel, window: window)
 
         sidebar.hide(animated: true)
         expect(!sidebar.isShown && shell.sidebarDetached, "animated hide remains in flight before completion")
@@ -68,6 +73,13 @@ enum FloatingSidebarTests {
         let edge = shell.sidebarHost.superview?.subviews.compactMap { $0 as? ResizeHandleView }.first
         expect(edge.map { !$0.isHidden && abs($0.frame.maxX - shell.sidebarHost.frame.maxX) < 0.5 } == true,
                "the floating sidebar has a resize strip on its right edge")
+        // The strip's top reaches the hidden title bar's band, where AppKit (macOS 27) zooms the window for a double click
+        // on a view that doesn't mark itself out by this name, as NSControl does: the double click is the strip's (#1671).
+        let opaque = NSSelectorFromString("_opaqueRectForWindowMoveWhenInTitlebar")
+        expect(edge.map { e in
+            typealias Rect = @convention(c) (AnyObject, Selector) -> NSRect
+            return e.responds(to: opaque) && unsafeBitCast(e.method(for: opaque), to: Rect.self)(e, opaque) == e.bounds
+        } == true, "the resize strip keeps a double click from the title bar's zoom (#1671)")
         let panelWidth = panel.frame.width
         edge?.onDrag?(40)
         edge?.onEnd?(0)
@@ -85,13 +97,17 @@ enum FloatingSidebarTests {
         edge?.onResize?(20, 15)
         expect(began && got.map { $0 == 20 && $1 == 15 } == true && shell.sidebarHost.frame.width == 348,
                "the floating edge hands the drag's start, translation and speed to the shell")
-        edge?.dragging = true
+        func dragEvent(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: [], timestamp: 1,
+                              windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        edge?.mouseDown(with: dragEvent(.leftMouseDown))
         sidebar.setCollapsedDuringResize(true)
         sidebar.requestAutomaticHide()
         expect(sidebar.isShown && shell.sidebarHost.superview?.layer?.opacity == 0,
                "crossing the collapse boundary hides the tile surface while keeping the pan attached")
         sidebar.setCollapsedDuringResize(false)
-        edge?.dragging = false
+        edge?.mouseUp(with: dragEvent(.leftMouseUp))
         expect(shell.sidebarHost.superview?.layer?.opacity == 1, "reversing the drag restores the same sidebar")
         // Double-click restores Arc's default (228 pt snap) width through the shell (#819).
         var reset = false
@@ -182,6 +198,7 @@ enum FloatingSidebarTests {
         comesOutOnTheRight(window: window, sidebar: sidebar, shell: shell)
         restsOnTheCardsEdgeAtANarrowMargin(window: window, sidebar: sidebar, shell: shell)
         aStillPointerWaitsToMove(window: window, sidebar: sidebar)
+        captureKeepsTheSidebarIn(window: window, sidebar: sidebar)
         aPointerInsideTheSidebarBringsNothingOut(window: window, sidebar: sidebar)
 
         // #136: the background timer runs only during an edge dwell.
@@ -189,6 +206,8 @@ enum FloatingSidebarTests {
         sidebar.install()
         expect(!sidebar.isPolling, "an inactive app installs no pointer timer")
         anExposedEdgeRevealsWithoutFocus(sidebar: sidebar)
+        theDocksBarDoesNotCoverTheEdge(window: window, sidebar: sidebar)
+        sidebar.keyWindow = { window }
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         expect(sidebar.isPolling, "becoming active starts the pointer timer")
         NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
@@ -213,6 +232,7 @@ enum FloatingSidebarTests {
         hidden = false
         sidebar.sidebarVisibilityChanged()
         expect(!sidebar.isPolling, "showing it again stops it")
+        inFrontEventsBringTheMoves(window: window, sidebar: sidebar, hide: { hidden = $0 })
         NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
         window.close()
         print("Floating sidebar: \(checks) checks passed")
@@ -247,6 +267,44 @@ enum FloatingSidebarTests {
         window.removeChildWindow(page)
         page.close()
         front.close()
+    }
+
+    /// The native menu lives outside the panel's hit region. It owns the sidebar during
+    /// tracking, then briefly hands off to the selected action before pointer rules resume.
+    @MainActor
+    private static func spaceMenuHoldsTheFloatingSidebar(window: NSWindow, sidebar: FloatingSidebarController,
+                                                         panel: FloatingSidebarPanel) {
+        let menu = NSMenu(title: "Space")
+        let unrelated = NSMenu(title: "Unrelated")
+        let pointerOnPage = CGPoint(x: window.frame.width - 80, y: window.frame.height / 2)
+        let originalClock = sidebar.now
+        var time: TimeInterval = 100
+        sidebar.now = { time }
+        defer {
+            sidebar.now = originalClock
+            sidebar.show()
+            drainAnimations()
+        }
+
+        panel.spaceMenuWillOpen(menu)
+        sidebar.pointerSample(at: pointerOnPage)
+        expect(sidebar.isShown, "a Space menu keeps the floating sidebar out when the pointer leaves the panel")
+
+        panel.spaceMenuDidClose(unrelated, at: time)
+        time += 1
+        sidebar.pointerSample(at: pointerOnPage)
+        expect(sidebar.isShown, "another menu closing cannot cancel Space menu tracking")
+
+        panel.spaceMenuDidClose(menu, at: time)
+        time += 0.10
+        sidebar.pointerSample(at: pointerOnPage)
+        expect(sidebar.isShown, "the menu action still has time to open its editor after native tracking ends")
+
+        time += 0.10
+        sidebar.pointerSample(at: pointerOnPage)
+        expect(!sidebar.isShown, "a cancelled Space menu releases the sidebar after the handoff")
+        drainAnimations()
+        expect(!panel.isVisible, "the sidebar panel actually retracts after the handoff")
     }
 
     /// At a page margin narrower than Arc's 5 pt (Ideas #366) the sidebar rests on the page card's edge, with
@@ -321,6 +379,35 @@ enum FloatingSidebarTests {
         sidebar.now = { ProcessInfo.processInfo.systemUptime }
     }
 
+    // promise: #1583
+    /// The reporter's steps: the sidebar hidden, ⇧⌘2's Capture up, a selection dragged to the window's edge. The sidebar
+    /// stays in while the capture is up (it would cover what is being taken), and the edge brings it out again after.
+    @MainActor
+    private static func captureKeepsTheSidebarIn(window: NSWindow, sidebar: FloatingSidebarController) {
+        var clock: TimeInterval = 1900
+        var capturing = true
+        sidebar.now = { clock }
+        sidebar.keyWindow = { window }
+        sidebar.capturing = { capturing }
+        sidebar.hide(animated: false)
+        let edge = CGPoint(x: 3, y: sidebar.shell.bounds.midY)
+        func sample(_ p: CGPoint, at t: TimeInterval) {
+            clock = t
+            sidebar.pointerSample(at: p)
+        }
+        sample(CGPoint(x: 400, y: edge.y), at: 1900)
+        for (i, y) in [edge.y, edge.y + 5, edge.y + 10, edge.y + 15].enumerated() { sample(CGPoint(x: edge.x, y: y), at: 1901 + Double(i) * 0.3) }
+        sidebar.edgeHovered()
+        expect(!sidebar.isShown && !sidebar.staged, "the pointer at the edge leaves the sidebar in while Capture is up")
+        capturing = false
+        sample(CGPoint(x: edge.x, y: edge.y + 20), at: 1903)
+        sample(CGPoint(x: edge.x, y: edge.y + 20), at: 1903.3)
+        expect(sidebar.isShown, "once the capture is done the edge brings it out again")
+        sidebar.hide(animated: false)
+        sidebar.capturing = { false }
+        sidebar.now = { ProcessInfo.processInfo.systemUptime }
+    }
+
     // promise: #679
     /// The reporter's steps: the floating sidebar out, the pointer moved in over it (not left at the
     /// screen's edge), into the Library and out with two fingers. The sidebar goes with the pointer
@@ -357,6 +444,7 @@ enum FloatingSidebarTests {
     }
 
     // promise: #464
+    // promise: #1631
     @MainActor
     private static func comesOutOnTheRight(window: NSWindow, sidebar: FloatingSidebarController, shell: ShellView) {
         shell.sidebarSide = .right
@@ -371,6 +459,27 @@ enum FloatingSidebarTests {
         let edge = shell.sidebarHost.superview?.subviews.compactMap { $0 as? ResizeHandleView }.first
         expect(edge.map { abs($0.frame.minX - shell.sidebarHost.frame.minX) < 0.5 && $0.side == .right } == true,
                "its resize strip is its left edge, and a drag leftward widens it")
+        // #1631 (nematatu): the panel's left edge moves with every step of a right-hand drag, so the pointer's x in the
+        // panel shifted under it, and the edge followed at about half the pointer's pace and jittered.
+        if let strip = edge {
+            let start = shell.sidebarWidth
+            shell.resizeHandle.onResize = { t, _ in shell.sidebarWidth = start + t }
+            var time: TimeInterval = 10
+            func press(_ type: NSEvent.EventType, atScreenX x: CGFloat) -> NSEvent {
+                time += 0.016
+                return NSEvent.mouseEvent(with: type, location: NSPoint(x: x - panel.frame.minX, y: panel.frame.height / 2),
+                                          modifierFlags: [], timestamp: time, windowNumber: panel.windowNumber, context: nil,
+                                          eventNumber: 0, clickCount: 1, pressure: 1)!
+            }
+            let x0 = panel.convertToScreen(strip.convert(strip.bounds, to: nil)).midX
+            strip.mouseDown(with: press(.leftMouseDown, atScreenX: x0))
+            for step in 1...4 { strip.mouseDragged(with: press(.leftMouseDragged, atScreenX: x0 - 10 * CGFloat(step))) }
+            strip.mouseUp(with: press(.leftMouseUp, atScreenX: x0 - 40))
+            expect(abs(shell.sidebarWidth - (start + 40)) < 0.5,
+                   "a 40 pt drag leftward on the right-hand edge widens it 40 pt, the panel moving under the pointer (#1631, got \(shell.sidebarWidth - start))")
+            shell.resizeHandle.onResize = nil
+            shell.sidebarWidth = start
+        }
         sidebar.hide(animated: true)
         drainAnimations()
         expect(!sidebar.isShown && !shell.sidebarDetached, "it goes home from the right as from the left")
@@ -406,6 +515,30 @@ enum FloatingSidebarTests {
         window.removeChildWindow(page)
         page.close()
         front.close()
+    }
+
+    // promise: #1068
+    /// In front with the sidebar hidden, mouse events bring the pointer's moves and the timer is a slow backstop: it
+    /// looked 30 times a second, most of an idle Cra's wake-ups. At the edge it looks at its full beat.
+    @MainActor
+    private static func inFrontEventsBringTheMoves(window: NSWindow, sidebar: FloatingSidebarController, hide: (Bool) -> Void) {
+        let bounds = sidebar.shell.bounds
+        sidebar.shell.sidebarSide = .left
+        sidebar.pointerOverWindow = { _ in true }
+        hide(true)
+        sidebar.sidebarVisibilityChanged()
+        expect(sidebar.isMonitoringPointer, "in front, mouse events bring the moves")
+        expect(sidebar.pollInterval == FloatingSidebarController.backstopPoll && FloatingSidebarController.backstopPoll >= 0.25,
+               "away from the edge the timer is a backstop: \(String(describing: sidebar.pollInterval))")
+        sidebar.pointerSample(at: CGPoint(x: bounds.minX + 2, y: bounds.midY))
+        expect(!sidebar.isShown && sidebar.pollInterval == FloatingSidebarController.edgePoll,
+               "waiting at the edge the timer looks at its full beat: \(String(describing: sidebar.pollInterval))")
+        sidebar.pointerSample(at: CGPoint(x: bounds.midX, y: bounds.midY))
+        expect(sidebar.pollInterval == FloatingSidebarController.backstopPoll, "back from the edge it slows again")
+        hide(false)
+        sidebar.sidebarVisibilityChanged()
+        expect(!sidebar.isPolling && !sidebar.isMonitoringPointer, "an anchored sidebar watches nothing")
+        sidebar.pointerOverWindow = nil
     }
 
     // promise: #1229
@@ -471,6 +604,56 @@ enum FloatingSidebarTests {
         sidebar.debugRestingPointer = nil
         sidebar.pointerOverWindow = nil
         NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+    }
+
+    // promise: #1528
+    /// With the Dock hidden on the sidebar's side, pushing the pointer to the screen's edge brings the Dock up over the
+    /// strip. Arc's sidebar still comes out, under the Dock; Cra's saw the Dock's window under the pointer, counted the
+    /// edge as covered (#82) and waited until the Dock went away. The Dock's bar is seen through; what lies under it
+    /// decides, so another app's window there still covers the edge, and so does Mission Control.
+    @MainActor
+    private static func theDocksBarDoesNotCoverTheEdge(window: NSWindow, sidebar: FloatingSidebarController) {
+        let bounds = sidebar.shell.bounds
+        var clock: TimeInterval = 5000
+        sidebar.now = { clock }
+        sidebar.shell.sidebarSide = .left
+        let edge = window.convertPoint(toScreen: sidebar.shell.convert(CGPoint(x: bounds.minX + 2, y: bounds.midY), to: nil))
+        let dockBar = 900_001, missionControl = 900_002, other = 900_003
+        var stack: [Int] = []
+        sidebar.windowNumberAt = { point, below in
+            guard point == edge else { return 0 }
+            guard below != 0 else { return stack.first ?? 0 }
+            return stack.firstIndex(of: below).flatMap { $0 + 1 < stack.count ? stack[$0 + 1] : 0 } ?? 0
+        }
+        sidebar.isDockBar = { $0 == dockBar }
+        sidebar.pointerOverWindow = nil
+        sidebar.debugRestingPointer = edge
+        let wasVisible = window.isVisible
+        if !wasVisible { window.orderBack(nil) }
+        func look(_ windows: [Int]) -> Bool {
+            stack = windows
+            sidebar.lookAtPointer()
+            let waiting = sidebar.staged
+            stack = []
+            sidebar.debugRestingPointer = window.convertPoint(toScreen: sidebar.shell.convert(CGPoint(x: bounds.midX, y: bounds.midY), to: nil))
+            sidebar.lookAtPointer()
+            sidebar.debugRestingPointer = edge
+            clock += 1
+            return waiting
+        }
+        expect(look([window.windowNumber]), "an uncovered edge starts the wait")
+        expect(look([dockBar, window.windowNumber]), "the Dock's bar over the edge starts the wait, as Arc's sidebar comes out under it")
+        expect(!look([dockBar, other, window.windowNumber]), "another app's window under the Dock still covers the edge (#82)")
+        expect(!look([missionControl, window.windowNumber]), "the Dock's other windows (Mission Control) still cover the edge")
+        expect(!look([other, window.windowNumber]), "another app's window covers the edge (#82)")
+        // The real look: the browser window is no Dock's bar, nor is a window number that names no window.
+        expect(window.windowNumber > 0 && !FloatingSidebarController.isDockBar(window.windowNumber), "Cra's own window is not the Dock's bar")
+        expect(!FloatingSidebarController.isDockBar(0), "no window is not the Dock's bar")
+        sidebar.isDockBar = FloatingSidebarController.isDockBar
+        sidebar.windowNumberAt = { NSWindow.windowNumber(at: $0, belowWindowWithWindowNumber: $1) }
+        sidebar.debugRestingPointer = nil
+        if !wasVisible { window.orderOut(nil) }
+        sidebar.now = { ProcessInfo.processInfo.systemUptime }
     }
 
     // promise: #82
@@ -767,6 +950,11 @@ enum FloatingSidebarTests {
     /// one under it, not the hard outline a window shadow drew round the panel.
     @MainActor
     private static func arcsReveal(window: NSWindow, sidebar: FloatingSidebarController, panel: NSWindow) {
+        // The menu checks finish a whole reveal. Start a fresh one and inspect both
+        // animations before the offscreen window commits the transaction.
+        sidebar.hide(animated: false)
+        CATransaction.begin()
+        sidebar.show()
         var dwell = FloatingSidebarRevealDwell()
         expect(!dwell.sample(inStrip: true, at: 10.0), "arriving at the edge doesn't reveal at once")
         expect(!dwell.sample(inStrip: true, at: 10.06), "nor 60 ms later")
@@ -804,6 +992,7 @@ enum FloatingSidebarTests {
                "Arc's stiffness and start, damped a little more for a sidebar wider than Arc's 264 pt")
         sidebar.hide(animated: true)
         let ease = slider?.layer?.animation(forKey: "slide")
+        CATransaction.commit()
         expect(ease.map { !($0 is CASpringAnimation) && abs($0.duration - 0.102) < 0.001 } == true, "the hide is Arc's 0.1 s ease")
         expect(shadow?.parent === window, "the shadow leaves with the sidebar, not before it")
         drainAnimations()
@@ -1176,6 +1365,74 @@ enum FloatingSidebarTests {
                "the floating sidebar's ground keeps its blur while the group resolves (\(String(describing: ground.substitutesWhileResolving)))")
     }
 
+    /// PR #1608: with Translucent sidebar off, a floating sidebar shown again could reach the screen before its capture
+    /// drew a frame (the capture has no substitute colour, #1461), and the page's text showed through it sharp until the
+    /// blur resolved. The ground keeps an opaque dark base under a live capture, which the capture draws over unchanged;
+    /// the flat inactive look and a hidden ground have none.
+    @MainActor
+    static func groundIsOpaqueUnderItsCapture() {
+        let ground = FloatingSidebarGround(frame: NSRect(x: 0, y: 0, width: 300, height: 800))
+        func backdrop(active: Bool) -> SidebarBackdrop? {
+            SidebarBackdrop.floatingGround(solid: true, glass: false, active: active, reduceTransparency: false,
+                                           lightMaterial: false, darkGradient: false, oneColour: true, macOSDark: true)
+        }
+        guard let live = backdrop(active: true), live.source == .blur else {
+            expect(false, "an active macOS Dark ground draws the blur (\(String(describing: backdrop(active: true))))")
+            return
+        }
+        ground.draw(live)
+        let base = ground.layer?.backgroundColor
+        expect(base?.alpha == 1, "a live ground has an opaque base under its capture (\(String(describing: base)))")
+        if let flat = backdrop(active: false), flat.source != .blur {
+            ground.draw(flat)
+            expect(ground.layer?.backgroundColor == nil, "the flat inactive ground has no base")
+            ground.draw(live)
+        }
+        ground.draw(nil)
+        expect(ground.layer?.backgroundColor == nil, "a hidden ground has no base")
+    }
+
+    /// GitHub #1491: a click in the floating sidebar of a window in the background brings that window into use, as
+    /// in Arc; the panel doesn't activate the app, and clicks there left it unfocused. Right-clicks too (a context
+    /// menu), not the traffic lights, not once Cra is in use.
+    // promise: #1491
+    @MainActor
+    private static func clicksFocusTheWindow(panel: NSWindow, window: NSWindow) {
+        var focused: [NSWindow] = [], active = false
+        let savedFocus = FloatingSidebarPanel.focusBrowserWindow, savedActive = FloatingSidebarPanel.craIsActive
+        FloatingSidebarPanel.focusBrowserWindow = { focused.append($0) }
+        FloatingSidebarPanel.craIsActive = { active }
+        defer { FloatingSidebarPanel.focusBrowserWindow = savedFocus; FloatingSidebarPanel.craIsActive = savedActive }
+        func press(_ type: NSEvent.EventType, at p: NSPoint) {
+            let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+                                       context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            panel.sendEvent(e)
+        }
+        let middle = NSPoint(x: panel.frame.width / 2, y: panel.frame.height / 2)
+        press(.leftMouseDown, at: middle)
+        press(.leftMouseUp, at: middle)
+        expect(focused.count == 1 && focused.first === window, "a click in the background sidebar focuses its browser window (#1491)")
+        expect((panel as? FloatingSidebarPanel)?.craWasActiveAtPress == false,
+               "the press remembers Cra was behind, for a row's click from behind (#1070)")
+        press(.rightMouseDown, at: middle)
+        press(.rightMouseUp, at: middle)
+        expect(focused.count == 2, "a right-click (its context menu) focuses the window too (#1491)")
+        press(.mouseMoved, at: middle)
+        expect(focused.count == 2, "moving over the sidebar doesn't (#1491)")
+        if let close = panel.standardWindowButton(.closeButton), let frame = close.superview {
+            let p = frame.convert(NSPoint(x: close.frame.midX, y: close.frame.midY), to: nil)
+            let frameView = panel.contentView!.superview!
+            var v = frameView.hitTest(frameView.convert(p, from: nil))
+            while let x = v, !(x is FloatingTrafficLights) { v = x.superview }
+            expect(v != nil, "the close button sits in the floating traffic lights")
+        }
+        active = true
+        press(.leftMouseDown, at: middle)
+        press(.leftMouseUp, at: middle)
+        expect(focused.count == 2, "a click once Cra is in use leaves the windows as they are (#1491)")
+        expect((panel as? FloatingSidebarPanel)?.craWasActiveAtPress == true, "and remembers Cra was in use")
+    }
+
     private static func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
         guard condition() else { fatalError(message) }
         checks += 1
@@ -1250,6 +1507,66 @@ extension FloatingSidebarTests {
         sidebar.hide(animated: false)
         expect(sidebar.backdropOpacityReadout == "no visible cover", "a hidden sidebar does not report a cover")
         window.close()
+    }
+
+    // promise: #1420
+    @MainActor
+    private static func nativeLightMaterialSurvivesSpaceSwipe() {
+        let f = SwipeFixture()
+        defer { f.close() }
+        let light = SpacePalette(vibrant: true, solid: true, lightMaterial: true, macOSDark: true)
+        let opaque = f.opaque
+        let live = "cover 0.00, page blur off"
+        let flat = "cover 1.00, page blur off"
+        f.palette = light
+        f.sidebar.refreshBackdrop()
+        expect(f.sidebar.backdropOpacityReadout == live, "a Light theme starts with the native backing")
+        f.track(light, opaque, at: 0.08)
+        expect(f.sidebar.backdropOpacityReadout == live, "departing a Light theme never shows a replacement floor on the first frame")
+        f.track(light, light, at: 0)
+        expect(f.sidebar.backdropOpacityReadout == live, "cancelling the swipe restores the original native material")
+        f.track(light, opaque, at: 0.6)
+        f.land(on: opaque)
+        expect(f.sidebar.backdropOpacityReadout == live, "the native material remains behind a tint still settling to opaque")
+        f.sidebar.finishMaterialHandoff(to: UUID())
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.85))
+        expect(f.sidebar.backdropOpacityReadout == flat, "an opaque destination returns to its resting backing")
+        f.track(opaque, light, at: 0.5)
+        expect(f.sidebar.backdropOpacityReadout == live, "the incoming native material is staged behind the opaque preview")
+        f.land(on: light)
+        f.sidebar.finishMaterialHandoff(to: UUID())
+        expect(f.sidebar.backdropOpacityReadout == live, "landing on Light does not swap the prepared native material")
+    }
+
+    // promise: #1420
+    @MainActor
+    private static func equivalentLightMaterialsDoNotNeedACover() {
+        let f = SwipeFixture()
+        defer { f.close() }
+        // A Space can have dark ink rules yet use the same light material as
+        // its neighbour via the editor's appearance. Match the backing, not the ink.
+        let a = SpacePalette(vibrant: true, solid: true, lightMaterial: true, macOSDark: true)
+        let b = SpacePalette(vibrant: true, isDark: true, solid: true, lightMaterial: true, macOSDark: true)
+        let native = "cover 0.00, page blur off"
+        for (start, end) in [(a, b), (b, a)] {
+            f.palette = start
+            f.sidebar.refreshBackdrop()
+            for progress in [0.02, 0.5, 0.95] {
+                f.track(start, end, at: progress)
+                expect(f.sidebar.backdropOpacityReadout == native, "one live light material stays on during the swipe")
+            }
+            f.land(on: end)
+            expect(f.sidebar.backdropOpacityReadout == native, "the release does not add a timed cover")
+            f.sidebar.finishMaterialHandoff(to: UUID())
+            expect(f.sidebar.backdropOpacityReadout == native, "there is no second backing change when the page arrives")
+        }
+        f.track(b, a, at: 0.5)
+        f.track(b, b, at: 0)
+        expect(f.sidebar.backdropOpacityReadout == native, "reversing a swipe leaves the same material in place")
+        ReduceTransparency.shared.force(true)
+        f.track(a, b, at: 0.5)
+        expect(f.sidebar.backdropOpacityReadout.hasPrefix("cover 1.00"), "the accessibility setting keeps the opaque floor")
+        ReduceTransparency.shared.force(false)
     }
 
     // promise: #1304
@@ -1481,6 +1798,22 @@ extension FloatingSidebarTests {
         }
         expect(CraLog.notes.contains(where: { $0.hasPrefix(line + "fail") }),
                "a stationary or unavailable window sample must never pass as a crossfade")
+
+        // #1651's bar readout: a window's own middle pixel with its alpha, and what the screen shows there. Off every
+        // display, so nothing appears while the harness runs.
+        let probe = NSWindow(contentRect: NSRect(x: -6000, y: -6000, width: 40, height: 40), styleMask: .borderless,
+                             backing: .buffered, defer: false)
+        probe.isReleasedWhenClosed = false
+        probe.backgroundColor = NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
+        probe.orderFrontRegardless()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+        let own = WindowColourProbe.ownPixel(probe)
+        // Red through the display's profile (F14B2D here, as the scenario's red page reads), opaque.
+        expect(own == nil || own!.range(of: "^(F[0-9A-F]|E[0-9A-F])[0-4][0-9A-F][0-4][0-9A-F]FF$", options: .regularExpression) != nil,
+               "a window's own pixel is its opaque red fill, alpha included (got \(own ?? "nil"))")
+        let shown = WindowColourProbe.shownPixel(middleOf: probe)
+        expect(shown == nil || shown?.count == 6, "the screen's pixel there is RRGGBB (got \(shown ?? "nil"))")
+        probe.orderOut(nil)
     }
 }
 
@@ -1518,17 +1851,6 @@ final class CraTuning {
     let material: NSVisualEffectView.Material = .sidebar
     let darkBlur = false
     let liftActive: CGFloat = 0.1
-}
-
-final class ResizeHandleView: NSView {
-    var dragging = false
-    var onDrag: ((CGFloat) -> Void)?
-    var onBegin: (() -> Void)?
-    var onResize: ((_ translation: CGFloat, _ speed: CGFloat) -> Void)?
-    var onEnd: ((CGFloat) -> Void)?
-    var onCancel: (() -> Void)?
-    var onDoubleClick: (() -> Void)?
-    var side: SidebarSide = .left
 }
 
 final class ShellView: NSView {

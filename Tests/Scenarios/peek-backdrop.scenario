@@ -16,7 +16,7 @@ expect-log Cra peek shown open: veiled=1 alpha=0\.30 scale=0\.975
 cra://action/closeTab
 wait 1
 cra://debug?peekShown=closed
-expect-log Cra peek shown closed: veiled=0 alpha=1\.00 scale=1\.000
+expect-log Cra peek shown closed: veiled=0 alpha=1\.00 scale=1\.000 ground=0
 
 # Expand ends the Peek without its close: the page snaps back.
 cra://debug?cdp=Runtime.evaluate&params={"expression":"String(!!window.open('${PAGE}?n=expand'))","userGesture":true}
@@ -26,4 +26,4 @@ expect-log Cra peek shown reopened: veiled=1 alpha=0\.30 scale=0\.975
 cra://action/promoteLittleWindow
 wait 1
 cra://debug?peekShown=expanded
-expect-log Cra peek shown expanded: veiled=0 alpha=1\.00 scale=1\.000
+expect-log Cra peek shown expanded: veiled=0 alpha=1\.00 scale=1\.000 ground=0

@@ -22,6 +22,12 @@ public enum DownloadBin {
     /// The file shows on the bin once its download has stopped running; until then the badge stands in its place.
     public static func showsFile(running: Bool) -> Bool { !running }
 
+    /// Arc's download animation and the bin, for a download that has just started. With "Ask Where to Save Each File"
+    /// they wait for the save panel's answer: a download with no file name yet is still asking (Chromium reports it
+    /// before the panel opens), and one cancelled there never gets a name. Cra threw the file at the Library button
+    /// while the panel was open and left it after Cancel (#1645). A profile that doesn't ask has nothing to wait for.
+    public static func flies(asksWhereToSave: Bool, hasFileName: Bool) -> Bool { hasFileName || !asksWhereToSave }
+
     /// Hide from Arc on a row takes the bin away with it when the row is the bin's download: the running or
     /// cancelled one by its id, the finished file by its path (#1172). Cra left the bin, a cancelled
     /// download's file icon, for the 30 s it stays after a download ends, with nothing in the list behind it.
@@ -30,6 +36,15 @@ public enum DownloadBin {
         case .live(let l): return l.id == binID
         case .finished(let e): return !binPath.isEmpty && e.path == binPath
         }
+    }
+
+    /// Whether the download glyph flies at a window's Library button (DownloadFlight): only at a window on the Space in
+    /// front with its Library button shown. A Little Window's downloads land on the main window's button; with that
+    /// window full screen on another Space (still visible to AppKit), the flight's panel, a child window of it, switched
+    /// to that Space and back while Cra was active: the first download from each new Little Window (#1459, Sztaba's
+    /// video on 0.1.71). The file still lands on the button; only the throw is left out.
+    public static func flies(windowVisible: Bool, onActiveSpace: Bool, libraryShown: Bool) -> Bool {
+        windowVisible && onActiveSpace && libraryShown
     }
 
     /// The Library page a click on the button opens: Downloads while the bin is up, else the page last shown.

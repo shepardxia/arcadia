@@ -55,6 +55,13 @@ final class PageHistoryStore {
         latest[id] = nil
     }
 
+    /// Drops tab `id`'s list, its file and .bak, and any save still waiting to write it.
+    func forget(_ id: UUID) {
+        file(id).remove()
+        files[id] = nil
+        latest[id] = nil
+    }
+
     /// Drops every file but `kept`'s (PageHistory.kept), with its .bak.
     func prune(keeping kept: Set<UUID>) {
         let dir = AppPaths.file(Self.folder)

@@ -243,6 +243,22 @@ final class BoostEditorController {
         }
     }
 
+    /// cra://debug?boostHeader=<name>: the boost renamed to <name>, then where the header's Done and Undo
+    /// buttons sit, from the panel's left and right edges (negative: pushed out of the panel). Logs
+    /// "boost header: done=<x> undo=<x>". A long name pushed both out, so neither could be clicked.
+    func debugHeader(name: String) {
+        guard let model else { return CraLog.note("boost header: no editor") }
+        if model.showingCode { model.setCode(false) }
+        model.change { $0.name = name }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let root = self?.panel?.contentView else { return CraLog.note("boost header: no editor") }
+            guard let done = DialogClick.frames["Boost Done"], let undo = DialogClick.frames["Boost Undo"] else {
+                return CraLog.note("boost header: buttons not drawn")
+            }
+            CraLog.note("boost header: done=\(Int(done.minX.rounded())) undo=\(Int((root.bounds.width - undo.maxX).rounded()))")
+        }
+    }
+
     private static func textView(in view: NSView) -> NSTextView? {
         if let tv = view as? NSTextView { return tv }
         for v in view.subviews { if let tv = textView(in: v) { return tv } }
@@ -463,7 +479,7 @@ private struct BoostEditorView: View {
                 Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(Color(white: 0.67))
                     .frame(width: 40, height: 40)
             }
-            .buttonStyle(.plain).help("Done")
+            .buttonStyle(.plain).help("Done").clickTarget("Boost Done")
             Spacer(minLength: 0)
             Button { BoostEditorController.shared.showTitleMenu(below: titleFrame) } label: {
                 HStack(spacing: 10) {

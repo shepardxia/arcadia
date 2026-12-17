@@ -88,7 +88,7 @@ extension LittleWindowController {
     /// Runs extension `id` on this window's page, as its row in a normal window's menu does; its popup hangs under
     /// the puzzle piece, right edges aligned.
     private func runExtension(_ id: String) {
-        guard let window else { return }
+        guard let window, !ExtensionPageWindow.closeIfShowing(id: id, owner: window) else { return }
         let profile = pageProfileDirectory, incognito = isIncognito
         let available = ExtensionStore.shared.entries.filter { $0.isInstalled(inProfile: profile) }.map {
             ExtensionLaunch.Extension(id: $0.extensionID, popupPath: $0.popupPath, optionsPath: $0.optionsPath,
@@ -101,7 +101,7 @@ extension LittleWindowController {
             switch launch {
             case .nothing, .runAction: break
             case .popupWindow(let url):
-                ExtensionPageWindow.open(url: url, anchor: anchor, app: app, profilePath: ExtensionStore.profilePath(profile))
+                ExtensionPageWindow.open(url: url, anchor: anchor, app: app, owner: window, profilePath: ExtensionStore.profilePath(profile))
             case .openTab(let url): app.openInNormalWindow(url)
             }
         }
@@ -204,6 +204,7 @@ extension LittleWindowController {
     private func reload(inProfile id: UUID?) -> String? {
         guard browser?.isIncognito != true else { return nil }
         state.profileID = id
+        state.containerID = nil  // another profile is the container's way out too (#1535)
         refreshTarget()
         let address = LittleProfileChange.address(opened: openedURL, shown: currentURL, wentOn: browser?.canGoBack == true)
         store.prefs.siteProfiles.remember(id, for: address)
@@ -220,8 +221,9 @@ extension LittleWindowController {
         old.delegate = nil
         if let w = old.hostWindow, w.parent === window { window?.removeChildWindow(w); w.orderOut(nil) }
         old.containerView.removeFromSuperview()
-        let b = PageEngines.makeBrowser(frame: shell.page.bounds, url: url, delegate: self, incognito: old.isIncognito,
-                                        profilePath: store.profilePath(profile: state.profileID))
+        let b = PageEngines.makeBrowser(frame: shell.page.bounds, url: url, delegate: self, incognito: false,
+                                        profilePath: store.container(state.containerID).map(store.containerPath)
+                                            ?? store.profilePath(profile: state.profileID))
         attach(b)
         old.close()
         if window?.isKeyWindow == true { focusPage() }
@@ -500,7 +502,7 @@ extension LittleWindowController {
                                cardImage: PeekTransition.picture(of: shell, page: closingPicture, in: shell.page),
                                column: controls.map { pw.convertFromScreen($0.frame) } ?? .zero,
                                columnImage: controls?.contentView.flatMap { PeekTransition.picture(of: $0) },
-                               source: source, sourceImage: nil)
+                               source: source)
         closingPicture = nil
         transition = t
         let peek = peekID

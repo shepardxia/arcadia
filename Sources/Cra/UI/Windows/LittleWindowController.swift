@@ -30,6 +30,8 @@ final class LittleWindowState {
     /// The profile the page loads in (nil = Default). Arc's LittleBrowser.State.profile: set
     /// when the window opens and kept, whichever space "Open in" names later (#172).
     var profileID: UUID?
+    /// The tab container the page loads in (#1535): its tab's, or its opener's; nil for none.
+    var containerID: UUID?
     var popupOpen = false
     /// Pointer hover, tracked by AppKit (SwiftUI's onHover sleeps while the
     /// Chrome page window, a child, is the key window).
@@ -120,7 +122,8 @@ enum LittlePalette {
     static let tooltipCapGlyph = Color(red: 40 / 255, green: 46 / 255, blue: 252 / 255)
     /// Arc's toast in a Little Arc ("Copied Current URL", 1.171, 3 Nov 2026, sRGB): deeper than the
     /// default dark theme's in a browser window, the same in every space.
-    static let toast: ShinyToast.Colors = (NSColor(srgbRed: 41 / 255, green: 18 / 255, blue: 77 / 255, alpha: 1),
+    /// Not measured on Arc 1.177's toast (#1531): kept as a gradient of its own over no fill.
+    static let toast: ShinyToast.Colors = (.clear, NSColor(srgbRed: 41 / 255, green: 18 / 255, blue: 77 / 255, alpha: 1),
                                            NSColor(srgbRed: 33 / 255, green: 16 / 255, blue: 61 / 255, alpha: 1),
                                            NSColor(srgbRed: 33 / 255, green: 14 / 255, blue: 66 / 255, alpha: 1), .white)
     /// ⌥⌘N's card (Arc 1.172.1, 10 Nov 2026, 2x captures attached to #337): the bar #14141C to #17141B
@@ -161,6 +164,9 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     var browser: CraBrowser?
     /// The page (a video) is in element fullscreen; the shell drops the bar for it.
     var pageFullscreen = false { didSet { shell.pageFullscreen = pageFullscreen } }
+    /// The full-screen browser window this Little Window sat over when its page took full screen: leaving
+    /// it brings the Little Window back over that window, not onto the desktop Space (#277).
+    weak var fullScreenHost: NSWindow?
     /// Chrome's notices for this window's page (ExclusiveAccessNotice): Little Arc says only that the pointer is hidden.
     private var exclusiveAccessNotices = ExclusiveAccessNotices()
     /// Esc in the page's full screen while the page holds the keyboard (Arc: "[⎋] again to exit fullscreen").
@@ -249,8 +255,9 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     var swipe = PeekSwipe()
     /// What the swipe shows: nothing yet, its picture being made, the picture following the fingers, or the
     /// picture on its way back to the card's place.
-    enum SwipeLook { case none, picturing, following(PeekTransition), settling }
+    enum SwipeLook { case none, picturing(UUID), following(PeekTransition), settling }
     var swipeLook = SwipeLook.none
+    var swipeCloseAnswer: PeekLayout.SourceAnswer?
     /// The Peek closed, and its page is asked whether it may go ("Leave site?", #944): Cancel brings it back.
     var closeQuestion: PageCloseAsk?
     /// What ⇧⌘T offered before this close, given back when Cancel keeps the Peek.
@@ -455,7 +462,10 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.settleActivation() }
         }
-        commandBar.onNoticeSettings = { [weak self] in self?.app.showSettingsWindow(on: .profiles) }
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.commandBarCraLeft() }
+        }
+        commandBar.onNoticeSettings = { [weak self] in self?.app.showSettingsWindow(on: SettingsPlace(.profiles)) }
         commandBar.onNoticeLearnMore = { [weak self] in self?.app.openInNormalWindow(MainWindowController.privacyPage) }
 
         // The page's sign-ins (#172). Arc's Little Arc takes the profile of the space it opens into
@@ -464,8 +474,14 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         // hosts a popup in its opener's profile. nil is the Default profile.
         if let opener {
             state.profileID = app.store.profileID(path: opener.profilePath)
+            // A container tab's pop-up is in its folder (#1535); the chip names the tab's profile.
+            if let c = app.store.tabContainers.first(where: { app.store.containerPath($0) == opener.profilePath }) {
+                state.containerID = c.id
+                state.profileID = fromTab.flatMap { app.store.profileID(item: $0) }
+            }
         } else if let fromTab, app.store.item(fromTab) != nil {
             state.profileID = app.store.profileID(item: fromTab)
+            state.containerID = app.store.container(ofItem: fromTab)?.id
         } else {
             let sid = state.targetSpaceID
             state.profileID = app.store.profileID(space: sid)
@@ -477,9 +493,10 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         }
         // Chromium, or WebKit for a DRM service; a popup host takes its opener's engine.
         // Incognito: the off-the-record profile of the tab's, as the incognito window's own pages (#907).
-        let profilePath = isIncognito ? fromTab.flatMap { app.store.profilePath(item: $0) } : app.store.profilePath(profile: state.profileID)
+        let profilePath = isIncognito ? fromTab.flatMap { app.store.profilePath(item: $0) }
+            : app.store.container(state.containerID).map(app.store.containerPath) ?? app.store.profilePath(profile: state.profileID)
         let b = PageEngines.makeBrowser(frame: shell.page.bounds, url: url.map { $0.isEmpty ? "about:blank" : $0 }, delegate: self,
-                                        incognito: parent?.isIncognito == true, profilePath: app.store.profilePath(profile: state.profileID), opener: opener)
+                                        incognito: isIncognito, profilePath: profilePath, opener: opener)
         attach(b)
         openedURL = url
         state.url = (url == "about:blank" ? "" : url) ?? ""
@@ -817,8 +834,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             ctx.duration = LittleCard.fadeDuration
             window.animator().alphaValue = 0
         } completionHandler: { [weak self] in
-            guard let self else { return }
-            self.closeWindow()
+            MainActor.assumeIsolated { self?.closeWindow() }
         }
     }
 
@@ -1026,7 +1042,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             let fallback = ExtensionLaunch.Extension(id: id, popupPath: entry.popupPath, optionsPath: entry.optionsPath)
             switch ExtensionLaunch.fallback(fallback) {
             case .popupWindow(let url):
-                ExtensionPageWindow.open(url: url, anchor: anchor, app: self.app, profilePath: browser.profilePath)
+                ExtensionPageWindow.open(url: url, anchor: anchor, app: self.app, owner: window, profilePath: browser.profilePath)
             case .openTab(let url):
                 let main = self.app.useNormalWindow()
                 self.app.openExtensionPage(url, window: main.windowID, profile: profile)
@@ -1085,9 +1101,21 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         guard let window else { return }
         pageFullscreen = fullscreen
         if !fullscreen { keyboardLockEscape.reset() }
+        // A Peek is a card over its browser window and can't be full screen itself: the page leaves it for a Today
+        // tab, as Expand does, and the window takes it full screen as any tab's (#1642: it was held in the card).
+        // After Chromium's call returns: the page moves to another window.
+        if isPeek {
+            if fullscreen { DispatchQueue.main.async { [weak self] in self?.promote(to: nil) } }
+            return
+        }
         syncFloatingBar()
         // Only a full-screen-primary window gets a full-screen Space of its own (#277: not while it opens).
-        if fullscreen, !isPeek { window.collectionBehavior.insert(.fullScreenPrimary) }
+        if fullscreen, !isPeek {
+            fullScreenHost = app.mainWindows.lazy.compactMap(\.window).first {
+                $0.styleMask.contains(.fullScreen) && $0.isOnActiveSpace && $0.screen == window.screen
+            }
+            window.collectionBehavior.insert(.fullScreenPrimary)
+        }
         if fullscreen != window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
     }
 

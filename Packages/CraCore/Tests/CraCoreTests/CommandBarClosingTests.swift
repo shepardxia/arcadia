@@ -39,7 +39,15 @@ struct CommandBarClosingTests {
         #expect(!CommandBarClosing.takesKeysBack(secondsOpen: 0.7, byClick: false, craActive: true))
     }
 
-    @Test func onlyTheOwningWindowDismissesItsBar() {
+    /// Victor, 5 Dec 2026: with the home page's search open, another app and back put the bar's panel up in the screen's
+    /// bottom left on every return. That bar is the page's own field and has no panel: the field takes the keys again.
+    @Test func comingBackGivesTheHomePagesSearchItsFieldNotAPanel() {
+        #expect(CommandBarClosing.keysOnCraBack(barInPage: true) == .pageField)
+        #expect(CommandBarClosing.keysOnCraBack(barInPage: false) == .panel)
+    }
+
+    /// A click on the bar's window or another Cra window still closes it.
+    @Test func aClickInCraClosesTheBar() {
         #expect(CommandBarClosing.closesBar(lostKeysTo: .barsWindow))
         #expect(!CommandBarClosing.closesBar(lostKeysTo: .otherWindow))
     }

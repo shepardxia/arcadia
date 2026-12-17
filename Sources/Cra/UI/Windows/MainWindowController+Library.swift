@@ -67,8 +67,8 @@ extension MainWindowController {
     @discardableResult
     func escapeLeavesWindowFullscreen(_ event: NSEvent?, origin: WindowFullscreenEscape.Origin, from: String,
                                       inLibrary: Bool = false) -> Bool {
-        guard let window, let event, event.type == .keyDown,
-              PeekEscapePresses.isEscape(keyCode: event.keyCode, modifiers: event.modifierFlags.rawValue) else { return false }
+        // Arc's Exit, ⎋ unless the user gave it other keys (#1512).
+        guard let window, let event, event.type == .keyDown, app.bindings.isExit(event) else { return false }
         let shown = WindowFullscreenEscape.Window(fullscreen: window.styleMask.contains(.fullScreen),
                                                   pageFullscreen: contentFullscreenTab != nil || pageFullscreenWindow.enteredForPage,
                                                   libraryShown: libraryInOrComing, pageShown: browsers.visibleTabID != nil,
@@ -82,8 +82,11 @@ extension MainWindowController {
             CraLog.note("window escape: ignored on the way in or out of full screen, \(from)")
             return true
         case .offerAgain:
-            CraLog.note("window notice: \(WindowFullscreenEscape.againKeys) \(WindowFullscreenEscape.againText), \(from)")
-            showToast("", keyCap: (WindowFullscreenEscape.againKeys, WindowFullscreenEscape.againText))
+            let keys = app.bindings.exitKeys ?? WindowFullscreenEscape.againKeys
+            CraLog.note("window notice: \(keys) \(WindowFullscreenEscape.againText), \(from)")
+            // Arc's accessory under the hint opens Settings ▸ Shortcuts on Exit (#1512).
+            let edit = ShinyToast.Action(title: ExitShortcut.editTitle) { [weak self] in self?.app.showShortcutSettings(ExitShortcut.id) }
+            showToast("", keyCap: (keys, WindowFullscreenEscape.againText), accessory: edit)
             return true
         case .exitFullscreen:
             CraLog.note("window escape: leaves full screen, \(from)")
@@ -117,9 +120,11 @@ extension MainWindowController {
     func showLibrary(_ page: LibraryPage) {
         guard hiddenLibrary == nil else { return }
         let page = offeredLibraryPage(page)
-        sidebarUI.lastLibraryPage = page
+        sidebarUI.lastLibraryPage = page.remembered
         let opening = sidebarUI.libraryPage == nil
+        if opening { FolderPreviewController.shared.sidebarWillMove(sidebarUI) }
         let resize = !opening && sidebarUI.libraryPage.map(libraryWidth) != libraryWidth(page)
+        if sidebarUI.libraryPage != page { dismissSpaceStyleEditor() }
         withAnimation(.easeOut(duration: 0.05)) { sidebarUI.libraryPage = page }
         if resize {
             shell.sidebarWidth = libraryWidth(page)
@@ -155,6 +160,7 @@ extension MainWindowController {
 
     func closeLibrary() {
         guard sidebarUI.libraryPage != nil else { return }
+        dismissSpaceStyleEditor()
         withAnimation(.easeOut(duration: 0.1)) { sidebarUI.libraryPage = nil }
         shell.sidebarResizable = true
         let width = CGFloat(store.sidebarWidth(in: windowID))
@@ -280,6 +286,11 @@ extension MainWindowController {
             self?.focusedSpace.theme.palette ?? SpaceTheme.presets[0].palette
         }, makeBackground: { [store, sidebarUI] in PagedGradientView(store: store, ui: sidebarUI, verticalLimit: 2.0 / 3.0) })
         // Also over a page in full screen, where the sidebar is out of sight (#315).
+        // Not while Capture is up over this window's page, whose selection runs to the edge (#1583).
+        f.capturing = { [weak self] in
+            guard let self, let overlay = self.captureOverlay, overlay.isOpen else { return false }
+            return overlay.parentWindow === self.window
+        }
         f.sidebarHidden = { [weak self] in
             self.map { FloatingSidebarGeometry.mayReveal(sidebarShown: $0.sidebarVisible, pageFullscreen: $0.shell.contentFullscreen) } ?? false
         }
@@ -290,7 +301,7 @@ extension MainWindowController {
             // While a space is being made in it (Arc's Create a Space page), it stays.
             if self?.sidebarUI.spaceCreation != nil { return true }
             // And while Edit Theme Color… is open beside it, whose changes it shows (#1144).
-            if self?.window?.childWindows?.contains(where: { $0 is StyleEditorPanel && $0.isVisible }) == true { return true }
+            if self?.window?.childWindows?.contains(where: { ($0 as? StyleEditorPanel).map { !$0.isClosing && $0.isVisible } == true }) == true { return true }
             // Its address being edited keeps it too: Arc's panel hanging from it (#691), or in place (#692).
             let addressOpen = (self?.commandBar.isOpen == true && self?.commandBar.compact == true)
                 || (self?.shell.sidebarHost as? SidebarView)?.isEditingAddress == true
@@ -300,7 +311,13 @@ extension MainWindowController {
                                               popupAwaitedUntil: self?.floatingSidebarPopupHold,
                                               revealedByKey: FloatingSidebarKeepOut.revealHolds(since: self?.floatingRevealedAt, now: Date(),
                                                                                                 pointer: f?.pointer ?? NSEvent.mouseLocation,
-                                                                                                panelFrame: f?.panelWindow?.frame))
+                                                                                                panelFrame: f?.panelWindow?.frame),
+                                              // A popover from it (Change Space Icon…'s picker) lies partly beside it (#1487).
+                                              popoverOpen: f?.panelWindow?.childWindows?.contains {
+                                                  $0.isVisible && NSStringFromClass(type(of: $0)) == "_NSPopoverWindow"
+                                              } == true,
+                                              // A sheet on the window (Delete Live Folder's confirmation) keeps it under the dim (#1519).
+                                              sheetOpen: f?.sheetUp == true)
             if keep.revealedByKey == false { self?.floatingRevealedAt = nil }
             if keep.popupArrived { self?.floatingSidebarPopupHold = nil }
             // And while a swipe is bringing the Library in under it.
@@ -316,7 +333,9 @@ extension MainWindowController {
             // Keep the find bar above the floating sidebar.
             self?.raiseOverlayPanels()
         }
-        f.didHide = { [weak self] in
+        f.didHide = { [weak self, weak f] in
+            // A folder's preview hanging from it goes with it, not back with the next reveal (#1527).
+            FolderPreviewController.shared.hostGoesAway(f?.panelWindow)
             self?.floatingOpenedByKey = false
             self?.floatingRevealedAt = nil
         }
@@ -534,6 +553,7 @@ extension MainWindowController {
     }
 
     private func beginSpaceSwipe() {
+        FolderPreviewController.shared.sidebarWillMove(sidebarUI)
         swipeKnobReveal?.cancel()
         swipeKnobReveal = nil
         listKnob.beganSpaceSwipe()
@@ -541,6 +561,7 @@ extension MainWindowController {
         swipeOrigin = focusedSpaceID
         swipeTravel = 0
         swipeSamples = []
+        swipeLiftTime = nil
         swipeHaptics = PageDetentHaptics()
         sidebarUI.spaceSettleVelocity = 0
         // A swipe during a Library settle picks it up where it shows.
@@ -692,11 +713,12 @@ extension MainWindowController {
     /// Landed from a hidden sidebar: the floating sidebar is out of sight by now, so the sidebar goes
     /// home and docks with the Library in it, where the swipe left it. Leaving it hides the sidebar again.
     private func landLibraryFromHidden(_ view: LibraryView, page: LibraryPage, width: CGFloat) {
+        dismissSpaceStyleEditor()
         var instant = Transaction()
         instant.disablesAnimations = true
         floatingSidebar?.hide(animated: false)
         sidebarUI.libraryOpenedFromHidden = true
-        sidebarUI.lastLibraryPage = page
+        sidebarUI.lastLibraryPage = page.remembered
         sidebarUI.downloadsListOpen = false
         commandBar.close()
         shell.sidebarResizable = false
@@ -802,7 +824,9 @@ extension MainWindowController {
             let controls = LibrarySwipe.dockedWindowControls(reveal: reveal, base: base, library: width,
                                                            side: shell.sidebarSide, windowWidth: shell.bounds.width,
                                                            detached: detached)
-            chrome.dockedLibraryControls = .init(offset: controls.offset, opacity: controls.opacity)
+            let spaceRow = !detached && LibrarySwipe.spaceTitleOpacity(reveal: reveal, base: base) != nil
+            chrome.dockedLibraryControls = .init(offset: controls.offset, opacity: controls.opacity,
+                                                showsSpaceRow: spaceRow)
         } else {
             chrome.dockedLibraryControls = nil
         }
@@ -853,7 +877,10 @@ extension MainWindowController {
     private func endLibrarySwipe(_ r: CGFloat) {
         librarySwipeFrom = nil
         let width = sidebarUI.libraryRevealWidth
-        let velocity = LibrarySwipe.velocity(samples: swipeSamples, width: width)
+        // A rest before the lift ends the flick, as in Arc; a lift with no time of its own (a debug hook) keeps them.
+        let samples = swipeLiftTime.map { LibrarySwipe.releaseSamples(swipeSamples, liftedAt: $0) } ?? swipeSamples
+        swipeLiftTime = nil
+        let velocity = LibrarySwipe.velocity(samples: samples, width: width)
         let target = LibrarySwipe.target(reveal: r, velocity: velocity)
         if swipeHaptics.land(on: LibrarySwipe.detentPage(reveal: target)) { performSwipeHaptic(lifted: true) }
         settleLibrary(from: r, velocity: velocity, to: target)
@@ -876,6 +903,10 @@ extension MainWindowController {
     }
 
     func settleLibrary(from r: CGFloat, velocity: CGFloat, to target: CGFloat) {
+        // Arc begins pulling in the editor on a committed release, while the Library is still
+        // moving. Waiting for finishLibrarySwipe left it full-size over an almost-open Library.
+        // A release back to the same surface (a cancelled swipe) keeps the editor.
+        if (target >= 1) != (sidebarUI.libraryPage != nil) { dismissSpaceStyleEditor() }
         libraryMaskTrailFrames = 0
         librarySettleFrames = 0
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -911,7 +942,8 @@ extension MainWindowController {
             // A scenario's proof that it moved, not appeared (#726).
             let hidden = hiddenLibrary != nil || sidebarUI.libraryOpenedFromHidden
             CraLog.note("library slid \(s.target >= 1 ? "in" : "out")\(hidden ? (s.target >= 1 ? " from" : " to") + " the hidden sidebar" : "")"
-                        + " on \(librarySettleFrames) frames over \(Int((t * 1000).rounded())) ms")
+                        + " on \(librarySettleFrames) frames over \(Int((t * 1000).rounded())) ms"
+                        + (s.target >= 1 ? ", page \((sidebarUI.libraryPage ?? sidebarUI.libraryRevealPage).rawValue)" : ""))
             finishLibrarySwipe(at: s.target)
         } else {
             // The last frame's narrowing: the space pages' mask must already be the column's, or the next space's
@@ -951,7 +983,8 @@ extension MainWindowController {
         if target >= 1 {
             let page = sidebarUI.libraryPage ?? sidebarUI.libraryRevealPage
             if sidebarUI.libraryPage == nil {
-                sidebarUI.lastLibraryPage = page
+                dismissSpaceStyleEditor()
+                sidebarUI.lastLibraryPage = page.remembered
                 sidebarUI.downloadsListOpen = false
                 commandBar.close()
                 shell.sidebarResizable = false
@@ -961,6 +994,7 @@ extension MainWindowController {
             width = libraryWidth(page)
         } else {
             if sidebarUI.libraryPage != nil {
+                dismissSpaceStyleEditor()
                 withTransaction(instant) { sidebarUI.libraryPage = nil }
                 shell.sidebarResizable = true
                 currentBrowser?.setFocused(true)
@@ -1043,6 +1077,7 @@ extension MainWindowController {
         let page = menu
             ? WheelSpaceSwitch.menuTarget(step: step, index: index, count: order.count, inLibrary: inLibrary, libraryAllowed: libraryAllowed)
             : WheelSpaceSwitch.target(step: step, index: index, count: order.count, inLibrary: inLibrary, libraryAllowed: libraryAllowed)
+        if page != nil { FolderPreviewController.shared.sidebarWillMove(sidebarUI) }
         switch page {
         case .space(let i): store.focusSpace(order[i], window: windowID)
         case .openLibrary where shell.floatingSidebar: slideLibraryFromHidden()
@@ -1094,6 +1129,8 @@ extension MainWindowController {
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.008 * Double(steps + 1) + Double(hold) / 1000) { [weak self] in
+            // The lift comes when the fingers leave, after any hold, as a trackpad's ended event does.
+            self?.swipeLiftTime = ProcessInfo.processInfo.systemUptime
             self?.endSpaceSwipe()
             if let dockRelease, let self {
                 // Before the store observer's queued dock sync: the frame the render server can see during a stall.
@@ -1127,15 +1164,21 @@ extension MainWindowController {
         let swipe = sidebarUI.spaceSwipe
         let other = min(spaces.count - 1, max(0, index + (swipe < 0 ? -1 : 1)))
         let progress = other == index ? 0 : min(1, abs(Double(swipe)))
-        let theme = spaces[index].theme
-        let target = progress == 0 ? theme : spaces[other].theme
+        // The space the swipe leaves may show its page's colour (PageTint); the one it heads to shows its own.
+        let theme = sidebarUI.shownTheme(of: spaces[index])
+        let target = progress == 0 ? theme : sidebarUI.shownTheme(of: spaces[other])
+        let palette = sidebarUI.shownPalette(of: spaces[index])
+        let targetPalette = progress == 0 ? palette : sidebarUI.shownPalette(of: spaces[other])
         let tracking = sidebarUI.spaceSwipeTracking
         let settling = swipe == 0 && !tracking
         let velocity = sidebarUI.spaceSettleVelocity
-        shell.followSpaceBackdrop(from: theme.palette, to: target.palette,
+        shell.followSpaceBackdrop(from: palette, to: targetPalette,
                                   progress: progress, settling: settling, velocity: velocity)
-        floatingSidebar?.followSpaceGround(from: theme.palette, to: target.palette,
+        floatingSidebar?.followSpaceGround(from: palette, to: targetPalette,
                                            progress: progress, tracking: tracking, settling: settling, velocity: velocity)
+        (shell.sidebarHost as? SidebarView)?.followSharedFavoriteTint(
+            from: spaces[index], to: spaces[other], palette: palette, target: targetPalette,
+            progress: progress, settleVelocity: settling ? velocity : nil)
         shell.followEmptyCard(from: theme, to: target, progress: progress,
                               tracking: tracking, settling: settling, velocity: velocity)
     }
@@ -1290,7 +1333,7 @@ extension MainWindowController {
 
     /// The theme editor and the icon picker the page opened.
     func closeCreationPanels() {
-        window?.childWindows?.first(where: { $0 is StyleEditorPanel })?.close()
+        window?.childWindows?.compactMap { $0 as? StyleEditorPanel }.first(where: { !$0.isClosing })?.close()
         (shell.sidebarHost as? SidebarView)?.closeSpaceCreationPopovers()
     }
 

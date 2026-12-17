@@ -17,10 +17,20 @@ public enum MCPCommandLine {
         case call(String, arguments: String)
         /// How agents use `cra`, as a skill (SKILL.md) for Claude Code, Codex and Cursor.
         case skill
-        /// `cra` on the PATH and the skill where agents look (MCPCommandLineInstall), as Settings ▸ Agents does.
+        /// One tool's full JSON inputSchema from `MCPProtocol.tools`.
+        case schema(String)
+        /// `cra` on the PATH and the skill where agents look (MCPCommandLineInstall), as Settings ▸ AI ▸ Agents does.
         case install
         /// `--version`: this Cra's version.
         case version
+        /// `doctor --mcp`: passive local MCP preflight without connecting to the socket or opening Cra.
+        case doctorMCP
+        /// `sessions`: list live/kept CLI sessions owned by this caller.
+        case sessions
+        /// `close [session]`: end an idle kept session owned by this caller.
+        case close(session: String?)
+        /// `keepalive [session] <seconds>`: set or extend keepalive TTL for a caller-owned session.
+        case keepalive(session: String?, seconds: TimeInterval)
     }
 
     /// How long a command waits for Cra's answer by default: longer than the longest call Cra allows (page_batch, 600 s).
@@ -35,6 +45,8 @@ public enum MCPCommandLine {
         public var json = false
         /// The session it shares with earlier commands (`--session`, else CRA_SESSION, else the agent's own: "").
         public var session = ""
+        /// Optional keep-alive seconds after disconnect (`--keep` or CRA_SESSION_KEEP; server caps at 1800s).
+        public var keep: TimeInterval? = nil
         /// Seconds to wait for Cra's answer (`--timeout`); past it the tool may or may not have run.
         public var timeout = MCPCommandLine.defaultTimeout
         /// While Cra asks the user to allow the command, try again until they answer (`--no-wait` doesn't).
@@ -42,7 +54,7 @@ public enum MCPCommandLine {
     }
 
     /// What the command's exit status says. Agents tell "Cra is off" from "the tool failed" by it.
-    public enum Exit: Int32 {
+    public enum Exit: Int32, Sendable {
         case ok = 0
         /// The tool failed, or Cra refused the call (waiting for the user's Allow included).
         case failed = 1
@@ -58,7 +70,7 @@ public enum MCPCommandLine {
         case file(String)
     }
 
-    public static let unreachable = "Cra isn't reachable and couldn't be opened. Open Cra and check Settings ▸ Agents ▸ Allow local agents to control Cra."
+    public static let unreachable = "Cra isn't reachable and couldn't be opened. Open Cra and check Settings ▸ AI ▸ Agents ▸ Allow local agents to control Cra."
 
     public struct Failure: Error, Equatable {
         public let message: String
@@ -78,11 +90,16 @@ public enum MCPCommandLine {
                cra <tool> -               the arguments as one JSON object on stdin
                cra tools          every tool the running Cra offers
                cra help <tool>    one tool's arguments
+               cra schema <tool>  one tool's full JSON schema: each argument's description, choices and limits
+               cra doctor --mcp   passive local MCP preflight without connecting or opening Cra
+               cra sessions       list kept or active sessions for this agent
+               cra keepalive [name] <s>  extend keepalive TTL for a session (max 1800)
+               cra close [name]   end an idle kept session for this agent
                cra skill          how an agent uses cra, as a skill
                cra install        cra on your PATH (~/.local/bin) and its skill where agents find it
 
-        cra is Cra --cli (/Applications/Cra.app/Contents/MacOS/Cra --cli) until Settings ▸ Agents ▸ Command line installs it.
-        It uses the running Cra, with Settings ▸ Agents ▸ "Allow local agents to control Cra" on.
+        cra is Cra --cli (/Applications/Cra.app/Contents/MacOS/Cra --cli) until Settings ▸ AI ▸ Agents ▸ Command line installs it.
+        It uses the running Cra, with Settings ▸ AI ▸ Agents ▸ "Allow local agents to control Cra" on.
         Numbers, true/false and JSON arrays are read by the tool's argument types.
         Example: cra tab_open url=https://example.com
                  cra page_read tabId=<id from tab_open>
@@ -90,6 +107,7 @@ public enum MCPCommandLine {
         they started stay. --session NAME (or CRA_SESSION) keeps independent work apart.
         Options: --json          one JSON object: {"ok": true, "result", "images"} or {"ok": false, "code", "error"}
                  --session NAME  a session of its own (or CRA_SESSION)
+                 --keep S        keep session alive S seconds after command exits (default 30, max 1800; or CRA_SESSION_KEEP)
                  --timeout S     seconds to wait for Cra's answer (default 630)
                  --no-wait       fail at once while Cra asks the user to allow cra (it waits up to 90 s)
                  --version       this Cra's version
@@ -102,6 +120,13 @@ public enum MCPCommandLine {
         var rest = words[...]
         var json = false, waits = true, timeout = defaultTimeout
         var session = environment["CRA_SESSION"] ?? ""
+        var keep: TimeInterval?
+        if let rawKeep = environment["CRA_SESSION_KEEP"], !rawKeep.isEmpty {
+            guard let seconds = TimeInterval(rawKeep), seconds.isFinite, seconds >= 0 else {
+                return .failure(Failure(message: "CRA_SESSION_KEEP must be non-negative seconds: \(rawKeep)"))
+            }
+            keep = seconds
+        }
         while let word = rest.first, word.hasPrefix("--"), !["--help"].contains(word) {
             rest = rest.dropFirst()
             if word == "--json" { json = true; continue }
@@ -123,13 +148,22 @@ public enum MCPCommandLine {
                 session = name
                 continue
             }
-            return .failure(Failure(message: "cra has no option \(word). Options go before the tool: --json, --session NAME, --timeout S, --no-wait, --version."))
+            if word == "--keep" || word.hasPrefix("--keep=") {
+                let value = word == "--keep" ? rest.first : String(word.dropFirst("--keep=".count))
+                if word == "--keep" { rest = rest.dropFirst() }
+                guard let seconds = value.flatMap(TimeInterval.init), seconds.isFinite, seconds >= 0 else {
+                    return .failure(Failure(message: "--keep must be non-negative seconds: \(value ?? "")"))
+                }
+                keep = seconds
+                continue
+            }
+            return .failure(Failure(message: "cra has no option \(word). Options go before the tool: --json, --session NAME, --keep S, --timeout S, --no-wait, --version."))
         }
         guard session.isEmpty || MCPSessionKeeper.isValidName(session) else {
             return .failure(Failure(message: "A session name is letters, digits, '.', '_' and '-', up to 64, starting with a letter or digit: \(session)"))
         }
         return parse(Array(rest), stdin: stdin).map {
-            Invocation(command: $0, json: json, session: session, timeout: timeout, waitsForApproval: waits)
+            Invocation(command: $0, json: json, session: session, keep: keep, timeout: timeout, waitsForApproval: waits)
         }
     }
 
@@ -142,7 +176,50 @@ public enum MCPCommandLine {
         }
         if first == "tools", words.count == 1 { return .success(.tools) }
         if first == "skill", words.count == 1 { return .success(.skill) }
+        if first == "schema" {
+            guard words.count == 2 else { return .failure(Failure(message: "Usage: cra [--json] schema <tool>")) }
+            let name = words[1]
+            return schema(name) == nil ? .failure(unknown(name)) : .success(.schema(name))
+        }
         if first == "install", words.count == 1 { return .success(.install) }
+        if first == "sessions" {
+            guard words.count == 1 else { return .failure(Failure(message: "Usage: cra sessions")) }
+            return .success(.sessions)
+        }
+        if first == "close" {
+            guard words.count <= 2 else { return .failure(Failure(message: "Usage: cra close [session]")) }
+            if words.count == 2 {
+                let target = words[1]
+                guard MCPSessionKeeper.isValidName(target) else {
+                    return .failure(Failure(message: "A session name is letters, digits, '.', '_' and '-', up to 64, starting with a letter or digit: \(target)"))
+                }
+                return .success(.close(session: target))
+            }
+            return .success(.close(session: nil))
+        }
+        if first == "keepalive" {
+            let target: String?
+            let rawSeconds: String?
+            if words.count == 2 {
+                target = nil
+                rawSeconds = words[1]
+            } else if words.count == 3 {
+                guard MCPSessionKeeper.isValidName(words[1]) else {
+                    return .failure(Failure(message: "A session name is letters, digits, '.', '_' and '-', up to 64, starting with a letter or digit: \(words[1])"))
+                }
+                target = words[1]
+                rawSeconds = words[2]
+            } else {
+                return .failure(Failure(message: "Usage: cra keepalive [session] <seconds>"))
+            }
+            guard let seconds = rawSeconds.flatMap(TimeInterval.init), seconds.isFinite, seconds > 0 else {
+                return .failure(Failure(message: "keepalive seconds must be more than 0: \(rawSeconds ?? "")"))
+            }
+            return .success(.keepalive(session: target, seconds: seconds))
+        }
+        if first == "doctor" {
+            return words == ["doctor", "--mcp"] ? .success(.doctorMCP) : .failure(Failure(message: "Usage: cra [--json] doctor --mcp"))
+        }
         guard let schema = schema(first) else { return .failure(unknown(first)) }
         var rest = Array(words.dropFirst())
         let properties = schema["properties"] as? [String: [String: Any]] ?? [:]
@@ -193,18 +270,26 @@ public enum MCPCommandLine {
 
     /// The lines to send, in order. The reply to answer is the one with id 2. `session` names the session the server
     /// keeps between commands (MCPSessionKeeper); "" is the agent's own.
-    public static func requests(for command: Command, session: String = "") -> [Data] {
+    public static func requests(for command: Command, session: String = "", keep: TimeInterval? = nil) -> [Data] {
+        var meta: [String: Any] = ["craSession": session]
+        if let keep { meta["craSessionKeep"] = keep }
         let initialize: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": "initialize", "params": [
             "protocolVersion": MCPProtocol.version, "capabilities": [:] as [String: Any],
-            "clientInfo": ["name": clientName, "version": "1.0"], "_meta": ["craSession": session]]]
+            "clientInfo": ["name": clientName, "version": "1.0"], "_meta": meta]]
         let ready: [String: Any] = ["jsonrpc": "2.0", "method": "notifications/initialized"]
         let ask: [String: Any]
         switch command {
-        case .help, .usage, .skill, .install, .version: return []
+        case .help, .usage, .skill, .schema, .install, .version, .doctorMCP: return []
         case .tools: ask = ["jsonrpc": "2.0", "id": 2, "method": "tools/list"]
         case .call(let name, let json):
             let arguments = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) ?? [:]
             ask = ["jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": name, "arguments": arguments]]
+        case .sessions:
+            ask = ["jsonrpc": "2.0", "id": 2, "method": "_cra/sessions", "params": [:] as [String: Any]]
+        case .close(let target):
+            ask = ["jsonrpc": "2.0", "id": 2, "method": "_cra/close", "params": ["session": target ?? session]]
+        case .keepalive(let target, let seconds):
+            ask = ["jsonrpc": "2.0", "id": 2, "method": "_cra/keepalive", "params": ["session": target ?? session, "seconds": seconds]]
         }
         return [initialize, ready, ask].compactMap { try? JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys]) }
     }
@@ -284,7 +369,7 @@ public enum MCPCommandLine {
     }
 
     private static func unknown(_ name: String) -> Failure {
-        let names = MCPProtocol.tools.compactMap { $0["name"] as? String } + ["tools", "help", "skill", "install"]
+        let names = MCPProtocol.tools.compactMap { $0["name"] as? String } + ["tools", "help", "schema", "doctor", "sessions", "close", "keepalive", "skill", "install"]
         let guess = nearest(name, among: names).map { " Did you mean \($0)?" } ?? ""
         return Failure(message: "Cra has no tool \(name).\(guess) `cra tools` lists them.")
     }
@@ -390,6 +475,138 @@ public enum MCPCommandLine {
         return out
     }
 
+    // MARK: Doctor
+
+    /// Passive local MCP preflight (`cra doctor --mcp` / `cra --json doctor --mcp`).
+    /// Uses filesystem, saved-setting, and running-copy clues only: never connects to the socket
+    /// (connecting would occupy a client slot and mutate MCPAutoQuit), never takes locks, never
+    /// launches Cra, never requests approval, never runs tools, and never outputs user paths or secrets.
+    public enum Doctor {
+        public enum Probe: Equatable, Sendable {
+            case socketPresent
+            case missing
+            case pathTooLong(bytes: Int, maxBytes: Int)
+            case permissionDenied(String)
+            case invalidEndpoint(String)
+            case invalidPath(Int32)
+        }
+
+        public struct Report: Equatable, Sendable {
+            public let status: String
+            public let exit: Exit
+            public let summary: String
+            public let next: String
+
+            public func text() -> String {
+                """
+                MCP preflight: \(status)
+                \(summary)
+                Not checked (passive preflight): live connection, peer identity, authorization, available tools, live client count.
+                Next: \(next)
+                """
+            }
+
+            public func json() -> String {
+                let object: [String: Any] = [
+                    "status": status,
+                    "summary": summary,
+                    "next": next,
+                    "passiveOnly": true,
+                    "notChecked": ["live_connection", "peer_identity", "authorization", "available_tools", "live_client_count"]
+                ]
+                let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
+                return String(decoding: data, as: UTF8.self)
+            }
+
+            public func errorMessage() -> String {
+                "\(status): \(summary) Next: \(next)"
+            }
+        }
+
+        public static func diagnose(probe: Probe, agentsOn: Bool? = nil, copies: MCPAgentLaunch.Copies? = nil,
+                                    noOpen: Bool = false) -> Report {
+            switch probe {
+            case .pathTooLong(let bytes, let maxBytes):
+                return Report(
+                    status: "path_too_long", exit: .unreachable,
+                    summary: "MCP socket path is too long (\(bytes) UTF-8 bytes; macOS limit is \(maxBytes) bytes).",
+                    next: "Use a shorter data folder path (or CRA_DATA_DIR) so mcp.sock fits within \(maxBytes) UTF-8 bytes.")
+            case .permissionDenied(let reason):
+                return Report(
+                    status: "permission_denied", exit: .unreachable,
+                    summary: reason,
+                    next: "Ensure the data folder is a real directory owned by your user (not group/world writable, e.g. chmod 0700) and mcp.sock is owned by you (mode 0600).")
+            case .invalidEndpoint(let kind):
+                return Report(
+                    status: "invalid_endpoint", exit: .unreachable,
+                    summary: "MCP socket path is a \(kind) rather than a local Unix socket.",
+                    next: "Check CRA_DATA_DIR and inspect the non-socket entry manually; doctor did not modify or remove it.")
+            case .invalidPath(let code):
+                let detail = code == ENOTDIR ? "a parent component is not a directory"
+                    : code == ELOOP ? "too many levels of symbolic links"
+                    : "POSIX error \(code)"
+                return Report(
+                    status: "invalid_path", exit: .unreachable,
+                    summary: "MCP socket path is invalid (\(detail)).",
+                    next: "Check CRA_DATA_DIR and ensure it resolves to a valid directory.")
+            case .missing:
+                if agentsOn == false {
+                    let detail = copies == .thisFolder
+                        ? "Cra is running on this data folder, but Allow local agents to control Cra is off in saved settings and no MCP socket file exists."
+                        : MCPAgentLaunch.agentsOffMessage
+                    return Report(
+                        status: "disabled", exit: .unreachable, summary: detail,
+                        next: "Open Cra and turn on Settings ▸ AI ▸ Agents ▸ Allow local agents to control Cra.")
+                }
+                if copies == .thisFolder {
+                    return Report(
+                        status: "no_socket", exit: .unreachable,
+                        summary: "Cra is running on this data folder, but no MCP socket file exists yet.",
+                        next: "Wait if Cra is still starting, or check Settings ▸ AI ▸ Agents ▸ Allow local agents to control Cra for that run.")
+                }
+                if let copies {
+                    let detail = copies == .otherFoldersOnly
+                        ? "Cra is not running on this data folder (another Cra instance is using a different data folder; doctor did not launch Cra)."
+                        : "Cra is not running on this data folder (doctor did not launch Cra)."
+                    let next = noOpen
+                        ? "CRA_MCP_NO_OPEN=1 disables automatic launch; open Cra manually on this data folder or unset CRA_MCP_NO_OPEN."
+                        : "Open Cra, or run a normal `cra` / `Cra --mcp` command to launch Cra hidden on demand."
+                    return Report(status: "not_running", exit: .unreachable, summary: detail, next: next)
+                }
+                return Report(
+                    status: "no_socket", exit: .unreachable,
+                    summary: "No MCP socket file exists at the target path.",
+                    next: "Open Cra and turn on Settings ▸ AI ▸ Agents ▸ Allow local agents to control Cra.")
+            case .socketPresent:
+                if copies == .thisFolder {
+                    return Report(
+                        status: "preflight_passed", exit: .ok,
+                        summary: "Local MCP socket file is present and a Cra process is running on this data folder (passive file and process clues only; no socket connection was made).",
+                        next: "Run `cra tools` to verify live MCP connectivity and available tools.")
+                }
+                if copies != nil {
+                    if agentsOn == false {
+                        return Report(
+                            status: "disabled", exit: .unreachable,
+                            summary: "Allow local agents to control Cra is off in saved settings and no Cra is running on this data folder (existing socket file left untouched).",
+                            next: "Open Cra and turn on Settings ▸ AI ▸ Agents ▸ Allow local agents to control Cra.")
+                    }
+                    let next = noOpen
+                        ? "CRA_MCP_NO_OPEN=1 disables automatic launch; open Cra manually on this data folder or unset CRA_MCP_NO_OPEN."
+                        : "Open Cra, or run a normal `cra` / `Cra --mcp` command (Cra replaces its own stale socket when MCP starts)."
+                    return Report(
+                        status: "not_running", exit: .unreachable,
+                        summary: "No Cra process is running on this data folder, though a socket file is present (passive check only; doctor did not connect to it, remove it, or launch Cra).",
+                        next: next)
+                }
+                return Report(
+                    status: "preflight_passed", exit: .ok,
+                    summary: "Local MCP socket file is present (passive file clues only; no socket connection or process check was made).",
+                    next: "Run `cra tools` to verify live MCP connectivity and available tools.")
+            }
+        }
+    }
+
     // MARK: The skill
 
     /// How an agent uses the command, as a skill in the open format Claude Code, Codex and Cursor read (SKILL.md).
@@ -402,12 +619,13 @@ public enum MCPCommandLine {
         description: Drives the user's own Cra browser (their tabs, logins and cookies) from the shell with `\(c)`. Use for any task on a page the user has open or a site they're signed in to - reading pages, filling forms, clicking, extracting data, screenshots - when the user's browser or logins matter.
         allowed-tools: Bash(\(c):*)
         ---
-        \(MCPCommandLineInstall.skillMarker) Settings ▸ Agents ▸ Command line rewrites this file. -->
+        \(MCPCommandLineInstall.skillMarker) Settings ▸ AI ▸ Agents ▸ Command line rewrites this file. -->
 
         # Cra from the shell
 
         `\(c)` runs one of Cra's agent tools against the user's running Cra and prints the answer: JSON text, or the path
-        of a saved image. `\(c) tools` lists the tools and `\(c) help <tool>` shows a tool's arguments. Arguments are
+        of a saved image. `\(c) tools` lists the tools, `\(c) help <tool>` shows a tool's arguments and
+        `\(c) schema <tool>` its full JSON schema. Arguments are
         `name=value` words (numbers, true/false and JSON arrays are typed for you) or one JSON object.
 
         ## A task
@@ -444,17 +662,22 @@ public enum MCPCommandLine {
 
         ## Sessions
 
-        Commands run one after another share a session for 30 seconds after each: the windowless pages, split panes and
-        console logs they started stay. Give independent work its own session:
+        Commands run one after another share a session for 30 seconds after each (override with `--keep S` or
+        `CRA_SESSION_KEEP`, up to 1800 seconds; `0` ends it immediately): the windowless pages, split panes and
+        console logs they started stay. Give independent work its own session, list with `sessions`, extend with
+        `keepalive`, or end an idle kept session with `close`:
 
         ```sh
-        \(c) --session research tab_open url=https://example.com windowless=true
+        \(c) --session research --keep 300 tab_open url=https://example.com windowless=true
+        \(c) sessions
+        \(c) keepalive research 600
+        \(c) close research
         ```
 
         ## Answers
 
         - Exit 0: done, the answer on stdout. 1: the tool failed or Cra refused (the reason on stderr). 2: a mistake in
-          the command. 3: Cra isn't reachable: ask the user to open Cra and turn on Settings ▸ Agents ▸ Allow local
+          the command. 3: Cra isn't reachable: ask the user to open Cra and turn on Settings ▸ AI ▸ Agents ▸ Allow local
           agents to control Cra.
         - The first command asks the user to allow it in Cra and waits up to 90 seconds for their answer. If it then
           fails with "Cra is asking the user to allow", tell the user and run it again once they have.
@@ -467,6 +690,16 @@ public enum MCPCommandLine {
         - Ask the user before sending, posting, buying or deleting anything they didn't ask for.
         - Don't navigate or close the user's own tabs unless asked. Close the tabs you opened.
         """
+    }
+
+    /// Full JSON schema (`name`, `description`, `inputSchema`) for one tool in `MCPProtocol.tools`.
+    public static func schemaText(for name: String, pretty: Bool = false) -> String {
+        guard let tool = MCPProtocol.tools.first(where: { $0["name"] as? String == name }) else { return "{}" }
+        let options: JSONSerialization.WritingOptions = pretty
+            ? [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            : [.sortedKeys, .withoutEscapingSlashes]
+        let data = (try? JSONSerialization.data(withJSONObject: tool, options: options)) ?? Data("{}".utf8)
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// Each `command …` line of the skill's code blocks, as the words after the command.

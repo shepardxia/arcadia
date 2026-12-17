@@ -7,7 +7,7 @@ public enum CleanURL {
         "gdffi", "gdfms", "gdftrk", "hsa_", "igsh", "matomo_", "mc_", "mkwid", "msclkid", "mtm_", "ns_",
         "oly_anon_id", "oly_enc_id", "otc", "pcrid", "piwik_", "pk_", "rb_clickid", "redirect_log_mongo_id",
         "redirect_mongo_id", "ref", "s_kwcid", "sb_referer_host", "soc_src", "soc_trk", "spm", "sr_", "stm_",
-        "trk_", "utm_", "vero_",
+        "trk_", "gad_", "utm_", "vero_",
     ]
     private static let names: Set<String> = [
         "cm_mmc", "fbclid", "gad_source", "gclid", "ref", "pla", "spm", "si", "trackingId", "mt", "mcid", "linkCode",

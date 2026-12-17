@@ -25,6 +25,11 @@ final class EaselLivePage {
     static let interval: TimeInterval = 1
     /// Live pages made this session, for cra://debug?easelLives=.
     private(set) static var made = 0
+    /// The live pages now open: windowless, but clicked by the user through their cards (AppLinkPrompt).
+    private static let live = NSHashTable<CraBrowser>.weakObjects()
+    static func isLive(_ browser: CraBrowser) -> Bool { live.contains(browser) }
+    /// One live page now open, for cra://debug?easelLiveEval=.
+    static var anyLive: CraBrowser? { live.allObjects.first }
     static let giveUp: TimeInterval = 30
 
     init?(capture: Easel.Capture, profilePath: String?, incognito: Bool) {

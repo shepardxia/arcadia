@@ -17,8 +17,8 @@ final class FolderPreviewController {
     private weak var list: SpaceListView?
     private weak var anchor: SidebarRowView?
     private(set) var folderID: UUID?
-    private var presentation = 0
     private var showWork: DispatchWorkItem?
+    private weak var pendingList: SpaceListView?
     private var closeWork: DispatchWorkItem?
     private weak var returnKeyWindow: NSWindow?
     private var clickMonitor: Any?
@@ -27,37 +27,55 @@ final class FolderPreviewController {
     /// pick or a click elsewhere closes it.
     var extended = false
 
+    func isOpen(in window: UUID) -> Bool { isOpen && list?.ui.windowID == window }
     var isOpen: Bool { panel?.isVisible == true && folderID != nil }
-    func isOpen(in windowID: UUID) -> Bool { isOpen && list?.ui.windowID == windowID }
-
     /// Scenarios: the open preview's content.
     var preview: FolderPreviewView? { isOpen ? panel?.preview : nil }
 
     /// The list's hovered row changed (nil: the pointer left the rows).
     func hover(_ row: SidebarRowView?, in list: SpaceListView) {
-        let folder = (row as? FolderRowView).flatMap { r -> (FolderRowView, UUID)? in
-            guard let m = r.model, !m.expanded, !m.editing else { return nil }
-            return (r, m.id)
-        }
+        let folder = row.flatMap { r in r.previewFolderID.map { (r, $0) } }
         showWork?.cancel()
         showWork = nil
-        if let (row, id) = folder, id == folderID, self.list === list, isOpen {
+        pendingList = nil
+        if let (row, id) = folder, id == folderID, isOpen {
             anchor = row
             closeWork?.cancel()
             return
         }
         if isOpen, !panelHovered { scheduleClose() }
         guard let (row, id) = folder, list.store.settings.folderPreviews, list.ui.draggingID == nil,
+              Self.canPreview(in: list.ui),
               NSEvent.pressedMouseButtons == 0 else { return }
         let work = DispatchWorkItem { [weak self, weak row, weak list] in
             MainActor.assumeIsolated {
-                guard let self, let row, let list, row.isHovered, let model = row.model,
-                      model.id == id, !model.expanded, !model.editing else { return }
+                guard let self, let row, let list, row.isHovered, row.previewFolderID == id,
+                      Self.canPreview(in: list.ui), !list.store.isExpanded(id, window: list.ui.windowID) else { return }
                 self.open(id, row: row, list: list)
             }
         }
         showWork = work
+        pendingList = list
         DispatchQueue.main.asyncAfter(deadline: .now() + FolderPreviewMetrics.openDelay, execute: work)
+    }
+
+    private static func canPreview(in ui: SidebarUIState) -> Bool {
+        !ui.spaceSwipeTracking && ui.spaceSwipe == 0 && ui.libraryReveal == nil && ui.libraryPage == nil
+    }
+
+    /// The preview does not move with its folder row; remove it before the sidebar moves.
+    /// The controller is shared, so a transition in another browser window leaves it alone.
+    func sidebarWillMove(_ ui: SidebarUIState) {
+        if pendingList?.ui === ui {
+            pendingList?.clearFolderPreviewHover()
+            showWork?.cancel()
+            showWork = nil
+            pendingList = nil
+        }
+        if list?.ui === ui {
+            list?.clearFolderPreviewHover()
+            close(keepingNext: true, animated: false)
+        }
     }
 
     func folderDidExpand(_ id: UUID) {
@@ -97,7 +115,7 @@ final class FolderPreviewController {
         let group: TabGroupCards.Group = folder.isLiveFolder ? .liveFolder : folder.isTabGroup ? .tidyTabs
             : folder.isLinkGroup ? .linkGroup : .folder
         let adds = TabGroupCards.previewAddsTab(group, cards: list.store.settings.folderCards)
-        let wasOpenHere = isOpen(in: list.ui.windowID)
+        let wasOpen = isOpen
         closeWork?.cancel()
         self.list = list
         anchor = row
@@ -105,29 +123,10 @@ final class FolderPreviewController {
         extended = false
         let panel = self.panel ?? FolderPreviewPanel()
         self.panel = panel
-        panel.preview.show(title: folder.title ?? "Folder", items: items, adds: adds)
-        position(panel, row: row, list: list, host: host, count: items.count)
-        if panel.parent !== host {
-            panel.parent?.removeChildWindow(panel)
-            host.addChildWindow(panel, ordered: .above)
-        }
-        if !wasOpenHere {
-            let key = NSApp.keyWindow
-            let owner = host.parent ?? host
-            returnKeyWindow = key === owner || key?.parent === owner ? key : owner
-        }
-        panel.present(from: host.sidebarSide)
-        // The field takes the keys at once, as in Arc (its caret blinks as the preview opens).
-        panel.makeKey()
-        panel.preview.focusSearch()
-        installMonitors()
-        presentation &+= 1
-        observeFolder(in: list, presentation: presentation)
-    }
-
-    private func position(_ panel: FolderPreviewPanel, row: SidebarRowView, list: SpaceListView, host: NSWindow, count: Int) {
+        let untitled = TabGroupEdits.containerName(cards: list.store.settings.folderCards)
+        panel.preview.show(title: folder.title ?? untitled, items: items, adds: adds)
         // Right of the sidebar (left of one on the right, #464), centred on the folder, kept 18 pt inside the window.
-        let size = NSSize(width: FolderPreviewMetrics.width, height: FolderPreviewMetrics.height(rows: count))
+        let size = NSSize(width: FolderPreviewMetrics.width, height: FolderPreviewMetrics.height(rows: items.count + (adds ? 1 : 0)))
         let rowRect = host.convertToScreen(row.convert(row.bounds, to: nil))
         let sidebarRect = host.convertToScreen(list.convert(list.bounds, to: nil))
         let inset = FolderPreviewMetrics.windowInset
@@ -136,29 +135,29 @@ final class FolderPreviewController {
         let bounds = host.parent?.frame ?? host.frame
         origin.y = max(min(origin.y, bounds.maxY - inset - size.height), bounds.minY + inset)
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        if panel.parent !== host {
+            panel.parent?.removeChildWindow(panel)
+            host.addChildWindow(panel, ordered: .above)
+        }
+        if !wasOpen { returnKeyWindow = NSApp.keyWindow === panel ? returnKeyWindow : NSApp.keyWindow }
+        panel.present()
+        // The field takes the keys at once, as in Arc (its caret blinks as the preview opens).
+        panel.makeKey()
+        panel.preview.focusSearch()
+        installMonitors()
     }
 
-    private func observeFolder(in list: SpaceListView, presentation: Int) {
-        guard let id = folderID else { return }
-        observeNextChange(of: {
-            _ = list.store.revision
-            _ = list.store.isExpanded(id, window: list.ui.windowID)
-        }) { [weak self, weak list] in
-            guard let self, self.presentation == presentation, self.isOpen,
-                  let panel = self.panel else { return }
-            guard let list, list.store.focusedSpaceID(window: list.ui.windowID) == list.spaceID else {
-                return self.close(restoreFocus: false)
-            }
-            guard let folder = list.store.item(id), !list.store.isExpanded(id, window: list.ui.windowID),
-                  let row = self.anchor, list.store.item(id) != nil, let host = row.window,
-                  list.store.isInSpace(id, list.spaceID) else { return self.close() }
-            let items = Self.items(in: id, store: list.store, favicons: list.favicons)
-            guard !items.isEmpty else { return self.close() }
-            panel.preview.setFolderTitle(folder.title ?? "Folder")
-            panel.preview.replaceItems(items)
-            self.position(panel, row: row, list: list, host: host, count: items.count)
-            self.observeFolder(in: list, presentation: presentation)
-        }
+    /// Scenarios (#1527): "open=<0|1> attached=<0|1> visible=<0|1>", whether the controller holds a preview open, and
+    /// whether its panel still hangs from a window or is on screen.
+    var debugPanelState: String {
+        "open=\(isOpen ? 1 : 0) attached=\(panel?.parent != nil ? 1 : 0) visible=\(panel?.isVisible == true ? 1 : 0)"
+    }
+
+    /// The window the preview hangs from is going away (the floating sidebar hiding, #1527): the preview goes with it
+    /// for good, instead of hiding with it and coming back on the next reveal.
+    func hostGoesAway(_ host: NSWindow?) {
+        guard let host, panel?.parent === host else { return }
+        close(restoreFocus: false)
     }
 
     func debugOpen(_ id: UUID, row: SidebarRowView, list: SpaceListView) {
@@ -168,15 +167,21 @@ final class FolderPreviewController {
 
     /// `keepingNext`: a preview another folder's hover has on its way still comes. Moving straight to the
     /// folder above or below lost it, as closing this one cancelled the next one's open (#743).
-    func close(restoreFocus: Bool = true, keepingNext: Bool = false) {
-        if !keepingNext { showWork?.cancel() }
+    func close(restoreFocus: Bool = true, keepingNext: Bool = false, animated: Bool = true) {
+        if !keepingNext {
+            showWork?.cancel()
+            showWork = nil
+            pendingList = nil
+        }
         closeWork?.cancel()
-        guard let panel, isOpen else { folderID = nil; return }
+        // Off screen with the floating sidebar but still hanging from it, it would come back with the next reveal (#1527).
+        guard let panel, FolderPreviewPresence.hasPanelToTakeAway(open: isOpen, visible: panel.isVisible, attached: panel.parent != nil)
+        else { folderID = nil; return }
         let wasKey = panel.isKeyWindow
         folderID = nil
         extended = false
         removeMonitors()
-        panel.dismiss()
+        panel.dismiss(animated: animated)
         if restoreFocus, wasKey, let w = returnKeyWindow, w.isVisible { w.makeKey() }
         returnKeyWindow = nil
     }
@@ -221,16 +226,8 @@ final class FolderPreviewController {
 
     // MARK: Actions
 
-    private func listContainingTab(_ id: UUID) -> SpaceListView? {
-        guard isOpen, let list, let folderID,
-              list.store.focusedSpaceID(window: list.ui.windowID) == list.spaceID,
-              list.store.isInSpace(folderID, list.spaceID),
-              list.store.isDescendant(id, of: folderID) else { return nil }
-        return list
-    }
-
     func pick(_ id: UUID) {
-        guard let list = listContainingTab(id) else { return }
+        guard let list else { return }
         close()
         list.ui.keyboardFocusID = nil
         list.store.selectTab(id, window: list.ui.windowID)
@@ -244,27 +241,36 @@ final class FolderPreviewController {
     }
 
     func openInSplitView(_ id: UUID) {
-        guard let list = listContainingTab(id) else { return }
+        guard let list else { return }
         let store = list.store
         close()
         guard let current = store.selectedTabID(window: list.ui.windowID), current != id else {
             store.selectTab(id, window: list.ui.windowID)
             return
         }
-        if let pane = store.insertSplitPane(id, beside: current, window: list.ui.windowID) {
-            store.selectTab(pane, window: list.ui.windowID)
+        let split: SidebarItem?
+        if let s = store.splitContaining(current) {
+            store.addToSplit(s.id, tabID: id, at: nil)
+            split = store.item(s.id)
+        } else {
+            split = store.createSplit(with: [current, id], at: current)
         }
+        let pane = split.flatMap { store.paneID(for: id, in: $0) } ?? id
+        store.selectTab(pane, window: list.ui.windowID)
     }
 
     func duplicate(_ id: UUID) {
-        guard let list = listContainingTab(id) else { return }
+        guard let list else { return }
         close()
-        _ = list.store.duplicateTab(id, window: list.ui.windowID, select: true)
+        if let copy = list.store.duplicateTab(id) { list.store.selectTab(copy.id, window: list.ui.windowID) }
     }
 
     func archive(_ id: UUID) {
-        guard let list = listContainingTab(id) else { return }
-        list.store.archiveTab(id, reason: .manual, window: list.ui.windowID)
+        guard let list else { return }
+        list.store.archiveTab(id, reason: .manual)
+        guard let folderID, list.store.item(folderID) != nil else { return close() }
+        let items = Self.items(in: folderID, store: list.store, favicons: list.favicons)
+        if items.isEmpty { close() } else { panel?.preview.replaceItems(items) }
     }
 }
 
@@ -318,14 +324,12 @@ enum FolderPreviewMetrics {
         f.dateTimeStyle = .numeric
         return f.localizedString(for: date, relativeTo: now)
     }
-    static let secondary = NSColor(white: 1, alpha: 0.55)
 }
 
 /// A borderless panel that can take the search field's keys without activating anything else.
 final class FolderPreviewPanel: NSPanel {
     let preview = FolderPreviewView()
     private let container = NSView()
-    private var transition = 0
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -349,17 +353,15 @@ final class FolderPreviewPanel: NSPanel {
 
     override func cancelOperation(_ sender: Any?) { FolderPreviewController.shared.close() }
 
-    func present(from side: SidebarSide) {
-        transition &+= 1
+    func present() {
         preview.frame = container.bounds
         let w = frame.width, s = FolderPreviewMetrics.startScale
-        // Keep the edge beside the folder fixed as the card grows.
-        let start = CATransform3DConcat(CATransform3DMakeScale(s, s, 1), CATransform3DMakeTranslation(side.place(dx: -w / 2 * (1 - s)), 0, 0))
+        // Scale about the middle of the left edge (sublayerTransform works from the layer's centre).
+        let start = CATransform3DConcat(CATransform3DMakeScale(s, s, 1), CATransform3DMakeTranslation(-w / 2 * (1 - s), 0, 0))
         alphaValue = 0
         orderFront(nil)
         invalidateShadow()
-        container.layer?.removeAnimation(forKey: "present")
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = container.layer {
+        if let layer = container.layer {
             let a = CABasicAnimation(keyPath: "sublayerTransform")
             a.fromValue = start
             a.toValue = CATransform3DIdentity
@@ -373,16 +375,21 @@ final class FolderPreviewPanel: NSPanel {
         }
     }
 
-    func dismiss() {
-        transition &+= 1
-        let closing = transition
+    func dismiss(animated: Bool) {
+        // Off screen (its sidebar hid with it) there is nothing to fade, and a fade would leave it hanging from the
+        // sidebar's panel until it ended (#1527).
+        if !animated || FolderPreviewPresence.goesAtOnce(visible: isVisible) {
+            parent?.removeChildWindow(self)
+            orderOut(nil)
+            return
+        }
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = FolderPreviewMetrics.fadeOut
             animator().alphaValue = 0
         }, completionHandler: { [weak self] in
             MainActor.assumeIsolated {
                 // Opened again while it faded: leave it up.
-                guard let self, self.transition == closing else { return }
+                guard let self, FolderPreviewController.shared.folderID == nil else { return }
                 self.parent?.removeChildWindow(self)
                 self.orderOut(nil)
             }
@@ -482,16 +489,10 @@ final class FolderPreviewView: NSView, NSTextFieldDelegate {
         }
     }
 
-    func setFolderTitle(_ title: String) {
-        let placeholder = "Search \(title)…"
-        guard field.placeholderAttributedString?.string != placeholder else { return }
-        field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
-            .foregroundColor: FolderPreviewMetrics.secondary, .font: NSFont.systemFont(ofSize: 13),
+    func show(title: String, items: [FolderPreviewItem], adds: Bool) {
+        field.placeholderAttributedString = NSAttributedString(string: "Search \(title)…", attributes: [
+            .foregroundColor: FolderPreviewColors.secondary, .font: NSFont.systemFont(ofSize: 13),
         ])
-    }
-
-    func show(title: String, items: [FolderPreviewItem], adds: Bool = false) {
-        setFolderTitle(title)
         field.stringValue = ""
         self.items = items
         self.adds = adds
@@ -501,7 +502,6 @@ final class FolderPreviewView: NSView, NSTextFieldDelegate {
     }
 
     func replaceItems(_ items: [FolderPreviewItem]) {
-        guard self.items != items else { return }
         self.items = items
         filter(keepSelection: true)
     }
@@ -540,7 +540,6 @@ final class FolderPreviewView: NSView, NSTextFieldDelegate {
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
-        guard !textView.hasMarkedText() else { return false }
         switch sel {
         case #selector(NSResponder.moveDown(_:)): move(by: 1)
         case #selector(NSResponder.moveUp(_:)): move(by: -1)
@@ -731,7 +730,6 @@ final class FolderPreviewRowView: NSView {
     private let age = NSTextField.sidebarLabel(size: 11)
     private let badge = CALayer()
     private var item: FolderPreviewItem?
-    private var pressedID: UUID?
     var isSelected = false { didSet { if isSelected != oldValue { refresh() } } }
     var isHovered = false { didSet { if isHovered != oldValue { refresh() } } }
 
@@ -842,9 +840,8 @@ final class FolderPreviewRowView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        defer { pressedID = nil }
-        guard let id = pressedID, id == itemID, visibleRect.contains(convert(event.locationInWindow, from: nil)) else { return }
-        FolderPreviewController.shared.pick(id)
+        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        activate()
     }
 
     /// A click: the tab comes to the front, or the + row opens a new tab in the group.
@@ -852,8 +849,7 @@ final class FolderPreviewRowView: NSView {
         if opensNewTab { FolderPreviewController.shared.newTab() } else if let id = item?.id { FolderPreviewController.shared.pick(id) }
     }
 
-    override func mouseDown(with event: NSEvent) { pressedID = itemID }
+    override func mouseDown(with event: NSEvent) {}
 
     override func menu(for event: NSEvent) -> NSMenu? { preview?.menu(for: self) }
-    private var itemID: UUID?
 }

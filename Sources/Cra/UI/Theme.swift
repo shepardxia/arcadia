@@ -43,8 +43,11 @@ struct SpacePalette {
 
     /// Opacity of the gradient over the blurred desktop at the top and bottom
     /// stops (1 when not vibrant). Arc's light themes get more opaque downwards.
-    let gradientAlpha: Double
-    let gradientAlphaBottom: Double
+    var gradientAlpha: Double
+    var gradientAlphaBottom: Double
+    /// Sidebar follows the page under "Translucent sidebar" (PageTint.glassFade): the page's colour is drawn opaque and
+    /// a vertical mask fades it to this opacity, the glass's, below the toolbar's band. nil: no fade.
+    var glassFade: Double?
     let vibrant: Bool
     /// One flat colour over Arc's solid-theme material (ShellView.solidBackdrop).
     let solid: Bool
@@ -64,12 +67,14 @@ struct SpacePalette {
     /// Added to every channel of the gradient as drawn: an opaque theme in a window that isn't in front, as Arc's
     /// (OpaqueThemeInactive, #1401). Set per window by `shown(windowActive:)`; 0 everywhere else.
     var inactiveShift = 0.0
+    /// The theme's intensity, which sets how far an opaque light theme moves while inactive (OpaqueThemeInactive, #1401).
+    var themeIntensity = 0.5
 
     /// This palette as a window draws it: an opaque theme shifted while the window is inactive (#1401). A see-through
     /// theme changes with its material instead (SidebarBackdrop).
     func shown(windowActive: Bool) -> SpacePalette {
         var p = self
-        p.inactiveShift = OpaqueThemeInactive.shift(opaque: !vibrant, dark: isDark, windowActive: windowActive)
+        p.inactiveShift = OpaqueThemeInactive.shift(opaque: !vibrant, dark: isDark, windowActive: windowActive, intensity: themeIntensity)
         return p
     }
 
@@ -91,6 +96,14 @@ extension SpaceTheme {
         let x = HexColor.components(a) ?? (0.5, 0.5, 0.5), y = HexColor.components(b) ?? (0.5, 0.5, 0.5)
         let k = max(0, min(1, t))
         return Color(.sRGB, red: x.r + (y.r - x.r) * k, green: x.g + (y.g - x.g) * k, blue: x.b + (y.b - x.b) * k, opacity: 1)
+    }
+
+    /// A colour of an opaque theme on Light, over Arc's grey (OpaqueThemeLight, #1401).
+    static func overArcGround(_ hex: String, intensity: Double) -> Color {
+        let c = HexColor.components(hex) ?? (0.5, 0.5, 0.5)
+        return Color(.sRGB, red: OpaqueThemeLight.channel(c.r, intensity: intensity),
+                     green: OpaqueThemeLight.channel(c.g, intensity: intensity),
+                     blue: OpaqueThemeLight.channel(c.b, intensity: intensity), opacity: 1)
     }
 
     private static func mix(_ hex: String, towardWhite: Bool, amount: Double) -> Color {
@@ -128,16 +141,19 @@ extension SpaceTheme {
         (appearance, CardVeil.lightness(of: shown.colors))
     }
 
-    var palette: SpacePalette {
+    var palette: SpacePalette { palette(forcedDark: SystemAppearance.shared.forcedDark) }
+
+    /// The palette with View ▸ Appearance's forced Light or Dark (nil: none), which a page's colour ignores (PageTint).
+    /// `arcGround`: Arc's grey under an opaque light theme (OpaqueThemeLight, #1401); a page's colour goes without it.
+    func palette(forcedDark: Bool?, arcGround: Bool = true) -> SpacePalette {
         let systemDark = SystemAppearance.shared.isDark
-        let forcedDark = SystemAppearance.shared.forcedDark
         let glass = SidebarGlassSetting.shared.isOn
         let theme = resolved(systemDark: systemDark)
         let lightMaterial = usesLightMaterial(systemDark: systemDark, forcedDark: forcedDark)
         // Under the glass the space's Light or Dark (Auto: macOS) picks dark or pale glass and the text follows it,
         // as Arc's appearance picks its material (SidebarGlass.isDark, #1144); elsewhere the colours pick the text.
         let glassDark = glass ? SidebarGlass.isDark(self, systemDark: systemDark, forcedDark: forcedDark) : nil
-        var p = theme.fixedPalette(lightMaterial: lightMaterial, glass: glass, dark: glassDark)
+        var p = theme.fixedPalette(lightMaterial: lightMaterial, glass: glass, dark: glassDark, arcGround: arcGround)
         p.lightMaterial = glassDark.map { !$0 } ?? lightMaterial
         p.darkGradient = !glass && theme.drawnOverDarkGradientMaterial
         p.glass = glass
@@ -149,7 +165,7 @@ extension SpaceTheme {
     /// The palette of a resolved theme (its appearance is light or dark, or judged by colour).
     /// `glass`: Settings ▸ Tabs ▸ "Translucent sidebar" (Ideas #366), every theme thin over SidebarGlass.
     /// `dark`: the glass's side when it decides the text (SidebarGlass.isDark), else the colours' own.
-    private func fixedPalette(lightMaterial: Bool, glass: Bool = false, dark glassDark: Bool? = nil) -> SpacePalette {
+    private func fixedPalette(lightMaterial: Bool, glass: Bool = false, dark glassDark: Bool? = nil, arcGround: Bool = true) -> SpacePalette {
         let dark = glassDark ?? isDark
         let base = colors.isEmpty ? ["#DDDDDD"] : colors
         // Over Arc's material (one colour, or a gradient made in the editor, #643): the colours at
@@ -215,6 +231,7 @@ extension SpaceTheme {
             solid: overMaterial
         )
         palette.playerGround = playerGround
+        palette.themeIntensity = intensity
         return palette
     }
 }
@@ -309,6 +326,8 @@ struct SpaceBackground: NSViewRepresentable {
     static func transmission(_ palette: SpacePalette) -> Double {
         let stops = stops(palette)
         guard let first = stops.first, let last = stops.last else { return 1 }
+        // A page's colour fading into the glass (PageTint.glassFade): opaque at the top, the glass's at the bottom.
+        if let fade = palette.glassFade { return 1 - (1 + fade) / 2 }
         return 1 - (first.color.alphaComponent + last.color.alphaComponent) / 2
     }
 
@@ -358,6 +377,48 @@ struct SpaceBackground: NSViewRepresentable {
             return (rgb.withAlphaComponent(rgb.alphaComponent * a), t)
         }
     }
+}
+
+/// The same paged backdrop fills the window and the floating sidebar.
+@MainActor
+final class SpaceBackgroundView: NSView, FloatingSidebarTint {
+    private let gradient: PagedGradientView
+
+    init(store: SidebarStore, ui: SidebarUIState, floating: Bool = false) {
+        gradient = PagedGradientView(store: store, ui: ui, premultiplied: floating)
+        super.init(frame: .zero)
+        wantsLayer = true
+        addSubview(gradient)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func finishMaterialHandoff(to spaceID: UUID) { gradient.finishMaterialHandoff(to: spaceID) }
+
+    /// The gradient's first colour on screen, 0–255 "r/g/b" (cra://debug?themeShown, #1401).
+    var topColour: String {
+        guard let first = gradient.layerColorsOnScreen?.first, let c = NSColor(cgColor: first)?.usingColorSpace(.sRGB) else { return "-" }
+        return String(format: "%.0f/%.0f/%.0f", 255 * c.redComponent, 255 * c.greenComponent, 255 * c.blueComponent)
+    }
+
+    /// The fade's bottom opacity under the glass (PageTint.glassFade), or "none" (cra://debug?themeShown).
+    var fadeReadout: String { gradient.fadeReadout }
+
+    var tintCoverage: String {
+        guard let colours = gradient.layerColorsOnScreen, let first = colours.first else { return "none" }
+        return String(format: "%.3f", first.alpha)
+    }
+
+    override func layout() {
+        super.layout()
+        gradient.frame = bounds
+    }
+}
+
+extension ThemeNoiseView {
+    func apply(_ palette: SpacePalette) { apply([palette.texture: palette.noise * palette.texture.strength]) }
 }
 
 /// SpaceBackground(palette:) in AppKit, for a view that shows one palette.
@@ -436,6 +497,10 @@ final class PagedGradientView: NSView {
     private let ui: SidebarUIState
     private let premultiplied: Bool
     private let gradient = CAGradientLayer()
+    /// Sidebar follows the page under the glass: the vertical fade over the gradient (PageTint.glassFade); unset
+    /// while no space shown fades.
+    private let fadeMask = CAGradientLayer()
+    private var fadeBottom: Double?
     private struct Grain: Hashable {
         let texture: ThemeOverlay
         let isDark: Bool
@@ -455,6 +520,7 @@ final class PagedGradientView: NSView {
     private var retireMaterialCover: DispatchWorkItem?
     private var materialCoverLink: CADisplayLink?
     private var materialCoverStart: CFTimeInterval?
+    private var materialCoverClearance = 0.0
     private static let materialClearance: Double = 0.07
     private static let materialFadeDuration: Double = 0.22
     private let positionLayer = CALayer()
@@ -578,6 +644,8 @@ final class PagedGradientView: NSView {
         gradient.endPoint = verticalLimit < 1 ? CGPoint(x: 0.5, y: 0) : axis.end
         materialCover?.layer.startPoint = axis.start
         materialCover?.layer.endPoint = axis.end
+        fadeMask.frame = bounds
+        applyFade()
         CATransaction.commit()
         let spaces = store.pagedSpaces(window: ui.windowID)
         let blank = spaces.count == 1 && spaces[0].standaloneWindowID != nil && spaces[0].theme == BlankWindow.theme
@@ -667,6 +735,20 @@ final class PagedGradientView: NSView {
         drawBackdrop()
     }
 
+    var fadeReadout: String { fadeBottom.map { String(format: "%.2f", $0) } ?? "none" }
+
+    /// The page's colour under the glass: opaque across the toolbar's band, fading to the glass below (PageTint).
+    private func applyFade() {
+        guard let bottom = fadeBottom else {
+            if gradient.mask != nil { gradient.mask = nil }
+            return
+        }
+        let stops = PageTint.glassFade(height: Double(bounds.height), bottom: bottom)
+        fadeMask.colors = stops.map { NSColor.black.withAlphaComponent($0.alpha).cgColor }
+        fadeMask.locations = stops.map { NSNumber(value: $0.location) }
+        if gradient.mask !== fadeMask { gradient.mask = fadeMask }
+    }
+
     private func hasLivePage(in spaceID: UUID) -> Bool {
         store.visiblePaneTabIDs(in: spaceID, window: ui.windowID)
             .contains { store.item($0)?.isEmptyTab == false }
@@ -696,6 +778,11 @@ final class PagedGradientView: NSView {
 
         CATransaction.commit()
 
+        // A selected page already has its card attached at this handoff. Begin
+        // fading on the next display frame instead of holding a flat tint over it.
+        // On an empty destination, leave the existing clearance for the old page
+        // window to disappear underneath the chrome.
+        materialCoverClearance = hasLivePage(in: spaceID) ? 0 : Self.materialClearance
         materialCoverStart = nil
         let link = displayLink(target: self, selector: #selector(stepMaterialCover))
         materialCoverLink = link
@@ -714,7 +801,7 @@ final class PagedGradientView: NSView {
         guard let cover = materialCover?.layer else { removeMaterialCover(); return }
         let start = materialCoverStart ?? link.targetTimestamp
         materialCoverStart = start
-        let elapsed = link.targetTimestamp - start - Self.materialClearance
+        let elapsed = link.targetTimestamp - start - materialCoverClearance
         guard elapsed > 0 else { return }
         let t = min(1, elapsed / Self.materialFadeDuration)
         if t >= 1 { removeMaterialCover(); return }

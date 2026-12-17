@@ -289,7 +289,19 @@ public struct SpaceTheme: Codable, Equatable {
         return t
     }
 
-    /// The browser appearance determines the material underneath a Space's colors.
+    /// The colour a space's own accents are drawn from (the tab switcher's selected card, the developer bar): the
+    /// accent or first colour of the half macOS shows. An Auto space on a dark Mac took its light half's, so a fresh
+    /// install's first space (Sky over Graphite) ringed ⌃Tab's card in Sky's blue while its sidebar was Graphite.
+    public func accentSource(systemDark: Bool) -> String {
+        let shown = resolved(systemDark: systemDark)
+        return shown.accent ?? shown.colors.first ?? "#808080"
+    }
+
+    /// Whether a one-colour sidebar is drawn over Arc's light material rather than its dark one. Arc's
+    /// follows its own appearance (View ▸ Appearance, which the theme editor's sun and moon set) and
+    /// never changes the colour for it (offline Arc 1.172, 17 Nov 2026); a Cra space's Light or Dark
+    /// stands in for that appearance, and Auto follows macOS, as Arc on Automatic does (#455).
+    /// `forcedDark`: View ▸ Appearance set to Dark (true) or Light (false), nil on Automatic.
     public func usesLightMaterial(systemDark: Bool, forcedDark: Bool? = nil) -> Bool {
         !(forcedDark ?? systemDark)
     }
@@ -329,6 +341,12 @@ public struct SpaceTheme: Codable, Equatable {
         SpaceTheme(colors: ["#C7CAFF", "#FFE5E5"], intensity: 0.5, noise: 0.1, appearance: "light"),
         SpaceTheme(colors: ["#F4F1EA", "#E6DCC8"], intensity: 0.6, noise: 0.15, appearance: "light"),  // Parchment
     ]
+
+    /// A fresh install's first space (Victor, 5 Dec 2026): Auto, so it follows macOS. Sky (pale blue to near-white)
+    /// while macOS is light, Graphite (cool near-black greys) while it is dark.
+    public static let firstSpace = SpaceTheme(
+        light: SpaceTheme(colors: ["#DCEBFF", "#F2F7FF"], intensity: 0.55, noise: 0.1, appearance: "light"),
+        dark: SpaceTheme(colors: ["#1E1F24", "#2C2E36"], intensity: 0.9, noise: 0.14, appearance: "dark"))
 
     /// Incognito windows: near-black with a cool violet cast, so they never pass for a space.
     public static let incognito = SpaceTheme(colors: ["#141318", "#2B2638"], intensity: 0.9, noise: 0.14, appearance: "dark")

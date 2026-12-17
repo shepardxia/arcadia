@@ -1596,6 +1596,33 @@ final class ReadingTests: BrowserTestCase {
         XCTAssertFalse(app.staticTexts["summary-overview"].waitForExistence(timeout: 1))
     }
 
+    // promise: #1617
+    func testSummaryStatusBarTextFollowsItsAppearance() {
+        let darkArticle = Self.article.replacingOccurrences(of: "<nav>", with: "<body bgcolor=black text=white><nav>")
+        for (appearance, article, pageStatus, summaryStatus) in [
+            ("dark", Self.article, "dark", "light"),
+            ("light", darkArticle, "light", "dark")
+        ] {
+            launch(["-CraOpenURL", article, "-CraSearch", "NO", "-CraFakeModel", "YES",
+                    "-CraAppearance", appearance, "-CraTraceNewTabDrawer", "YES"])
+            waitForPage("About Pizza")
+            waitForTrace("status over the page in \(appearance) mode") { $0.contains("status \(pageStatus)") }
+            app.buttons["bar-menu"].tap()
+            XCTAssertTrue(app.buttons["menu-tile-summarize"].waitForExistence(timeout: 5))
+            app.buttons["menu-tile-summarize"].tap()
+            XCTAssertTrue(app.staticTexts["summary-overview"].waitForExistence(timeout: 10))
+            // Report the summary's contrast in both appearances even if the first is wrong.
+            continueAfterFailure = true
+            waitForTrace("status over the summary in \(appearance) mode") { $0.contains("status \(summaryStatus)") }
+            continueAfterFailure = false
+            keep("summary-\(appearance)-status-bar")
+            app.buttons["summary-close"].tap()
+            XCTAssertTrue(app.buttons["bar-menu"].waitForExistence(timeout: 5))
+            waitForTrace("status after closing the summary in \(appearance) mode") { $0.contains("status \(pageStatus)") }
+            app.terminate()
+        }
+    }
+
     // promise: #1294
     /// A refused summary is asked for again as plain text and shows its sections; a page the model declines
     /// altogether says so, not that it has too little text.
@@ -1672,6 +1699,28 @@ final class ReadingTests: BrowserTestCase {
 }
 
 final class BrowseForMeTests: BrowserTestCase {
+    // promise: #1619
+    func testBrowseForMeLoaderTakesOverTheStatusBand() {
+        launch(["-CraAppearance", "light", "-CraTraceNewTabDrawer", "YES", "-CraFakeModel", "YES",
+                "-CraSearch", "NO", "-CraOpenURL", Self.page("Dark", color: "black")])
+        waitForPage("Dark")
+        waitForTrace("light status text over the dark page") { $0.contains("status light") }
+        app.buttons["bar-search"].tap()
+        let field = app.textFields["search-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("pizza ovens")
+        let chip = app.buttons["browse-for-me"].firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        chip.tap()
+        let reading = app.staticTexts["browse-reading"]
+        XCTAssertTrue(reading.waitForExistence(timeout: 5))
+        waitForTrace("dark status text over the white loader") { $0.contains("status dark") && reading.exists }
+        waitForTrace("dark page colours for the bottom bar over the loader") {
+            $0.contains("bar page dark") && reading.exists
+        }
+        keep("browse-loading-band")
+    }
+
     /// "Browse for Me" on a suggestion shows the sites being read, then the page made from them,
     /// in a tab of its own.
     func testBrowseForMeReadsSitesAndMakesAPage() {
@@ -2149,6 +2198,28 @@ final class SpacesTests: BrowserTestCase {
             keep("spaces-folder-icons-\(appearance)")
             app.terminate()
         }
+    }
+
+    // promise: #1446
+    /// In dark mode the sheet is the Mac's sidebar on macOS Dark: the red one-colour Space's red over the dark
+    /// material, top to bottom, with the Mac's text. It was Arc Search's fixed dark shade of the hue, the same
+    /// lightness for every theme, so ink, muted and vivid themes all came out alike.
+    func testTheDarkSheetIsTheMacsSidebarColour() {
+        launch(["-CraOpenURL", Self.page("First"), "-CraSearch", "NO", "-CraSyncDir", "demo", "-CraDemoFolderIcons", "YES",
+                "-CraSheetColourReadout", "YES", "-CraAppearance", "dark"])
+        waitForPage("First")
+        app.buttons["bar-tabs"].tap()
+        XCTAssertTrue(app.buttons["bar-spaces"].waitForExistence(timeout: 5))
+        app.buttons["bar-spaces"].tap()
+        let noThanks = app.buttons["share-prompt-no-thanks"]
+        if noThanks.waitForExistence(timeout: 5) { noThanks.tap() }
+        let title = app.staticTexts["space-title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        var red = SpaceTheme(colors: ["#E5383B"], intensity: 0.9, noise: 0, appearance: "light")
+        red.solid = true
+        let style = MobileSpaces.darkSheetStyle(theme: red)
+        XCTAssertEqual(title.value as? String, "\(style.top) \(style.bottom) \(style.text)")
+        keep("spaces-dark-sheet")
     }
 
     // promise: #885
@@ -3446,6 +3517,35 @@ final class AppIconDockTests: BrowserTestCase {
         XCTAssertTrue(app.buttons["icon-segments"].isSelected)
     }
 
+    /// Midnight, Mono, Violet and Original are Icon Composer icons on the iPhone (GitHub #1399), and iOS has to find
+    /// each in the app as an alternate icon. The picker marks what iOS reports, so an icon marked after its pick is one
+    /// iOS took, and Original still marked after a relaunch is the one it kept.
+    // promise: #1399
+    func testLayeredIconsArePickedAsTheAppIcon() {
+        launch(["-CraOpenURL", Self.page("First"), "-CraSearch", "NO", "-CraShortcut", "change-icon"])
+        XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 5))
+        for icon in ["midnight", "mono", "violet", "original"] {
+            XCTAssertTrue(reveal(icon, down: true), "\(icon) is in the picker")
+            app.buttons["icon-\(icon)"].tap()
+            acknowledgeIconChange()
+            XCTAssertTrue(app.buttons["icon-\(icon)"].isSelected, "\(icon) is marked once picked")
+        }
+
+        app.terminate()
+        launch(["-CraOpenURL", Self.page("First"), "-CraSearch", "NO", "-CraShortcut", "change-icon"])
+        XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["icon-segments"].isSelected)
+        XCTAssertTrue(reveal("original", down: true))
+        XCTAssertTrue(app.buttons["icon-original"].isSelected, "iOS kept Original as the app's icon")
+        keep("app-icon-picker-original")
+
+        // Back to the app's own icon, so other tests start from it.
+        XCTAssertTrue(reveal("segments", down: false))
+        app.buttons["icon-segments"].tap()
+        acknowledgeIconChange()
+        XCTAssertTrue(app.buttons["icon-segments"].isSelected)
+    }
+
     /// Scrolls the App Icon picker down (or back up) until the icon is on screen to tap.
     private func reveal(_ icon: String, down: Bool) -> Bool {
         let button = app.buttons["icon-\(icon)"]
@@ -4011,5 +4111,23 @@ final class RecentTabsTests: BrowserTestCase {
         let row = app.descendants(matching: .any)["suggestion-0"]
         XCTAssertTrue(row.staticTexts["Second"].waitForExistence(timeout: 10), "the closed tab, though a private tab has its page")
         keep("recent-tabs-private")
+    }
+}
+
+/// Block Cookie Banners and a page its consent banner locks (#1466).
+final class CookieBannerScrollTests: BrowserTestCase {
+    // promise: #1466
+    /// The Guardian's consent banner (Sourcepoint) keeps the page from scrolling while it shows. Block Cookie Banners
+    /// hid the banner and left the lock, so only the first screen of the article could be read. The page scrolls now.
+    func testAPageLockedByItsHiddenConsentBannerStillScrolls() {
+        launch(["-CraOpenURL", fixtureBase + "/consent-locked", "-CraSearch", "NO"])
+        waitForPage("Consent Locked")
+        let heading = app.webViews.staticTexts["Consent Locked"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.webViews.staticTexts["Consent Banner: we use cookies"].exists, "the banner is hidden")
+        for _ in 0..<4 { app.webViews.firstMatch.swipeUp() }
+        sleep(2)
+        keep("consent-locked page after scrolling")
+        XCTAssertFalse(heading.isHittable, "scrolled past the heading")
     }
 }

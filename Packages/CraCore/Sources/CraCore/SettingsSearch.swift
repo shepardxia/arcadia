@@ -1,10 +1,12 @@
 import Foundation
 
 /// One thing Settings names that a search can find (Discussion #1089): a row, a section, or a switch or button
-/// inside one, with the tab it is on. `SettingsIndex.entries` lists them, generated from the panes by
+/// inside one, with the tab and page it is on. `SettingsIndex.entries` lists them, generated from the panes by
 /// scripts/settings-index.py.
 public struct SettingsEntry: Hashable, Sendable {
     public let tab: SettingsTab
+    /// The page of the tab it is on, for a tab with pages (SettingsTab.pages).
+    public let page: SettingsPage?
     /// The section header it is under, if any ("" for none, and for a section itself).
     public let section: String
     public let title: String
@@ -13,12 +15,21 @@ public struct SettingsEntry: Hashable, Sendable {
     /// doesn't: picking it goes to its section's header instead.
     public let marked: Bool
 
-    public init(tab: SettingsTab, section: String, title: String, detail: String, marked: Bool) {
+    public init(tab: SettingsTab, page: SettingsPage? = nil, section: String, title: String, detail: String, marked: Bool) {
         self.tab = tab
+        self.page = page
         self.section = section
         self.title = title
         self.detail = detail
         self.marked = marked
+    }
+
+    /// Where picking it goes: its tab, on its page.
+    public var place: SettingsPlace { SettingsPlace(tab, page: page) }
+
+    /// "Design ▸ Sidebar ▸ Folders": the tab, its page and the section, each when there is one.
+    public func trail(fullName: String = "") -> String {
+        [tab.title(fullName: fullName), page?.title ?? "", section].filter { !$0.isEmpty }.joined(separator: " ▸ ")
     }
 
     /// The title of the row its pane scrolls to and lights when it is picked: its own, or its section's. Nil when
@@ -44,7 +55,7 @@ public enum SettingsSearch {
         let phrase = terms.joined(separator: " ")
         var scored: [(entry: SettingsEntry, score: Int, order: Int)] = []
         for (order, e) in entries.enumerated() {
-            let title = words(e.title), place = words(e.section + " " + e.tab.title), detail = words(e.detail)
+            let title = words(e.title), place = words(e.section + " " + (e.page?.title ?? "") + " " + e.tab.title), detail = words(e.detail)
             var score = 0
             var all = true
             for t in terms {
@@ -62,12 +73,13 @@ public enum SettingsSearch {
         return scored
             .sorted { $0.score != $1.score ? $0.score > $1.score : $0.order < $1.order }
             .map(\.entry)
-            .filter { seen.insert($0.tab.rawValue + "/" + $0.title).inserted }
+            .filter { seen.insert($0.place.name + "/" + $0.title).inserted }
             .prefix(limit)
             .map { $0 }
     }
 
-    /// Lowercased, accent-free words: letters and digits, with ⌘ ⌥ ⇧ ⌃ kept as words of their own.
+    /// Lowercased, accent-free words: letters and digits, with ⌘ ⌥ ⇧ ⌃ kept as words of their own, each in American
+    /// spelling as Settings writes it.
     static func words(_ s: String) -> [String] {
         let folded = s.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
         var out: [String] = []
@@ -76,11 +88,30 @@ public enum SettingsSearch {
             if ch.isLetter || ch.isNumber {
                 word.append(ch)
             } else {
-                if !word.isEmpty { out.append(word); word = "" }
+                if !word.isEmpty { out.append(american(word)); word = "" }
                 if "⌘⌥⇧⌃".contains(ch) { out.append(String(ch)) }
             }
         }
-        if !word.isEmpty { out.append(word) }
+        if !word.isEmpty { out.append(american(word)) }
         return out
+    }
+
+    /// British beginnings of words and the American ones Settings uses, so "favourites" finds Favorites (#1678).
+    private static let britishStems: [(String, String)] = [
+        ("favour", "favor"), ("colour", "color"), ("behaviour", "behavior"), ("honour", "honor"), ("grey", "gray"),
+        ("customis", "customiz"), ("personalis", "personaliz"), ("organis", "organiz"), ("synchronis", "synchroniz"),
+        ("optimis", "optimiz"), ("minimis", "minimiz"), ("maximis", "maximiz"), ("recognis", "recogniz"),
+        ("prioritis", "prioritiz"), ("summaris", "summariz"), ("authoris", "authoriz"), ("dialogue", "dialog"),
+    ]
+    /// Whole British words whose American spelling isn't just a different beginning.
+    private static let britishWords: [String: String] = [
+        "centre": "center", "centred": "centered", "centres": "centers", "licence": "license", "licences": "licenses",
+        "cancelled": "canceled", "cancelling": "canceling",
+    ]
+
+    static func american(_ word: String) -> String {
+        if let whole = britishWords[word] { return whole }
+        for (british, us) in britishStems where word.hasPrefix(british) { return us + word.dropFirst(british.count) }
+        return word
     }
 }

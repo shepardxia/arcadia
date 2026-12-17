@@ -9,6 +9,10 @@ final class CommandTextField {
     let controller: CommandBarController
     let field: NSTextField
     private let coordinator: Coordinator
+    /// A placeholder of the host's own in place of the bar's (the home page keeps its "Search or enter address").
+    var placeholderOverride: NSAttributedString? {
+        didSet { if let p = placeholderOverride { field.placeholderAttributedString = p } }
+    }
 
     init(controller: CommandBarController) {
         self.controller = controller
@@ -27,7 +31,8 @@ final class CommandTextField {
     }
 
     func update() {
-        Self.update(field, controller: controller, coordinator: coordinator)
+        if let p = placeholderOverride, field.placeholderAttributedString != p { field.placeholderAttributedString = p }
+        Self.update(field, controller: controller, coordinator: coordinator, keepsPlaceholder: placeholderOverride != nil)
         // A completion needs the field's editor, which exists once the field is first responder
         // (made so on the next turn when the bar opens): apply what is pending again then.
         guard field.currentEditor() == nil else { return }
@@ -66,9 +71,10 @@ final class CommandTextField {
         ])
     }
 
-    private static func update(_ field: NSTextField, controller: CommandBarController, coordinator coord: Coordinator) {
+    private static func update(_ field: NSTextField, controller: CommandBarController, coordinator coord: Coordinator,
+                               keepsPlaceholder: Bool = false) {
         // Runs on every keystroke: rebuild the placeholder only when its text changes.
-        if field.placeholderAttributedString?.string != controller.placeholder {
+        if !keepsPlaceholder, field.placeholderAttributedString?.string != controller.placeholder {
             field.placeholderAttributedString = placeholder(controller.placeholder, size: field.font?.pointSize ?? 18)
         }
         // AppKit owns the marked range and candidate selection until the input method commits it.
@@ -196,9 +202,19 @@ final class CommandTextField {
             }
             undo?.adopt(field.currentEditor())
             undo?.typed(from: lastTyped, to: text)
+            let previousCompletion = pendingCompletion
+            let extendsPrefix = text.count > lastTyped.count && text.hasPrefix(lastTyped)
             lastTyped = text
             pendingCompletion = nil
             controller.update(query: text, allowCompletion: !deleting)
+            // AppKit replaces the selected suffix as the key goes in. If the refreshed rows still
+            // complete to the same address, restore its selection in this edit, not in the view's
+            // queued update: otherwise the typed prefix can draw by itself for a frame.
+            if extendsPrefix, !deleting, let previousCompletion,
+               controller.allowCompletion, controller.result.inlineCompletion == previousCompletion,
+               let editor = field.currentEditor() as? NSTextView, !editor.hasMarkedText() {
+                applyCompletion(previousCompletion)
+            }
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -229,7 +245,7 @@ final class CommandTextField {
                 controller.commitInSplit()
                 return true
             case #selector(NSResponder.cancelOperation(_:)):
-                if controller.scope != nil { controller.cancelScope() } else { controller.close() }
+                if controller.scope != nil { controller.cancelScope() } else { controller.escape() }
                 return true
             case #selector(NSResponder.insertTab(_:)) where controller.enterScope():
                 return true

@@ -27,6 +27,12 @@ with tempfile.TemporaryDirectory(prefix="cra-mcp-cli-", dir="/tmp") as folder:
             return {"protocolVersion": request["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "cra", "version": "1"}}
         if method == "tools/list":
             return {"tools": [{"name": "tabs_list", "description": "List the user's tabs. More."}]}
+        if method == "_cra/sessions":
+            return {"content": [{"type": "text", "text": json.dumps({"sessions": [{"session": "research", "state": "kept", "connections": 0}]})}], "isError": False}
+        if method == "_cra/close":
+            return {"content": [{"type": "text", "text": json.dumps({"closed": request["params"]["session"]})}], "isError": False}
+        if method == "_cra/keepalive":
+            return {"content": [{"type": "text", "text": json.dumps({"session": request["params"]["session"], "state": "kept", "graceSeconds": int(request["params"]["seconds"])})}], "isError": False}
         name, arguments = request["params"]["name"], request["params"]["arguments"]
         if name == "page_screenshot":
             return {"content": [{"type": "image", "mimeType": "image/png", "data": base64.b64encode(PNG).decode()},
@@ -153,6 +159,22 @@ with tempfile.TemporaryDirectory(prefix="cra-mcp-cli-", dir="/tmp") as folder:
     tools_json = cli("--json", "tools")
     assert json.loads(tools_json.stdout)["result"] == [{"name": "tabs_list", "description": "List the user's tabs. More."}], tools_json.stdout
 
+    kept = cli("--keep", "120", "tools")
+    assert kept.returncode == 0 and seen[-1][0]["params"]["_meta"].get("craSessionKeep") == 120, seen[-1]
+    env_kept = subprocess.run([binary, "--cli-at", path, "tools"], capture_output=True, timeout=15, text=True,
+                              env=dict(os.environ, CRA_SESSION_KEEP="300"))
+    assert env_kept.returncode == 0 and seen[-1][0]["params"]["_meta"].get("craSessionKeep") == 300, seen[-1]
+
+    listed = cli("--json", "sessions")
+    assert listed.returncode == 0 and json.loads(listed.stdout)["result"]["sessions"][0]["session"] == "research", listed.stdout
+    assert seen[-1][-1]["method"] == "_cra/sessions", seen[-1]
+    kept_ctrl = cli("--json", "keepalive", "research", "120")
+    assert kept_ctrl.returncode == 0 and json.loads(kept_ctrl.stdout)["result"]["graceSeconds"] == 120, kept_ctrl.stdout
+    assert seen[-1][-1]["method"] == "_cra/keepalive", seen[-1]
+    closed = cli("--json", "close", "research")
+    assert closed.returncode == 0 and json.loads(closed.stdout)["result"]["closed"] == "research", closed.stdout
+    assert seen[-1][-1]["method"] == "_cra/close", seen[-1]
+
     # Mistakes, help, the skill and install never connect.
     sessions = len(seen)
     wrong = cli("page_read")
@@ -164,12 +186,18 @@ with tempfile.TemporaryDirectory(prefix="cra-mcp-cli-", dir="/tmp") as folder:
     assert cli("--session", "../x", "tools").returncode == 2
     assert cli("page_read", "tabId=A", "tabId=B").stderr == "tabId is given twice.\n"
     assert cli("--timeout", "0", "tools").returncode == 2
+    assert cli("--keep", "-1", "tools").returncode == 2
     version = cli("--version")
     assert version.returncode == 0 and version.stdout.startswith("cra "), version
     assert cli("help", "page_read").stdout.startswith("cra page_read")
     assert "Usage: cra" in cli().stdout
     skill = cli("skill")
     assert skill.returncode == 0 and skill.stdout.startswith("---\nname: cra\n") and "cra tab_open url=" in skill.stdout, skill.stdout[:200]
+    schema_out = cli("schema", "page_click")
+    assert schema_out.returncode == 0 and json.loads(schema_out.stdout)["name"] == "page_click", schema_out
+    schema_json = cli("--json", "schema", "page_click")
+    assert schema_json.returncode == 0 and json.loads(schema_json.stdout)["result"]["inputSchema"]["type"] == "object", schema_json
+    assert cli("schema", "no_such_tool").returncode == 2
     home = pathlib.Path(folder) / "home"
     (home / ".claude").mkdir(parents=True)
     env = dict(os.environ, CRA_AGENT_CONFIG_HOME=str(home), PATH="/usr/bin:/bin")
@@ -194,4 +222,56 @@ with tempfile.TemporaryDirectory(prefix="cra-mcp-cli-", dir="/tmp") as folder:
     assert off.returncode == 3 and not off.stdout and "Allow local agents to control Cra" in off.stderr, off
     off_json = subprocess.run([binary, "--cli-at", path + "-missing", "--json", "tabs_list"], capture_output=True, timeout=5, text=True)
     assert off_json.returncode == 3 and json.loads(off_json.stdout)["code"] == "unreachable", off_json
-print("MCP CLI: approval wait, control characters, stdin, timeout, dropped call, typed call, sessions, --json, image to a private file, failure on stderr, tools, mistakes with suggestions, skill, install, Cra off")
+
+    # Passive doctor --mcp: never connects to a fake listener, distinguishes missing/bad paths/permissions,
+    # rejects invalid arguments, and never prints paths.
+    doc_dir = pathlib.Path(folder) / "doctor"
+    doc_dir.mkdir(mode=0o700)
+    fake_sock_path = str(doc_dir / "mcp.sock")
+    fake_listener = socket.socket(socket.AF_UNIX)
+    fake_listener.bind(fake_sock_path)
+    fake_listener.listen(1)
+    fake_listener.setblocking(False)
+    try:
+        doc_ok = subprocess.run([binary, "--cli-at", fake_sock_path, "doctor", "--mcp"], capture_output=True, timeout=5, text=True)
+        assert doc_ok.returncode == 0 and "preflight_passed" in doc_ok.stdout and not doc_ok.stderr, doc_ok
+        assert folder not in doc_ok.stdout and "reachable" not in doc_ok.stdout.lower(), doc_ok.stdout
+        doc_json = subprocess.run([binary, "--cli-at", fake_sock_path, "--json", "doctor", "--mcp"], capture_output=True, timeout=5, text=True)
+        payload = json.loads(doc_json.stdout)
+        assert doc_json.returncode == 0 and payload["ok"] is True and payload["result"]["status"] == "preflight_passed", doc_json
+        assert payload["result"]["passiveOnly"] is True and "live_connection" in payload["result"]["notChecked"], payload
+        assert folder not in doc_json.stdout and "reachable" not in payload["result"], payload
+        # Non-blocking accept proves doctor made zero socket connections.
+        try:
+            conn, _ = fake_listener.accept()
+            conn.close()
+            raise AssertionError("doctor connected to the listening socket")
+        except BlockingIOError:
+            pass
+    finally:
+        fake_listener.close()
+        os.unlink(fake_sock_path)
+
+    doc_missing = subprocess.run([binary, "--cli-at", fake_sock_path, "doctor", "--mcp"], capture_output=True, timeout=5, text=True)
+    assert doc_missing.returncode == 3 and not doc_missing.stdout and "no_socket" in doc_missing.stderr and folder not in doc_missing.stderr, doc_missing
+    doc_missing_json = subprocess.run([binary, "--cli-at", fake_sock_path, "--json", "doctor", "--mcp"], capture_output=True, timeout=5, text=True)
+    miss_payload = json.loads(doc_missing_json.stdout)
+    assert doc_missing_json.returncode == 3 and miss_payload["ok"] is False and miss_payload["code"] == "unreachable" and "no_socket" in miss_payload["error"], doc_missing_json
+
+    (doc_dir / "mcp.sock").write_text("not a socket")
+    doc_file = subprocess.run([binary, "--cli-at", fake_sock_path, "doctor", "--mcp"], capture_output=True, timeout=5, text=True)
+    assert doc_file.returncode == 3 and "invalid_endpoint" in doc_file.stderr and (doc_dir / "mcp.sock").read_text() == "not a socket", doc_file
+    os.unlink(fake_sock_path)
+
+    doc_long = subprocess.run([binary, "--cli-at", "/tmp/" + "a" * 110 + "/mcp.sock", "doctor", "--mcp"], capture_output=True, timeout=5, text=True)
+    assert doc_long.returncode == 3 and "path_too_long" in doc_long.stderr and "aaaaaaaaaa" not in doc_long.stderr, doc_long
+
+    os.chmod(doc_dir, 0o777)
+    doc_perm = subprocess.run([binary, "--cli-at", fake_sock_path, "doctor", "--mcp"], capture_output=True, timeout=5, text=True)
+    os.chmod(doc_dir, 0o700)
+    assert doc_perm.returncode == 3 and "permission_denied" in doc_perm.stderr, doc_perm
+
+    for bad_args in (["doctor"], ["doctor", "--bad"], ["doctor", "--mcp", "extra"], ["--json", "doctor"]):
+        bad = subprocess.run([binary, "--cli-at", fake_sock_path, *bad_args], capture_output=True, timeout=5, text=True)
+        assert bad.returncode == 2, (bad_args, bad)
+print("MCP CLI: approval wait, control characters, stdin, timeout, dropped call, typed call, sessions, --json, image to a private file, failure on stderr, tools, mistakes with suggestions, skill, install, Cra off, doctor --mcp")

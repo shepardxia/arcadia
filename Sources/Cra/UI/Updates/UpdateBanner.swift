@@ -114,7 +114,7 @@ final class UpdateBannerView: NSView {
         IconUnlockedNotice(palette: BannerPalette(colors: colors, themeColor: themeColor)) { viewIcon in
             guard let app = NSApp.delegate as? AppDelegate else { return }
             app.store.settings.showUnlockedIconBanner = false
-            if viewIcon { app.showSettingsWindow(on: .icon) }
+            if viewIcon { app.showSettingsWindow(on: SettingsPlace(.appIcon)) }
         }
     }
 

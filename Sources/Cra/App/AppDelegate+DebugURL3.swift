@@ -3,6 +3,15 @@ import Carbon.HIToolbox
 import CraCEF
 import SwiftUI
 
+/// What a view answers AppKit's title bar gesture with, `_opaqueRectForWindowMoveWhenInTitlebar`: the part a double click
+/// there leaves to the view instead of zooming the window (NSControl, the toolbar's and sidebar header's buttons, #1671).
+/// nil when the view doesn't answer it.
+@MainActor private func titlebarExclusion(of view: NSView) -> NSRect? {
+    let opaque = NSSelectorFromString("_opaqueRectForWindowMoveWhenInTitlebar")
+    guard view.responds(to: opaque) else { return nil }
+    return unsafeBitCast(view.method(for: opaque), to: (@convention(c) (AnyObject, Selector) -> NSRect).self)(view, opaque)
+}
+
 /// cra://debug, part 3 of 6 (AppDelegate.handleInternalURL runs them in order). One long case,
 /// split so that an edit compiles one part, not all of AppDelegate (docs/development.md).
 extension AppDelegate {
@@ -88,6 +97,11 @@ extension AppDelegate {
         }
         if let size = dict["windowSize"]?.split(separator: "x").compactMap({ Double($0) }), size.count == 2, let w = main.window {
             w.setFrame(NSRect(x: w.frame.minX, y: w.frame.maxY - size[1], width: size[0], height: size[1]), display: true)
+            return true
+        }
+        // windowAtTop=1: the window's top edge right under the menu bar, where a shadow reaching above it would be under it.
+        if dict["windowAtTop"] == "1", let w = main.window, let visible = w.screen?.visibleFrame {
+            w.setFrameTopLeftPoint(NSPoint(x: w.frame.minX, y: visible.maxY))
             return true
         }
         // macOS' appearance as the app sees it (light, dark, or system to undo): Auto space
@@ -182,17 +196,28 @@ extension AppDelegate {
         // of the way across: "page top point: <x> <y>", top-left screen points. toolbarZoom then says whether it zoomed.
         // sidebarEmpty=point (#722): where scenario.sh's `click sidebar-empty` presses, in the docked sidebar's empty
         // space a third of the way up from its bottom, a spot only the sidebar itself takes: "sidebar empty point: <x> <y>".
+        // The floating sidebar's too, in its panel (#1491).
         if dict["sidebarEmpty"] == "point" {
             let host = main.shell.sidebarHost
-            guard let w = main.window, host.window === w, !host.isHidden, let frame = w.contentView?.superview,
-                  let top = NSScreen.screens.first?.frame.maxY else {
+            guard let w = main.window, let hw = host.window, hw === w || hw.parent === w, !host.isHidden,
+                  let frame = hw.contentView?.superview, let top = NSScreen.screens.first?.frame.maxY else {
                 CraLog.note("sidebar empty point: none"); return true
             }
             let inWindow = host.convert(NSPoint(x: host.bounds.midX, y: host.isFlipped ? host.bounds.maxY - host.bounds.height / 3 : host.bounds.minY + host.bounds.height / 3), to: nil)
-            let onScreen = w.convertPoint(toScreen: inWindow)
+            let onScreen = hw.convertPoint(toScreen: inWindow)
             let hit = frame.hitTest(frame.convert(inWindow, from: nil))
             CraLog.note("sidebar empty hit: \(hit.map { String(describing: type(of: $0)) } ?? "nil")")
             CraLog.note("sidebar empty point: \(Int(onScreen.x)) \(Int(top - onScreen.y))")
+            return true
+        }
+        // sidebarSliders=point (#1514): where scenario.sh's `click sidebar-sliders` presses, the middle of the sidebar's address
+        // field's Site Control Center button: "sidebar sliders point: <x> <y>", top-left screen points.
+        if dict["sidebarSliders"] == "point" {
+            guard let button = (main.shell.sidebarHost as? SidebarView)?.siteControlsButtonFrameOnScreen, !button.isEmpty,
+                  let top = NSScreen.screens.first?.frame.maxY else {
+                CraLog.note("sidebar sliders point: none"); return true
+            }
+            CraLog.note("sidebar sliders point: \(Int(button.midX)) \(Int(top - button.midY))")
             return true
         }
         // paneMiddle=<n> (#1226): where scenario.sh's `click pane <n>` presses, the middle of the n-th pane's page (from 1, left
@@ -205,6 +230,15 @@ extension AppDelegate {
             let area = cards[n - 1].webArea.convert(cards[n - 1].webArea.bounds, to: nil)
             let onScreen = w.convertPoint(toScreen: NSPoint(x: area.midX, y: area.midY))
             CraLog.note("pane middle point: \(Int(onScreen.x)) \(Int(top - onScreen.y))")
+            return true
+        }
+        // screenTop=point: the top edge of the key window's screen, in its middle, where a resting pointer makes macOS slide
+        // a full-screen window's title bar down (#1651): "screen top point: <x> <y>", top-left screen points.
+        if dict["screenTop"] == "point" {
+            guard let screen = (NSApp.keyWindow ?? main.window)?.screen, let top = NSScreen.screens.first?.frame.maxY else {
+                CraLog.note("screen top point: none"); return true
+            }
+            CraLog.note("screen top point: \(Int(screen.frame.midX)) \(Int(top - screen.frame.maxY))")
             return true
         }
         if dict["pageTop"] == "point" {
@@ -260,6 +294,54 @@ extension AppDelegate {
             else { CraLog.note("toolbar button point: none") }
             return true
         }
+        // titlebarZoomTargets=<label> (#1671): what in the browser window's hidden title bar band a double click would zoom the
+        // window for as well as press. AppKit's title bar double-click gesture (macOS 27) zooms for a view that takes its own
+        // clicks there unless it is an NSControl or marks itself out with _opaqueRectForWindowMoveWhenInTitlebar, as the
+        // toolbar's buttons do since #1078. Every spot of the band, 2 pt apart, goes through the window's own hit test.
+        // "titlebar zoom targets <label>: none", or the classes of the views that would zoom. The bars whose empty part
+        // stands in for the title bar (#685) are left out.
+        if let label = dict["titlebarZoomTargets"] {
+            guard let w = main.window, let frameView = w.contentView?.superview else {
+                CraLog.note("titlebar zoom targets \(label): no window"); return true
+            }
+            let band = max(28, w.frame.height - w.contentLayoutRect.maxY)
+            let standIns: [AnyClass] = [PaneToolbarView.self, SidebarTopBarView.self, WindowContentGrabber.self]
+            var found: [String] = []
+            for y in stride(from: w.frame.height - 1, to: w.frame.height - band, by: -2) {
+                for x in stride(from: CGFloat(1), to: w.frame.width - 1, by: 2) {
+                    guard let v = frameView.hitTest(frameView.convert(NSPoint(x: x, y: y), from: nil)), !v.mouseDownCanMoveWindow,
+                          !(v is NSControl), !standIns.contains(where: { v.isKind(of: $0) }) else { continue }
+                    let marked = titlebarExclusion(of: v)?.isEmpty == false
+                    let name = String(describing: type(of: v))
+                    if !marked, !found.contains(name) { found.append(name) }
+                }
+            }
+            CraLog.note("titlebar zoom targets \(label): \(found.isEmpty ? "none" : found.joined(separator: ","))")
+            return true
+        }
+        // sidebarDoubleClick=<label>&on=<key> (#1671): a double click on the sidebar header's button for <key> (back,
+        // forward, reload…), 2 pt inside its lower edge, through the window's event queue as a mouse sends it; a second
+        // later "sidebar double click <label>: zoomed=<0|1> resized=<0|1>": the window the reporter had enlarged shrank.
+        if let label = dict["sidebarDoubleClick"] {
+            guard let key = dict["on"], let w = main.window,
+                  let button = (main.shell.sidebarHost as? SidebarView)?.debugHeaderButtonFrameOnScreen(key) else {
+                CraLog.note("sidebar double click \(label): no button"); return true
+            }
+            let at = w.convertPoint(fromScreen: NSPoint(x: button.midX, y: button.minY + 2))
+            let before = w.frame
+            for clicks in [1, 2] {
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    if let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1) {
+                        NSApp.postEvent(e, atStart: false)
+                    }
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                CraLog.note("sidebar double click \(label): zoomed=\(w.isZoomed ? 1 : 0) resized=\(w.frame.size == before.size ? 0 : 1)")
+            }
+            return true
+        }
         if let label = dict["toolbarDoubleClick"] {
             guard let bar = main.shell.focusedCard?.toolbarHost as? PaneToolbarView, let w = main.window,
                   let frameView = w.contentView?.superview else {
@@ -309,6 +391,12 @@ extension AppDelegate {
             if lw.indices.contains(n) { lw[n].debugOnOtherDesktop = true }
             return true
         }
+        // mainOtherSpace=1 (#1459): the front browser window counts as on a Space that isn't in front (full screen while
+        // a Little Window is used on another desktop); a test copy can't switch Spaces.
+        if let off = dict["mainOtherSpace"] {
+            main.debugOffActiveSpace = off == "1"
+            return true
+        }
         if let label = dict["littleFocus"] {
             var key = NSApp.keyWindow
             while let parent = key?.parent { key = parent }
@@ -333,6 +421,8 @@ extension AppDelegate {
         // appActivated=1: AppKit's didBecomeActive, as when Cra comes forward (Mission Control's pick of a Little
         // Window, #581); a background test copy is refused the real thing.
         if dict["appActivated"] != nil { NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp); return true }
+        // appResigned=1: AppKit's didResignActive, as when another app comes forward; a background copy never has the real one.
+        if dict["appResigned"] != nil { NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp); return true }
         // littleActivation=<label>: whether the newest Little Window is a non-activating panel (its style and AppKit's
         // own flag, which the WindowServer goes by), and the kind of Space it is on (#581).
         if let label = dict["littleActivation"], let w = littleWindows.last(where: { !$0.isPeek })?.window {
@@ -584,6 +674,20 @@ extension AppDelegate {
             CraLog.note("list height \(label): \(SpaceListView.heightReadout(in: main.window))")
             return true
         }
+        // listScroll=end|top: the shown space's list scrolled to its end or its top at once. listRow=<id>&label=<label>:
+        // "list row <label>: top=<pt> moved=<pt> origin=<pt> end=yes|no held=<pt>", where that item's row shows from the
+        // list's top edge and how far it moved since it was read last: a group that closes near the end leaves its header
+        // and the rows above it in place, and only the rows below move up. listRow= also takes a part of a tab's address,
+        // as selectTab= does, for a tab a ⌘-click made.
+        if let to = dict["listScroll"] {
+            if !SpaceListView.debugScroll(toEnd: to == "end", ui: main.sidebarUI) { CraLog.note("list scroll: no list") }
+            return true
+        }
+        if let r = dict["listRow"],
+           let id = UUID(uuidString: r) ?? store.allTabs().first(where: { $0.tab?.url.contains(r) == true })?.id {
+            CraLog.note("list row \(dict["label"] ?? r): \(SpaceListView.debugRowReadout(id, ui: main.sidebarUI))")
+            return true
+        }
         // windowButtons=<label>: the pitch AppKit gave each main window's traffic lights (close to minimize, before
         // Cra moves them) and whether that's this macOS's own look. A Cra that records an older SDK than it was
         // built with gets that macOS's buttons: 0.1.59 got macOS 14's on macOS 26 (#876). Then whether the buttons
@@ -601,6 +705,9 @@ extension AppDelegate {
                     + "material=\(m.shell.activeAppearance.isActive.map { $0 ? "active" : "inactive" } ?? "-")")
                 // The floating sidebar's buttons, which follow the browser window's (#1321); `-` while it isn't out.
                 CraLog.note("window buttons \(label): main\(i) floating colour=\(m.floatingSidebar?.lightsColourReadout ?? "-")")
+                // Close, minimize and zoom as three equal discs, the window's and the floating sidebar's (#1548).
+                CraLog.note("window buttons \(label): main\(i) discs \(Self.discsReadout(w))"
+                    + " floating=\((m.floatingSidebar?.isShown == true ? m.floatingSidebar?.panelWindow : nil).map(Self.discsReadout) ?? "-")")
             }
         }
         // fullScreenSpaces=<label>: the full-screen Spaces the displays have beyond those at `&baseline=1` (other apps'
@@ -637,20 +744,30 @@ extension AppDelegate {
                     + "layout=\(flag(m.shell.windowFullscreen)) sidebarUI=\(flag(m.sidebarUI.windowFullscreen)) "
                     + "lightsHidden=\(flag((w as? CraWindow)?.trafficLightsHidden ?? false)) lights=\(lights(w)) "
                     + "movable=\(flag(w.isMovable)) backgroundMovable=\(flag(w.isMovableByWindowBackground)) "
-                    + "lightsIn=\(lightsPlace(w)) bar=\(w.styleMask.contains(.fullScreen) ? MainWindowController.fullScreenTitleBarReadout(w).replacingOccurrences(of: " ", with: "_") : "-") card=\(m.shell.cardReadout) sidebar=\(m.shell.sidebarReadout) "
+                    + "lightsIn=\(lightsPlace(w)) bar=\(w.styleMask.contains(.fullScreen) ? MainWindowController.fullScreenTitleBarReadout(w).replacingOccurrences(of: " ", with: "_") : "-") barFill=\(MainWindowController.fullScreenTitleBarFill(w).replacingOccurrences(of: " ", with: "_")) card=\(m.shell.cardReadout) sidebar=\(m.shell.sidebarReadout) "
                     + "floating=\(m.floatingSidebar?.edgeReadout ?? "-") shadow=\(m.floatingSidebar?.shadowReadout ?? "-") "
                     + "onTop=\(flag(m.staysOnTop)) sheet=\(flag(w.attachedSheet != nil)) \(m.shell.loadingReadout) \(m.pageCornerReadout) "
                     + "frameAdjust=\(CraWindow.frameAdjustment)")
                 CraLog.note("window lights \(label): main\(i) floatLights=\(m.floatingSidebar?.lightsReadout ?? "-") "
-                    + "windowLightsFromSidebar=\(m.floatingSidebar?.windowLightsReadout ?? "-")")
+                    + "windowLightsFromSidebar=\(m.floatingSidebar?.windowLightsReadout ?? "-") "
+                    + "libraryToggle=\((m.shell.sidebarHost as? SidebarView)?.debugLibraryToggle ?? "-")"
+                    + " titlePreview=\((m.shell.sidebarHost as? SidebarView)?.debugSpaceTitlePreview ?? "-")")
             }
+            // overMain: in front of every browser window on this Space, 0 when it or they are elsewhere (window server
+            // order, panels included); shown: Little Windows and Peeks on screen, counted from NSApp.windows, so one
+            // already dropped from `littleWindows` (`little<i>`) still counts (#277).
+            let order = (NSWindow.windowNumbers(options: []) ?? []).map(\.intValue)
+            let frontMain = mainWindows.compactMap { $0.window.flatMap { order.firstIndex(of: $0.windowNumber) } }.min()
             for (i, l) in littleWindows.enumerated() where !l.isPeek {
                 guard let w = l.window else { continue }
+                let overMain = order.firstIndex(of: w.windowNumber).flatMap { index in frontMain.map { index < $0 } } ?? false
                 CraLog.note("window state \(label): little\(i) fullscreen=\(flag(w.styleMask.contains(.fullScreen))) "
                     + "primary=\(flag(w.collectionBehavior.contains(.fullScreenPrimary))) "
                     + "visible=\(flag(w.isVisible)) onSpace=\(flag(w.isOnActiveSpace)) lights=\(lights(w)) "
-                    + "onTop=\(flag(w.level == .floating)) sheet=\(flag(w.attachedSheet != nil))")
+                    + "onTop=\(flag(w.level == .floating)) sheet=\(flag(w.attachedSheet != nil)) parent=\(flag(w.parent != nil)) "
+                    + "overMain=\(flag(overMain))")
             }
+            CraLog.note("window state \(label): little shown=\(NSApp.windows.filter { $0 is LittleWindow && $0.isVisible }.count)")
             if let w = settingsWindow {
                 CraLog.note("window state \(label): settings visible=\(flag(w.isVisible)) front=\(flag(settingsInFront)) "
                     + "tab=\(settingsController?.debugPane ?? "-") size=\(Int(w.frame.width))x\(Int(w.frame.height)) "
@@ -677,7 +794,8 @@ extension AppDelegate {
         }
         // videoSpace=<label>: each browser window's video Spaces (Settings ▸ Advanced ▸ "Full-screen videos in their own
         // Space"): `video space <label>: main<i> spaces=<n> standIns=<cards> window fullscreen=<0|1> <tab> fullscreen=<0|1>
-        // key=<0|1> page=<0|1>`, then the window that is key. `&go=1` presses the stand-in's Go to Video for the shown tab,
+        // key=<0|1> page=<0|1>`, then the window that is key and how many video Spaces' windows are on screen in all, those
+        // on their way out included (`videoWindows=<n>`; one left behind stayed black and empty, #1538). `&go=1` presses the stand-in's Go to Video for the shown tab,
         // `&exit=1` its Exit Full Screen, `&leave=1` takes the first Space's window out of full screen as its green button does.
         if let label = dict["videoSpace"] {
             guard let m = main else { return true }
@@ -690,7 +808,8 @@ extension AppDelegate {
             }
             let key = NSApp.keyWindow
             let keyName = key.map { k in m.videoSpaceTab(of: k) != nil ? "video" : mainWindows.contains { $0.window === k } ? "main" : String(describing: type(of: k)) } ?? "none"
-            CraLog.note("video space \(label): key=\(keyName) shownTab=\(shown.map { String($0.uuidString.prefix(8)) } ?? "-")")
+            let videoWindows = NSApp.windows.filter { $0.identifier == VideoSpaceWindow.identifier && $0.isVisible }.count
+            CraLog.note("video space \(label): key=\(keyName) shownTab=\(shown.map { String($0.uuidString.prefix(8)) } ?? "-") videoWindows=\(videoWindows)")
             return true
         }
         // sidebarColour=<label>: what the window server shows at the middle of the docked sidebar, "RRGGBB", the colour a
@@ -808,8 +927,11 @@ extension AppDelegate {
                       m.window?.isOpaque == false && !(m.shell.vibrancy.isHidden && m.shell.backdropHost.isHidden) ? 1 : 0,
                       space.theme.shown.vibrant ? 1 : 0, space.theme.shown.intensity, m.shell.windowActive ? 1 : 0, ground)
                 // The gradient's first colour on screen, after an inactive window's shift (#1401).
+                // fade: Sidebar follows the page under the glass, the opacity its ground fades to (PageTint.glassFade).
+                let background = m.shell.backgroundHost as? SpaceBackgroundView
                 NSLog("Cra theme colour %@: space=%@ active=%d top=%@", label, space.title, m.shell.windowActive ? 1 : 0,
-                      (m.shell.backgroundHost as? PagedGradientView)?.topColour ?? "-")
+                      background?.topColour ?? "-")
+                NSLog("Cra theme fade %@: %@", label, background?.fadeReadout ?? "-")
             }
             return true
         }
@@ -825,5 +947,19 @@ extension AppDelegate {
             return true
         }
         return false
+    }
+}
+
+extension AppDelegate {
+    /// The window's three traffic lights (#1548): `equal` or `unequal`, then each one's size and alpha; `hidden` without any.
+    static func discsReadout(_ w: NSWindow) -> String {
+        let lights = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { type -> TrafficLightLayout.Light? in
+            guard let b = w.standardWindowButton(type), !b.isHidden else { return nil }
+            let f = b.convert(b.bounds, to: nil)
+            return TrafficLightLayout.Light(x: f.minX, y: f.minY, width: f.width, height: f.height, alpha: b.alphaValue)
+        }
+        if lights.isEmpty { return "hidden" }
+        let each = lights.map { String(format: "%.0fx%.0f@%.1f", $0.width, $0.height, $0.alpha) }.joined(separator: ",")
+        return (TrafficLightLayout.equalDiscs(lights) ? "equal " : "unequal ") + each
     }
 }

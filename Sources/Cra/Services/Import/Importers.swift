@@ -988,9 +988,8 @@ extension SidebarStore {
             if let existing = self.liveFolder(live.source, inSpace: sid) {
                 folder = existing
             } else {
-                folder = createFolder(named: it.customTitle ?? it.pageTitle, in: parent)
+                folder = createFolder(named: it.customTitle ?? it.pageTitle, in: parent, open: false)
                 self.items[folder.id]?.liveFolder = live
-                setExpanded(folder.id, false)
                 result.folders += 1
             }
             // A child that stands for no live item stays out, a folder with every tab in it.

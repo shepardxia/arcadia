@@ -3229,12 +3229,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 CraLog.note("sidebar shown \(label): visible=\(main.sidebarVisible ? 1 : 0) menu=\(item?.title ?? "-") key=\(mods)\(item?.keyEquivalent ?? "-") presentation=\(main.sidebarPresentation.mode)")
                 return
             }
-            // menuRows=<menu>[&label=<label>]: a menu bar menu's rows as it draws them once validated
-            // (hidden rows left out), "|" between rows and "──" for a separator: Arc's File menu (#279).
-            // marks=1 also puts ✓ before a checked row and " (off)" after a dimmed one (#333);
-            // icons=1 puts [icon] before a row with an image; tips=1 puts [tip] before one whose
-            // full title is available as a tooltip (#471). hidden=1 lists the hidden rows too, with
-            // " (hidden)" after each, or " (hidden, keys)" when it still takes its shortcut (#622).
             // spacesMenuChange=add|moveLastFirst|renameFirst|deleteFirst mutates the temporary scenario
             // store, so reopening this lazy menu proves it follows live Space changes (#471).
             if let change = dict["spacesMenuChange"] {
@@ -3270,33 +3264,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 } else {
                     CraLog.note("menu press \(path.joined(separator: "/")): no enabled row")
                 }
-                return
-            }
-            if let title = dict["menuRows"] {
-                let menu = NSApp.mainMenu?.items.first { $0.title == title }?.submenu
-                if let menu { menu.delegate?.menuNeedsUpdate?(menu) }
-                menu?.update()
-                // A delegate may have inserted new rows after AppKit's validation pass. Validate
-                // their explicit targets too, as opening the menu normally does.
-                for item in menu?.items ?? [] {
-                    if let validator = item.target as? NSMenuItemValidation {
-                        item.isEnabled = validator.validateMenuItem(item)
-                    }
-                }
-                let marks = dict["marks"] == "1"
-                let icons = dict["icons"] == "1"
-                let tips = dict["tips"] == "1"
-                let withHidden = dict["hidden"] == "1"
-                let rows: [String] = menu?.items.filter { withHidden || !$0.isHidden }.map { item -> String in
-                    if item.isSeparatorItem { return "──" }
-                    let mark = marks && item.state == .on ? "✓" : ""
-                    let icon = icons && item.image != nil ? "[icon]" : ""
-                    let tip = tips && item.toolTip != nil ? "[tip]" : ""
-                    let disabled = marks && !item.isEnabled ? " (off)" : ""
-                    let hidden = item.isHidden ? (item.allowsKeyEquivalentWhenHidden ? " (hidden, keys)" : " (hidden)") : ""
-                    return mark + icon + tip + item.title + disabled + hidden
-                } ?? []
-                CraLog.note("menu rows \(dict["label"] ?? title): \(rows.joined(separator: "|"))")
                 return
             }
             // endSheets=1: every open sheet (a save panel, a dialog) cancelled, as Escape would.

@@ -742,7 +742,7 @@
 #379   Tests/Scenarios/peek-command-t.scenario  e1634d743ed3
 #380   Packages/CraCore/Tests/CraCoreTests/PeekExpandTests.swift::commandClickLoadsInTheSourceTabOnlyWhenTurnedOn  fc0ceb5cb908
 #380   Packages/CraCore/Tests/CraCoreTests/PeekExpandTests.swift::offByDefault  c73dab54bddc
-#380   Tests/Scenarios/peek-expand-in-tab.scenario  b07d7d237a69
+#380   Tests/Scenarios/peek-expand-in-tab.scenario  f751730cd1ab
 #381   Tests/Scenarios/favorite-peek-badge.scenario  ae249a1b489e
 #382   Packages/CraCore/Tests/CraCoreTests/HoverGateTests.swift::stillPointerIsNotHover  a454423d11ad
 #385   Packages/CraCore/Tests/CraCoreTests/PeekControlLookTests.swift::aPressShrinksTheButtonAndTightensItsShadow  84e9b3c0a4a9

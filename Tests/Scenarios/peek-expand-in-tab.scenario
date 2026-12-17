@@ -39,7 +39,7 @@ expect-log peek expand plain: selected=\S+n=again home=\S+n=again today=1$
 cra://action/pinTab
 cra://debug?cdp=Runtime.evaluate&params={"expression":"String(!!window.open('${PAGE}?n=splitpeek'))","userGesture":true}
 wait 1.5
-cra://debug?cdp=Runtime.evaluate&target=little&params={"expression":"history.pushState({},'', '?n=second'); window.transferMarker=37"}
+cra://debug?cdp=Runtime.evaluate&target=little&params={"expression":"history.pushState({},'', '?n=second'); window.transferMarker=37","userGesture":true}
 expect-log Cra cdp Runtime.evaluate .*"value":37
 cra://debug?peekExpand=split
 wait 1

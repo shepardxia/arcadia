@@ -538,7 +538,6 @@ extension LittleWindowController {
         commandBar.close()
         if let favicon, let key = FaviconKey.key(for: b.currentURL) { app.favicons.store(favicon, forKey: key, persist: !isIncognito) }
         movePage(b, to: tab.id, in: parent)
-        window?.close()
         store.selectTab(tab.id, window: parent.windowID)
     }
 }

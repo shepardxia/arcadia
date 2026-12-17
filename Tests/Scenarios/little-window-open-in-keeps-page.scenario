@@ -15,7 +15,7 @@ wait 1
 cra://debug?externalURL=${PAGE}?n=keyed
 wait 3
 cra://debug?littleShown=keyed
-expect-log little shown keyed: windows=1 space=Personal
+expect-log little shown keyed: windows=1 space=Space 1 profile=Default
 cra://debug?cdp=Runtime.evaluate&target=little&params={"expression":"(window.kept='same page',document.querySelector('input').value='typed text',scrollTo(0,1200),'set '+Math.round(scrollY))"}
 expect-log Cra cdp Runtime.evaluate .*"value":"set 1200"
 cra://debug?key=o,31,1048576
@@ -29,11 +29,11 @@ expect-log today order keyed: .*\?n=keyed
 cra://debug?cdp=Runtime.evaluate&params={"expression":"[window.kept,document.querySelector('input').value,Math.round(scrollY)].join(' / ')"}
 expect-log Cra cdp Runtime.evaluate .*"value":"same page / typed text / 1200"
 
-# The "Open in Personal" button.
+# The "Open in Space 1" button.
 cra://debug?externalURL=${PAGE}?n=clicked
 wait 3
 cra://debug?littleShown=clicked
-expect-log little shown clicked: windows=1 space=Personal
+expect-log little shown clicked: windows=1 space=Space 1 profile=Default
 cra://debug?cdp=Runtime.evaluate&target=little&params={"expression":"(window.kept='still the page',document.querySelector('input').value='more text',scrollTo(0,800),'set '+Math.round(scrollY))"}
 expect-log Cra cdp Runtime.evaluate .*"value":"set 800"
 cra://debug?littleToolbar=clickOpen

@@ -1004,6 +1004,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             prepareForClose(archiveReason: .manual)
             target.browsers.ensureRuntime(for: tabID)
         }
+        window?.close()
     }
 
 

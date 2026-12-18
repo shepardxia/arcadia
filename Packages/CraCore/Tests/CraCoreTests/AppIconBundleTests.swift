@@ -2,6 +2,21 @@ import CraCore
 import Testing
 
 struct AppIconBundleTests {
+    @Test func arcadiaKeepsItsOwnArtworkInTheDockAndPicker() throws {
+        let id = "arcadia"
+        let picked = try #require(AppIconBundle.dockImage(picked: id, defaultID: id, bundleIconStale: false))
+        #expect(picked == id)
+        for version in [15, 26, 27] {
+            #expect(AppIconBundle.previewName(for: picked, defaultID: id, macOSMajor: version) == id)
+            #expect(AppIconBundle.tilePictureName(for: id, defaultID: id, macOSMajor: version) == id)
+            #expect(AppIconBundle.plugInPictureNames(for: id, macOSMajor: version) == [id])
+            #expect(AppIconBundle.previewName(for: "segments", defaultID: id, macOSMajor: version) == "segments")
+        }
+        for dark in [false, true] {
+            #expect(AppIconBundle.plugInIcon(picked: id, defaultID: id, systemIsDark: dark) == id)
+        }
+    }
+
     /// GitHub #724: a picked icon on Cra.app (Finder's `Icon\r` file and its com.apple.FinderInfo flag) breaks the
     /// app's signature: `codesign --strict` refuses the attribute, and lsd kept registering the app launch-disabled
     /// with trustd busy. The app never puts an icon on itself, whatever is picked; the Dock tile (applicationIconImage

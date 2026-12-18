@@ -66,12 +66,14 @@ final class CraDockTilePlugIn: NSObject, NSDockTilePlugIn {
         CFPreferencesAppSynchronize(id)
         let bundled = app.object(forInfoDictionaryKey: "CraBundledIconID") as? String ?? "arcadia"
         let selected = CFPreferencesCopyAppValue("appIcon" as CFString, id) as? String ?? bundled
-        guard selected == "arcadia" || selected != bundled else { return nil }
         if selected == "custom" {
             return (CFPreferencesCopyAppValue("appIconCustomPath" as CFString, id) as? String).flatMap(NSImage.init(contentsOfFile:))
         }
         let shown = Self.shown(selected, systemIsDark: UserDefaults.standard.string(forKey: Self.appearanceKey) == "Dark")
-        guard shown != "segments" else { return nil }
+        guard shown == "arcadia" || shown != bundled else { return nil }
+        if shown == "arcadia" || shown == "segments" {
+            return app.url(forResource: shown, withExtension: "png", subdirectory: "app-icons").flatMap(NSImage.init(contentsOf:))
+        }
         return layeredImage(shown, id: id)
             // AppIconBundle.plugInPictureNames in CraCore, which this plug-in doesn't link.
             ?? (ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 ? ["\(shown)-glass", shown] : [shown])

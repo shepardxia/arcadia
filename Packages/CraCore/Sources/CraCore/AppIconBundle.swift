@@ -52,12 +52,10 @@ public enum AppIconBundle {
         giving || gaveBefore
     }
 
-    /// The picture (resources/app-icons/<name>.png) Settings ▸ Icon shows for an icon: the icon the Dock shows. Segments
-    /// is the bundle's own icon, which macOS 26 draws from the Icon Composer icon (the glass Segments, GitHub #739) and
-    /// macOS 14 and 15 from AppIcon.icns (the sticker), so its tile follows the system; the others are pictures the app
-    /// hands the Dock, the same everywhere (#865).
+    /// Only a bundle built with Segments as its icon uses the glass Segments artwork on macOS 26.
+    /// Arcadia supplies its own translucent picture to the Dock and the settings picker.
     public static func previewName(for id: String, defaultID: String, macOSMajor: Int) -> String {
-        id == defaultID && macOSMajor >= 26 ? "segments-glass" : id
+        id == "segments" && id == defaultID && macOSMajor >= 26 ? "segments-glass" : id
     }
 
     /// The layered picks with a committed picture (resources/app-icons/<id>.png): what the Dock shows on macOS 14 and
@@ -89,7 +87,7 @@ public enum AppIconBundle {
     /// from the id (CraDockTilePlugIn.shown).
     public static func plugInIcon(picked: String, defaultID: String, systemIsDark: Bool) -> String? {
         let shown = AppIconComposition.shown(picked, systemIsDark: systemIsDark)
-        return shown == defaultID ? nil : shown
+        return dockImage(picked: shown, defaultID: defaultID, bundleIconStale: false)
     }
 
     /// Whether the pick on the Dock is the one in Cra's defaults. A launch given -appIcon shows a pick that isn't, until
@@ -119,7 +117,7 @@ public enum AppIconBundle {
     /// Without a kept drawing, the pictures in app-icons the plug-in shows, the first there is: on macOS 26 the build's
     /// drawing of the pick as macOS shows it, where a flat picture from before has the plain name.
     public static func plugInPictureNames(for id: String, macOSMajor: Int) -> [String] {
-        macOSMajor >= 26 ? ["\(id)-glass", id] : [id]
+        macOSMajor >= 26 && id != "segments" && id != "arcadia" ? ["\(id)-glass", id] : [id]
     }
 
     /// The picks that ship as an Icon Composer bundle of their own, Contents/Resources/app-icons/<id>.prefPane: every

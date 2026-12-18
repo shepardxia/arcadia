@@ -208,8 +208,6 @@ extension AppIconManager {
     }
 
     func image(for id: String) -> NSImage? {
-        // app-icons/segments.png (macOS 14, 15) and segments-glass.png (macOS 26, the Icon Composer icon) are the bundled
-        // icon on the grid, for the picker; the Dock draws the bundle's own icon itself (apply(), #865).
         if id == Self.customID { return customImage }
         _ = iconStyleChanges
         let id = AppIconComposition.shown(id, systemIsDark: systemIsDark)
@@ -224,8 +222,9 @@ extension AppIconManager {
     func dockLook(for id: String) -> NSImage? {
         _ = iconStyleChanges
         let id = AppIconComposition.shown(id, systemIsDark: systemIsDark)
-        guard id == Self.defaultID, Self.macOSMajor >= 26 else { return image(for: id) }
-        _ = iconStyleChanges
+        guard Self.macOSMajor >= 26,
+              AppIconBundle.dockImage(picked: id, defaultID: Self.defaultID, bundleIconStale: bundleIconStale) == nil
+        else { return image(for: id) }
         let key = Bundle.main.bundlePath
         if let image = images[key] { return image }
         let image = Self.drawnByMacOS(Bundle.main.bundleURL) ?? image(for: id)

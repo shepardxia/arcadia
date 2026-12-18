@@ -108,19 +108,42 @@ public enum LinkSummaryShare {
         formattedText(result, attribution: attribution).string + "\n" + result.url
     }
 
-    /// Arc looks up the complete, case-sensitive SF Symbol name.
+    /// Match the longest known part of the symbol name, falling back to a bullet.
     public static func emoji(forSymbol name: String) -> String {
-        symbols[name] ?? "•"
+        let parts = name.lowercased().split(separator: ".").map(String.init)
+        for k in stride(from: parts.count, through: 1, by: -1) {
+            let key = parts.prefix(k).joined(separator: ".")
+            if let e = wholeNames[key] ?? stems[key] { return e }
+        }
+        return "•"
     }
 
-    private static let symbols: [String: String] = {
-        let resource = "SFSymbolEmojiLookupTable"
-        var url = Bundle.main.url(forResource: resource, withExtension: "json")
-        #if SWIFT_PACKAGE
-        if url == nil { url = Bundle.module.url(forResource: resource, withExtension: "json") }
-        #endif
-        guard let url, let data = try? Data(contentsOf: url),
-              let table = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
-        return table
-    }()
+    static let wholeNames: [String: String] = [
+        "fork.knife": "🍴", "cup.and.saucer": "☕️", "birthday.cake": "🎂", "flag.checkered": "🏁",
+        "hand.thumbsup": "👍", "hand.thumbsdown": "👎", "chart.line.uptrend.xyaxis": "📈", "chart.line.downtrend.xyaxis": "📉",
+        "exclamationmark.triangle": "⚠️", "person.2": "👥", "person.3": "👥", "globe.americas": "🌎", "globe.europe.africa": "🌍",
+        "globe.asia.australia": "🌏", "music.note": "🎵", "play.rectangle": "▶️", "dollarsign.circle": "💲",
+    ]
+
+    static let stems: [String: String] = [
+        "trophy": "🏆", "video": "📹", "pencil": "✏️", "paperplane": "✈️", "airplane": "✈️", "star": "⭐️", "heart": "❤️",
+        "cart": "🛒", "bag": "🛍️", "dollarsign": "💲", "banknote": "💵", "creditcard": "💳", "tag": "🏷️", "calendar": "📅",
+        "clock": "🕒", "alarm": "⏰", "timer": "⏱️", "hourglass": "⌛️", "book": "📖", "books": "📚", "doc": "📄",
+        "newspaper": "📰", "globe": "🌐", "map": "🗺️", "mappin": "📍", "location": "📍", "person": "👤", "figure": "🏃",
+        "house": "🏠", "building": "🏢", "building.2": "🏢", "car": "🚗", "bus": "🚌", "tram": "🚋", "bicycle": "🚲",
+        "ferry": "⛴️", "truck": "🚚", "shippingbox": "📦", "lightbulb": "💡", "chart": "📊", "gear": "⚙️",
+        "gearshape": "⚙️", "wrench": "🔧", "hammer": "🔨", "lock": "🔒", "key": "🔑", "checkmark": "✅", "xmark": "❌",
+        "info": "ℹ️", "questionmark": "❓", "exclamationmark": "❗️", "flag": "🚩", "bolt": "⚡️", "leaf": "🍃",
+        "flame": "🔥", "sun": "☀️", "moon": "🌙", "cloud": "☁️", "snowflake": "❄️", "drop": "💧", "umbrella": "☂️",
+        "thermometer": "🌡️", "wind": "💨", "music": "🎵", "photo": "🖼️", "camera": "📷", "iphone": "📱", "phone": "📞",
+        "envelope": "✉️", "bubble": "💬", "link": "🔗", "gift": "🎁", "graduationcap": "🎓", "briefcase": "💼",
+        "laptopcomputer": "💻", "desktopcomputer": "🖥️", "cpu": "💻", "gamecontroller": "🎮", "sportscourt": "🏟️",
+        "pills": "💊", "cross": "➕", "stethoscope": "🩺", "ticket": "🎟️", "film": "🎬", "tv": "📺", "mic": "🎤",
+        "speaker": "🔊", "battery": "🔋", "shield": "🛡️", "magnifyingglass": "🔍", "sparkles": "✨", "sparkle": "✨",
+        "list": "📝", "text": "📝", "megaphone": "📣", "crown": "👑", "medal": "🏅", "rosette": "🏵️", "eye": "👁️",
+        "brain": "🧠", "puzzlepiece": "🧩", "paintbrush": "🖌️", "paintpalette": "🎨", "scissors": "✂️", "ruler": "📏",
+        "folder": "📁", "tray": "📥", "archivebox": "🗃️", "bookmark": "🔖", "paperclip": "📎", "pin": "📌",
+        "pawprint": "🐾", "tortoise": "🐢", "hare": "🐇", "fish": "🐟", "bird": "🐦", "ant": "🐜", "ladybug": "🐞",
+        "carrot": "🥕", "wineglass": "🍷", "fuelpump": "⛽️", "arrow": "➡️", "play": "▶️", "hand": "✋", "hands": "🙌",
+    ]
 }

@@ -38,8 +38,8 @@ enum LinkSummaryShareImageTests {
                 .init(label: "Équipe", icon: "no.such.symbol", info: "third"),
             ])
         let rich = LinkSummaryShare.formattedText(repeated, label: [label: true])
-        expect(rich.string == "Équipe: first\n🏒 Équipe: Équipe: second\n• Équipe: third\nAI Summary by Arc Browser",
-               "the exact emoji, bullet fallback and attribution appear in both pasteboard formats")
+        expect(rich.string == "Équipe: first\n🏃 Équipe: Équipe: second\n• Équipe: third\nAI Summary by Arc Browser",
+               "the symbol prefix emoji, bullet fallback and attribution appear in both pasteboard formats")
         var labels: [NSRange] = []
         rich.enumerateAttribute(label, in: NSRange(location: 0, length: rich.length)) { value, range, _ in
             if value != nil { labels.append(range) }

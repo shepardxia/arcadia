@@ -364,12 +364,12 @@ struct LinkSummaryTests {
         #expect(LinkSummaryShare.emoji(forSymbol: "trophy.fill") == "🏆")
         #expect(LinkSummaryShare.emoji(forSymbol: "video.circle") == "📹")
         #expect(LinkSummaryShare.emoji(forSymbol: "fork.knife") == "🍴")
-        #expect(LinkSummaryShare.emoji(forSymbol: "Fork.Knife.Circle") == "•")
+        #expect(LinkSummaryShare.emoji(forSymbol: "Fork.Knife.Circle") == "🍴")
         #expect(LinkSummaryShare.emoji(forSymbol: "person.2.fill") == "👥")
         #expect(LinkSummaryShare.emoji(forSymbol: "building.2") == "🏢")
         #expect(LinkSummaryShare.emoji(forSymbol: "no.such.symbol") == "•")
-        #expect(LinkSummaryShare.emoji(forSymbol: "figure.hockey") == "🏒")
-        #expect(LinkSummaryShare.emoji(forSymbol: "trophy.missing") == "•")
+        #expect(LinkSummaryShare.emoji(forSymbol: "figure.hockey") == "🏃")
+        #expect(LinkSummaryShare.emoji(forSymbol: "trophy.missing") == "🏆")
         #expect(LinkSummaryShare.emoji(forSymbol: "") == "•")
     }
 

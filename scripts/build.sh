@@ -9,7 +9,7 @@
 #   CRA_PROVISIONING_PROFILE=<path> (with CRA_SIGN_IDENTITY)
 #                               adds the passkey entitlements the profile grants
 #   CRA_INSTALL_DIR=<dir> scripts/build.sh
-#                               also copies the app to <dir>/Arcadia.app
+#                               install directly into <dir>/Arcadia.app
 #   CRA_ARCH=x86_64 scripts/build.sh
 #                               builds for the other CPU (arm64 or x86_64) into
 #                               build/<arch>/Cra.app, with that CPU's engine in
@@ -97,8 +97,14 @@ BIN="$(swift_bin_path "${SWIFT_ARGS[@]}")"
 # APFS clone when on the same volume, falling back to ditto across volumes.
 clone_tree() { cp -cRp "$1" "$2" 2>/dev/null || ditto "$1" "$2"; }
 
-# Stage the bundle on the same volume as FINAL_APP (APFS CoW cloning + O(1) swap into place),
-# keeping the existing Cra.app directory inode so LaunchServices doesn't launch duplicate instances.
+# Install directly at the requested destination. A second, registered app in build/
+# can otherwise surface in Spotlight and launch against the same browser profile.
+BUILD_APP="$FINAL_APP"
+if [ -n "${CRA_INSTALL_DIR:-}" ]; then
+  mkdir -p "$CRA_INSTALL_DIR"
+  FINAL_APP="$(cd "$CRA_INSTALL_DIR" && pwd -P)/$(basename "$BUILD_APP")"
+fi
+# Stage on the destination volume so a new installation can be published in one rename.
 mkdir -p "$(dirname "$FINAL_APP")"
 STAGE="$(mktemp -d "$(dirname "$FINAL_APP")/.cra-stage.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
@@ -465,6 +471,19 @@ if [ -n "${CRA_PROVISIONING_PROFILE:-}" ] && [ "$IDENTITY" != "-" ]; then
   fi
 fi
 sign "$APP" "$APP_ENTITLEMENTS"
+if [ -n "$LOCAL_SIGNER" ] || [ -n "${CRA_INSTALL_DIR:-}" ]; then
+  codesign --verify --deep --strict "$APP"
+fi
+# A fresh clone lacks this checkout's local signer. Refuse to silently replace a
+# signed daily browser with a different Keychain identity on a developer build.
+if [ -z "${CRA_SIGN_IDENTITY:-}" ] && [ -d "$FINAL_APP" ] &&
+   codesign -dv "$FINAL_APP" 2>&1 | grep -q '^TeamIdentifier=[A-Z0-9]'; then
+  requirement="$(codesign -d -r- "$FINAL_APP" 2>&1 | sed -n 's/^designated => //p')"
+  if [ -z "$requirement" ] || ! codesign --verify -R="$requirement" "$APP"; then
+    echo "Refusing to change the signing identity of $FINAL_APP. Check git config --local arcadia.signingIdentity." >&2
+    exit 1
+  fi
+fi
 if [ "$IDENTITY" != "-" ]; then
   codesign --verify --deep --strict --verbose=2 "$APP"
   # What notarization checks in every Mach-O: the identity's team and a secure timestamp. --deep passes a
@@ -483,36 +502,38 @@ if [ "$IDENTITY" != "-" ]; then
 fi
 
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-if [[ "$FINAL_APP" == */Arcadia.app ]]; then
+if [ "$FINAL_APP" = "$BUILD_APP" ] && [[ "$FINAL_APP" == */Arcadia.app ]]; then
   legacy="$(dirname "$FINAL_APP")/Cra.app"
   if [ -d "$legacy" ] && [ ! -L "$legacy" ] && [ ! -e "$FINAL_APP" ]; then
     mv "$legacy" "$FINAL_APP"
   fi
   if [ ! -e "$legacy" ] && [ ! -L "$legacy" ]; then ln -s Arcadia.app "$legacy"; fi
 fi
-mkdir -p "$FINAL_APP"
-rsync -a --delete "$APP/" "$FINAL_APP/"
 "$LSREGISTER" -u "$APP" >/dev/null 2>&1 || true
-rm -rf "$STAGE"
-echo "Built $FINAL_APP"
-
-# Optional copy outside ~/Documents (an app that runs from Documents makes macOS ask
-# for folder access and blocks the main thread until answered).
-browser_app="$FINAL_APP"
-if [ -n "${CRA_INSTALL_DIR:-}" ]; then
-  INSTALL_APP="$CRA_INSTALL_DIR/$(basename "$FINAL_APP")"
-  mkdir -p "$CRA_INSTALL_DIR"
-  if [ ! "$INSTALL_APP" -ef "$FINAL_APP" ]; then
-    rsync -a --delete "$FINAL_APP/" "$INSTALL_APP/"
-    "$LSREGISTER" -u "$FINAL_APP" >/dev/null 2>&1 || true
-  fi
-  browser_app="$INSTALL_APP"
-  echo "Installed $INSTALL_APP"
+# A compatibility link for existing tools must never redirect a development build
+# into the installed browser.
+if [ "$FINAL_APP" = "$BUILD_APP" ] && [ -L "$FINAL_APP" ]; then
+  unlink "$FINAL_APP"
 fi
-
-if [[ "$FINAL_APP" == "$ROOT/build/Arcadia.app" && "${CRA_BUNDLE_ID:-dk.kildahl.cra}" == dk.kildahl.cra ]]; then
-  "$LSREGISTER" -f "$browser_app"
+if [ -L "$FINAL_APP" ]; then
+  echo "Refusing to install through symlink $FINAL_APP" >&2
+  exit 1
+elif [ -d "$FINAL_APP" ]; then
+  # Keep the existing folder's inode for LaunchServices. Compare file contents
+  # because signatures can change without changing a binary's size or mtime.
+  rsync -a --checksum --delete "$APP/" "$FINAL_APP/"
+else
+  mv "$APP" "$FINAL_APP"
+fi
+if [ -n "${CRA_INSTALL_DIR:-}" ]; then
+  codesign --verify --deep --strict "$FINAL_APP"
+  echo "Installed $FINAL_APP"
+else
+  echo "Built $FINAL_APP"
+fi
+if [[ "$BUILD_APP" == "$ROOT/build/Arcadia.app" && "${CRA_BUNDLE_ID:-dk.kildahl.cra}" == dk.kildahl.cra ]]; then
+  "$LSREGISTER" -f "$FINAL_APP"
 else
   # Cross-architecture and test bundles have their own build paths or identifiers.
-  "$LSREGISTER" -u "$browser_app" >/dev/null 2>&1 || true
+  "$LSREGISTER" -u "$FINAL_APP" >/dev/null 2>&1 || true
 fi

@@ -8,7 +8,7 @@
 
 ## Install from source
 
-On a Mac with Xcode 16 or newer, run this command from the repository root. It downloads the pinned Chromium engine, builds Arcadia, and copies the app to `/Applications`. 
+On a Mac with Xcode 16 or newer, run this command from the repository root. It downloads the pinned Chromium engine, builds Arcadia, and installs it directly at `/Applications/Arcadia.app`.
 
 ```sh
 CRA_INSTALL_DIR=/Applications scripts/build.sh debug

@@ -1,5 +1,6 @@
 import CraCore
 import Foundation
+import JavaScriptCore
 import Testing
 
 /// Arc's Boosts (Arc 1.172.1): per-site restyles from the editor's controls.
@@ -17,6 +18,36 @@ struct BoostTests {
         #expect(Boost.applying(to: "https://docs.example.com/", from: [b]).count == 1)
         #expect(Boost.applying(to: "https://notexample.com/", from: [b]).isEmpty)
         #expect(Boost.applying(to: "https://other.org/", from: [off]).isEmpty, "a disabled boost does nothing")
+    }
+
+    /// A site may have several Boosts of its own, one on at a time (Victor, 17 Dec 2026, on #1857): turning one on
+    /// turns off the site's others; Cra's built-in Boosts and other sites' Boosts keep their switches. Turning one
+    /// off leaves the rest as they are.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1857"))
+    func aSiteHasOneBoostOnAtATime() {
+        var first = Boost(host: "example.com")
+        var second = Boost(host: "www.example.com", name: "My Boost 2"); second.enabled = false
+        let docs = Boost(host: "docs.example.com")
+        let other = Boost(host: "other.org")
+        var builtIn = BuiltInBoosts.webStore; builtIn.host = "example.com"
+        let all = [first, second, docs, other, builtIn]
+        let on = Boost.turningOn(second.id, in: all, keeping: Set(BuiltInBoosts.all.map(\.id)))
+        #expect(on.map(\.enabled) == [false, true, true, true, true],
+                "the site's other Boost goes off; a subdomain's, another site's and a built-in keep theirs: \(on.map(\.enabled))")
+        first.enabled = false
+        #expect(Boost.turningOn(UUID(), in: [first]) == [first], "an id that isn't there changes nothing")
+        #expect(Boost.newName(forHost: "example.com", in: all) == "My Boost 3", "a new Boost takes the next free number")
+        #expect(Boost.newName(forHost: "fresh.org", in: all) == "My Boost", "the first on a site is My Boost")
+
+        // New Boost pressed and closed untouched: the new one goes, the one it turned off comes back.
+        var mine = Boost(host: "example.com"); mine.css = "body { color: red }"
+        let fresh = Boost(host: "example.com", name: "My Boost 2")
+        let made = Boost.turningOn(fresh.id, in: [mine, fresh])
+        var switchedOff = fresh; switchedOff.enabled = false
+        #expect(fresh.isUntouched && switchedOff.isUntouched && !mine.isUntouched, "untouched whatever its switch")
+        #expect(Boost.droppingUntouched(fresh.id, restoring: [mine.id], in: made) == [mine], "untouched: gone, and mine on again")
+        var styled = made; styled[1].hue = 120
+        #expect(Boost.droppingUntouched(fresh.id, restoring: [mine.id], in: styled) == styled, "changed: it stays, the only one on")
     }
 
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/478"))
@@ -157,5 +188,41 @@ struct BoostEditorMotionTests {
         #expect(BoostEditorMotion.resizeDuration(fromWidth: 183, to: 480) == 0.35)
         #expect(BoostEditorMotion.resizeDuration(fromWidth: 480, to: 183) == 0.13)
         #expect(BoostEditorMotion.resizeDuration(fromWidth: 183, to: 183) == 0)
+    }
+}
+
+/// A boost's JavaScript runs only on its own site (`Boost.script(_:forPageAt:)`, GitHub #1740), checked by running it.
+struct BoostScriptSiteTests {
+    /// Runs `script` as a page at `hostname` would, and says whether the boost's own line ran.
+    private func runs(_ script: String, onPageAt hostname: String) -> Bool {
+        let context = JSContext()!
+        context.evaluateScript("var location = { hostname: \(String(data: try! JSONEncoder().encode(hostname), encoding: .utf8)!) }; var ran = false;")
+        context.evaluateScript(script)
+        return context.objectForKeyedSubscript("ran").toBool()
+    }
+
+    /// A redirect from the boosted site to another one commits while Cra still holds the boosted site's address: the
+    /// script Cra hands the new page doesn't run there.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1740")) func theScriptStaysOffAnotherSite() {
+        let script = Boost.script("ran = true", forPageAt: "https://x.com/i/redirect?to=nitter")
+        #expect(!runs(script, onPageAt: "nitter.net"))
+        #expect(!runs(script, onPageAt: "notx.com"))
+    }
+
+    /// On its own site it runs, with or without "www.", in any case.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1740")) func theScriptRunsOnItsSite() {
+        let script = Boost.script("ran = true", forPageAt: "https://www.x.com/home")
+        #expect(runs(script, onPageAt: "x.com"))
+        #expect(runs(script, onPageAt: "www.x.com"))
+        #expect(runs(script, onPageAt: "X.com"))
+        #expect(runs(Boost.script("ran = true", forPageAt: "http://127.0.0.1:8080/page.html"), onPageAt: "127.0.0.1"))
+    }
+
+    /// The boost's own top-level declarations stay top-level: a later run of another script still sees them.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1740")) func theScriptKeepsItsTopLevel() {
+        let context = JSContext()!
+        context.evaluateScript("var location = { hostname: \"x.com\" };")
+        context.evaluateScript(Boost.script("var kept = 1; function helper() { return 2 }", forPageAt: "https://x.com/"))
+        #expect(context.evaluateScript("kept + helper()").toInt32() == 3)
     }
 }

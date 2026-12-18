@@ -155,7 +155,7 @@ struct ShortcutsPane: View {
             } label: {
                 Text(recordingID == a.id ? "Press keys…" : a.shortcuts.isEmpty ? "---" : a.shortcuts.map(\.display).joined(separator: " "))
                     .font(.system(size: recordingID == a.id ? 10 : 12, weight: .medium))
-                    .foregroundStyle(recordingID == a.id ? Color.settingsBlue : Color.black.opacity(0.6))
+                    .foregroundStyle(recordingID == a.id ? Color.settingsAccent : Color.black.opacity(0.6))
                     .frame(width: 64, height: 24)
                     .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(Color.white))
             }

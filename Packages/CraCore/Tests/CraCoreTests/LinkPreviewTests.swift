@@ -44,15 +44,12 @@ struct LinkPreviewTests {
     func theHintFollowsWhatCraDoesWithTheClick() {
         // ⌘⌥ is Chromium's split view click and ⌘⇧ a front tab (LinkSplitClick, Chromium's dispositions).
         #expect(LinkPreview.click(Self.link, modifiers: Self.command | Self.option, peekOnShiftClick: true) == .splitView)
-        #expect(LinkPreview.click(Self.link, modifiers: Self.command | Self.shift, peekOnShiftClick: true) == .focusedTab)
-        #expect(LinkPreview.text(Self.link, modifiers: Self.command | Self.shift, peekOnShiftClick: true).trail == " in a new tab and focus it")
-        #expect(LinkPreview.text(Self.link, modifiers: Self.command | Self.option, peekOnShiftClick: true,
-                                 littleWindowOnOptionCommandClick: true).trail == " in Little Arc")
+        #expect(LinkPreview.click(Self.link, modifiers: Self.command | Self.shift, peekOnShiftClick: true) == .newTab)
         // ⌥⇧ is a Shift-click to Chromium.
         #expect(LinkPreview.click(Self.link, modifiers: Self.option | Self.shift, peekOnShiftClick: true) == .peek)
-        // With Settings ▸ Links' Shift-click Peek off (or in incognito), Shift opens a new window.
-        #expect(LinkPreview.click(Self.link, modifiers: Self.shift, peekOnShiftClick: false) == .newWindow)
-        #expect(LinkPreview.text(Self.link, modifiers: Self.shift, peekOnShiftClick: false).trail == " in a new window")
+        // With Settings ▸ Links' Shift-click Peek off (or in incognito), Shift isn't a Peek: no hint.
+        #expect(LinkPreview.click(Self.link, modifiers: Self.shift, peekOnShiftClick: false) == nil)
+        #expect(LinkPreview.text(Self.link, modifiers: Self.shift, peekOnShiftClick: false).trail == "adblock-tester.com/ad-blockers")
         // ⌃-click is a right-click on a Mac.
         #expect(LinkPreview.click(Self.link, modifiers: Self.control, peekOnShiftClick: true) == nil)
         #expect(LinkPreview.click(Self.link, modifiers: Self.control | Self.command, peekOnShiftClick: true) == nil)
@@ -74,5 +71,60 @@ struct LinkPreviewTests {
         #expect(LinkPreview.click(Self.link, modifiers: Self.option, peekOnShiftClick: true, optionShiftOpensTab: true) == .splitView)
         #expect(LinkPreview.click(Self.link, modifiers: Self.option | Self.shift | Self.control, peekOnShiftClick: true, optionShiftOpensTab: true) == nil)
         #expect(LinkPreview.click("mailto:someone@example.com", modifiers: Self.option | Self.shift, peekOnShiftClick: true, optionShiftOpensTab: true) == nil)
+    }
+}
+
+/// Arc's link preview with ⇧⌘ and over a site's root, from giladgd's Arc screenshots (#1771): "Open https://fast.com in a
+/// new tab and focus it".
+struct LinkPreviewArcWordsTests {
+    static let command = KeyChord.Modifiers.command.rawValue
+    static let shift = KeyChord.Modifiers.shift.rawValue
+    static let option = KeyChord.Modifiers.option.rawValue
+
+    /// ⇧⌘-click opens the tab in front, and Arc says so; ⌘ alone stays "in a new tab".
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1771"))
+    func commandShiftSaysTheNewTabComesToTheFront() {
+        #expect(LinkPreview.text("https://fast.com/", modifiers: Self.command | Self.shift, peekOnShiftClick: true)
+                == .init(lead: "Open ", emphasis: "https://fast.com", trail: " in a new tab and focus it"))
+        #expect(LinkPreview.text("https://fast.com/", modifiers: Self.command, peekOnShiftClick: true).trail == " in a new tab")
+        // ⌥⇧ where "⌥⇧-click opens tab in group" takes it: a tab, as before.
+        #expect(LinkPreview.text("https://fast.com/a", modifiers: Self.option | Self.shift, peekOnShiftClick: true,
+                                 optionShiftOpensTab: true).trail == " in a new tab")
+    }
+
+    /// A link to a site's root reads without the slash Chromium adds ("https://fast.com"); a path keeps its address as
+    /// the page gave it.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1771"))
+    func aSitesRootReadsWithoutItsSlash() {
+        #expect(LinkPreview.text("https://fast.com/", modifiers: Self.command, peekOnShiftClick: true).emphasis == "https://fast.com")
+        #expect(LinkPreview.text("https://fast.com/a/", modifiers: Self.command, peekOnShiftClick: true).emphasis == "https://fast.com/a/")
+        #expect(LinkPreview.text("https://fast.com/?q=1", modifiers: Self.command, peekOnShiftClick: true).emphasis == "https://fast.com/?q=1")
+    }
+
+    /// ⌘⌥ opens a Little Window where Settings ▸ Links' switch takes the click (on by default, as Arc's), and the preview
+    /// says so, as Arc's "Open https://fast.com in Little Arc"; with the switch off it is Split View, as ⌥ alone is.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1771"))
+    func commandOptionSaysLittleWindowWhereTheSwitchTakesIt() {
+        #expect(LinkPreview.text("https://fast.com/", modifiers: Self.command | Self.option, peekOnShiftClick: true,
+                                 optionCommandOpensLittleWindow: true)
+                == .init(lead: "Open ", emphasis: "https://fast.com", trail: " in a Little Window"))
+        #expect(LinkPreview.text("https://fast.com/", modifiers: Self.command | Self.option, peekOnShiftClick: true).trail == " in Split View")
+        #expect(LinkPreview.text("https://fast.com/", modifiers: Self.option, peekOnShiftClick: true,
+                                 optionCommandOpensLittleWindow: true).trail == " in Split View")
+        #expect(LinkPreview.click("mailto:a@b.c", modifiers: Self.command | Self.option, peekOnShiftClick: true,
+                                  optionCommandOpensLittleWindow: true) == nil)
+    }
+
+    /// Arc's capsule is the space colour at HSL lightness 0.065, opaque (live Arc 1.177, 16 Dec 2026): a yellow
+    /// space came out (33, 26, 0), a colourless one #121212 as on the reporter's capture; Cra drew it black before.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1771"))
+    func theCapsuleIsTheSpaceColourDarkenedAsArcs() {
+        func bytes(_ c: RGB) -> [Int] { [c.r, c.g, c.b].map { Int(($0 * 255).rounded()) } }
+        let yellow = bytes(LinkPreview.fill(themeColor: "#F7D459"))
+        #expect(zip(yellow, [33, 26, 0]).allSatisfy { abs($0 - $1) <= 2 })
+        #expect(bytes(LinkPreview.fill(themeColor: nil)) == [18, 18, 18])
+        #expect(bytes(LinkPreview.fill(themeColor: "#808080")) == [18, 18, 18])
+        let blue = LinkPreview.fill(themeColor: "#2F6BFF")
+        #expect(blue.b > blue.r && blue.b > blue.g && max(blue.r, blue.g, blue.b) < 0.14)
     }
 }

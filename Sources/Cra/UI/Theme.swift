@@ -985,8 +985,13 @@ enum CraMetrics {
     /// (Discussions #637, TabSize) closes them up.
     static var rowHeight: CGFloat { SidebarDensitySetting.current.rowHeight }
     static var rowSpacing: CGFloat { SidebarDensitySetting.current.rowSpacing }
-    static let rowCorner: CGFloat = 12
-
+    static var rowCorner: CGFloat { SidebarDensitySetting.current.rowCorner }
+    /// A tab's fill, its hover regions and the rings round it: Arc 1.177's 12 pt continuous at 40 (TabSize.tabFillCorner).
+    static var tabFillCorner: CGFloat { SidebarDensitySetting.current.tabFillCorner }
+    /// Settings ▸ Design ▸ Sidebar ▸ Tab size ▸ Corners (Cra's own, not in Arc): Cra's own corners as a share of Arc's.
+    static var roundness: CornerRoundness { SidebarDensitySetting.current.roundness }
+    /// A favorite tile's continuous corner: Arc 1.177's 12 pt, times the roundness (TabSize.tileCorner).
+    static var tileCorner: CGFloat { SidebarDensitySetting.current.tileCorner }
     /// A tab, folder, split or New Tab row's title: Arc's 14 pt, Settings ▸ Tabs ▸ Text size makes it smaller.
     static var titleSize: CGFloat { SidebarDensitySetting.current.textSize }
     static let favicon: CGFloat = 16
@@ -1005,7 +1010,7 @@ enum CraMetrics {
     static let titleRowCenter: CGFloat = 24
     static let titleAreaHeight: CGFloat = 44
     static let commandBarWidth: CGFloat = 766
-    static let findBarSize = NSSize(width: 300, height: 32)
+    static let findBarSize = NSSize(width: FindBarLayout.size.width, height: FindBarLayout.size.height)
     /// Gap between the find bar and the page's top and trailing edges.
     static let findBarInset: CGFloat = 10
 }

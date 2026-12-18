@@ -288,7 +288,7 @@ extension MainWindowController {
         // Also over a page in full screen, where the sidebar is out of sight (#315).
         // Not while Capture is up over this window's page, whose selection runs to the edge (#1583).
         f.capturing = { [weak self] in
-            guard let self, let overlay = self.captureOverlay, overlay.isOpen else { return false }
+            guard let self, let overlay = self.pageCapture.overlay, overlay.isOpen else { return false }
             return overlay.parentWindow === self.window
         }
         f.sidebarHidden = { [weak self] in

@@ -35,10 +35,8 @@ final class CaptureOverlay {
 
     /// The easels a capture can go to, the latest edited first: the menu's rows after New Easel.
     /// The app sets it at launch (the overlay knows nothing of where easels are kept).
-    typealias PresentEditor = @MainActor (NSView, @escaping @MainActor (Data?) -> Void) -> Void
     static var showShortcutTip: ((NSWindow) -> Void)?
     static var libraryPreference: Binding<Bool>?
-    static var makeEditor: ((Data, CGSize) -> PresentEditor?)?
     static var easels: () -> [CaptureMenuLayout.Destination] = { [] }
 
     /// Set by cra://debug?captureMenu=: a test copy runs behind other windows, where its panel
@@ -70,7 +68,7 @@ final class CaptureOverlay {
         panel.onResignKey = { [weak self] in
             // Another window took the keys (the sidebar, another app): the mode ends, as in Arc.
             // Not while the editor is open: its Image tool's file picker takes them (#851).
-            guard let self, !self.closed, self.view.isSettled, self.view.editor == nil, !self.view.isEditing, !self.staysWithoutKeys else { return }
+            guard let self, !self.closed, self.view.isSettled, self.view.editor == nil, !self.staysWithoutKeys else { return }
             CraLog.note("capture: another window took the keys, the mode ends")
             self.finish(nil, nil)
         }
@@ -148,35 +146,16 @@ final class CapturePanel: NSPanel {
     }
 }
 
-/// Arc’s Capture catalog follows the appearance of the panel.
+/// Arc's colours for Capture (ARC_Capture.bundle's asset catalog, dark appearance where it has one).
 enum CaptureStyle {
-    private static func color(_ name: String, fallback: NSColor) -> NSColor {
-        guard let captureArtwork else { return fallback }
-        return NSColor(named: name, bundle: captureArtwork) ?? fallback
-    }
-
-    static let ring = color("ImageViewBackground", fallback: .windowBackgroundColor)
+    /// The ring around what is being captured (measured #161C2F).
+    static let ring = NSColor(srgbRed: 22 / 255, green: 28 / 255, blue: 47 / 255, alpha: 1)
     /// Greyscale (Rec. 601 luma) under a 25 % black veil: 243 → 181, 255 → 191 (measured).
     static let dim: CGFloat = 0.75
     /// Arc's OverlayBubbleText, which reads at ~78 % on the white card (measured 93,55,169 at its darkest).
     static let bubbleText = NSColor(srgbRed: 0.204, green: 0.021, blue: 0.58, alpha: 0.78)
     static let bubbleBlue = NSColor(srgbRed: 0, green: 0.278, blue: 1, alpha: 0.5)
     static let bubblePink = NSColor(srgbRed: 1, green: 0.6, blue: 0.6, alpha: 0.5)
-    static let menuFill = color("Background", fallback: .windowBackgroundColor)
-    static let menuText = color("TextColor", fallback: .labelColor)
-    static let menuField = color("TextFieldBackground", fallback: .quaternaryLabelColor)
-    static let menuPrompt = NSColor(name: nil) { appearance in
-        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        return (dark ? NSColor.white : .black).withAlphaComponent(dark ? 0.45 : 0.22)
-    }
-    static let menuHover = color("HoveredCellBackground", fallback: .unemphasizedSelectedContentBackgroundColor)
-    static let menuSelection = color("HoveredAndKeyboardSelectedBackground", fallback: .selectedContentBackgroundColor)
-    static let menuSelectedText = color("TextColorForSelectedCells", fallback: .white)
-    static let menuToggle = color("ToggleCellTextColor", fallback: .controlAccentColor)
-    static let menuIcon = NSColor(name: nil) { appearance in
-        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        return (dark ? NSColor.white : .black).withAlphaComponent(0.3)
-    }
 }
 
 /// The capture menu's colours for the Mac's appearance: white with black text in Light mode, Arc's dark navy in Dark
@@ -289,13 +268,12 @@ final class CaptureView: NSView {
     private var lifted = false
     private let bubble = CaptureBubble()
     private var actionsMenu: CaptureMenu?
-    /// The capture as the menu's rows take it: what was taken, or that with what the editor put on it (#851).
+    /// Keep the original and its annotation sheet together until this capture is dismissed.
     private var capturedImage: CGImage?
-    private var capturedPNG: Data?
     /// The edited capture, shown where the capture stays lit.
     private let editedLayer = CALayer()
-    private(set) var editor: (any CaptureEditing)?
-    var isEditing: Bool { actionsMenu?.editing == true }
+    private var retainedEditor: (any CaptureEditing)?
+    var editor: (any CaptureEditing)? { retainedEditor?.superview == nil ? nil : retainedEditor }
 
     // The lens: where it is, where it is going, and how much of it shows.
     private var lens: CGRect?
@@ -572,7 +550,7 @@ final class CaptureView: NSView {
     // MARK: Keys
 
     override func keyDown(with event: NSEvent) {
-        if isEditing { super.keyDown(with: event); return }
+        if editor != nil { super.keyDown(with: event); return }
         if let actionsMenu, actionsMenu.handleKey(event) { return }
         if event.keyCode == 53 { finish?(nil, nil); return }
         super.keyDown(with: event)
@@ -583,7 +561,7 @@ final class CaptureView: NSView {
     /// Any other shortcut (a new tab, another space) ends the mode before the menu bar runs it; the
     /// capture shortcut is left to the menu bar, which closes the mode itself.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if isEditing { return super.performKeyEquivalent(with: event) }
+        if editor != nil { return super.performKeyEquivalent(with: event) }
         // With a capture taken, ⌘C and ⌘S copy and save it.
         if case .captured = mode, let menu = actionsMenu,
            event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
@@ -676,7 +654,7 @@ final class CaptureView: NSView {
         snapLens(to: clear)
         let px = ContentCapture.pixelRect(for: rect, pageSize: bounds.size, imageSize: CGSize(width: shot.width, height: shot.height))
         guard let cropped = shot.cropping(to: px), let png = Self.png(cropped) else { finish?(nil, nil); return }
-        took(cropped, png: png)
+        took(cropped)
         CaptureSound.play()
         bubble.show(false)
         showMenu(png: png)
@@ -689,8 +667,8 @@ final class CaptureView: NSView {
     func lift(_ rect: CGRect) {
         let px = ContentCapture.pixelRect(for: rect, pageSize: bounds.size, imageSize: CGSize(width: shot.width, height: shot.height))
         guard let cropped = shot.cropping(to: px), let png = Self.png(cropped) else { finish?(nil, nil); return }
-        took(cropped, png: png)
-        let menu = makeMenu(png: png, size: rect.size)
+        took(cropped)
+        let menu = makeMenu(png: png)
         let layout = ContentCapture.liftedLayout(image: rect.size, menu: menu.intrinsicContentSize, in: bounds)
         mode = .captured(layout.image)
         takenRect = rect
@@ -717,9 +695,9 @@ final class CaptureView: NSView {
     }
 
     /// A new capture: nothing edited on it yet.
-    private func took(_ image: CGImage, png: Data) {
+    private func took(_ image: CGImage) {
+        retainedEditor = nil
         capturedImage = image
-        capturedPNG = png
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         editedLayer.isHidden = true
@@ -732,20 +710,19 @@ final class CaptureView: NSView {
     /// Arc's Edit row: the capture opens in Arc's image editor over the page; a click on the dark page around it
     /// brings the capture back, with what was drawn, and the menu stays to copy, save or send it.
     func openEditor() {
-        guard editor == nil, case .captured = mode, let image = capturedImage, let e = CaptureEditors.make(bounds, image) else { return }
+        guard editor == nil, case .captured = mode, let image = capturedImage, let e = retainedEditor ?? CaptureEditors.make(bounds, image) else { return }
+        retainedEditor = e
+        e.frame = bounds
         e.autoresizingMask = [.width, .height]
         e.onDone = { [weak self] edited in self?.edited(edited) }
         addSubview(e)
-        editor = e
         e.layoutSubtreeIfNeeded()
         e.focus()
     }
 
     private func edited(_ image: CGImage) {
-        editor = nil
-        guard image !== capturedImage, let png = Self.png(image) else { actionsMenu?.focus(); return }
-        capturedImage = image
-        capturedPNG = png
+        guard let png = Self.png(image) else { NSSound.beep(); actionsMenu?.focus(); return }
+        actionsMenu?.updateImage(png)
         if case .captured(let rect) = mode {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -768,7 +745,7 @@ final class CaptureView: NSView {
         return CGImageDestinationFinalize(dest) ? data as Data : nil
     }
 
-    private func makeMenu(png: Data, size: CGSize) -> CaptureMenu {
+    private func makeMenu(png: Data) -> CaptureMenu {
         // Only the easels that fit the page inside its margins (a Peek or a Little Window is short).
         let room = bounds.height - 2 * ContentCapture.menuMargin
         let menu = CaptureMenu(png: png, easels: CaptureOverlay.easels(), maxHeight: room,
@@ -779,20 +756,8 @@ final class CaptureView: NSView {
             if action == .retake {
                 self.finish?(.retake, nil)
             } else {
-                self.finish?(action, self.capturedPNG ?? bytes)
+                self.finish?(action, bytes)
             }
-        }
-        menu.editor = CaptureOverlay.makeEditor?(png, size)
-        menu.didEdit = { [weak self] data in
-            guard let self, let image = NSBitmapImageRep(data: data)?.cgImage,
-                  let frame = self.lifted ? self.lens : self.takenRect else { return }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            self.liftLayer.contents = image
-            // An element’s lens includes a 2 pt border around the actual crop.
-            self.liftLayer.frame = frame
-            self.liftLayer.isHidden = false
-            CATransaction.commit()
         }
         menu.onCancel = { [weak self] in self?.finish?(nil, nil) }
         return menu
@@ -808,7 +773,7 @@ final class CaptureView: NSView {
 
     private func showMenu(png: Data) {
         dropMenu()
-        let m = makeMenu(png: png, size: takenRect?.size ?? bounds.size)
+        let m = makeMenu(png: png)
         let lensFrame = ContentCapture.lensFrame(around: lens ?? .zero)
         m.frame = ContentCapture.menuFrame(size: m.intrinsicContentSize, besideLens: lensFrame, in: bounds)
         addSubview(m)
@@ -1068,9 +1033,6 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
 
     private let fileName: String
     private var png: Data
-    var editor: CaptureOverlay.PresentEditor?
-    var didEdit: ((Data) -> Void)?
-    private(set) var editing = false
     private let libraryPreference: Binding<Bool>?
     private var wantsSaved: Bool
     private var saved: URL?
@@ -1105,7 +1067,7 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
         sections = CaptureMenuLayout.sections(easels: easels, maxHeight: maxHeight)
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = CaptureStyle.menuFill.cgColor
+        layer?.backgroundColor = colors.fill.cgColor
         layer?.cornerRadius = Self.cornerRadius
         layer?.cornerCurve = .continuous
         shadow = {
@@ -1117,7 +1079,7 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
         }()
         let m = CaptureMenuLayout.self
         fieldBox.wantsLayer = true
-        fieldBox.layer?.backgroundColor = CaptureStyle.menuField.cgColor
+        fieldBox.layer?.backgroundColor = colors.field.cgColor
         fieldBox.layer?.cornerRadius = 7
         fieldBox.layer?.cornerCurve = .continuous
         fieldBox.frame = NSRect(x: m.fieldInset, y: m.fieldTop, width: m.width - 2 * m.fieldInset, height: m.fieldHeight)
@@ -1127,8 +1089,8 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = font
-        field.textColor = CaptureStyle.menuText
-        field.placeholderAttributedString = NSAttributedString(string: "Send To…", attributes: [.font: font, .foregroundColor: CaptureStyle.menuPrompt])
+        field.textColor = colors.text
+        field.placeholderAttributedString = NSAttributedString(string: "Send To…", attributes: [.font: font, .foregroundColor: colors.prompt])
         field.cell?.usesSingleLineMode = true
         field.cell?.lineBreakMode = .byTruncatingTail
         field.delegate = self
@@ -1148,15 +1110,6 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
     }
 
     override var isFlipped: Bool { true }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = CaptureStyle.menuFill.cgColor
-            fieldBox.layer?.backgroundColor = CaptureStyle.menuField.cgColor
-            for line in lines { line.layer?.backgroundColor = CaptureStyle.menuField.cgColor }
-        }
-    }
 
     private static func symbol(_ item: CaptureMenuLayout.Item) -> String {
         switch item {
@@ -1178,19 +1131,7 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
             libraryPreference?.wrappedValue = wantsSaved
             showLibraryChoice()
             updateLibraryCopy()
-        case .edit:
-            guard !editing, let editor, let host = superview else { return }
-            editing = true
-            editor(host) { [weak self] data in
-                guard let self else { return }
-                editing = false
-                focus()
-                guard let data else { return }
-                png = data
-                imageRevision += 1
-                didEdit?(data)
-                updateLibraryCopy()
-            }
+        case .edit: run(.edit)
         case .copy: run(.copy)
         case .save: run(.save)
         case .message: run(.message)
@@ -1198,6 +1139,13 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
         case .newEasel: run(.newEasel)
         case .easel(let id): run(.sendToEasel(id))
         }
+    }
+
+    /// Copy, Save, Send and the optional Library copy all use this version.
+    func updateImage(_ data: Data) {
+        png = data
+        imageRevision += 1
+        updateLibraryCopy()
     }
 
     private func showLibraryChoice() {
@@ -1251,7 +1199,7 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
             if si > 0 {
                 let line = NSView(frame: NSRect(x: 10, y: y + 4.25, width: m.width - 20, height: 0.5))
                 line.wantsLayer = true
-                line.layer?.backgroundColor = CaptureStyle.menuField.cgColor
+                line.layer?.backgroundColor = colors.divider.cgColor
                 addSubview(line)
                 lines.append(line)
                 y += m.sectionGap
@@ -1454,14 +1402,14 @@ final class CaptureMenuRow: NSView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             switch highlight {
             case .none: fill.backgroundColor = nil
-            case .hover: fill.backgroundColor = CaptureStyle.menuHover.cgColor
-            case .keyboard: fill.backgroundColor = CaptureStyle.menuSelection.cgColor
+            case .hover: fill.backgroundColor = NSColor.unemphasizedSelectedContentBackgroundColor.cgColor
+            case .keyboard: fill.backgroundColor = colors.hover.cgColor
             }
         }
         CATransaction.commit()
-        let activeInk = highlight == .keyboard ? CaptureStyle.menuSelectedText : (libraryChecked ? CaptureStyle.menuToggle : nil)
-        label.textColor = activeInk ?? CaptureStyle.menuText
-        icon.contentTintColor = activeInk ?? CaptureStyle.menuIcon
+        let activeInk = highlight == .keyboard ? colors.hoverText : (libraryChecked ? NSColor.controlAccentColor : nil)
+        label.textColor = activeInk ?? colors.text
+        icon.contentTintColor = activeInk ?? colors.icon
     }
 
     override func viewDidChangeEffectiveAppearance() {

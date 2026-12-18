@@ -15,9 +15,19 @@ final class SidebarControlGlass {
         return opacity.map { CGFloat($0) }
     }
 
+    /// Glass style ▸ Clear (ClearGlass) is on and drawable.
+    static func isClear(in settings: AppSettings) -> Bool {
+        settings.clearGlass(supported: isSupported, reduceTransparency: ReduceTransparency.shared.isOn)
+    }
+
+    /// The open tab row's glass: none under Clear glass, where the rows stay rows (Selected tab glow lights them).
+    static func rowOpacity(in settings: AppSettings) -> CGFloat? {
+        isClear(in: settings) ? nil : opacity(in: settings)
+    }
+
     private(set) var background: NSView?
 
-    func show(in host: NSView, opacity: CGFloat, dark: Bool, tint: NSColor? = nil) {
+    func show(in host: NSView, opacity: CGFloat, dark: Bool, tint: NSColor? = nil, cornerRadius: CGFloat? = nil) {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
             let glass: GlassBackground
@@ -26,7 +36,6 @@ final class SidebarControlGlass {
             } else {
                 glass = GlassBackground(frame: host.bounds)
                 glass.style = .clear
-                glass.cornerRadius = host.layer?.cornerRadius ?? 0
                 glass.autoresizingMask = [.width, .height]
                 glass.setAccessibilityElement(false)
                 glass.wantsLayer = true
@@ -36,7 +45,11 @@ final class SidebarControlGlass {
             }
             if glass.superview !== host {
                 host.addSubview(glass, positioned: .below, relativeTo: nil)
+                // A glass kept from another host, or from before this one was resized, comes back at its old size.
+                glass.frame = host.bounds
             }
+            let radius = cornerRadius ?? host.layer?.cornerRadius ?? 0
+            if glass.cornerRadius != radius { glass.cornerRadius = radius }
             if glass.alphaValue != opacity { glass.alphaValue = opacity }
             let appearance: NSAppearance.Name = dark ? .darkAqua : .aqua
             if glass.appearance?.name != appearance { glass.appearance = NSAppearance(named: appearance) }
@@ -46,7 +59,11 @@ final class SidebarControlGlass {
     }
 
     func fit(to frame: CGRect) {
-        if background?.frame != frame { background?.frame = frame }
+        guard let background, background.frame != frame else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        background.frame = frame
+        CATransaction.commit()
     }
 
     func remove() {

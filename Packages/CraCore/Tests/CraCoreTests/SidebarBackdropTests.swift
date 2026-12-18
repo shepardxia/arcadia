@@ -399,3 +399,31 @@ struct FloatingSidebarMaterialTests {
         }
     }
 }
+
+/// The opaque base under the floating sidebar's capture of the page.
+struct FloatingSidebarGroundBaseTests {
+    /// #1689: Arc's floating sidebar is faintly tinted by the page behind it. PR #1608's opaque base, kept under the
+    /// live capture for as long as the panel was out, hid that capture, so Cra's panel was flat grey over any page.
+    /// The base covers only the reveal, while the capture may not have drawn yet, and is gone once the panel is out.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1689"))
+    func theBaseCoversOnlyTheReveal() {
+        #expect(SidebarBackdrop.floatingGroundBase(live: true, settled: false) == 1)
+        #expect(SidebarBackdrop.floatingGroundBase(live: true, settled: true) == 0)
+        // The flat inactive look and a hidden ground draw no capture, so they have no base either way.
+        #expect(SidebarBackdrop.floatingGroundBase(live: false, settled: false) == 0)
+        #expect(SidebarBackdrop.floatingGroundBase(live: false, settled: true) == 0)
+        // It leaves within half a second of the slide ending, and doesn't snap.
+        #expect(SidebarBackdrop.floatingGroundBaseHold + SidebarBackdrop.floatingGroundBaseFade <= 0.5)
+        #expect(SidebarBackdrop.floatingGroundBaseFade > 0)
+    }
+
+    /// Arc's floating sidebar slides in already tinted by the page; Cra's base stayed for the whole slide and half a second
+    /// after, a flat grey panel that took the tint late (#1689, the reporter's video of 1.0.1). It now covers only the
+    /// capture's first frames: past the spring's 0.025 s start and a frame more, gone before the panel lands (~0.115 s).
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1689"))
+    func theBaseIsGoneWhileThePanelStillSlides() {
+        #expect(SidebarBackdrop.floatingGroundBaseHold >= 0.04)
+        #expect(SidebarBackdrop.floatingGroundBaseHold + SidebarBackdrop.floatingGroundBaseFade <= 0.12)
+        #expect(SidebarBackdrop.floatingGroundBaseFade > 0)
+    }
+}

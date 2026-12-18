@@ -70,6 +70,7 @@ extension MainWindowController {
         // then ⌘T or ⌘L): the panel goes.
         if !commandBarOnHome, homePage.searching { homePage.endSearch() }
         if commandBarOnHome, commandPanel?.isVisible == true { orderOutCommandPanel() }
+        if commandBarOnHome { homeSearchWaits = false }
         commandBar.developer = commandBarOverDeveloperBar ? devBar.map {
             CommandBarDeveloperInput(glyphCenterX: $0.glyphCenterX - $0.bar.minX, textX: $0.textX - $0.bar.minX, glyph: $0.glyph,
                                      glyphTint: $0.tint, topRadius: $0.cardRadius, inputHeight: $0.bar.height, font: $0.font)
@@ -94,6 +95,7 @@ extension MainWindowController {
             if !HitchMonitor.background { NSApp.activate(ignoringOtherApps: true) }
             // ⌘T on the home page is a new tab's page: it plays in again, as one opened fresh does.
             if mode == .newTab, !homeSearchFromPage, group == nil { homePage.appear(first: true) }
+            takeKeysFromFloatingSidebar()
             homePage.beginSearch(commandBar)
             return
         }

@@ -206,8 +206,10 @@ enum EaselFiles {
     }
 
     /// File ▸ New Easel: an empty easel, on disk before its tab opens (a canvas writes none), so Library ▸ Easels lists it.
+    static var newEaselID: UUID?
     static func create() -> Easel {
         let easel = Easel()
+        newEaselID = easel.id
         store(easel.id).saveNow(easel)
         listChanged()
         return easel

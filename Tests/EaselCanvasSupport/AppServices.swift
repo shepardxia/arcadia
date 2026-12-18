@@ -8,6 +8,7 @@ final class JSONStore<T: Codable> {
 
 @MainActor
 enum EaselFiles {
+    static var newEaselID: UUID?
     static var deleted: Set<UUID> = []
     static let folder = FileManager.default.temporaryDirectory
     static func canvas(for id: UUID) -> EaselCanvasView? { nil }

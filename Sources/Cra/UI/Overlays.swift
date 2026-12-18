@@ -23,28 +23,45 @@ final class OverlayState {
     var findActiveMatch = 0
 }
 
-/// The link under the pointer, bottom left over the page, as Arc's link preview (#689): a black
-/// capsule with the address in dim 12 pt text, and while ⇧, ⌥ or ⌘ is held what a click will do
-/// ("Open <address> in Peek"), the address bright (LinkPreview). AppKit: it changes on every link
-/// the pointer crosses.
+/// The link under the pointer, bottom left over the page, as Arc's link preview (#689): a dark
+/// capsule in the space's colour (LinkPreview.fill, #1771) with the address in dim 12 pt text, and while ⇧, ⌥ or ⌘ is held what a click will do
+/// ("Open <address> in Peek"), the address bright (LinkPreview). It comes and goes as Chrome's status bubble does
+/// (LinkPreviewFade, #1811): up once the pointer rests on a link, kept up across short gaps between links, faded in and out.
 final class StatusBubbleView: NSView {
     /// Measured on the reporter's Arc screenshots (2x): 24 pt tall, 1 pt border at white 20 % on
-    /// black, 12 pt medium text 9 pt in from each end, dim text at 179/255 and the address white.
+    /// black, 12 pt medium text 10 pt in from each end, dim text at 175/255 and the address white.
     static let height: CGFloat = 24
-    static let padding: CGFloat = 9
-    private static let pageInset: CGFloat = 10
+    static let padding: CGFloat = 10
     static let font = NSFont.systemFont(ofSize: 12, weight: .medium)
-    static let dim = NSColor(srgbRed: 179.0 / 255, green: 179.0 / 255, blue: 179.0 / 255, alpha: 1)
+    /// Opaque: the capsule is opaque, and white at 69 % drew twice came out at 230.
+    static let dim = NSColor(srgbRed: 175.0 / 255, green: 175.0 / 255, blue: 175.0 / 255, alpha: 1)
     static let bright = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
 
     private let overlay: OverlayState
-    private let bubble = CALayer()
+    private let bubble = NSView()
     private let label = NSTextField.sidebarLabel(size: 12, weight: .medium)
-    /// Settings ▸ Links' Shift-click Peek for this window's pages.
-    var littleWindowOnOptionCommandClick: () -> Bool = { false }
+    /// Settings ▸ Links' Shift-click Peek for this window's pages; false in incognito (no Peek).
     var peekOnShiftClick: () -> Bool = { true }
     /// Settings ▸ Links ▸ "⌥⇧-click opens tab in group" takes a ⌥⇧-click in the page shown.
     var optionShiftOpensTab: () -> Bool = { false }
+    /// Whether a ⌘⌥-click here opens a Little Window (Settings ▸ Links, LittleWindowTrigger), which the preview then names (#1771).
+    var optionCommandOpensLittleWindow: () -> Bool = { false }
+    /// The focused space's colour (its accent or first colour), which the capsule is a dark shade of (#1771).
+    var themeColor: () -> String? = { nil }
+    /// Where the link is, so the words follow what a click does there (#1771): a Peek's or a Little Window's preview names
+    /// other clicks than a tab's.
+    var surface: () -> LinkPreview.Surface = { .tab }
+    /// The window shows the preview's strip while it is on screen and takes it away once it has gone (#1811).
+    var onScreenChanged: (Bool) -> Void = { _ in }
+    private var fill = LinkPreview.fill(themeColor: nil)
+    /// When it comes and goes (#1811), and the address it shows: the last link's, kept while it waits to go and fades out.
+    private var fade = LinkPreviewFade()
+    private var shownStatus = ""
+    /// What the window was last told: `fade` has already moved on when `run` gets its step.
+    private var reportedOnScreen = false
+    private var pendingWait: DispatchWorkItem?
+    /// A fade's end counts only if no other fade or hide came after it.
+    private var fadeGeneration = 0
     private var modifiers: NSEvent.ModifierFlags = []
     private var flagsMonitor: Any?
     private(set) var text = LinkPreview.Text(lead: "", emphasis: "", trail: "")
@@ -52,20 +69,16 @@ final class StatusBubbleView: NSView {
     init(overlay: OverlayState) {
         self.overlay = overlay
         super.init(frame: .zero)
-        wantsLayer = true
-        alphaValue = 0
-        bubble.backgroundColor = NSColor.black.cgColor
-        bubble.cornerRadius = Self.height / 2
-        bubble.cornerCurve = .circular
-        bubble.shadowColor = NSColor.black.cgColor
-        bubble.shadowOpacity = 0.14
-        bubble.shadowRadius = 6
-        bubble.shadowOffset = .zero
-        bubble.borderWidth = 1
-        bubble.borderColor = NSColor(white: 1, alpha: 0.2).cgColor
+        bubble.wantsLayer = true
+        bubble.layer?.backgroundColor = NSColor(srgbRed: fill.r, green: fill.g, blue: fill.b, alpha: 1).cgColor
+        bubble.layer?.cornerRadius = Self.height / 2
+        bubble.layer?.cornerCurve = .continuous
+        bubble.layer?.borderWidth = 1
+        bubble.layer?.borderColor = NSColor(white: 1, alpha: 0.2).cgColor
         label.lineBreakMode = .byTruncatingMiddle
-        layer?.addSublayer(bubble)
+        addSubview(bubble)
         addSubview(label)
+        alphaValue = 0
         observe()
     }
 
@@ -73,6 +86,7 @@ final class StatusBubbleView: NSView {
 
     deinit {
         if let flagsMonitor { NSEvent.removeMonitor(flagsMonitor) }
+        pendingWait?.cancel()
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -93,15 +107,70 @@ final class StatusBubbleView: NSView {
             NSEvent.removeMonitor(monitor)
             flagsMonitor = nil
         }
-        render()
+        let now = ProcessInfo.processInfo.systemUptime
+        if status.isEmpty {
+            run(fade.hide(at: now))
+        } else {
+            shownStatus = status
+            render()
+            run(fade.show(at: now))
+        }
+    }
+
+    /// Does what LinkPreviewFade answers, and tells the window when the preview comes on screen and when it has gone.
+    private func run(_ step: LinkPreviewFade.Step) {
+        // On screen from the fade in's start: the window shows the strip before the fade runs in it.
+        if fade.isOnScreen, !reportedOnScreen {
+            reportedOnScreen = true
+            appeared += 1
+            onScreenChanged(true)
+        }
+        switch step {
+        case .nothing:
+            break
+        case .wait(let seconds):
+            pendingWait?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.run(self.fade.waitEnded(at: ProcessInfo.processInfo.systemUptime))
+            }
+            pendingWait = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+        case .cancelWait:
+            pendingWait?.cancel()
+            pendingWait = nil
+        case .fade(let to, let over):
+            pendingWait?.cancel()
+            pendingWait = nil
+            fadeGeneration += 1
+            let generation = fadeGeneration
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = over
+                ctx.timingFunction = CAMediaTimingFunction(name: .linear)
+                animator().alphaValue = CGFloat(to)
+            }, completionHandler: { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, generation == self.fadeGeneration else { return }
+                    self.run(self.fade.fadeEnded())
+                }
+            })
+        case .hide:
+            pendingWait?.cancel()
+            pendingWait = nil
+            fadeGeneration += 1
+            alphaValue = 0
+        }
+        if !fade.isOnScreen, reportedOnScreen {
+            reportedOnScreen = false
+            hid += 1
+            onScreenChanged(false)
+        }
     }
 
     private func render() {
-        let status = overlay.status
-        text = LinkPreview.text(status, modifiers: modifiers.rawValue, peekOnShiftClick: peekOnShiftClick(),
-                                littleWindowOnOptionCommandClick: littleWindowOnOptionCommandClick())
-        setVisible(!status.isEmpty)
-        guard !status.isEmpty else { return } // Keep the last label on screen during fade-out.
+        let status = shownStatus
+        text = LinkPreview.text(status, modifiers: modifiers.rawValue, surface: surface(), peekOnShiftClick: peekOnShiftClick(),
+                                optionShiftOpensTab: optionShiftOpensTab(), optionCommandOpensLittleWindow: optionCommandOpensLittleWindow())
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingMiddle
         let shown = NSMutableAttributedString()
@@ -109,64 +178,52 @@ final class StatusBubbleView: NSView {
             shown.append(NSAttributedString(string: part, attributes: [.font: Self.font, .foregroundColor: color, .paragraphStyle: paragraph]))
         }
         label.attributedStringValue = shown
+        if !status.isEmpty {
+            fill = LinkPreview.fill(themeColor: themeColor())
+            bubble.layer?.backgroundColor = NSColor(srgbRed: fill.r, green: fill.g, blue: fill.b, alpha: 1).cgColor
+        }
         needsLayout = true
-    }
-
-    private func setVisible(_ visible: Bool) {
-        let target: CGFloat = visible ? 1 : 0
-        guard alphaValue != target else { return }
-        label.setAccessibilityElement(visible)
-        let opacity = layer?.presentation()?.opacity ?? Float(alphaValue)
-        // The label and capsule fade as one. Resuming from the on-screen opacity also
-        // handles the pointer crossing a second link while the first is fading out.
-        alphaValue = target
-        guard let layer else { return }
-        layer.removeAnimation(forKey: "linkVisibility")
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = opacity
-        fade.toValue = target
-        fade.duration = 0.25
-        fade.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0, 0.25, 1)
-        layer.add(fade, forKey: "linkVisibility")
     }
 
     override func layout() {
         super.layout()
         let s = label.attributedStringValue.size()
-        let w = min(ceil(s.width) + 2 * Self.padding, max(0, bounds.width - 2 * Self.pageInset))
+        let w = min(ceil(s.width) + 2 * Self.padding, max(0, bounds.width - 12))
         let h = Self.height
-        let inset = Self.pageInset
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        bubble.frame = NSRect(x: inset, y: inset, width: w, height: h)
-        bubble.shadowPath = CGPath(roundedRect: bubble.bounds, cornerWidth: h / 2, cornerHeight: h / 2, transform: nil)
-        CATransaction.commit()
+        bubble.frame = NSRect(x: 6, y: 6, width: w, height: h)
         let th = ceil(s.height)
-        label.frame = NSRect(x: inset + Self.padding - SidebarText.inset, y: inset + (h - th) / 2,
+        label.frame = NSRect(x: 6 + Self.padding - SidebarText.inset, y: 6 + (h - th) / 2,
                              width: max(0, w - 2 * Self.padding) + 2 * SidebarText.inset, height: th)
+    }
+
+    /// For scenarios (#1811): how often the preview came on screen and went since `resetCounts`.
+    private var appeared = 0, hid = 0
+    func resetCounts() { appeared = 0; hid = 0 }
+    func sweepReadout(_ label: String) -> String {
+        "Cra link preview sweep \(label): appeared=\(appeared) hid=\(hid) shown=\(fade.isOnScreen ? "yes" : "no")"
     }
 
     /// For scenarios (#689): what the preview shows, its parts and its capsule.
     func readout(_ label: String) -> String {
-        let shown = !overlay.status.isEmpty
+        let shown = fade.isOnScreen && !shownStatus.isEmpty
         return "Cra link preview \(label): shown=\(shown ? "yes" : "no") text=\(text.string) bright=\(text.emphasis.isEmpty ? "-" : text.emphasis)"
-            + " height=\(Int(bubble.frame.height)) radius=\(Int(bubble.cornerRadius)) fill=\(bubble.backgroundColor == NSColor.black.cgColor ? "black" : "other")"
+            + " height=\(Int(bubble.frame.height)) radius=\(Int(bubble.layer?.cornerRadius ?? 0)) fill=\(String(format: "#%02X%02X%02X", Int((fill.r * 255).rounded()), Int((fill.g * 255).rounded()), Int((fill.b * 255).rounded())))"
     }
 }
 
-/// Find in page, top trailing over the page: glyph, field, "2/7", previous, next, close.
+/// Find in page, top trailing over the page, as Arc's (FindBarLayout, #1812): glyph, field, then "2/7" with ↑ ↓ while
+/// the page has matches or red "NOT FOUND" while it has none, and the ✕. No border; a shadow under the card.
 final class FindBarView: NSView, NSTextFieldDelegate {
     private let overlay: OverlayState
     private let onFind: (String, Bool) -> Void   // query, forward
     private let onClose: () -> Void
-    // Arc's BaseAssets PopoverBackground and FindInPageError, sampled in sRGB.
-    private static let errorInk = NSColor(srgbRed: 0.8584, green: 0.0994, blue: 0.1613, alpha: 1)
-    private let card = NSView()
+    private let card = MaterialCardView(radius: 10, border: false)
     private let glyph = NSImageView()
     private let field = NSTextField()
-    private let count = NSTextField.sidebarLabel(size: 11)
-    /// ▲, ▼, ✕.
+    private let count = NSTextField.sidebarLabel(size: 12)
+    private let notFound = NSTextField.sidebarLabel(size: 10)
+    private var trailing = FindBarLayout.Trailing.nothing
+    /// ↑, ↓, ✕.
     private var buttons: [FindBarButton] = []
     private var lastFocusToken = 0
     private var wasVisible = false
@@ -176,11 +233,14 @@ final class FindBarView: NSView, NSTextFieldDelegate {
         self.onFind = onFind
         self.onClose = onClose
         super.init(frame: .zero)
-        card.wantsLayer = true
-        card.layer?.cornerRadius = 5
+        // Arc's card has no border and casts a soft shadow onto the page (the panel's own shadow where it has one).
+        wantsLayer = true
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = 0.25
+        layer?.shadowRadius = 6
+        layer?.shadowOffset = CGSize(width: 0, height: -2)
         addSubview(card)
-        updateCardColor()
-        glyph.image = IcoMoonSymbols.findSearch
+        glyph.image = SidebarSymbols.addressImage("magnifyingglass", size: 13)
         glyph.contentTintColor = .secondaryLabelColor
         glyph.imageScaling = .scaleNone
         addSubview(glyph)
@@ -188,45 +248,30 @@ final class FindBarView: NSView, NSTextFieldDelegate {
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = .systemFont(ofSize: 13)
-        field.placeholderString = "Find in page..."
-        field.setAccessibilityLabel("Find in page")
+        field.placeholderString = FindBarLayout.placeholder
         field.usesSingleLineMode = true
         field.cell?.isScrollable = true
         field.delegate = self
         addSubview(field)
-        count.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        count.textColor = .secondaryLabelColor
+        // Arc's "1/27": bright, semibold, 12 pt; its "NOT FOUND": red capitals, 10 pt, spaced a little.
+        count.font = .systemFont(ofSize: 12, weight: .semibold)
+        count.textColor = .labelColor
         addSubview(count)
-        let controls: [(String, String, () -> Void)] = [
-            ("chevron.up", "Previous match", { [weak self] in self?.step(forward: false) }),
-            ("chevron.down", "Next match", { [weak self] in self?.step(forward: true) }),
-            ("xmark", "Close", { [weak self] in self?.onClose() })
-        ]
-        for (symbol, label, action) in controls {
-            let button = FindBarButton(symbol: symbol, label: label, weight: .semibold, onPress: action)
-            buttons.append(button)
-            addSubview(button)
+        notFound.attributedStringValue = NSAttributedString(string: FindBarLayout.notFound, attributes: [
+            .font: NSFont.systemFont(ofSize: 10, weight: .medium), .kern: 0.6, .foregroundColor: Self.notFoundColor])
+        addSubview(notFound)
+        // Arc's ✕ is a 10 pt cross with a semibold stroke (Arc 1.176.1); its ↑ ↓ arrows are 12 pt tall, medium.
+        for (symbol, label, weight, run) in [("arrow.up", "Previous", NSFont.Weight.medium, { [weak self] in self.map { $0.onFind($0.overlay.findQuery, false) } }),
+                                             ("arrow.down", "Next", .medium, { [weak self] in self.map { $0.onFind($0.overlay.findQuery, true) } }),
+                                             ("xmark", "Close", .semibold, { [weak self] in self?.onClose() })] as [(String, String, NSFont.Weight, () -> Void)] {
+            let b = FindBarButton(symbol: symbol, label: label, weight: weight, onPress: run)
+            buttons.append(b)
+            addSubview(b)
         }
         observe()
     }
 
     required init?(coder: NSCoder) { fatalError() }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateCardColor()
-    }
-
-    private func updateCardColor() {
-        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        card.layer?.backgroundColor = (dark
-            ? NSColor(srgbRed: 0.0745, green: 0.1110, blue: 0.1942, alpha: 1)
-            : NSColor(srgbRed: 0.9791, green: 0.9842, blue: 1, alpha: 1)).cgColor
-    }
-
-    private func step(forward: Bool) {
-        onFind(overlay.findQuery, forward)
-    }
 
     private func observe() {
         let (visible, query, matches, active, token) = withObservationTracking {
@@ -236,15 +281,11 @@ final class FindBarView: NSView, NSTextFieldDelegate {
         }
         for v in subviews { v.isHidden = !visible }
         if field.stringValue != query { field.stringValue = query }
-        for button in buttons.dropLast() { button.isHidden = !visible || query.isEmpty || (matches ?? 0) == 0 }
-        if let matches, !query.isEmpty {
-            count.stringValue = matches == 0 ? "NOT FOUND" : "\(active)/\(matches)"
-            count.textColor = matches == 0 ? Self.errorInk : .secondaryLabelColor
-            count.isHidden = !visible
-        } else {
-            count.stringValue = ""
-            count.isHidden = true
-        }
+        trailing = FindBarLayout.trailing(query: query, matches: matches, active: active)
+        if case .matches(let text) = trailing { count.stringValue = text } else { count.stringValue = "" }
+        count.isHidden = !visible || count.stringValue.isEmpty
+        notFound.isHidden = !visible || trailing != .notFound
+        for b in buttons.dropLast() { b.isHidden = !visible || !trailing.showsArrows }
         // Ask on Page's card stands in for the bar while its setting is on: its field takes the keys.
         if visible, !isHidden, !wasVisible || token != lastFocusToken { window?.makeFirstResponder(field) }
         wasVisible = visible
@@ -269,6 +310,11 @@ final class FindBarView: NSView, NSTextFieldDelegate {
         case #selector(NSResponder.cancelOperation(_:)):
             onClose()
             return true
+        // ↑ and ↓ step through the matches as the arrows do; the caret stays where it is (Arc, #1812).
+        case #selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:)):
+            guard let forward = FindBarLayout.step(for: selector == #selector(NSResponder.moveUp(_:)) ? .up : .down) else { return false }
+            if trailing.showsArrows { onFind(overlay.findQuery, forward) }
+            return true
         default:
             return false
         }
@@ -277,26 +323,55 @@ final class FindBarView: NSView, NSTextFieldDelegate {
     override func layout() {
         super.layout()
         card.frame = bounds
+        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: 10, cornerHeight: 10, transform: nil)
+        if window is FindBarPanel { window?.invalidateShadow() }
         let h = bounds.height
-        var x = bounds.width - 3
-        for button in buttons.reversed() where !button.isHidden {
-            x -= 26
-            button.frame = NSRect(x: x, y: (h - 26) / 2, width: 26, height: 26)
+        // padding 10, glyph, 6, field (flexible), then "1/27" ↑ ↓ or "NOT FOUND", then the ✕ in Arc's 26 pt squares
+        // (FindBarLayout).
+        let squares = FindBarLayout.buttonFrames(in: bounds.size, arrows: trailing.showsArrows)
+        buttons[2].frame = squares.close
+        if let down = squares.down, let up = squares.up { buttons[1].frame = down; buttons[0].frame = up }
+        var x = (squares.up ?? squares.close).minX
+        let textEnd = FindBarLayout.textTrailingEdge(in: bounds.size, arrows: trailing.showsArrows)
+        for label in [count, notFound] where !label.isHidden {
+            let w = ceil(label.attributedStringValue.size().width), lh = ceil(label.intrinsicContentSize.height)
+            label.frame = NSRect(x: textEnd - w - SidebarText.inset, y: ((h - lh) / 2).rounded(), width: w + 2 * SidebarText.inset, height: lh)
+            x = textEnd - w - 8
         }
-        x -= 4
-        if !count.isHidden {
-            let w = ceil(count.attributedStringValue.size().width)
-            count.frame = NSRect(x: x - w - SidebarText.inset, y: (h - 14) / 2, width: w + 2 * SidebarText.inset, height: 14)
-            x -= w + 6
-        }
-        glyph.frame = NSRect(x: 3, y: (h - 26) / 2, width: 26, height: 26)
-        let fx: CGFloat = 32
+        let gw = glyph.image?.size.width ?? 14
+        glyph.frame = NSRect(x: 10, y: 0, width: gw, height: h)
+        let fx = 10 + gw + 6
         let fh = ceil(field.intrinsicContentSize.height)
         field.frame = NSRect(x: fx - SidebarText.inset, y: (h - fh) / 2, width: max(0, x - fx + 2 * SidebarText.inset), height: fh)
     }
 }
 
 extension FindBarView {
+    static var notFoundColor: NSColor {
+        NSColor(name: nil) { appearance in
+            guard appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua else { return .systemRed }
+            let c = FindBarLayout.notFoundRed
+            return NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1)
+        }
+    }
+
+    /// For `cra://debug?findBarParts=`: what the bar shows after its field, its arrows' squares, the empty field's
+    /// text, the card's border and shadow, and where the field's caret is.
+    var partsReadout: String {
+        let shown: String
+        switch trailing {
+        case .nothing: shown = "nothing"
+        case .notFound: shown = notFound.isHidden ? "hidden" : "notFound"
+        case .matches(let text): shown = count.isHidden ? "hidden" : "count=\(text)"
+        }
+        let arrows = buttons.dropLast().allSatisfy { !$0.isHidden }
+            ? "arrows=" + buttons.dropLast().map { "\(Int($0.frame.midX))" }.joined(separator: ",") : "arrows=none"
+        let editor = window?.firstResponder as? NSTextView
+        let caret = editor.map { "\($0.selectedRange().location)+\($0.selectedRange().length)" } ?? "-"
+        return "\(shown) \(arrows) close=\(Int(buttons[2].frame.midX)) placeholder=\(field.placeholderString ?? "") "
+            + "border=\(Int(card.layer?.borderWidth ?? 0)) shadow=\(layer?.shadowOpacity ?? 0 > 0 ? 1 : 0) caret=\(caret)"
+    }
+
     /// For `cra://debug?findBar=`: the ✕'s square and whether its hover fill shows.
     var closeReadout: String {
         guard let close = buttons.last else { return "close=none" }
@@ -402,6 +477,7 @@ final class FindBarPanel: NSPanel {
                    styleMask: [.borderless], backing: .buffered, defer: false)
         isOpaque = false
         backgroundColor = .clear
+        // The bar's shadow (#1812): the window server's, from the card's rounded shape.
         hasShadow = true
         isMovable = false
         hidesOnDeactivate = false

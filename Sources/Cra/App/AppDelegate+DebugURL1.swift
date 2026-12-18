@@ -479,9 +479,21 @@ extension AppDelegate {
         }
         if let st = dict["status"] { main.browserManager(statusMessage: st, tabID: nil); return true }
         // linkPreview=<label>: what the link preview over the page shows (#689). linkPreviewKeys=<modifier
-        // bits>: keys pressed or let go, as a flagsChanged event through the app's event queue.
-        if let label = dict["linkPreview"] { CraLog.note(main.statusBubble?.readout(label) ?? "Cra link preview \(label): none"); return true }
-        if let bits = dict["linkPreviewKeys"].flatMap(UInt.init), let w = main.window {
+        // bits>: keys pressed or let go, as a flagsChanged event through the app's event queue. With target=little, the
+        // newest Little Window's or Peek's preview and window (#1771). linkPreviewPlace=<label>: which pane's page the
+        // preview sits on (#1771); with target=little, whether it sits at that window's page's bottom left.
+        let little = dict["target"] == "little"
+        if let label = dict["linkPreview"] {
+            let preview = little ? littleWindows.last?.linkPreview.view : main.statusBubble
+            CraLog.note(preview?.readout(label) ?? "Cra link preview \(label): none")
+            return true
+        }
+        if let label = dict["linkPreviewPlace"] {
+            CraLog.note(little ? littleWindows.last?.linkPreview.placeReadout(label) ?? "Cra link preview place \(label): none"
+                               : main.linkPreviewPlaceReadout(label))
+            return true
+        }
+        if let bits = dict["linkPreviewKeys"].flatMap(UInt.init), let w = little ? littleWindows.last?.window : main.window {
             TestGesture.flags(NSEvent.ModifierFlags(rawValue: bits), in: w)
             return true
         }
@@ -1041,6 +1053,87 @@ extension AppDelegate {
             main.debugZapShelf(hover: dict["zapHover"].flatMap(Int.init), unzap: dict["zapUnzap"].flatMap(Int.init), press: dict["zapPress"])
             return true
         }
+        // homePageCaret=<label>: the colour the page search's caret draws in ("system" for macOS's own).
+        if let label = dict["homePageCaret"] { CraLog.note("home page caret \(label): \(main.debugHomeCaret)"); return true }
+        // homePageBackground=<label>: the space's home page background (#1684), saved and drawn. homePageBackgroundFile=<path>:
+        // Background ▸ Choose a Picture… with that file picked (Background ▸ <name> through homePageMenu=Background/<name>).
+        if let label = dict["homePageBackground"] { CraLog.note("home page background \(label): \(main.debugHomeBackground)"); return true }
+        if let path = dict["homePageBackgroundFile"] {
+            let ok = main.useHomeBackgroundPicture(URL(fileURLWithPath: path))
+            CraLog.note("home page background file: \(ok ? "copied" : "not a picture")")
+            return true
+        }
+        // findBarParts=<label>: what the bar shows after its field (nothing, notFound, count=1/27), its arrows' centres,
+        // the ✕'s, the empty field's text, border, shadow and the field's caret (location+length).
+        if let label = dict["findBarParts"] { CraLog.note(debugWindow(dict).debugFindBarParts(label)); return true }
+        // chromiumDialogBubble=1: one of Chromium's windows shown as a dialog, then as a toolbar bubble, then moved
+        // (crash-chromium-dialog-bubble-ping-pong): "Chromium dialog bubble: depth=<n> framed=<0|1> bubble=<0|1>".
+        if dict["chromiumDialogBubble"] == "1" {
+            ChromiumDialogs.debugDialogTurnsBubble { CraLog.note($0) }
+            return true
+        }
+        if let label = dict["fadedFavorites"] { CraLog.note(main.fadedFavoritesReadout(label)); return true }
+        // containerSpaces=<label>: each space in order, its profile, whether it offers containers and how many of its tabs are
+        // in one (Discussion #1749: a space uses a profile or containers, never both).
+        if let label = dict["containerSpaces"] {
+            let rows = store.orderedSpaces.map { s in
+                "\(s.title) profile=\(store.profileName(s.profileID)) offers=\(store.offersContainers(space: s.id) ? 1 : 0) "
+                    + "containerTabs=\(store.containerTabs(inSpace: s.id).count)"
+            }
+            CraLog.note("container spaces \(label): \(rows.joined(separator: " | "))")
+            return true
+        }
+        // spaceProfile=<profile name, made when there is none, or Default>[&space=<title>]: the window's space (or that one)
+        // moves to the profile, as its menu's profile picker does.
+        if let name = dict["spaceProfile"] {
+            let sid = dict["space"].flatMap { t in store.orderedSpaces.first { $0.title == t }?.id } ?? main.focusedSpaceID
+            let profile = name == "Default" ? nil : (store.profiles.first { $0.name == name } ?? store.createProfile(name: name)).id
+            store.setProfile(profile, forSpace: sid)
+            CraLog.note("space profile \(store.space(sid)?.title ?? "?"): \(store.profileName(store.space(sid)?.profileID))")
+            return true
+        }
+        // spaceContainer=<container name>|none|?[&space=<title>]: the window's space (or that one) gets that default container,
+        // as its menu's Default Container ▸ does, then "space container <title>: <name>|none" (Discussion #1749).
+        if let name = dict["spaceContainer"] {
+            let sid = dict["space"].flatMap { t in store.orderedSpaces.first { $0.title == t }?.id } ?? main.focusedSpaceID
+            if name != "?" { store.setDefaultContainer(store.tabContainers.first { $0.name == name }?.id, forSpace: sid) }
+            let s = store.space(sid)
+            let current = SpaceContainerRule.defaultContainer(s?.defaultContainerID, spaceProfile: s?.profileID,
+                                                             incognito: store.isIncognito(space: sid), in: store.tabContainers)
+            CraLog.note("space container \(s?.title ?? "?"): \(store.container(current)?.name ?? "none")")
+            return true
+        }
+        // pageHostEdges=<label> (#1711): where the engine's never-seen page windows ride on Cra's windows, and whether
+        // they leave those windows' resize edges free (PageHostWindows.edgesReadout).
+        if let label = dict["pageHostEdges"] { CraLog.note(PageHostWindows.edgesReadout(label)); return true }
+        // statusSweep=<label>&links=<n>&step=<ms> (#1811): the pointer crossing n links one step apart, off each half a step
+        // before the next, the last one left under it; 600 ms after, "Cra link preview sweep <label>: appeared=<n> hid=<n>
+        // shown=yes|no", how often the preview came on screen and went during the sweep and whether it shows now.
+        if let label = dict["statusSweep"] {
+            let links = dict["links"].flatMap(Int.init) ?? 6, step = Double(dict["step"].flatMap(Int.init) ?? 40) / 1000
+            let target = main!
+            target.statusBubble?.resetCounts()
+            for i in 0..<links {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * step) {
+                    target.browserManager(statusMessage: "https://example.com/sweep/\(i + 1)", tabID: nil)
+                }
+                guard i < links - 1 else { continue }
+                DispatchQueue.main.asyncAfter(deadline: .now() + (Double(i) + 0.5) * step) {
+                    target.browserManager(statusMessage: "", tabID: nil)
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(links) * step + 0.6) {
+                CraLog.note(target.statusBubble?.sweepReadout(label) ?? "Cra link preview sweep \(label): none")
+            }
+            return true
+        }
+        // fadeUnloadedFavorites=on|off: Settings ▸ Tabs & Links ▸ "Fade tabs that aren’t loaded" ▸ Favorites ticked (#1715).
+        if let v = dict["fadeUnloadedFavorites"] { store.settings.fadeUnloadedFavorites = v == "on"; return true }
+        // glassStyle=tinted|clear, selectedTabGlow=off|soft|full: Settings ▸ Design ▸ Sidebar's Glass style and Selected tab glow.
+        if let v = dict["glassStyle"].flatMap(GlassStyle.init(rawValue:)) { store.settings.glassStyle = v; return true }
+        if let v = dict["selectedTabGlow"].flatMap(SelectedTabGlow.init(rawValue:)) { store.settings.selectedTabGlow = v; return true }
+        // cornerRoundness=<percent>: Settings ▸ Design ▸ Sidebar ▸ Tab size ▸ Corners (CornerRoundness), as the slider sets it.
+        if let v = dict["cornerRoundness"].flatMap(Double.init) { store.settings.cornerRoundness = CornerRoundness.clampedPercent(v); return true }
         return false
     }
 

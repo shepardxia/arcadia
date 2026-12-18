@@ -114,9 +114,34 @@ extension MainWindowController {
         }
     }
 
-    /// The status bubble's screen frame: its strip at the focused page's bottom left.
+    /// The status bubble's screen frame: its strip at the bottom left of `page`, the page of the link (`linkPreviewPage`).
     private func overlayPanelFrame(page: NSRect) -> NSRect {
         StatusBubbleStrip.frame(inPage: page)
+    }
+
+    /// The page the link preview sits on, window coordinates: the pane whose page reported the link, which in a split
+    /// need not be the focused one (#1771), else the focused pane's (`focusPage`).
+    private func linkPreviewPage(frames: [UUID: NSRect], focusPage: NSRect) -> NSRect {
+        guard let id = linkPreviewTabID, let body = frames[id] else { return focusPage }
+        return pageRect(forBody: body, tab: id)
+    }
+
+    /// The link preview's panel over the page of the link, as the pointer goes from one pane's link to another's (#1771).
+    func placeLinkPreviewPanel() {
+        guard let window, let panel = overlayPanel, let id = linkPreviewTabID, let body = lastPaneFrames[id] else { return }
+        let frame = overlayPanelFrame(page: window.convertToScreen(pageRect(forBody: body, tab: id)))
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
+    }
+
+    /// For `cra://debug?linkPreviewPlace=<label>`: which pane's page the link preview sits on, counted from the left, of
+    /// how many (#1771: in a split it sat on the focused pane, whichever pane had the link).
+    func linkPreviewPlaceReadout(_ label: String) -> String {
+        guard let bubble = statusBubble, let bw = bubble.window, let window else { return "Cra link preview place \(label): none" }
+        let corner = bw.convertToScreen(bubble.convert(bubble.bounds, to: nil)).origin
+        let pages = shell.paneCards.filter { $0.tabID != ShellView.noTabID }
+            .map { window.convertToScreen($0.webArea.convert($0.webArea.bounds, to: nil)) }.sorted { $0.minX < $1.minX }
+        let pane = pages.firstIndex { $0.insetBy(dx: -1, dy: -1).contains(corner) }
+        return "Cra link preview place \(label): pane=\(pane.map { String($0 + 1) } ?? "-") of \(pages.count)"
     }
 
     /// The find bar's screen frame: the top trailing corner of the focused page, of the part the
@@ -257,7 +282,7 @@ extension MainWindowController {
         // Arc's band reaches 60 pt from the card's top with its bar (#363): 28 pt under the toolbar.
         grabber.barHeight = { [weak card] in
             // A floating bar takes nothing from the page, so the band starts at the card's top.
-            card?.barInset ?? 0
+            (card?.barInset ?? 0) + (card?.headerBannerInset ?? 0)
         }
         grabber.fillsWindow = { [weak self] in self?.shell.fillsWindow ?? false }
         grabber.titleDoubleClick = { [weak window] in (window as? CraWindow)?.performTitleDoubleClickAction() }
@@ -486,7 +511,8 @@ extension MainWindowController {
         let pr: NSRect? = shell.devToolsFrontendDocked ? focusPage : nil
         if shell.frontendPageRect != pr { shell.frontendPageRect = pr }
         let focusOnScreen = window.convertToScreen(focusPage)
-        if let panel = overlayPanel, panel.frame != overlayPanelFrame(page: focusOnScreen) { panel.setFrame(overlayPanelFrame(page: focusOnScreen), display: true) }
+        let statusOnScreen = window.convertToScreen(linkPreviewPage(frames: frames, focusPage: focusPage))
+        if let panel = overlayPanel, panel.frame != overlayPanelFrame(page: statusOnScreen) { panel.setFrame(overlayPanelFrame(page: statusOnScreen), display: true) }
         syncRingPanel()
         if let find = findPanel, find.frame != findPanelFrame(page: focusOnScreen) { find.setFrame(findPanelFrame(page: focusOnScreen), display: true) }
     }
@@ -524,7 +550,8 @@ extension MainWindowController {
                 guard browsers.runtime(for: id)?.hostWindow != nil, let body = frames[id] else { continue }
                 dev.animator().setFrame(window.convertToScreen(body), display: true)
             }
-            overlayPanel?.animator().setFrame(overlayPanelFrame(page: window.convertToScreen(focusPage)), display: true)
+            overlayPanel?.animator().setFrame(overlayPanelFrame(page: window.convertToScreen(linkPreviewPage(frames: frames, focusPage: focusPage))),
+                                              display: true)
             findPanel?.animator().setFrame(findPanelFrame(page: window.convertToScreen(focusPage)), display: true)
         }
     }
@@ -574,7 +601,10 @@ extension MainWindowController {
               browsers.runtime(for: tab)?.hostWindow != nil || EmbeddedDevTools.applies(to: browsers.runtime(for: tab)?.browser),
               browsers.devToolsDockedState[tab] ?? true,
               let p = browsers.devToolsPlaceholders[tab] else { return body }
-        return p.pageRect(in: body)
+        let room = p.pageRect(in: body)
+        // Beside Arc's handle on the engine (#1762), as EmbeddedDevTools lays the page out.
+        guard EmbeddedDevTools.applies(to: browsers.runtime(for: tab)?.browser) else { return room }
+        return DevToolsHandle.split(room: room, frontend: body)?.page ?? room
     }
 
     /// For `cra://debug?windowState`: the visible page window's clip round, the window's own corner round, and
@@ -758,6 +788,18 @@ extension MainWindowController {
         return "faded rows \(label): \(shown)"
     }
 
+    /// `cra://debug?fadedFavorites=<label>`: each shown favorite by its page's address, with 1 where its icon is drawn faded
+    /// ("Fade tabs that aren’t loaded" ▸ Favorites, UnloadedTabFade, #1715), sorted.
+    func fadedFavoritesReadout(_ label: String) -> String {
+        window?.contentView?.layoutSubtreeIfNeeded()
+        let tiles = (window?.contentView.map { Self.views(FavoriteTileView.self, in: $0) } ?? []).filter { !$0.isHiddenOrHasHiddenAncestor }
+        let shown = tiles.compactMap { tile -> String? in
+            guard let url = store.item(tile.itemID)?.tab?.url else { return nil }
+            return "\(url) \(tile.drawsFaded ? 1 : 0)"
+        }.sorted().joined(separator: " | ")
+        return "faded favorites \(label): \(shown)"
+    }
+
     /// `cra://debug?rowCloses=<label>`: each shown tab row by its tab's address, with the button the pointer brings up at
     /// its end (TabRowView.closeReadout), sorted by address.
     func rowClosesReadout(_ label: String) -> String {
@@ -930,7 +972,7 @@ extension MainWindowController {
                 held.removeFromSuperview()
             }
             if let w {
-                EmbeddedDevTools.embed(w, in: card.webArea)
+                EmbeddedDevTools.embed(w, in: card.webArea, browser: rt?.browser)
                 card.devToolsPlaceholder = browsers.devToolsPlaceholders[id]
             } else {
                 card.devToolsPlaceholder = nil

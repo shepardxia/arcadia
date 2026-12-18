@@ -149,7 +149,7 @@ struct ProfilesPane: View {
                     .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(page.color))
                 Text(page.title).font(.system(size: 13))
                 Spacer(minLength: 8)
-                Image(systemName: "arrow.right").font(.system(size: 11)).foregroundStyle(Color.settingsBlue)
+                Image(systemName: "arrow.right").font(.system(size: 11)).foregroundStyle(Color.settingsAccent)
             }
             .padding(.horizontal, SettingsMetrics.cardRowInset)
             .frame(height: 34)
@@ -330,7 +330,7 @@ struct AdditionalProfileSettings: View {
                     .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         } trailing: {
-            Toggle("Check spelling while typing", isOn: on).toggleStyle(.arcSwitch).labelsHidden()
+            Toggle("Check spelling while typing", isOn: on).settingsSwitch().labelsHidden()
                 .disabled(!hasSpace)
                 .help(hasSpace ? "" : "Set this Profile on a Space first.")
         }
@@ -382,7 +382,7 @@ private struct ProfileSearchCard: View {
             SettingsCardDivider()
             SettingsCardRow { Text("Include search engine suggestions") } trailing: {
                 Toggle("Include search engine suggestions", isOn: Binding(get: { suggestions }, set: changeSuggestions))
-                    .toggleStyle(.arcSwitch).labelsHidden().disabled(!ready)
+                    .settingsSwitch().labelsHidden().disabled(!ready)
             }
             if let error { SettingsFootnote(error).foregroundStyle(.secondary).padding(8) }
         }

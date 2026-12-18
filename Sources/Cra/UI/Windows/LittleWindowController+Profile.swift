@@ -276,7 +276,9 @@ extension LittleWindowController {
         case "clearCache": browser?.clearSiteDataAndReload(.cache)
         case "clearCookies": browser?.clearSiteDataAndReload(.cookies)
         case "clearSiteData": browser?.clearSiteDataAndReload(.siteData)
-        case "stop": browser?.stopLoading()
+        case "stop":
+            if takeOverHandoff() { return true }
+            browser?.stopLoading()
         case "zoomIn": if let label = browser?.zoomStep(in: true) { showToast(label) }
         case "zoomOut": if let label = browser?.zoomStep(in: false) { showToast(label) }
         case "resetZoom": if let label = browser?.resetZoomShowing() { showToast(label) }

@@ -946,6 +946,18 @@ extension AppDelegate {
             main.browserManagerFocusedBrowser(id)
             return true
         }
+        // devToolsHandle=<label>: "devtools handle <label>: side=… size=… dot=… look=… gap=… moved=…", Arc's handle
+        // between the current page and its docked DevTools (#1762). devToolsHandleDrag=<points>: drag it, towards DevTools
+        // when positive.
+        if let label = dict["devToolsHandle"] {
+            let page = main.currentBrowser?.containerView
+            CraLog.note("devtools handle \(label): \(page.map(EmbeddedDevTools.debugHandle(page:)) ?? "none")")
+            return true
+        }
+        if let d = dict["devToolsHandleDrag"].flatMap(Double.init), let page = main.currentBrowser?.containerView {
+            EmbeddedDevTools.debugDragHandle(page: page, by: CGFloat(d))
+            return true
+        }
         return false
     }
 }

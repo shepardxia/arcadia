@@ -44,7 +44,6 @@ open class CraBrowser {
     public let containerView: NSView
     public var hostWindow: NSWindow?
     public var currentURL: String
-    public private(set) var navigationStarts = 0
     public var currentTitle = ""
     public var isCreated = true
     public var isClosed = false

@@ -128,6 +128,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     var afterHomeTabBar: (() -> Void)?
     /// Set from openHomeTab until its New Tab's bar opens, the turn after: only then does what's asked of the bar wait.
     var homeTabBarPending = false
+    /// The home page just came in (Cra's first window, a window whose last tab closed): its search opens on the box, caret
+    /// blinking, once the window is the one in use (startHomeSearch).
+    var homeSearchWaits = false
     /// The home page's extras as last gathered: the space and choices they were for (they gather again on a change).
     var homeExtrasKey = ""
     var commandBarClosingClick = DismissingClick()
@@ -161,6 +164,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     let isIncognito: Bool
     /// The link preview over the page's bottom left (#689).
     private(set) var statusBubble: StatusBubbleView?
+    /// The tab whose page reported the link under the pointer: the preview sits over that pane, which in a split need not
+    /// be the focused one, and speaks for that tab (#1771).
+    private(set) var linkPreviewTabID: UUID?
     /// Arc's Blank Window (#220): a sidebar of its own, "This Window", in the normal profile.
     var isBlank: Bool { store.isBlank(window: windowID) }
     /// Shows only a space of its own (incognito or Blank): no other spaces, no space switching.
@@ -255,13 +261,36 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                                             },
                                             onClose: { [weak self] in self?.hideFindBar() }))
         // ⇧ over a link says "in Peek" only where a Shift-click peeks (browserManagerOpensPeek, #689).
-        statusBubble.littleWindowOnOptionCommandClick = { [weak self] in
-            guard let self else { return false }
-            return !self.isIncognito && self.app.store.settings.littleWindowOnOptionCommandClick
+        statusBubble.onScreenChanged = { [weak self] onScreen in
+            guard let self, self.shell.statusVisible != onScreen else { return }
+            self.shell.statusVisible = onScreen
+            self.shell.layoutContentChildren()
         }
         statusBubble.peekOnShiftClick = { [weak self] in
             guard let self else { return false }
             return self.app.store.settings.peekOnShiftClick
+        }
+        // ⌥⇧ says "in a new tab" where "⌥⇧-click opens tab in group" takes the click (BrowserManager, GroupLinkClick).
+        statusBubble.optionShiftOpensTab = { [weak self] in
+            guard let self, self.app.store.settings.optionShiftClickOpensTabInGroup,
+                  let id = self.linkPreviewTabID ?? self.browsers.visibleTabID else { return false }
+            return GroupLinkClick.groupSlot(of: id, atTop: self.app.store.settings.newTabsAtTop, item: { self.app.store.item($0) }) != nil
+        }
+        // The capsule is a dark shade of the focused space's colour, as Arc's (#1771).
+        statusBubble.themeColor = { [weak self] in
+            guard let self else { return nil }
+            return self.app.store.space(self.focusedSpaceID)?.theme.resolved(systemDark: SystemAppearance.shared.isDark).paletteSource
+        }
+        // A plain click in a frame of a WebKit page loads in the frame (LinkPreview.surface, #1771).
+        statusBubble.surface = { [weak self] in
+            guard let self, let id = self.linkPreviewTabID ?? self.browsers.visibleTabID else { return .tab }
+            let webKit = self.browsers.runtime(for: id)?.browser as? WebKitBrowser
+            return LinkPreview.surface(webKit: webKit != nil, inFrame: false)
+        }
+        // ⌘⌥ says "in a Little Window" where the switch takes that click, as BrowserManager decides (not incognito, #1771).
+        statusBubble.optionCommandOpensLittleWindow = { [weak self] in
+            guard let self else { return false }
+            return self.app.store.settings.littleWindowOnOptionCommandClick && !self.isIncognito
         }
         shell.sidebarWidth = CGFloat(store.sidebarWidth(in: windowID))
         shell.sidebarVisible = sidebarVisible
@@ -506,6 +535,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             self.refreshShadow()
         }
         shell.onOpacityChange = { [weak self] in self?.refreshShadow() }
+        // However the window is ordered (in front, out, put away, AppleScript's visible), its drawn shadow goes with it,
+        // as it is no longer attached to it (#1693).
+        (window as? CraWindow)?.onOrdered = { [weak self] in self?.drawnShadow?.place() }
         NotificationCenter.default.addObserver(forName: DownloadHistory.hidRow, object: nil, queue: .main) { [weak self] note in
             guard let row = note.object as? DownloadHistory.Listed else { return }
             MainActor.assumeIsolated { self?.takeBinIfHidden(row) }
@@ -554,6 +586,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     var offScreenTimer: Timer?
     /// A see-through window's shadow, drawn once under it (refreshShadow).
     var drawnShadow: DrawnWindowShadow?
+    /// The light line inside the window's edge while the system's shadow is off (refreshShadow, #1881).
+    var windowRim: WindowRimLayer?
 
     var offScreenWait = WindowCoverage.OffScreenWait()
 
@@ -1061,7 +1095,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             guard let self else { return }
             let t = typed.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !t.isEmpty else { return }
-            self.store.createTab(url: SuggestionEngine.looksLikeURL(t) ? SuggestionEngine.urlFromInput(t) : self.commandBar.engine.searchURL(t), window: self.windowID)
+            self.store.createTab(url: SuggestionEngine.looksLikeURL(t) ? SuggestionEngine.urlFromInput(t) : self.commandBar.engine.searchURL(t), window: self.windowID,
+                                 fresh: true)
         }
         sidebarActions.focusPane = { [weak self] id in
             guard let self, self.selectedTabID != id else { return }
@@ -1539,7 +1574,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     }
 
     func browserManager(statusMessage: String, tabID: UUID?) {
+        // Over the pane of the link, not the focused one (#1771); kept as the preview goes, so it goes where it was.
+        if !statusMessage.isEmpty { linkPreviewTabID = tabID }
         overlay.status = statusMessage
+        shell.statusPaneID = linkPreviewTabID
+        // The preview's strip comes and goes with the preview, which waits and fades (statusBubble.onScreenChanged, #1811).
+        shell.layoutContentChildren()
+        placeLinkPreviewPanel()
         linkHovered(statusMessage, tabID: tabID)
     }
 
@@ -2149,6 +2190,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         return "findBarHit \(label): \(bar.hit(dx: dx, dy: dy, press: press))"
     }
 
+    /// For `cra://debug?findBarParts=<label>`: FindBarView.partsReadout.
+    func debugFindBarParts(_ label: String) -> String {
+        guard overlay.findVisible, let bar = shell.findHost as? FindBarView else { return "findBarParts \(label): no bar" }
+        return "findBarParts \(label): \(bar.partsReadout)"
+    }
+
     /// For `cra://debug?findBarHover=<previous|next|close|none>`: the pointer over that button, as its tracking area says.
     func debugFindBarHover(_ name: String) {
         (shell.findHost as? FindBarView)?.debugHover(["previous", "next", "close"].firstIndex(of: name))
@@ -2326,7 +2373,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     private var libraryShowedSidebar = false
     func closeCapture(in peek: LittleWindowController) { peek.pageCapture.cancel() }
 
-    var captureOverlay: CaptureOverlay?
 
     var fullScreenExit: NSObjectProtocol?
     /// The window that took the keys from the bar and closed it (#429); nil when the bar closed itself.

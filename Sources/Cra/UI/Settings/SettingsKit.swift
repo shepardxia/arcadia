@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Geometry of Arc 1.172.2's Settings window, measured on 11 and 12 Nov 2026 from its window captures and
@@ -49,8 +50,8 @@ enum SettingsPalette {
 }
 
 extension Color {
-    /// Arc's blue (a chosen tab, a switch that is on): the system's own.
-    static let settingsBlue = Color(nsColor: .systemBlue)
+    /// The system's accent colour (a chosen tab, a chosen choice), as Arc's Settings and every macOS app show it (#1772).
+    static let settingsAccent = Color(nsColor: .controlAccentColor)
     static let settingsWindow = Color(nsColor: SettingsPalette.window)
     static let settingsHairline = Color(nsColor: SettingsPalette.hairline)
 }
@@ -107,27 +108,10 @@ struct SettingsActionButtonStyle: ButtonStyle {
     }
 }
 
-/// Arc's Settings rows use the system mini switch.
-struct SettingsSwitchStyle: ToggleStyle {
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.controlActiveState) private var activeState
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        let accent = Color(nsColor: .controlAccentColor)
-        let highlighted = configuration.isOn && enabled && activeState != .inactive
-        let track = scheme == .dark ? accent.blendedToward(Color(white: 0.72), 0.11) : accent.blendedToward(.white, 0.15)
-        Toggle(configuration)
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-            .tint(track)
-            // Arc's on thumb picks up some of the track color while the window is active.
-            .colorMultiply(highlighted ? Color.white.blendedToward(accent, 0.125) : .white)
-    }
-}
-
-extension ToggleStyle where Self == SettingsSwitchStyle {
-    static var arcSwitch: SettingsSwitchStyle { SettingsSwitchStyle() }
+/// The macOS switch, small, in the system's accent colour, as Arc 1.17x's Settings use (#1772). Cra drew its own 36 × 16 pt
+/// capsule in a fixed blue, so the accent chosen in System Settings never showed.
+extension View {
+    func settingsSwitch() -> some View { toggleStyle(.switch).controlSize(.small) }
 }
 
 private extension View {
@@ -346,9 +330,8 @@ struct SettingsSwitchRow<Picture: View, Below: View>: View {
     var body: some View {
         SettingsFeatureRow(title, detail: detail, picture: { picture }, trailing: {
             Toggle(title, isOn: Binding(get: { isOn && enabled }, set: { isOn = $0 }))
-                .toggleStyle(.arcSwitch).labelsHidden()
+                .settingsSwitch().labelsHidden()
                 .disabled(!enabled)
-                .opacity(enabled ? 1 : 0.5)
         }, below: { below })
     }
 }
@@ -430,7 +413,7 @@ struct SettingsSwitchLine<Note: View>: View {
             }
         } trailing: {
             Toggle(title, isOn: Binding(get: { isOn && enabled }, set: { isOn = $0 }))
-                .toggleStyle(.arcSwitch).labelsHidden()
+                .settingsSwitch().labelsHidden()
                 .disabled(!enabled).opacity(enabled ? 1 : 0.5)
         }
         .environment(\.settingsRowTitle, title)
@@ -515,7 +498,7 @@ struct SettingsTileRow: View {
                 }
             }
         } trailing: {
-            Toggle(title, isOn: $isOn).toggleStyle(.arcSwitch).labelsHidden()
+            Toggle(title, isOn: $isOn).settingsSwitch().labelsHidden()
         }
         .environment(\.settingsRowTitle, title)
         .settingsSearchTarget(title)
@@ -674,6 +657,36 @@ extension View {
     }
 }
 
+/// How many lines each probed label takes, for `cra://debug?settingsLabels`: a short name squeezed onto two lines by
+/// the control beside it (Tab size's "Corners" came out as "Corner" over "s").
+@MainActor
+enum SettingsLabelLines {
+    private(set) static var lines: [String: Int] = [:]
+    static func set(_ name: String, _ count: Int) { lines[name] = count }
+    static func remove(_ name: String) { lines[name] = nil }
+}
+
+private struct SettingsLabelLinesProbe: ViewModifier {
+    let name: String
+    let fontSize: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                let line = NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: fontSize))
+                SettingsLabelLines.set(name, max(1, Int((height / line).rounded())))
+            }
+            .onDisappear { SettingsLabelLines.remove(name) }
+    }
+}
+
+extension View {
+    /// Records how many lines this label takes, set in the system font at `fontSize`, for `SettingsLabelLines`.
+    func settingsLabelLines(_ name: String, fontSize: CGFloat) -> some View {
+        modifier(SettingsLabelLinesProbe(name: name, fontSize: fontSize))
+    }
+}
+
 private struct SettingsSearchTarget: ViewModifier {
     let title: String
     @Environment(\.settingsHighlight) private var highlight
@@ -685,7 +698,7 @@ private struct SettingsSearchTarget: ViewModifier {
             .onDisappear { SettingsShownRows.disappeared(title) }
             .background {
                 RoundedRectangle(cornerRadius: SettingsMetrics.cardCorner, style: .continuous)
-                    .fill(Color.settingsBlue.opacity(lit ? 0.18 : 0))
+                    .fill(Color.settingsAccent.opacity(lit ? 0.18 : 0))
                     .animation(.easeOut(duration: lit ? 0.15 : 0.6), value: lit)
             }
             .id(settingsSearchAnchor(title))

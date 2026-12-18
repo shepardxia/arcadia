@@ -22,6 +22,7 @@ struct MemberPane: View {
                     MemberCardColumn(variation: store.settings.memberCardVariation)
                         .frame(width: MemberCardFace.size.width)
                     VStack(alignment: .leading, spacing: 20) {
+                        SyncSection()
                         ShareCraCard { nav.sharing = true }
                         YourDataSection(actions: actions)
                     }
@@ -84,7 +85,7 @@ private struct DefaultBrowserBanner: View {
                 Label(prompting ? "Confirm in the Dialog…" : "Make Cra your default", systemImage: "heart.fill")
                     .font(.system(size: 13, weight: .medium)).foregroundStyle(.white)
                     .padding(.horizontal, 10).frame(height: 24)
-                    .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(Color.settingsBlue))
+                    .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(Color.settingsAccent))
             }
             .buttonStyle(.plain)
             .disabled(prompting)

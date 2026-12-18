@@ -20,6 +20,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var bootstrapped = false
     /// The full-screen Spaces counted at cra://debug?fullScreenSpaces=…&baseline=1 (#1238).
     var fullScreenSpacesBaseline = 0
+    /// Cra's windows behind another app's while Cra comes forward for a press on Picture in Picture's window (#1882).
+    private var pipActivationBehind: BrowserWindowsBehind?
     private var extensionCommandMonitor: Any?
     /// Extensions' start-up pages Cra drops (#1558), from the launch on.
     private var startUpPages: ExtensionStartUpPages?
@@ -80,6 +82,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         // Before Chromium opens a window: AeroSpace sorts a window once, when it first sees it.
         PictureInPictureAccessibility.install()
         SystemAppearance.shared.start()
+        PageCaptures.isExternalWebView = { $0 is WebKitBrowser }
+        PageCaptures.isWindowParked = { ($0 as? LittleWindow)?.isParked == true }
+        PageCaptures.resolveHostView = { browser in
+            guard let host = browser.hostWindow else { return browser.containerView }
+            if EmbeddedPages.isHost(host) { return EmbeddedPages.pageViews(of: host)?.last }
+            return host.contentView
+        }
         PointerHover.ignoreRealPointerEventsInTests()
         PowerSource.shared.start()
         ReduceTransparency.shared.start()
@@ -100,19 +109,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         // Coming forward for a press on Picture in Picture's window (#741), AppKit raised a browser window over the app
         // the user was in for a moment, even one that couldn't take the keyboard (Victor, 24 Nov 2026), and with those
-        // out of the way Settings, to stay (#1411): every window of Cra's behind another app's is out of sight while the
-        // activation lands and comes back where it was, and meanwhile none takes the keyboard or main.
-        PictureInPictureChrome.shared.windowsComingForward = {
+        // out of the way Settings, to stay (#1411): every window of Cra's behind another app's goes back where it was as
+        // the activation lands, and meanwhile none takes the keyboard or main. They stay on screen (#1882): taken out of
+        // sight while the activation landed, the part of a browser window the other app didn't cover went away.
+        PictureInPictureChrome.shared.windowsComingForward = { [unowned self] in
             // A second press before the first has landed picks its windows afresh: held back, none would count.
             CraWindow.stayBehindWhileComingForward = false
             let behind = BrowserWindowsBehind(forPictureInPicture: NSApp.windows, stack: StackedWindow.onScreen(),
                                               displays: MainWindowController.activeDisplayBounds())
             CraLog.note("pip: behind while Cra comes forward: \(behind.names)")
             CraWindow.stayBehindWhileComingForward = true
-            behind.takeOut()
+            pipActivationBehind = behind
+            // `last` comes at once for a test copy behind the user's apps (HitchMonitor.background), which never takes the
+            // front: it says it would, and its windows are let go.
             return { last in
-                behind.bringBackIn()
-                if last { CraWindow.stayBehindWhileComingForward = false }
+                // Still in front for the window only: a click in one of them meanwhile brought it forward to stay.
+                if PictureInPictureChrome.shared.isInFrontForWindow { behind.keepBehind() }
+                if last { CraWindow.stayBehindWhileComingForward = false; self.pipActivationBehind = nil }
             }
         }
         installURLEventHandler()
@@ -229,7 +242,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             } else { return }
             store.settings.captureShortcutLastSeen = Date()
         }
-        CaptureOverlay.makeEditor = { data, size in CaptureImageEditor(data: data, size: size)?.present }
         CaptureOverlay.libraryPreference = Binding(get: { [store] in store.settings.saveCaptureToLibrary },
                                                   set: { [store] in store.settings.saveCaptureToLibrary = $0 })
         CaptureOverlay.easels = { EaselFiles.all().map { CaptureMenuLayout.Destination(id: $0.id, title: $0.title) } }
@@ -285,6 +297,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         handoff.start()
         MCPServer.shared.start(app: self)
         composition.startPeriodicWork(autoArchived: { [weak self] in self?.noteAutoArchived($0) }) { [weak self] in self?.sleepIdleTabs() }
+        // Home page pictures (#1684) that no space keeps any more.
+        HomeBackgroundFiles.removeUnused(spaces: Array(store.spaces.values))
+        composition.sync.keybindingsChanged = { [weak self] in self?.bindings.reloadOverrides() }
+        composition.sync.changeOpenEasel = { EaselFiles.changeOpen($0, $1) }
+        composition.sync.easelsChanged = { [weak self] removed in
+            EaselFiles.synced()
+            guard let self else { return }
+            for id in removed { self.closeEasel(id) { self.main?.closeTab($0) } }
+        }
+        // Sync through CloudKit records (#1670): when Settings ▸ Sync ▸ "Sync through CloudKit" (or CRA_SYNC_CLOUDKIT=1)
+        // asks for it, and only in a build signed for CloudKit (CloudKitSyncTransport.isEnabled, CloudKitSwitch).
+        // A test copy's zone (CRA_SYNC_CLOUDKIT_ZONE), or CraSync when it isn't set. One that isn't a test zone's name gets no
+        // transport and no sync at all (CloudSyncZone.Setting.invalid), never CraSync.
+        let zoneSetting = CloudSyncZone.from(environment: ProcessInfo.processInfo.environment)
+        switch zoneSetting {
+        case .standard: break
+        case .test(let zone): CraLog.note("sync: \(CloudSyncZone.environmentKey) test zone=\(zone.name)")
+        case .invalid(let value): CraLog.note("sync: zone=invalid, Sync with iCloud stays off: \(CloudSyncZone.invalidLine(value))")
+        }
+        composition.sync.offerCloudKit(signed: CloudKitSyncTransport.isEnabled) {
+            guard let zone = zoneSetting.zone, let transport = CloudKitSyncTransport(zone: zone) else { return nil }
+            return CloudSyncMirror(folder: AppPaths.file(CloudSync.mirrorFolderName), transport: transport)
+        }
+        composition.sync.registerForPush = { NSApp.registerForRemoteNotifications() }
+        composition.sync.start()
         SharingService.shared.start(store: store, clock: composition.clock)
         observeSystemWake()
         logSidebarProblems()
@@ -782,6 +819,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        // First: AppKit has just raised Cra's windows for a press on Picture in Picture's window, and those the user's
+        // app covered go back behind it before the window server shows them over it (#741, #1882).
+        pipActivationBehind?.keepBehind()
         comingForward = false
         installURLEventHandler()
         // keyOnComingForward's window=<n>: made key on the next turn, once AppKit has settled the keys on the window it
@@ -883,6 +923,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc private func handleGetURLEvent(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
         guard let s = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue else { return }
         if bootstrapped { openExternalURL(s) } else { pendingURLs.append(s) }
+    }
+
+    /// The zone's subscription (CloudSync.subscriptionID): another Mac saved, so a sync round runs now.
+    func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
+        CraLog.note("sync: push from iCloud, a round now")
+        composition.sync.remoteNotification()
+    }
+
+    func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        CraLog.note("sync: registered for push")
+    }
+
+    func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        CraLog.note("sync: no push (\(error.localizedDescription)); rounds run on the poll")
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -1443,9 +1497,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// Settings ▸ Containers ▸ Clear Data… (#1535): Chrome's Delete browsing data in a new tab in that container, in a
     /// normal window, as Clear Browsing Data opens it for the space's profile. The tab's row shows the container's colour.
     func openContainerClearData(_ id: UUID) {
-        let normal = useNormalWindow()
-        _ = store.createTab(url: TabContainerRule.clearDataPage, select: true, container: id)
+        let (normal, space) = useContainerSpace()
+        _ = store.createTab(url: TabContainerRule.clearDataPage, in: space, select: true, window: normal.windowID, container: id)
         normal.showWindow(nil)
+    }
+
+    /// The normal window and the space on Default a tab opened straight into a container goes to (Discussion #1749): the
+    /// window's own space when it is on Default, else the first on Default, a new one when every space is on a profile.
+    func useContainerSpace() -> (MainWindowController, UUID) {
+        let last = useNormalWindow()
+        let space = store.spaceForContainerTab(window: last.windowID) ?? store.focusedSpaceID(window: last.windowID)
+        return (useNormalWindow(forSpace: space), space)
     }
 
     /// The normal window a page sent to `spaceID` opens in (SpaceWindow): one already showing
@@ -1718,6 +1780,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         return w
     }
 
+    func makeHandoffLittleWindow(adopting browser: CraBrowser, handoff: AgentHandoffSession, space: UUID? = nil) -> LittleWindowController {
+        let w = LittleWindowController(app: self, url: nil, space: space, adopting: browser, handoff: handoff)
+        littleWindows.append(w)
+        return w
+    }
+
     @discardableResult
     func openLittleWindow(url: String, activate: Bool = true, opener: CraBrowser? = nil, space: UUID? = nil,
                           fromOtherApp: Bool = false) -> LittleWindowController {
@@ -1778,7 +1846,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let open = Set(littleWindows.map(ObjectIdentifier.init))
         littleWindowLastUsed = littleWindowLastUsed.filter { open.contains($0.key) }
         // A Peek belongs to its tab; only Little Windows of their own are archived (Arc).
-        for w in littleWindows where !w.isPeek {
+        for w in littleWindows where !w.isPeek && !w.isHandoff {
             let id = ObjectIdentifier(w), isKey = w.window?.isKeyWindow == true
             if isKey || littleWindowLastUsed[id] == nil { littleWindowLastUsed[id] = now; continue }
             if rule.expired(lastUsed: littleWindowLastUsed[id]!, now: now, isKey: isKey) {
@@ -1851,12 +1919,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             } else if let space {
                 // Held: useNormalWindow(forSpace:) can change which window is main.
                 let target = useNormalWindow(forSpace: space)
-                let tab = store.createTab(url: url, in: space, select: !background, window: target.windowID)
+                let tab = store.createTab(url: url, in: space, select: !background, window: target.windowID, fresh: true)
                 if background { store.markUnread(tab.id, true); target.browsers.ensureRuntime(for: tab.id) }
                 if !background, !HitchMonitor.background { target.showWindow(nil) }
             } else {
                 useNormalWindow()
-                let tab = store.createTab(url: url, select: !background)
+                let tab = store.createTab(url: url, select: !background, fresh: true)
                 if background { store.markUnread(tab.id, true); main.browsers.ensureRuntime(for: tab.id) }
             }
         case "key":
@@ -2635,6 +2703,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             return
         }
         store.recordCommandUse(id, profile: profile, window: rankingWindow)
+        // ⌃Tab closes it before the switcher comes up, since the tab it picks comes only when ⌃ is let go (#1759).
+        if let barWindow = main, CommandBarShortcut.closesBarAtOnce(action: id, openBefore: barWindow.commandBar.isOpen) {
+            CraLog.note("command bar: \(id) brings up the tab switcher, the bar closes")
+            barWindow.commandBar.close()
+        }
+
         // An extension's own window (Arc: BrowserExtensionWindowController.closeCurrentItem:)
         // closes on ⌘W instead of the tab behind it.
         if ["closeTab", "closeWindow"].contains(id), let key = NSApp.keyWindow, CraCEFRuntime.isExtensionWindow(key) {
@@ -2700,7 +2774,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         case "newBoost": main.openBoostEditor()
         case "newEasel":
             guard !main.isIncognito else { break }
-            let easel = Easel()
+            let easel = EaselFiles.create()
             _ = store.createTab(url: easel.url, title: easel.title, select: true, window: main.windowID)
         case SafariEngineCommand.id: main.runSafariEngineCommand()
         case ReplacePinCommand.id:
@@ -2741,6 +2815,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 copy("[\(it.displayTitle)](\(CleanURL.withoutTrackers(url)))")
                 main.showToast("Copied URL as Markdown")
             }
+        case "quickActions":
+            showSettingsWindow()
+            settingsController?.showQuickActions()
         case "copyURLQuote": main.copyURLAsQuote()
         case "pasteAndGo":
             // Read on the press: the user asked for the paste, so macOS lets it through or asks once.
@@ -3034,7 +3111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 },
                 essentialShortcuts: { [weak self] in self?.perform("essentialShortcuts") },
                 copyVersion: { [weak self] in self?.copyVersion() })
-            let c = SettingsWindowController(store: store, bindings: bindings, actions: actions)
+            let c = SettingsWindowController(store: store, bindings: bindings, sync: composition.sync, actions: actions)
             settingsController = c
             settingsWindow = c.window
             // Settings opened from the menu bar item: closing it puts Cra back in the menu bar.

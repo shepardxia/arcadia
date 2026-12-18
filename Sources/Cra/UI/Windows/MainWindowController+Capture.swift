@@ -169,7 +169,9 @@ extension MainWindowController {
                     guard drag?.cancelled != true, let self, let b, let source = self.captureSource(in: little),
                           source.browser === b, b.navigationStarts == navigation else { return }
                     guard let pixels else { self.showCaptureToast("Capture Failed", in: little); return }
+                    let started = CACurrentMediaTime()
                     let overlay = CaptureOverlay(over: source.window, pageRect: source.rect, pixels: pixels, browser: b)
+                    CaptureOverlay.noteBuilt(seconds: CACurrentMediaTime() - started)
                     let capturedURL = b.currentURL
                     let original = Easel.webAddress(capturedURL).map { _ in
                         Easel.Capture(url: capturedURL, title: b.currentTitle.isEmpty ? nil : b.currentTitle, image: "", captured: Date())
@@ -191,25 +193,6 @@ extension MainWindowController {
                 }
             }
         }
-    }
-
-    private func showCaptureOverlay(_ pixels: CapturePixels, over source: (browser: CraBrowser, window: NSWindow, rect: NSRect),
-                                    browser b: CraBrowser, lift: CGRect?, in peek: LittleWindowController?, staysWithoutKeys: Bool) {
-        let started = CACurrentMediaTime()
-        let overlay = CaptureOverlay(over: source.window, pageRect: source.rect, pixels: pixels, browser: b)
-        CaptureOverlay.noteBuilt(seconds: CACurrentMediaTime() - started)
-        overlay.staysWithoutKeys = staysWithoutKeys
-        overlay.onFinish = { [weak self, weak overlay, weak b] action, png in
-            let from = b.flatMap { b in overlay?.takenRect.map { (browser: b, rect: $0, page: overlay?.pageSize ?? .zero) } }
-            self?.captureFinished(action, png, in: peek, from: from)
-        }
-        captureOverlay = overlay
-        if let lift { overlay.lift(lift) }
-    }
-
-    func hasCapture(in peek: LittleWindowController) -> Bool {
-        guard let window = peek.window else { return false }
-        return captureOverlay?.isOpen == true && captureOverlay?.parentWindow === window
     }
 
     /// Reveals the host browser window if hidden when an ordinary Little Window sends a capture to

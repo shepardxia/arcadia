@@ -89,9 +89,8 @@ final class EaselCanvasView: NSView {
         self.document = document
         editedAt = EaselFiles.canvas(for: document.id)?.editedAt
         store = EaselFiles.canvas(for: document.id)?.store ?? EaselFiles.store(document.id)
-        // A new easel is on disk from the start, so Library ▸ Easels lists it.
-        let isNew = !FileManager.default.fileExists(atPath: store.url.path)
-        if isNew { store.saveNow(document) }
+        let isNew = EaselFiles.newEaselID == document.id
+        if isNew { EaselFiles.newEaselID = nil }
         sheet = EaselSheetView(document: document, selectTitle: isNew && document.items.isEmpty)
         super.init(frame: .zero)
         EaselFiles.opened(self)
@@ -150,16 +149,17 @@ final class EaselCanvasView: NSView {
         let renamed = doc.title != document.title
         document = doc
         fitPage()
-        guard !EaselFiles.deleted.contains(doc.id) else { return }
+        if EaselFiles.deleted.contains(doc.id) {
+            // A reopened tab may recreate a deleted easel on its first edit. Never overwrite an import.
+            guard !FileManager.default.fileExists(atPath: store.url.path) else { return }
+            EaselFiles.deleted.remove(doc.id)
+        }
         editedAt = Date()
         EaselFiles.propagate(doc, from: self)
         store.save(doc)
         if renamed { onTitle(doc.title) }
         EaselFiles.listChanged()
     }
-
-    /// Changed since it opened: an easel with no file (a row whose easel was deleted) is written only then.
-    private var edited = false
 
     func receive(_ doc: Easel, editedAt: Date?) {
         self.editedAt = editedAt
@@ -171,13 +171,10 @@ final class EaselCanvasView: NSView {
     }
 
     func saveNow() {
-        guard !EaselFiles.deleted.contains(document.id) else { return }
-        // Library orders easels by file modification time. Viewing one is not an edit.
-        if editedAt != nil || !FileManager.default.fileExists(atPath: store.url.path) {
-            store.saveNow(document)
-        }
+        // Opening a stale tab must not recreate an easel deleted on another Mac.
+        guard editedAt != nil, !EaselFiles.deleted.contains(document.id) else { return }
+        store.saveNow(document)
     }
-
 
     func focus() { window?.makeFirstResponder(sheet) }
 
@@ -362,11 +359,9 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     static let selection = NSColor(srgbRed: 0.47, green: 0.71, blue: 0.95, alpha: 1)
     static let arcSelection = NSColor(srgbRed: 127 / 255, green: 184 / 255, blue: 214 / 255, alpha: 1)
 
-    private let backdrop: NSImage?
     private(set) var transientPictures: [String: Data]?
 
-    init(document: Easel, backdrop: NSImage? = nil, transientPictures: [String: Data]? = nil, selectTitle: Bool = false) {
-        self.backdrop = backdrop
+    init(document: Easel, transientPictures: [String: Data]? = nil, selectTitle: Bool = false) {
         self.transientPictures = transientPictures
         self.document = document
         super.init(frame: .zero)
@@ -380,7 +375,6 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         title.placeholderString = "Untitled Easel"
         title.delegate = self
         title.onFocus = { [weak self] in self?.selected = nil; self?.titlePicked = true }
-        title.isHidden = backdrop != nil
         addSubview(title)
         sizePill.isHidden = true
         sizePill.onStep = { [weak self] step in self?.resizeSelectedText(by: step) }
@@ -517,7 +511,6 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     // MARK: Drawing
 
     override func draw(_ dirtyRect: NSRect) {
-        backdrop?.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         for item in document.items + [preview].compactMap({ $0 }) { draw(item) }
         if stroke.count > 1, let s = Easel.freehand(stroke) { draw(s) }
         if titlePicked {
@@ -881,6 +874,16 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if let space = spaceDrag {
+            spaceDrag = nil
+            if space.before != document {
+                history.record(space.before, "Move")
+                onChange(document)
+                window?.invalidateCursorRects(for: self)
+            }
+            needsDisplay = true
+            return
+        }
         defer { dragStart = nil; dragLast = nil; preview = nil; stroke = []; resizing = nil; dragBefore = nil; guides = []; band = nil; soloOnUp = nil; liveClickOnUp = nil }
         switch tool {
         case .pointer:
@@ -953,10 +956,6 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         if event.keyCode == 51 || event.keyCode == 117, !picked.isEmpty {  // Delete, Forward Delete
             deleteSelected()
         } else if event.keyCode == 53 {
-            if backdrop != nil, tool == .pointer, picked.isEmpty {
-                nextResponder?.cancelOperation(nil)
-                return
-            }
             picked = []
             // Arc: Escape with a tool in hand goes back to the pointer.
             if tool != .pointer { onToolKey(.pointer) }

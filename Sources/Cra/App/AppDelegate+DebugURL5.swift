@@ -420,7 +420,20 @@ extension AppDelegate {
                                                        "camera": .call(.camera)]
             if let action = actions[op], let id = np.entries.last?.id { main.browsers.performNowPlaying(id, action) }
             // open and fold: the stack as a hover opens and folds it.
-            if op == "open" || op == "fold" { (main.shell.sidebarHost as? SidebarView)?.debugSetPlayerOpen(op == "open") }
+            if op == "open" || op == "fold" {
+                (main.shell.sidebarHost as? SidebarView)?.debugSetPlayerOpen(op == "open")
+                // sample=<seconds>: the title rows again that long after, partway through: "… title alpha=… drop=… at=<ms>ms".
+                // A second command can't: the command file is read every 0.15 s, so both can run before a frame (#1818).
+                if let s = dict["sample"].flatMap(Double.init) {
+                    let start = CACurrentMediaTime()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + s) { [weak self] in
+                        let ms = Int(((CACurrentMediaTime() - start) * 1000).rounded())
+                        for t in (self?.main.shell.sidebarHost as? SidebarView)?.debugPlayerTitles ?? [] {
+                            NSLog("Cra nowPlaying%@ title %@ at=%dms", label, t, ms)
+                        }
+                    }
+                }
+            }
             // skip=<seconds> and seek=<seconds>: the island's skip buttons and progress bar (Discussion #761).
             if op == "skip", let s = dict["seconds"].flatMap(Double.init), let id = np.entries.last?.id { main.browsers.performNowPlaying(id, .skip(s)) }
             if op == "seek", let s = dict["seconds"].flatMap(Double.init), let id = np.entries.last?.id { main.browsers.performNowPlaying(id, .seek(s)) }
@@ -435,6 +448,8 @@ extension AppDelegate {
             }
             // The cards as drawn, front first: "Cra nowPlaying[<label>] card island h=30 open=0 line=… art=… tint=#… …".
             for c in (main.shell.sidebarHost as? SidebarView)?.debugPlayerCards ?? [] { NSLog("Cra nowPlaying%@ card %@", label, c) }
+            // The Arc cards' title rows as drawn, front first: "Cra nowPlaying[<label>] title alpha=…" (#1818).
+            for t in (main.shell.sidebarHost as? SidebarView)?.debugPlayerTitles ?? [] { NSLog("Cra nowPlaying%@ title %@", label, t) }
             for e in np.entries {
                 let host = CraLog.host(main.browsers.runtime(for: e.id)?.browser.currentURL ?? "")
                 // call=none, or the call's buttons: "call=mic:on,camera:off", "-dimmed" where the page has no handler (#1054).
@@ -1019,6 +1034,68 @@ extension AppDelegate {
         if let label = dict["swipeTicks"] { CraLog.note("swipe ticks \(label): \(SidebarSwipeTick.count)"); return true }
         // swipeTicksLifted=<label>: those of them asked for once the fingers were off, which a trackpad can't play (#1392).
         if let label = dict["swipeTicksLifted"] { CraLog.note("swipe ticks lifted \(label): \(SidebarSwipeTick.lifted)"); return true }
+        if let label = dict["sync"] { CraLog.note("sync \(label): \(composition.sync.readout())"); return true }
+        // downloadBadge=<label> (#1747): the Library button's badge through a download that runs and finishes with a file,
+        // and whether it marks the finish with a check (Arc's doesn't).
+        if let label = dict["downloadBadge"] {
+            CraLog.note("download badge \(label): \((main.sidebarUI.libraryAnchor as? LibraryButtonView)?.debugFinishBadge() ?? "no button")")
+            return true
+        }
+        // updaterOffer=<label>&phase=offer|checking: the updater window's size in that state (#1890).
+        if let label = dict["updaterOffer"] {
+            SoftwareUpdater.shared.debugUpdaterWindow(label: label, offer: dict["phase"] != "checking"); return true
+        }
+        // switcherKeysHeld=control: the next ⌃Tab finds ⌃ held, as a hand on it does, until the switcher closes (#1759).
+        if let held = dict["switcherKeysHeld"] { TabSwitcher.debugKeysHeld = held == "control" ? .control : nil; return true }
+        // settingsLabels=<label>: "settings labels <label>: Corners 1, Height 1, Text 1", how many lines each probed label on
+        // the open Settings page takes (SettingsLabelLines), by name.
+        if let label = dict["settingsLabels"] {
+            let lines = SettingsLabelLines.lines.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
+            CraLog.note("settings labels \(label): " + (lines.isEmpty ? "none" : lines.joined(separator: ", ")))
+            return true
+        }
+        // settingsSwitches=<label>: "settings switches <label>: <n> macOS switches, <m> on", the system's own switches on the
+        // open Settings page (#1772); Cra drew its own before, so there were none.
+        if let label = dict["settingsSwitches"] {
+            func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+            let switches = settingsWindow?.contentView.map { views($0).compactMap { $0 as? NSSwitch } } ?? []
+            CraLog.note("settings switches \(label): \(switches.count) macOS switches, \(switches.filter { $0.state == .on }.count) on")
+            return true
+        }
+        // jumpButton=<label>[&jumpHover=1][&jumpPress=1][&jumpClick=1] (#1747): Arc's disc back to the open tab, its scale
+        // and tip. (A bare hover= is DebugURL2's own command.)
+        if let label = dict["jumpButton"] {
+            let r = SpaceListView.debugJumpButton(for: main.sidebarUI, space: store.focusedSpaceID, hover: dict["jumpHover"] == "1",
+                                                  press: dict["jumpPress"] == "1", click: dict["jumpClick"] == "1")
+            CraLog.note("jump button \(label): \(r)")
+            return true
+        }
+        // buttonPress=<name>: a press on the sidebar's button, handed to it as the pointer's would be (#1750): back, forward,
+        // reload, toggle, plus, library or space (the dock's first Space; its press goes to the dock, which tracks it).
+        // Logs "button press <name> held: fill=<scale> nudge=<pt>" while it is held, then lets go and logs "button press
+        // <name> let go: …", well before Back's history menu would open on the hold (ButtonHold.delay). The events go to
+        // the view itself: a scenario's window isn't key, and AppKit spends a click on bringing it forward.
+        if let name = dict["buttonPress"] {
+            guard let w = main.window, let t = (main.shell.sidebarHost as? SidebarView)?.debugPressTarget(name) else {
+                CraLog.note("button press \(name): missing")
+                return true
+            }
+            let r = t.view.convert(t.view.bounds, to: nil)
+            let at = NSPoint(x: r.midX, y: r.midY)
+            let receiver = name == "space" ? (t.view.superview ?? t.view) : t.view
+            func event(_ type: NSEvent.EventType) -> NSEvent? {
+                NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                   windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                   pressure: type == .leftMouseDown ? 1 : 0)
+            }
+            if let down = event(.leftMouseDown) { receiver.mouseDown(with: down) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                CraLog.note("button press \(name) held: " + t.readout())
+                if let up = event(.leftMouseUp) { receiver.mouseUp(with: up) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { CraLog.note("button press \(name) let go: " + t.readout()) }
+            }
+            return true
+        }
         return false
     }
 

@@ -1218,6 +1218,8 @@ final class ToolbarURLButton: NSView, NSTextFieldDelegate {
     var onEditingChange: (Bool) -> Void = { _ in }
     var selection = NSColor.selectedTextBackgroundColor
     private var field: NSTextField?
+    /// The window's field editor is shared: its colours go back when the edit ends (FieldEditorTint).
+    private let editorTint = FieldEditorTint()
     private var resignObserver: NSObjectProtocol?
     private var url = ""
     private var ink = NSColor.white
@@ -1474,6 +1476,7 @@ final class ToolbarURLButton: NSView, NSTextFieldDelegate {
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         resignObserver = nil
         let text = f.stringValue
+        editorTint.restore()
         if f.currentEditor() != nil { f.window?.makeFirstResponder(nil) }
         f.removeFromSuperview()
         label.isHidden = false

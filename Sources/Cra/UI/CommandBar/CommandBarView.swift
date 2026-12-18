@@ -78,6 +78,24 @@ final class CommandBarView: NSView {
     private var shownRows = 0
     /// cra://debug?commandBarIcon (#755): the n-th row's favicon as it is drawn.
     func debugRowIcon(_ i: Int) -> String { rows.indices.contains(i) && !rows[i].isHidden ? rows[i].debugIcon : "none" }
+    /// The selected row's colour as last drawn, which the field's selection takes too (#1759).
+    private var shownHighlight: NSColor?
+    /// cra://debug?commandBarType (#1759): the field's type and selection, and the n-th row's type and arrow, as drawn.
+    func debugType(_ i: Int) -> String {
+        let field = text.field.font.map(Self.describe) ?? "none"
+        let selection = shownHighlight.map { text.debugSelection(row: $0) } ?? "none"
+        let row = rows.indices.contains(i) && !rows[i].isHidden ? rows[i].debugType : "none"
+        return "field=\(field) selection=\(selection) \(row)"
+    }
+
+    /// "13 medium": a font's size and weight, as the type rules name them.
+    static func describe(_ font: NSFont) -> String {
+        let traits = font.fontDescriptor.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any]
+        let w = (traits?[.weight] as? CGFloat) ?? 0
+        let names: [(NSFont.Weight, String)] = [(.regular, "regular"), (.medium, "medium"), (.semibold, "semibold"), (.bold, "bold")]
+        let name = names.min { abs($0.0.rawValue - w) < abs($1.0.rawValue - w) }?.1 ?? "?"
+        return "\(Int(font.pointSize)) \(name)"
+    }
     /// cra://debug?commandBarPill: the n-th row's space pill as it is drawn (CommandBarSpaceRow).
     func debugRowPill(_ i: Int) -> String { rows.indices.contains(i) && !rows[i].isHidden ? rows[i].debugPill : "none" }
     /// cra://debug?commandBarShown (#805): the rows in view, as drawn: listed, first in view, and each row
@@ -317,6 +335,8 @@ final class CommandBarView: NSView {
         }
         shownScope = c.isOpen ? scope : nil
         let highlight = brand ?? Self.ink(tones.selection.rgb, tones.selection.alpha)
+        shownHighlight = highlight
+        text.setSelectionFill(highlight)
         shownFill = if c.isOpen, case .site = scope {
             ScopedSearchFill.fill(enabled: c.fillsSiteScope, siteColor: siteColor, space: tones.selection.rgb, dark: dark)
         } else { nil }
@@ -980,7 +1000,7 @@ final class CommandBarRowView: NSView {
         arrowBox.wantsLayer = true
         arrowBox.layer?.cornerRadius = 4
         arrowBox.layer?.cornerCurve = .continuous
-        arrow.image = SidebarSymbols.image("arrow.right", size: 17, weight: .medium)
+        arrow.image = ArcArrowImage.image
         arrow.imageScaling = .scaleNone
         label.lineBreakMode = .byTruncatingTail
         trailing.textColor = .secondaryLabelColor
@@ -1016,6 +1036,17 @@ final class CommandBarRowView: NSView {
         else if case .emoji(let emoji) = shown?.4?.icon { glyph = emoji }
         else { glyph = "[icon]" }
         return "lead=\(label.stringValue) tile=\(tile) pill=\(glyph) \(pillName.stringValue) gap=\(pill.frame.minX - titleEnd) height=\(pill.frame.height)"
+    }
+
+    /// cra://debug?commandBarType (#1759): the title's and the trailing words' type, and the tile's arrow.
+    var debugType: String {
+        let title = label.attributedStringValue.length > 0
+            ? (label.attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont).map(CommandBarView.describe) ?? "none" : "none"
+        let end = trailing.stringValue.isEmpty ? "none" : trailing.font.map(CommandBarView.describe) ?? "none"
+        let ink = CommandBarType.Arrow.inkSize
+        let tile = arrow.isHidden ? "none" : arrow.image === ArcArrowImage.image
+            ? String(format: "arc %.1fx%.1f", ink.width, ink.height) : "symbol"
+        return "title=\(title) trailing=\(end) arrow=\(tile)"
     }
 
     var debugIcon: String { "tile=\(iconBox.isHidden || icon.isHidden ? 0 : 1) tinted=\(icon.contentTintColor != nil && icon.image?.isTemplate == true ? 1 : 0)" }
@@ -1060,7 +1091,7 @@ final class CommandBarRowView: NSView {
             emoji.isHidden = true
             icon.isHidden = false
             iconBox.isHidden = false
-            icon.image = SidebarSymbols.image("arrow.right", size: 17, weight: .medium)
+            icon.image = ArcArrowImage.image
             icon.imageScaling = .scaleNone
             icon.contentTintColor = selected ? highlight.withAlphaComponent(1) : (dark ? NSColor.white.withAlphaComponent(0.72) : NSColor.labelColor.withAlphaComponent(0.65))
             iconBox.layer?.backgroundColor = (selected ? NSColor.white : NSColor.labelColor.withAlphaComponent(0.05)).cgColor
@@ -1084,20 +1115,20 @@ final class CommandBarRowView: NSView {
         destinationBox.layer?.backgroundColor = (selected ? NSColor.white : inks.accessoryBackground).cgColor
         destination.textColor = selected ? highlight.withAlphaComponent(1) : ink
         destination.stringValue = s.destinationName ?? ""
-        // The full bar uses the same 13 pt medium face for titles and tab actions.
-        let rowFont = compact ? NSFont.systemFont(ofSize: CGFloat(SidebarAddressPanel.fontSize), weight: .semibold)
-                              : NSFont.systemFont(ofSize: 13, weight: .medium)
+        let size = compact ? CGFloat(SidebarAddressPanel.fontSize) : CommandBarType.titleSize
+        let rowFont = NSFont.systemFont(ofSize: size, weight: NSFont.Weight(CommandBarType.titleWeight))
+        destination.font = rowFont
+        pillName.font = rowFont
         let t = NSMutableAttributedString(string: title, attributes: [.font: rowFont, .foregroundColor: ink])
         if !compact {
             t.append(NSAttributedString(string: Self.detail(s), attributes: [.font: NSFont.systemFont(ofSize: rowFont.pointSize), .foregroundColor: secondaryInk]))
         }
         label.attributedStringValue = t
         let hasArrow = s.tabID != nil || s.kind == .askChatGPT
+        trailing.font = .systemFont(ofSize: CommandBarType.trailingSize, weight: NSFont.Weight(CommandBarType.trailingWeight))
         if hasArrow {
-            trailing.font = rowFont
             trailing.stringValue = s.kind == .askChatGPT ? s.trailing ?? "" : space?.title ?? "Switch to Tab"
         } else {
-            trailing.font = .systemFont(ofSize: 13, weight: .medium)
             trailing.stringValue = s.pillName == nil ? s.trailing ?? "" : ""
         }
         arrowBox.isHidden = !hasArrow

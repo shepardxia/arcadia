@@ -6,6 +6,10 @@ import SwiftUI
 final class LittleShellView: NSView {
     private(set) var toolbarHost = NSView()
     let page = NSView()
+    let headerBannerView = HeaderOverrideBannerView()
+    let headerStripView = HeaderOverrideStripView()
+    private(set) var headerBannerSummary: BrowserHeaders.BannerSummary?
+    private(set) var headerBannerDismissed = false
     /// Reports the page area (window coordinates) so a Chrome-style page window can follow it.
     var onPageFrame: ((NSRect) -> Void)?
     var onHover: ((LittleHover) -> Void)?
@@ -85,6 +89,16 @@ final class LittleShellView: NSView {
             }
         })
     }
+    /// Optional slim warning and explicit Return-to-Agent strip for a live agent handoff window.
+    var handoffBanner: LittleHandoffBannerView? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            if let handoffBanner {
+                addSubview(handoffBanner, positioned: .below, relativeTo: page)
+            }
+            needsLayout = true
+        }
+    }
     /// ⌥⌘N's card (#337): no page, Little Arc's own background where the bar doesn't reach.
     var isCard = false {
         didSet {
@@ -115,6 +129,10 @@ final class LittleShellView: NSView {
         page.layer?.masksToBounds = true
         page.layer?.backgroundColor = CraBrowser.pageCanvasColor.cgColor
         page.autoresizesSubviews = true
+        headerBannerView.isHidden = true
+        headerStripView.isHidden = true
+        addSubview(headerBannerView)
+        addSubview(headerStripView)
         addSubview(page)
     }
 
@@ -125,6 +143,20 @@ final class LittleShellView: NSView {
         toolbarHost = bar
         addSubview(bar, positioned: .below, relativeTo: page)
         needsLayout = true
+    }
+
+    func updateHeaderOverrideBanner(summary: BrowserHeaders.BannerSummary?, dismissed: Bool) {
+        let changed = (headerBannerSummary != summary) || (headerBannerDismissed != dismissed)
+        headerBannerSummary = summary
+        headerBannerDismissed = dismissed
+        if let summary {
+            headerBannerView.configure(with: summary)
+            headerStripView.configure(with: summary)
+        }
+        if changed {
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+        }
     }
 
     func setToolbar(_ toolbar: LittleToolbarView) {
@@ -210,11 +242,42 @@ final class LittleShellView: NSView {
         toolbarHost.frame = barFrame(in: b)
         let inset = floatsBar && !fullscreen && !isPeek ? LittleMetrics.edgeInset : 0
         // A floating bar takes no room: the page reaches the rim at the top as on the other sides.
-        let top = floatsBar ? inset : barHeight
-        page.frame = NSRect(x: inset, y: b.minY + inset, width: max(0, b.width - 2 * inset), height: max(0, b.height - top - inset))
-        // The Peek shell clips its embedded page and toolbar together. A second mask
-        // here would blend the lower corners with the strip behind the page.
-        page.layer?.cornerRadius = isPeek ? 0 : pageCornerRadius
+        var top = floatsBar ? inset : barHeight
+        if let handoffBanner, !isCard, !fullscreen {
+            let bannerH = LittleHandoffBannerView.height
+            handoffBanner.frame = NSRect(x: inset, y: b.maxY - top - bannerH, width: max(0, b.width - 2 * inset), height: bannerH)
+            top += bannerH
+        }
+        var pageFrame = NSRect(x: inset, y: b.minY + inset, width: max(0, b.width - 2 * inset), height: max(0, b.height - top - inset))
+        if !isCard, let _ = headerBannerSummary {
+            if !headerBannerDismissed && pageFrame.width >= 120 && pageFrame.height >= HeaderOverrideBannerView.height + 40 {
+                let bannerH = HeaderOverrideBannerView.height
+                let gap: CGFloat = fullscreen ? 0 : 4
+                headerBannerView.frame = NSRect(x: pageFrame.minX, y: pageFrame.maxY - bannerH, width: pageFrame.width, height: bannerH)
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                headerBannerView.layer?.cornerRadius = min(pageCornerRadius, 10)
+                CATransaction.commit()
+                headerBannerView.isHidden = false
+                headerStripView.isHidden = true
+                pageFrame.size.height = max(0, pageFrame.height - bannerH - gap)
+            } else if headerBannerDismissed && pageFrame.width >= 120 && pageFrame.height >= HeaderOverrideStripView.height + 40 {
+                let stripH = HeaderOverrideStripView.height
+                let gap: CGFloat = fullscreen ? 0 : 2
+                headerStripView.frame = NSRect(x: pageFrame.minX, y: pageFrame.maxY - stripH, width: pageFrame.width, height: stripH)
+                headerBannerView.isHidden = true
+                headerStripView.isHidden = false
+                pageFrame.size.height = max(0, pageFrame.height - stripH - gap)
+            } else {
+                headerBannerView.isHidden = true
+                headerStripView.isHidden = true
+            }
+        } else {
+            headerBannerView.isHidden = true
+            headerStripView.isHidden = true
+        }
+        page.frame = pageFrame
+        page.layer?.cornerRadius = pageCornerRadius
         let corners: CACornerMask = floatsBar ? [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
             : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         if page.layer?.maskedCorners != corners { page.layer?.maskedCorners = corners }
@@ -267,18 +330,15 @@ struct BrowserWindowsBehind {
         }
     }
 
-    /// Out of sight while Cra comes forward for Picture in Picture's window (#741): AppKit raised a browser window then,
-    /// over the app the user was in, for a moment. Each is behind another app's window, or goes with one that is.
-    func takeOut() {
-        for (w, _) in pairs where w.isVisible { w.orderOut(nil) }
-    }
-
     /// Their classes, back to front, for cra.log.
     var names: String { pairs.map { String(describing: type(of: $0.window)) }.joined(separator: ",") }
 
-    /// Back where `takeOut` found each: just behind the window that was in front of it.
-    func bringBackIn() {
-        for (w, anchor) in pairs where !w.isVisible { w.order(.below, relativeTo: anchor) }
+    /// Back behind the window that was in front of each, as Cra comes forward for Picture in Picture's window (#741):
+    /// AppKit raises Cra's windows as the activation lands, and called as it lands (NSApplication.didBecomeActive) this
+    /// puts them back in the same turn, before the window server shows them in front. They stay on screen the whole time
+    /// (#1882): taken out of sight instead, a window the other app only partly covered went away for a moment.
+    func keepBehind() {
+        for (w, anchor) in pairs where w.isVisible { w.order(.below, relativeTo: anchor) }
     }
 
     /// Each goes back behind its window. `clickedIfKey`: the Little Window has had the keys, so a browser window that has
@@ -322,9 +382,12 @@ final class LittleWindow: NSPanel {
     override func cancelOperation(_ sender: Any?) {
         nextResponder?.tryToPerform(#selector(cancelOperation(_:)), with: sender)
     }
+
     /// A non-activating panel takes clicks without bringing Cra forward; a window brings it. Also once it is an ordinary
     /// panel on a desktop (#581): a click comes the same way as before then (#641).
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, AgentPill.isTakeOverKey(event),
+           (windowController as? LittleWindowController)?.takeOverHandoff() == true { return }
         if styleMask.contains(.nonactivatingPanel) || styleMask.contains(.titled), !NSApp.isActive,
            [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) {
             NSApp.activate(ignoringOtherApps: true)
@@ -542,3 +605,44 @@ private final class LittlePopupShadowView: NSView {
 }
 
 // MARK: - Strip
+
+final class LittleHandoffBannerView: NSView {
+    static let height: CGFloat = 34
+    private let label = NSTextField(labelWithString: "")
+    private let returnButton = NSButton(title: "Return to Agent", target: nil, action: nil)
+    var onReturn: (() -> Void)?
+
+    init(agentName: String, reason: String?) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor(srgbRed: 0.22, green: 0.16, blue: 0.08, alpha: 0.96).cgColor
+        let suffix = reason.map { " (\($0))" } ?? ""
+        label.stringValue = "Controlled by \(agentName) earlier — not isolated for sensitive passwords\(suffix)"
+        label.font = .systemFont(ofSize: 11, weight: .medium)
+        label.textColor = NSColor(srgbRed: 0.99, green: 0.88, blue: 0.68, alpha: 1)
+        label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
+        addSubview(label)
+
+        returnButton.bezelStyle = .rounded
+        returnButton.controlSize = .small
+        returnButton.font = .systemFont(ofSize: 11, weight: .semibold)
+        returnButton.target = self
+        returnButton.action = #selector(returnPressed)
+        addSubview(returnButton)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func returnPressed() { onReturn?() }
+
+    override func layout() {
+        super.layout()
+        returnButton.sizeToFit()
+        let btnW = max(106, ceil(returnButton.frame.width))
+        let btnH = returnButton.frame.height
+        returnButton.frame = NSRect(x: max(8, bounds.width - btnW - 8), y: (bounds.height - btnH) / 2, width: btnW, height: btnH)
+        let labelW = max(0, returnButton.frame.minX - 16)
+        label.frame = NSRect(x: 10, y: (bounds.height - 15) / 2, width: labelW, height: 15)
+    }
+}

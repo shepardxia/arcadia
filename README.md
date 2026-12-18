@@ -26,8 +26,10 @@ Arcadia uses Arc's defaults, and every one can be changed in Settings ▸ Shortc
 
 ## Privacy and security
 
-Arcadia has no account sync. Spaces, tabs and the archive are plain JSON in
-`~/Library/Application Support/Cra`. A built-in blocker.
+Arcadia stores Spaces, tabs and the archive locally as JSON in
+`~/Library/Application Support/Cra`. Sync is optional. Settings → Sync lets
+you choose a folder or use iCloud on a build signed for the container.
+Sync through CloudKit also requires the CloudKit entitlement.
 
 ## Credits and license
 

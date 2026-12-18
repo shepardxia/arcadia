@@ -135,6 +135,7 @@ enum StoreTests {
             { foldersArePerWindow() },
             { closeSuccessor() },
             { closeSuccessorWalksFurtherBack() },
+            { closeInSidebarOrder() },
             { closedFolderLoadedTabsOnClose() },
             { favoritesEmptyState() },
             { sharedFavorites() },
@@ -198,6 +199,11 @@ enum StoreTests {
             { reopenAndUndoBringBackACommandClickGroupThatWentWithItsTab() },
             { duplicateFavoritesAndSplits() },
             { tabContainersFollowTheirTabs() },
+            { tabContainersShareTheirLoginsAcrossSpaces() },
+            { aSpaceUsesAProfileOrContainers() },
+            { aSpaceOpensNewTabsInItsDefaultContainer() },
+            { aContainerTabMovedIntoAProfileSpaceAsks() },
+            { aSplitPaneALinkOpensStaysInItsContainer() },
             { optionDragCopiesTab() },
             { windowsShareTheSidebar() },
             { clearTodayArchivesInOnePass() },
@@ -242,6 +248,7 @@ enum StoreTests {
             { incognitoSpaceKeepsItsContext() },
             { newWindowsTakeTheLastSidebarChoice() },
             { rerouteTabKeepsOriginSelection() },
+            { quickActionsSurviveRelaunch() },
         ]
         var k = 1, n = 1
         if let i = arguments.firstIndex(of: "--rest") {
@@ -2841,6 +2848,19 @@ enum StoreTests {
         expect(store.history["https://example.com/both"]?.visitCount == 3, "visits still count across profiles")
     }
 
+    @MainActor
+    private static func quickActionsSurviveRelaunch() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        expect(store.quickActions.destinations.isEmpty, "no presets")
+        expect(store.saveQuickAction(alias: "doc", url: "https://docs.new") == nil, "add an alias")
+        store.saveAll()
+        let reloaded = AppComposition(clock: ManualScheduler()).store
+        expect(reloaded.quickActions.url(for: "doc") == "https://docs.new", "quit saves a pending edit")
+        reloaded.removeQuickAction("doc")
+        reloaded.flushSaves()
+        expect(AppComposition(clock: ManualScheduler()).store.quickActions.destinations.isEmpty, "a removed alias stays gone")
+    }
+
     // promise: #729
     /// history.json from before #609 has no profiles, so every profile's ⌘T suggested it. At launch each
     /// such entry takes the profiles whose Chromium History has its page: Work's page is suggested on
@@ -4444,6 +4464,48 @@ enum StoreTests {
         expect(store.selectedTabID == y.id, "closing X goes back to Y, shown before it, not the neighbour above")
         store.archiveTab(y.id, reason: .manual)
         expect(store.selectedTabID == v.id, "and closing Y goes back to V, the first tab shown")
+    }
+
+    /// Discussion #1807: closing links from the same page follows visible Today rows, even unloaded ones.
+    @MainActor
+    private static func closeInSidebarOrder() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let space = store.createSpace(title: "Reading", emoji: "📚")
+        let pin = store.createTab(url: "https://example.com/pin", pinned: true)
+        let a = store.createTab(url: "https://example.com/a")
+        let b = store.createTab(url: "https://example.com/b", select: false, index: 1, referrer: a.id)
+        let folder = store.createFolder(named: "Later", in: space.todayContainerID, index: 2)
+        _ = store.createTab(url: "https://example.com/hidden", select: false, parent: folder.id)
+        store.setExpanded(folder.id, false)
+        let c = store.createTab(url: "https://example.com/c", select: false, index: 3, referrer: a.id)
+        let d = store.createTab(url: "https://example.com/d", select: false, index: 4, referrer: a.id)
+        store.hasPage = { $0 == pin.id || $0 == a.id || $0 == b.id || $0 == d.id }
+        store.settings.followSidebarOrderOnClose = true
+        defer { store.settings.followSidebarOrderOnClose = false }
+
+        let other = store.createSpace(title: "Work", emoji: "💼", focus: false)
+        let moving = store.createTab(url: "https://example.com/moving", index: 1, referrer: a.id)
+        store.moveTab(moving.id, toSpace: other.id)
+        expect(store.selectedTabID == a.id, "moving a tab to another Space still returns to its opener, not the row below")
+
+        store.selectTab(b.id)
+        store.archiveTab(b.id, reason: .manual)
+        expect(store.selectedTabID == c.id, "the row’s ✕ skips the closed folder and shows C, even with its opener A loaded")
+        store.selectTab(d.id)
+        store.archiveTabClosedWithCommandW(d.id)
+        expect(store.selectedTabID == c.id, "⌘W at the bottom goes up to C instead of returning to A")
+        store.archiveTabClosedWithCommandW(c.id)
+        expect(store.selectedTabID == a.id, "another ⌘W continues up the visible list")
+        store.archiveTab(a.id, reason: .manual)
+        expect(store.selectedTabID == pin.id, "without another visible Today tab the usual return to a pin still works")
+
+        let left = store.createTab(url: "https://example.com/left")
+        let right = store.createTab(url: "https://example.com/right")
+        _ = store.createSplit(with: [left.id, right.id])
+        _ = store.createTab(url: "https://example.com/next", select: false)
+        store.selectTab(left.id)
+        store.archiveTabClosedWithCommandW(left.id)
+        expect(store.selectedTabID == right.id, "closing one pane stays in the split")
     }
 
     /// Settings ▸ General ▸ "Show loaded tabs in closed folders" (Discussion #1031): ⌘W hands over among the rows in
@@ -6863,6 +6925,183 @@ enum StoreTests {
                "with every container removed the list stays empty after a relaunch; the starters don't come back")
     }
 
+    // promise: #1751 #1752
+    /// A link a container's tab opens in Split View (an ⌥-click, Open Link in Split View, a middle click in a split) is a
+    /// pane in the same container, as a ⌘-click's tab is. The pane had none: an ⌥-click's page loaded in the space's
+    /// profile, signed in to another account (#1751), and a middle click's page, which keeps its opener's folder, sat on
+    /// a row that showed no container (#1752). Toni Biočić's tests on Cra 1.0 (Discussion #1749).
+    @MainActor
+    private static func aSplitPaneALinkOpensStaysInItsContainer() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let sid = store.createSpace(title: "Split", emoji: "🪟").id
+        let mail = store.createTab(url: "https://mail.example.com/", title: "Mail", in: sid)
+        guard let work = store.containersForMenu.first(where: { $0.name == "Work" }) else { return expect(false, "Work is offered") }
+        store.moveTabs([mail.id], to: work, offered: store.containersForMenu)
+        guard let pane = store.openLinkInSplit("https://mail.example.com/inbox", from: mail.id) else {
+            return expect(false, "the link opens in a pane beside the tab")
+        }
+        expect(store.container(ofItem: pane.id)?.id == work.id
+               && store.profilePath(item: pane.id) == store.profilePath(item: mail.id),
+               "the pane is in the tab's container and loads in its folder")
+        guard let next = store.openLinkInSplit("https://mail.example.com/sent", from: pane.id) else {
+            return expect(false, "a link in that pane opens another pane")
+        }
+        expect(store.container(ofItem: next.id)?.id == work.id, "and a pane that pane opens stays in it too")
+        let plain = store.createTab(url: "https://example.com/", in: sid)
+        let plainPane = store.openLinkInSplit("https://example.com/next", from: plain.id)
+        expect(plainPane.flatMap { store.container(ofItem: $0.id) } == nil, "a tab in no container opens a pane in none")
+        let agentBesidePlain = store.openLinkInSplit("https://example.com/agent", from: plain.id, byPage: false)
+        let agentBesideMail = store.openLinkInSplit("https://example.com/agent2", from: mail.id, byPage: false)
+        expect(agentBesidePlain != nil && agentBesideMail.flatMap { store.container(ofItem: $0.id) } == nil,
+               "an agent's page beside a tab (MCP tab_open's splitWith) is no link of the tab's: it has none")
+        let empty = store.addEmptyPane(nextTo: mail.id)
+        expect(empty.flatMap { store.container(ofItem: $0.id) } == nil, "an empty pane the person adds (⌘T in a split) has none")
+    }
+
+    // promise: #1535
+    /// A container is one Chromium folder for every space, so its logins are the same in each (Victor, 15 Dec 2026, after
+    /// Macstein23's 1Password ask on Discord: the container gets the profiles' extensions in that one folder). Since way 3
+    /// (Discussion #1749, Victor 16 Dec 2026) only spaces on Default have containers, so that is every space on Default.
+    /// Removing the container deletes it.
+    @MainActor
+    private static func tabContainersShareTheirLoginsAcrossSpaces() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let home = store.createSpace(title: "Home", emoji: "🏠").id
+        let side = store.createSpace(title: "Side", emoji: "🎲").id
+        guard let work = store.containersForMenu.first(where: { $0.name == "Work" }) else { return expect(false, "Work is offered") }
+        let here = store.createTab(url: "https://mail.example.com/", in: home)
+        let there = store.createTab(url: "https://mail.example.com/", in: side)
+        store.setContainer(work.id, forTabs: [here.id, there.id])
+        let path = AppPaths.chromiumCache.appendingPathComponent(work.directoryName, isDirectory: true).path
+        expect(store.profilePath(item: here.id) == path && store.profilePath(item: there.id) == path,
+               "Work in two spaces on Default: the same folder, so the same logins")
+        expect(store.chromiumFolders.filter(ChromiumProfileFolder.isContainer).contains(work.directoryName)
+               && store.chromiumFolders.filter { $0.hasPrefix(work.directoryName) }.count == 1,
+               "the settings Cra keeps in each folder (and the containers' extensions) reach its one folder")
+        store.removeContainer(work.id)
+        expect(Set(JSONStore<[String]>("deleted-profiles.json").load(or: { [] })).contains(work.directoryName),
+               "removing a container deletes its folder")
+    }
+
+    /// A space on Default picks a default container (Discussion #1749, YamauchiT, Victor 17 Dec 2026): a tab from nothing opens
+    /// in it, a tab opened from another keeps that one's, a space on a profile takes none, and removing the container clears it.
+    @MainActor
+    private static func aSpaceOpensNewTabsInItsDefaultContainer() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let home = store.createSpace(title: "Home", emoji: "🏠").id
+        let side = store.createSpace(title: "Side", emoji: "🎲").id
+        store.setProfile(store.createProfile(name: "Acme").id, forSpace: side)
+        guard let work = store.containersForMenu.first(where: { $0.name == "Work" }) else { return expect(false, "Work is offered") }
+        let before = store.createTab(url: "https://mail.example.com/", in: home, fresh: true)
+        store.setDefaultContainer(work.id, forSpace: home)
+        expect(store.space(home)?.defaultContainerID == work.id && store.document.tabContainers != nil,
+               "Home takes Work, and the containers list is saved now one is in use")
+        expect(store.container(ofItem: before.id) == nil, "a tab already open stays where it is")
+        let fresh = store.createTab(url: "https://mail.example.com/", in: home, fresh: true)
+        expect(store.container(ofItem: fresh.id)?.id == work.id
+               && store.profilePath(item: fresh.id) != store.profilePath(item: before.id), "a tab from nothing opens in Work's folder")
+        let link = store.createTab(url: "https://mail.example.com/inbox", in: home, select: false, referrer: before.id)
+        expect(store.container(ofItem: link.id) == nil, "a link from a tab in none stays in none")
+        let copy = store.duplicateTab(before.id)
+        expect(copy.map { store.container(ofItem: $0.id) == nil } == true, "a duplicate keeps its tab's none")
+        store.setDefaultContainer(work.id, forSpace: side)
+        expect(store.space(side)?.defaultContainerID == nil, "a space on a profile takes no default container")
+        expect(store.container(ofItem: store.createTab(url: "https://mail.example.com/", in: side, fresh: true).id) == nil,
+               "and its new tabs take its profile")
+        store.removeContainer(work.id)
+        expect(store.space(home)?.defaultContainerID == nil, "removing Work leaves Home with none")
+        expect(store.container(ofItem: store.createTab(url: "https://mail.example.com/", in: home, fresh: true).id) == nil,
+               "and its new tabs open in none")
+        expect(store.integrityProblems().isEmpty, "and the sidebar stays sound")
+    }
+
+    /// Each space uses a profile or containers, never both (Discussion #1749, Toni's way 3, Victor 16 Dec 2026): a space on
+    /// a profile has no containers, a tab that lands in one takes its profile, a tab opened straight into a container goes
+    /// to a space on Default (one is made when there is none), and a profile space with container tabs is asked about them.
+    @MainActor
+    private static func aSpaceUsesAProfileOrContainers() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let home = store.createSpace(title: "Home", emoji: "🏠").id
+        let acme = store.createProfile(name: "Acme")
+        let side = store.createSpace(title: "Side", emoji: "🎲").id
+        store.setProfile(acme.id, forSpace: side)
+        guard let work = store.containersForMenu.first(where: { $0.name == "Work" }) else { return expect(false, "Work is offered") }
+        expect(store.offersContainers(space: home) && !store.offersContainers(space: side), "only the space on Default offers containers")
+        let mail = store.createTab(url: "https://mail.example.com/", in: home)
+        store.setContainer(work.id, forTabs: [mail.id])
+        let there = store.createTab(url: "https://mail.example.com/", in: side)
+        store.setContainer(work.id, forTabs: [there.id])
+        expect(store.container(ofItem: mail.id)?.id == work.id && store.container(ofItem: there.id) == nil,
+               "Move to Container puts a Default space's tab in Work and leaves a profile space's tab out")
+        let link = store.createTab(url: "https://mail.example.com/inbox", in: side, select: false, referrer: mail.id)
+        expect(store.container(ofItem: link.id) == nil && store.profilePath(item: link.id) == store.profilePath(item: there.id),
+               "a Work tab's link opened in the profile space takes its profile")
+        let routed = store.createTab(url: "https://mail.example.com/routed", in: home, select: false, referrer: mail.id)
+        expect(store.container(ofItem: routed.id)?.id == work.id, "in the space on Default it stays in Work")
+        store.rerouteTab(routed.id, toSpace: side, window: nil)
+        expect(store.spaceID(ofItem: routed.id) == side && store.container(ofItem: routed.id) == nil,
+               "Air Traffic Control sending it to the profile space takes it out of Work")
+        expect(store.spaceForContainerTab(window: nil, make: false) != nil, "a container link has a space on Default to go to")
+        expect(!store.asksAboutContainerTabs(inSpace: home) && !store.asksAboutContainerTabs(inSpace: side),
+               "nobody is asked while each space holds only its own kind of tab")
+        // Home gets a profile too (rule 4): it asks, and Move makes a space on Default, there being none left.
+        for s in store.orderedSpaces where s.id != home { store.setProfile(acme.id, forSpace: s.id) }
+        let spacesBefore = store.orderedSpaces.count
+        store.setProfile(acme.id, forSpace: home)
+        expect(store.asksAboutContainerTabs(inSpace: home) && store.containerTabs(inSpace: home) == [mail.id],
+               "a Default space with a Work tab that gets a profile asks about it")
+        store.containerQuestionAsked.insert(home)
+        expect(!store.asksAboutContainerTabs(inSpace: home), "once a session")
+        guard let target = store.moveContainerTabs(ofSpace: home, window: nil) else { return expect(false, "Move finds a space") }
+        expect(store.orderedSpaces.count == spacesBefore + 1 && store.space(target)?.title == "Containers"
+               && store.space(target)?.profileID == nil, "with no space on Default left, one named Containers is made")
+        expect(store.spaceID(ofItem: mail.id) == target && store.container(ofItem: mail.id)?.id == work.id
+               && store.containerTabs(inSpace: home).isEmpty, "the tab goes there and keeps Work, sign-ins and all")
+        // Keep: a profile space's 1.0 container tab leaves its container.
+        let old = store.createTab(url: "https://bank.example.com/", in: target)
+        store.setContainer(work.id, forTabs: [old.id])
+        store.setProfile(acme.id, forSpace: target)
+        expect(store.asksAboutContainerTabs(inSpace: target) && store.spaceForContainerTab(window: nil, make: false) == nil,
+               "every space on a profile: asked, with no space on Default to name")
+        store.keepContainerTabs(inSpace: target)
+        expect(store.containerTabs(inSpace: target).isEmpty && store.container(ofItem: old.id) == nil
+               && !store.asksAboutContainerTabs(inSpace: target), "Keep takes them out of their containers, so it never asks again")
+        expect(store.integrityProblems().isEmpty, "and the sidebar stays sound")
+    }
+
+    /// A container tab the person drags or moves into a space on a profile keeps its container until they answer the same
+    /// question a 1.0 setup gets, at once and whichever space the window shows (Victor 16 Dec 2026, Discussion #1749): move
+    /// it to a space on Default, or keep it here out of its container. Air Traffic Control asks nothing: its link takes the
+    /// space's profile, as Toni asked.
+    @MainActor
+    private static func aContainerTabMovedIntoAProfileSpaceAsks() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let home = store.createSpace(title: "Home", emoji: "🏠").id
+        let acme = store.createProfile(name: "Acme")
+        let side = store.createSpace(title: "Side", emoji: "🎲", focus: false).id
+        store.setProfile(acme.id, forSpace: side)
+        guard let work = store.containersForMenu.first(where: { $0.name == "Work" }) else { return expect(false, "Work is offered") }
+        let mail = store.createTab(url: "https://mail.example.com/", in: home)
+        store.setContainer(work.id, forTabs: [mail.id])
+        store.containerQuestionAsked.insert(side)
+        store.moveTabs([mail.id], toSpace: side)
+        expect(store.spaceID(ofItem: mail.id) == side && store.container(ofItem: mail.id)?.id == work.id,
+               "dragged into the profile space, the tab keeps Work until the person answers")
+        expect(store.asksAboutContainerTabs(inSpace: side), "and the space asks, even if it was asked about before this session")
+        expect(store.focusedSpaceID(window: nil) == home && store.spaceToAskAboutContainers(window: nil) == side,
+               "at once, from the window that stays on Home")
+        store.containerQuestionAsked.insert(side)
+        store.containerQuestionDue.remove(side)
+        expect(store.spaceToAskAboutContainers(window: nil) == nil, "asked, it isn't due any more")
+        guard let back = store.moveContainerTabs(ofSpace: side, window: nil) else { return expect(false, "Move finds a space") }
+        expect(back == home && store.container(ofItem: mail.id)?.id == work.id, "Move to a space on Default takes it back to Home, in Work")
+        // Air Traffic Control: no question, the link takes the profile.
+        let link = store.createTab(url: "https://mail.example.com/routed", in: home, select: false, referrer: mail.id)
+        store.rerouteTab(link.id, toSpace: side, window: nil)
+        expect(store.spaceID(ofItem: link.id) == side && store.container(ofItem: link.id) == nil
+               && store.spaceToAskAboutContainers(window: nil) == nil, "a routed link takes Side's profile, unasked")
+    }
+
     // promise: #600
     /// Arc's Duplicate on a tab's, a favorite's and a split's menu (#600), checked in Arc 1.173.1:
     /// the copy goes right after the original, in the same list (a pinned tab's copy is pinned), and
@@ -7233,6 +7472,7 @@ enum StoreTests {
         iCloudSync(first: a, firstClock: clockA)
         syncGoesOnWithoutAsking()
         syncWritesSoonAfterAChange()
+        syncDoesNotRewriteAfterItsOwnWrite()
         syncWaitsForTheFolderOffTheMainThread()
         syncLooksWithoutEncodingWhatDidNotChange()
         syncLooksUnderOneClaim()
@@ -7242,6 +7482,7 @@ enum StoreTests {
         syncKeepsAClosedTabClosed()
         syncKeepsAClosedTabClosedAfterTwoWritesThere()
         syncKeepsASettingChangedBeforeTheOtherMacWrote()
+        syncKeepsGlassWhenAnOlderMacOmitsIt()
         syncCarriesOutPinsFromThePhone()
         syncPutsTabsLeftOnThePhoneInToday()
     }
@@ -7400,6 +7641,52 @@ enum StoreTests {
         expect(b.settings.autoArchive(profileID: nil) == .never, "Never reaches the second Mac")
         expect(b.settings.warnBeforeQuitting, "which keeps its own change")
         syncA.disable(); syncB.disable()
+    }
+
+    // promise: #1723
+    /// A Cra from before Liquid Glass reads an enabled setting, then writes back a bundle without those keys.
+    @MainActor
+    private static func syncKeepsGlassWhenAnOlderMacOmitsIt() {
+        let pair = EaselMacs()
+        defer { pair.done() }
+        pair.a.settings.liquidGlassSidebarControls = true
+        pair.a.settings.sidebarGlassActiveOnly = true
+        pair.a.settings.sidebarGlassMonochromeTint = true
+        pair.a.settings.sidebarGlassOpacity = 35
+        pair.syncAToB()
+        expect(pair.b.settings.liquidGlassSidebarControls, "the common bundle has glass on")
+
+        pair.b.settings.warnBeforeQuitting.toggle()
+        pair.clockB.advance(by: 10)
+        pair.syncB.poll()
+        let url = pair.bundle.appendingPathComponent(SettingsSync.settingsName)
+        guard var manifest = pair.manifest, manifest.deviceID == "macbook",
+              let data = try? Data(contentsOf: url),
+              var fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return expect(false, "the second Mac wrote the next bundle")
+        }
+        for key in ["liquidGlassSidebarControls", "sidebarGlassActiveOnly", "sidebarGlassMonochromeTint", "sidebarGlassOpacity"] {
+            fields.removeValue(forKey: key)
+        }
+        guard let older = try? JSONSerialization.data(withJSONObject: fields) else { return expect(false, "older settings encode") }
+        try? older.write(to: url)
+        manifest.files[SettingsSync.settingsName] = SettingsSyncService.hash(older)
+        pair.write(manifest)
+        pair.clockA.advance(by: 20)
+        pair.syncA.poll()
+        expect(pair.a.settings.warnBeforeQuitting == pair.b.settings.warnBeforeQuitting, "the other setting still syncs")
+        expect(pair.a.settings.usesMonochromeFavoriteGlass && pair.a.settings.sidebarGlassOpacity == 35,
+               "an older Mac omitting glass settings must not reset them")
+
+        // A Mac that knows about glass can still turn it off.
+        pair.clockB.advance(by: 20)
+        pair.syncB.poll()
+        pair.b.settings.liquidGlassSidebarControls = false
+        pair.clockB.advance(by: 10)
+        pair.syncB.poll()
+        pair.clockA.advance(by: 30)
+        pair.syncA.poll()
+        expect(!pair.a.settings.liquidGlassSidebarControls, "an explicit off still syncs")
     }
 
     /// A tab looked at on one Mac is in use: the other Mac's archive pass doesn't take it, also when that pass ran before
@@ -7636,6 +7923,41 @@ enum StoreTests {
         expect(soon != written, "the bundle is written 3 s after the last change (#598)")
         let sidebar = (try? Data(contentsOf: folder.appendingPathComponent(SettingsSync.folderName).appendingPathComponent(SettingsSync.sidebarName))) ?? Data()
         expect(String(decoding: sidebar, as: UTF8.self).contains("Renamed here, twice"), "with the change in it")
+        sync.disable()
+    }
+
+    // promise: #1707
+    /// A page that keeps changing its title (a "come back" tab animation) in a saved tab: each of Cra's own writes made
+    /// the folder watcher look again a second later, and that look wrote again, since the title had changed by then.
+    /// The bundle was rewritten every 2 s and iCloud never finished uploading (#1707). A look after a folder change that
+    /// finds this Mac's own bundle writes nothing; the title goes up with the 30-second look.
+    @MainActor
+    private static func syncDoesNotRewriteAfterItsOwnWrite() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cra-sync-own-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let clock = ManualScheduler()
+        let a = SidebarStore(clock: clock)
+        let tab = a.createTab(url: "https://example.com/blink", title: "Browsertab", pinned: true).id
+        let sync = SettingsSyncService(store: a, clock: clock, device: "Studio", deviceID: "studio")
+        expect(sync.enable(folder: folder) == .synced, "sync is on, with this Mac's bundle written")
+        let bundle = folder.appendingPathComponent(SettingsSync.folderName)
+        let manifest = bundle.appendingPathComponent(SettingsSync.manifestName)
+        let written = try? Data(contentsOf: manifest)
+
+        // The page swaps its title every second; every time, the folder watcher fires (iCloud uploading Cra's write).
+        for second in 0..<12 {
+            a.updateTab(tab, title: second.isMultiple(of: 2) ? "Inaktiver" : "Browsertab blinkt")
+            sync.folderChanged()
+            clock.advance(by: 1)
+        }
+        expect((try? Data(contentsOf: manifest)) == written, "a look at this Mac's own write writes nothing (#1707)")
+
+        // The 30-second look still sends the title up.
+        clock.advance(by: SettingsSyncService.pollInterval)
+        expect((try? Data(contentsOf: manifest)) != written, "the 30-second look writes what changed here")
+        let sidebar = (try? Data(contentsOf: bundle.appendingPathComponent(SettingsSync.sidebarName))) ?? Data()
+        expect(String(decoding: sidebar, as: UTF8.self).contains("Browsertab blinkt"), "with the page's last title in it")
         sync.disable()
     }
 

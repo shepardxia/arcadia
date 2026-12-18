@@ -12,16 +12,12 @@ final class CaptureEditorView: NSView, CaptureEditing {
     private let picture = CALayer()
     let sheet: EaselSheetView
     let toolbar = EaselToolbar()
-    private let easelID: UUID
     /// The editor closed: the capture with what was drawn on it, at the capture's own pixels.
     var onDone: (CGImage) -> Void = { _ in }
-    private var done = false
 
     init(frame: NSRect, image: CGImage) {
         self.image = image
-        let document = Easel(title: "")
-        easelID = document.id
-        sheet = EaselSheetView(document: document)
+        sheet = EaselSheetView(document: Easel(title: ""), transientPictures: [:])
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = NSColor(white: 0, alpha: CaptureEditorLayout.veil).cgColor
@@ -36,15 +32,7 @@ final class CaptureEditorView: NSView, CaptureEditing {
         toolbar.showsDuplicate = false
         card.addSubview(toolbar)
         addSubview(card)
-        sheet.onToolDone = { [weak self] in self?.toolbar.tool = .pointer; self?.sheet.tool = .pointer }
-        let pick: (Easel.Tool) -> Void = { [weak self] tool in
-            guard let self else { return }
-            if tool == .image { self.sheet.addPictureFromFile(); return }
-            self.sheet.tool = tool
-            self.toolbar.tool = tool
-        }
-        toolbar.onPick = pick
-        sheet.onToolKey = pick
+        toolbar.bind(to: sheet)
         setAccessibilityLabel("Edit Capture")
     }
 
@@ -82,35 +70,26 @@ final class CaptureEditorView: NSView, CaptureEditing {
 
     /// Puts the drawing into the capture and closes (the click on the dark page, or the test hook).
     func finish() {
-        guard !done else { return }
-        done = true
+        guard superview != nil else { return }
+        window?.makeFirstResponder(sheet)
         sheet.clearPicks()
-        let edited = sheet.document.items.isEmpty ? image : (flattened() ?? image)
+        guard let edited = sheet.document.items.isEmpty ? image : sheet.captureBitmap(over: image) else {
+            NSSound.beep()
+            return
+        }
         sheet.closeLives()
         removeFromSuperview()
-        // Pictures added with the Image tool were kept beside a throwaway easel: its own folder, and nothing else.
-        let pictures = EaselFiles.pictures(easelID)
-        if pictures.lastPathComponent == easelID.uuidString { try? FileManager.default.removeItem(at: pictures) }
         onDone(edited)
     }
 
-    /// The capture with the sheet drawn over it, at the capture's pixels.
-    private func flattened() -> CGImage? {
-        let w = image.width, h = image.height
-        guard sheet.bounds.width > 0, sheet.bounds.height > 0,
-              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4,
-                                         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
-        else { return nil }
-        rep.size = sheet.bounds.size
-        sheet.cacheDisplay(in: sheet.bounds, to: rep)
-        guard let drawing = rep.cgImage, let space = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB),
-              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return nil }
-        let all = CGRect(x: 0, y: 0, width: w, height: h)
-        ctx.draw(image, in: all)
-        ctx.draw(drawing, in: all)
-        return ctx.makeImage()
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let keys = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if keys == .command, event.keyCode == 36 { finish(); return true }
+        if !(window?.firstResponder is NSTextView), event.charactersIgnoringModifiers?.lowercased() == "z" {
+            if keys == .command { sheet.undo(nil); return true }
+            if keys == [.shift, .command] { sheet.redo(nil); return true }
+        }
+        return super.performKeyEquivalent(with: event)
     }
 }
 

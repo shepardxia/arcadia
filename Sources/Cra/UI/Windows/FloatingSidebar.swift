@@ -654,6 +654,8 @@ final class FloatingSidebarController {
         for layer in [slider.layer, shadowView.layer] { layer?.removeAnimation(forKey: Self.slideKey) }
         revealRoom = 0
         reposition()
+        ground.holdBase()
+        ground.releaseBase()
     }
 
     /// The pointer is at the edge (in the strip, or thrown past it) or not, and its wait is over or not.
@@ -1466,6 +1468,15 @@ final class FloatingSidebarController {
         return "\(WindowColourProbe.colour(at: at) ?? "none") ground=\(ground)"
     }
 
+    /// Whether the ground's opaque base is under its capture now, and whether the panel has settled (#1689).
+    var groundBaseReadout: String { "base=\(ground.baseReadout) settled=\(ground.baseSettled ? 1 : 0)" }
+
+    /// How long into the last reveal the base under the ground's capture was gone, its fade included (#1689).
+    var groundBaseTimingReadout: String {
+        guard let after = ground.baseGoneAfter else { return "still on" }
+        return String(format: "gone %.2f s into the reveal", after)
+    }
+
     var spaceGroundReadout: String {
         groundSwipe != nil || shadeSwipe != nil || groundSettle != nil ? "mixing" : "resting"
     }
@@ -1540,6 +1551,9 @@ final class FloatingSidebarController {
             interruptedX = nil
         }
         if dock != nil { restoreFloatingAppearance() }
+        // Cover the first frame while the page tint is being captured.
+        ground.holdBase()
+        ground.releaseBase()
         // Staged with it already; back from a hide in flight it is set here.
         setRevealRoom(ceil(FloatingSidebarGeometry.revealOvershoot(sidebarWidth: shell.sidebarWidth)) + 2)
         let generation = transitionGeneration

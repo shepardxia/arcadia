@@ -62,12 +62,32 @@ struct LittleWindowTriggerTests {
     /// New installs use Arc's gesture. Older Cra settings keep their split-view shortcut.
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/373"))
     func theSwitchIsKeptInSettingsAndOlderFilesGetTheDefault() throws {
+        // On by default since #1771, as Arc's (Victor's call): see aSwitchCraSavedOffWhileItWasTheDefaultTurnsOnOnce.
         #expect(AppSettings().littleWindowOnOptionCommandClick)
         var s = AppSettings()
-        s.littleWindowOnOptionCommandClick = true
+        s.littleWindowOnOptionCommandClick = false
         let data = try JSONEncoder().encode(s)
-        #expect(try JSONDecoder().decode(AppSettings.self, from: data).littleWindowOnOptionCommandClick)
+        #expect(try !JSONDecoder().decode(AppSettings.self, from: data).littleWindowOnOptionCommandClick)
         // A settings.json from before the key existed.
-        #expect(try !JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8)).littleWindowOnOptionCommandClick)
+        #expect(try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8)).littleWindowOnOptionCommandClick)
+    }
+
+    /// Arcadia already shipped the switch enabled, so a stored false can be an explicit preference.
+    @Test
+    func anExplicitlyDisabledShortcutStaysOff() throws {
+        func load(_ json: String) throws -> AppSettings { try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8)) }
+        #expect(AppSettings().littleWindowOnOptionCommandClick && AppSettings().littleWindowOnOptionCommandClickDefaultMigrated)
+        #expect(try !load(#"{"littleWindowOnOptionCommandClick": false}"#).littleWindowOnOptionCommandClick)
+        #expect(try !load(#"{"littleWindowOnOptionCommandClick": false, "littleWindowOnOptionCommandClickDefaultMigrated": true}"#)
+            .littleWindowOnOptionCommandClick)
+        var off = AppSettings()
+        off.littleWindowOnOptionCommandClick = false
+        let saved = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(off))
+        #expect(!saved.littleWindowOnOptionCommandClick)
+        #expect(AppSettings().applyingSynced(saved).littleWindowOnOptionCommandClickDefaultMigrated)
+        #expect(UsageStats.unreportedSettings.contains("littleWindowOnOptionCommandClickDefaultMigrated"))
+        // With it on, a ⌘⌥-clicked link is a Little Window, and Split View stays ⌥ alone.
+        #expect(Self.opens { _ in })
+        #expect(!LittleWindowTrigger.opens(Self.link, clickModifiers: Self.option, clickAge: 0.05, enabled: true))
     }
 }

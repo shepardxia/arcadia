@@ -165,11 +165,11 @@ enum CaptureOverlayTests {
         }
         defer { SystemAppearance.shared.isDark = true }
         SystemAppearance.shared.isDark = false
-        let light = CaptureMenu(easels: [], choose: { _ in }).debugColors
+        let light = CaptureMenu(png: Data(), easels: [], choose: { _, _ in }).debugColors
         expect(bytes(light.fill) == [255, 255, 255], "Light mode: the capture menu is white (\(bytes(light.fill)))")
         expect(bytes(light.ink) == [0, 0, 0], "Light mode: its text is black (\(bytes(light.ink)))")
         SystemAppearance.shared.isDark = true
-        let dark = CaptureMenu(easels: [], choose: { _ in }).debugColors
+        let dark = CaptureMenu(png: Data(), easels: [], choose: { _, _ in }).debugColors
         expect(bytes(dark.fill) == [18, 15, 46], "Dark mode: the capture menu is Arc's (18,15,46) (\(bytes(dark.fill)))")
         expect(bytes(dark.ink) == [255, 255, 255], "Dark mode: its text is white (\(bytes(dark.ink)))")
     }
@@ -210,7 +210,7 @@ enum CaptureOverlayTests {
             default: view.mouseUp(with: event)
             }
         }
-        guard let overlay = fixture.main.captureOverlay else { fatalError("no capture overlay") }
+        guard let overlay = fixture.peek.pageCapture.overlay else { fatalError("no capture overlay") }
         expect(overlay.debugMenu(typed: "", run: "Edit").contains("Edit"), "the menu has Arc's Edit row")
         spin { overlay.editor != nil }
         expect(overlay.editor != nil && made?.superview === view, "Edit opens the editor over the capture")
@@ -398,7 +398,7 @@ enum CaptureOverlayTests {
         defer { fixture.close() }
         fixture.mainWindow.removeChildWindow(fixture.peekWindow)
         fixture.peek.isPeek = false
-        fixture.peek.browser(fixture.peekBrowser, requestsCaptureOfImageAt: NSPoint(x: 30, y: 30))
+        fixture.peek.captureImage(at: NSPoint(x: 30, y: 30))
         fixture.peekBrowser.reply(to: "\(PageScript.world):Runtime.evaluate", with: #"{"result":{"value":{"x":20,"y":20,"width":160,"height":120}}}"#)
         fixture.answerScreenshots()
         expect(fixture.peek.pageCapture.overlay?.takenRect != nil, "Capture Image lifts an image directly on the Little Window")
@@ -548,6 +548,7 @@ private final class Fixture {
         peek = LittleWindowController(window: peekWindow)
         peek.browser = peekBrowser
         peek.captureDestination = main
+        peek.peekParent = main
         peek.captureHost = main
         mainWindow.contentView!.addSubview(mainBrowser.containerView)
         if childHosted {

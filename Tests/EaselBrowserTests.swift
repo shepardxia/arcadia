@@ -51,7 +51,7 @@ enum EaselBrowserTests {
         canvas.sheetView.openURL("https://example.org/late")
         precondition(page.openedURL == "https://example.org/tab", "a closed board cannot open late links")
 
-        let fresh = Easel()
+        let fresh = EaselFiles.create()
         func openedTitlePill() -> Bool {
             let page = EaselBrowser(frame: NSRect(x: 0, y: 0, width: 800, height: 600), url: fresh.url, delegate: nil)
             defer { page.close() }

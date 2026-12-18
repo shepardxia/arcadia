@@ -146,7 +146,8 @@ extension SettingsArt {
         let h = size.rowHeight * 9 / 40, text = size.textSize / 14
         return ArtCanvas(tint: t) {
             ArtSidebar(tint: t) {
-                ArtTabRow(favicon: green, title: 0.6, selected: true, height: h, text: text)
+                ArtTabRow(favicon: green, title: 0.6, selected: true, height: h, text: text,
+                          corner: min(2.5 * size.roundness.factor, h / 2))
                 ForEach(rows.indices, id: \.self) { i in
                     ArtTabRow(favicon: rows[i].0, title: rows[i].1, height: h, text: text)
                 }

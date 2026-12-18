@@ -1,8 +1,11 @@
 import AppKit
 import CraCEF
 
+extension CraBrowser { var isAgent: Bool { false } }
+
 @MainActor
 final class MainWindowController: NSWindowController {
+    func closeCapture(in peek: LittleWindowController) { peek.pageCapture.cancel() }
     let browsers = CaptureTestBrowsers()
     let pageCapture = PageCaptureSession()
     var onCaptureFinished: ((CaptureOverlay.Action?, Data?) -> Void)?
@@ -22,6 +25,7 @@ final class MainWindowController: NSWindowController {
 @MainActor
 final class LittleWindowController: NSWindowController {
     var browser: CraBrowser?
+    weak var peekParent: MainWindowController?
     weak var captureHost: MainWindowController?
     weak var activeCaptureHost: MainWindowController?
     let pageCapture = PageCaptureSession()

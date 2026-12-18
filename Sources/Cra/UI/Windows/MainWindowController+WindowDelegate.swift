@@ -74,6 +74,24 @@ extension MainWindowController {
         }
     }
 
+    /// The user starts dragging the window (also a drag Cra starts with performDrag): its drawn shadow is attached for the
+    /// drag, so it moves in the same frame (#1693).
+    func windowWillMove(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        drawnShadow?.dragBegan()
+    }
+
+    /// The drawn shadow isn't attached to the window, so it doesn't go to the Dock with it by itself (#1693).
+    func windowWillMiniaturize(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        drawnShadow?.windowWillMinimize()
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        refreshShadow()
+    }
+
     func windowDidBecomeKey(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
         syncSpacePreviews()
@@ -84,6 +102,8 @@ extension MainWindowController {
         // use, and an automatic Picture in Picture's video stays out.
         if !PictureInPictureChrome.shared.isInFrontForWindow { browsers.windowVisibilityChanged(covered: false) }
         reclaimPages()
+        // Cra's first window: its home page's search opens once the window is in use.
+        startHomeSearch()
     }
 
     func windowDidBecomeMain(_ notification: Notification) {
@@ -253,22 +273,25 @@ extension MainWindowController {
     }
 
     /// What the title bar that slides down in full screen draws behind the lights: "solid" (macOS's own fill), "clear"
-    /// (what is under it shows through, #1651), or "-" out of full screen; then the middle pixel of the bar's own
-    /// window, "RRGGBBAA" (AA 00 where it draws nothing).
+    /// (what is under it shows through, #1651), or "-" out of full screen; whether Cra's own opaque backing is behind
+    /// the lights, over macOS's fill (FullScreenTitleBarBacking.readout); then the middle pixel of the bar's own window,
+    /// "RRGGBBAA" (AA 00 where it draws nothing).
     static func fullScreenTitleBarFill(_ window: NSWindow) -> String {
         guard window.styleMask.contains(.fullScreen) else { return "-" }
         guard let bar = window.standardWindowButton(.closeButton)?.window, bar !== window else { return "none" }
-        return (window.titlebarAppearsTransparent ? "clear" : "solid") + " pixel=" + (WindowColourProbe.ownPixel(bar) ?? "-")
+        return (window.titlebarAppearsTransparent ? "clear" : "solid") + " backing=" + FullScreenTitleBarBacking.readout(window)
+            + " pixel=" + (WindowColourProbe.ownPixel(bar) ?? "-")
             + " shown=" + (bar.isVisible ? WindowColourProbe.shownPixel(middleOf: bar) ?? "-" : "-")
     }
 
     /// The bar that slides down in full screen: solid over a page in its own full screen, clear over Cra's own top (#1651).
     func updateTitleBarFill() {
         guard let window else { return }
-        let transparent = FullScreenTitleBar.transparent(
-            windowFullScreen: window.styleMask.contains(.fullScreen) && !fullScreenTransitioning,
-            pageFullscreen: shell.contentFullscreen)
+        let windowFullScreen = window.styleMask.contains(.fullScreen) && !fullScreenTransitioning
+        let transparent = FullScreenTitleBar.transparent(windowFullScreen: windowFullScreen, pageFullscreen: shell.contentFullscreen)
         if window.titlebarAppearsTransparent != transparent { window.titlebarAppearsTransparent = transparent }
+        FullScreenTitleBarBacking.update(window, backed: FullScreenTitleBar.backed(
+            windowFullScreen: windowFullScreen, pageFullscreen: shell.contentFullscreen))
     }
 
     private func updateFullscreenLayout(_ event: WindowFullscreenLayout.Event) {
@@ -286,6 +309,8 @@ extension MainWindowController {
             // Cancel it after all observers have run, checking the current Space and panes again.
             DispatchQueue.main.async { [weak self] in self?.syncSpacePreviews(refresh: true) }
         }
+        // Seen again, or gone from the Space in front (moved in Mission Control): the drawn shadow follows (#1693).
+        drawnShadow?.place()
         leaveIfCovered()
         startCoverageRecheck()
         comeHomeIfBackInSight()
@@ -711,6 +736,7 @@ extension MainWindowController {
         sidePanel.closeAll()
         for p in peeks { p.closeWindow() }
         closeVideoSpaces()
+        for rt in browsers.runtimes.values { rt.browser.endCaptureFreeze() }
         browsers.closeAll()
         if !changingFullScreen { finishPuttingAwayWindow() }
     }
@@ -839,6 +865,7 @@ extension MainWindowController {
         sidePanel.closeAll()
         for p in peeks { p.closeWindow() }
         closeVideoSpaces()
+        for rt in browsers.runtimes.values { rt.browser.endCaptureFreeze() }
         // A page another window shows behind its blurred stand-in moves there with its history
         // and state; closed with this window, that window loaded it again from scratch.
         var receivingWindows = Set<UUID>()

@@ -102,6 +102,8 @@ final class SpaceListView: NSView, SidebarDragSource {
     let favicons: FaviconCache
     private(set) var palette: SpacePalette
     private let scrollView = SidebarListScrollView()
+    private let jumpPill = SidebarJumpPill()
+    private var jumpScrolling = false
     private let document = SpaceListDocument()
     private(set) var rows: [Row] = []
     /// Rows before the divider (pinned and its placeholder).
@@ -117,7 +119,7 @@ final class SpaceListView: NSView, SidebarDragSource {
 
     func returnSelectionGlass(_ glass: SidebarControlGlass) {
         glass.background?.removeFromSuperview()
-        if preparesControlGlass, SidebarControlGlass.opacity(in: store.settings) != nil {
+        if preparesControlGlass, SidebarControlGlass.rowOpacity(in: store.settings) != nil {
             spareSelectionGlass = glass
         }
     }
@@ -330,6 +332,8 @@ final class SpaceListView: NSView, SidebarDragSource {
             h.alphaValue = 0
             addSubview(h)
         }
+        jumpPill.onClick = { [weak self] in self?.scrollToSelected() }
+        addSubview(jumpPill)
         for l in [pinnedHighlight, todayHighlight] {
             l.cornerRadius = 10
             l.zPosition = -1
@@ -363,6 +367,7 @@ final class SpaceListView: NSView, SidebarDragSource {
         bottomHairline.frame = NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)
         relayoutIfResized()
         updateHairlines(animated: false)
+        updateJumpPill(animated: false)
     }
 
     /// A legacy scroller ("Show scroll bars: Always") takes its width from the clip view; the clip
@@ -510,6 +515,8 @@ final class SpaceListView: NSView, SidebarDragSource {
         var gap: GapPlan?
         /// ⌃Space's ringed stop (SidebarKeyRing, #1387).
         var keyRing: SidebarKeyRing.Stop? = nil
+        /// Settings ▸ Design ▸ Sidebar ▸ Selected tab glow, read in the build so a change rebuilds the list.
+        var glow: SelectedTabGlow = .off
     }
 
     /// Dia's gap for a drag over the list on cards (SidebarDragGap): the rows it lifts out, where the gap opens, and how
@@ -689,7 +696,7 @@ final class SpaceListView: NSView, SidebarDragSource {
             }
         }
 
-        let glassOpacity = SidebarControlGlass.opacity(in: store.settings)
+        let glassOpacity = SidebarControlGlass.rowOpacity(in: store.settings)
         if glassOpacity == nil { spareSelectionGlass = nil }
 
         // The models, built only for the rows that get a view (#618): the same models the build made for every row.
@@ -830,7 +837,8 @@ final class SpaceListView: NSView, SidebarDragSource {
         return Built(rows: out, pinnedCount: pinnedCount, palette: palette,
                      highlightPinned: section == .pinned && !pinnedItems.isEmpty, highlightToday: section == .today,
                      line: gapping ? nil : drop?.line, folderCards: store.settings.folderCards, model: model,
-                     gap: gapping ? drop.flatMap { gapPlan($0, rows: out, starts: starts) } : nil, keyRing: keyRing)
+                     gap: gapping ? drop.flatMap { gapPlan($0, rows: out, starts: starts) } : nil, keyRing: keyRing,
+                     glow: store.settings.selectedTabGlow)
     }
 
     /// Where Dia's gap opens for `drop`: at the place the drop's target names, else where the lifted rows were. nil when
@@ -914,7 +922,7 @@ final class SpaceListView: NSView, SidebarDragSource {
         let wasSynced = synced
         palette = b.palette
         (scrollView.verticalScroller as? SidebarScroller)?.isDarkTheme = b.palette.isDark
-        let newColors = SidebarColors(b.palette)
+        let newColors = SidebarColors(b.palette, glow: b.glow)
         let recolor = newColors != colors
         colors = newColors
         // Only rows near the screen have views, so only theirs are compared, decorated and placed (#618).
@@ -983,7 +991,9 @@ final class SpaceListView: NSView, SidebarDragSource {
         refreshHover()
         TabHoverCardController.shared.refresh(in: self)
         scrollToRenaming()
+        if wasSynced { glideSelection(listMoving: animate, glow: b.glow) }
         if wasSynced { revealActiveRow() } else { lastActive = activeRowKey() }
+        updateJumpPill(animated: synced)
     }
 
     private static func fits(_ v: SidebarRowView, _ k: Kind) -> Bool {
@@ -1583,6 +1593,7 @@ final class SpaceListView: NSView, SidebarDragSource {
             self?.tabHoverCard(self?.hovered)
         }
         updateHairlines(animated: true)
+        updateJumpPill(animated: true)
         refreshHover()
     }
 
@@ -1600,7 +1611,35 @@ final class SpaceListView: NSView, SidebarDragSource {
         return nil
     }
 
-    /// Testing: the jump pill's click on the focused space's list.
+    /// The button shows while the selected row is wholly past an edge of the visible list, at that edge, and not
+    /// while its own click scrolls the tab in (Arc's disc goes at once).
+    private func updateJumpPill(animated: Bool) {
+        let visible = scrollView.contentView.bounds
+        var edge: SidebarJumpPill.Edge?
+        if !jumpScrolling, let row = selectedRow(), visible.height > 0 {
+            let f = placed(row)
+            if f.maxY <= visible.minY { edge = .top } else if f.minY >= visible.maxY { edge = .bottom }
+        }
+        let title = store.selectedTabID(in: spaceID, window: ui.windowID).flatMap { store.item($0).map(\.displayTitle) }
+        jumpPill.show(edge: edge, title: title, animated: animated && window != nil)
+        guard let edge else { return }
+        let size = SidebarJumpPill.size
+        let y = edge == .top ? SidebarJumpPill.inset : bounds.height - SidebarJumpPill.inset - size.height
+        let frame = NSRect(x: ((bounds.width - size.width) / 2).rounded(), y: y, width: size.width, height: size.height)
+        if jumpPill.frame != frame { jumpPill.frame = frame }
+    }
+
+    /// Scenarios (cra://debug?jumpButton=…, #1747): the jump button under the pointer's states, or clicked.
+    static func debugJumpButton(for ui: SidebarUIState, space: UUID, hover: Bool, press: Bool, click: Bool) -> String {
+        guard let l = all.allObjects.first(where: { $0.ui === ui && $0.spaceID == space }) else { return "no list" }
+        if click {
+            guard !l.jumpPill.isHidden else { return "nothing to click" }
+            l.jumpPill.click()
+            return "clicked " + l.jumpPill.debugReadout(hover: false, press: false)
+        }
+        return l.jumpPill.debugReadout(hover: hover, press: press)
+    }
+
     /// ⌃Space's stops in the space's list, top to bottom, nil for rows the ring passes over (SidebarKeyRing, #1387).
     static func keyRingRows(ui: SidebarUIState, space: UUID) -> [SidebarKeyRing.Stop?] {
         keyRingList(ui: ui, space: space)?.rows.map(keyRingStop) ?? []
@@ -2151,20 +2190,28 @@ final class SpaceListView: NSView, SidebarDragSource {
     /// Scrolls the selected tab to the middle of the list (as far as the list allows).
     private func scrollToSelected() {
         guard let row = selectedRow() else { return }
-        scrollTo(row)
+        // Arc's jump scrolls in 0.2 s (#1747), with the button gone until the scroll ends.
+        jumpScrolling = true
+        scrollTo(row, duration: SidebarJumpButton.scrollDuration) { [weak self] in
+            self?.jumpScrolling = false
+            self?.updateJumpPill(animated: true)
+        }
     }
 
-    private func scrollTo(_ row: Row) {
+    private func scrollTo(_ row: Row, duration: TimeInterval = 0.45, done: (() -> Void)? = nil) {
         let clip = scrollView.contentView
         let visible = clip.bounds
         let f = placed(row)
         let y = min(max(0, f.midY - visible.height / 2), max(0, document.frame.height - visible.height))
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.45
+            ctx.duration = duration
             ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.3, 0, 0.2, 1)
             clip.animator().setBoundsOrigin(NSPoint(x: 0, y: y))
         } completionHandler: { [weak self] in
-            MainActor.assumeIsolated { self?.scrollView.reflectScrolledClipView(clip) }
+            MainActor.assumeIsolated {
+                self?.scrollView.reflectScrolledClipView(clip)
+                done?()
+            }
         }
     }
 
@@ -2211,6 +2258,37 @@ final class SpaceListView: NSView, SidebarDragSource {
         }) { return .newTab }
         return rows.first { $0.selected && ($0.kind == .tab || $0.kind == .split) }?.key
     }
+
+    /// cra://debug?selectionGlide: what the last change of the open tab's row drew, "glide <ms>/<curve> dy=<points the fill
+    /// came from, negative above>" or "jump".
+    private(set) var debugLastGlide = "none"
+
+    /// Selected tab glow's glide (CraCore SelectionGlide): the open tab changed from one tab row to another, and the new
+    /// row's fill slides in from where the old one's shows, mid-glide or at rest.
+    private func glideSelection(listMoving: Bool, glow: SelectedTabGlow) {
+        let active = activeRowKey()
+        guard active != lastActive else { return }
+        let old = lastActive.flatMap { views[$0] }
+        let oldShown = old.map { $0.convert($0.shownFillRect, to: document) }
+        old?.stopGlide()
+        guard let active, let new = views[active] as? TabRowView else { return }
+        new.stopGlide()
+        let moment = SelectionGlide.Moment(
+            glow: glow, from: old is TabRowView ? oldShown : nil,
+            to: new.convert(new.shownFillRect, to: document), shown: scrollView.contentView.bounds,
+            rowGlass: !new.canGlide, dragging: ui.listDrop != nil || !liftedKeys.isEmpty, paging: ui.spaceSwipe != 0,
+            listMoving: listMoving, reduceMotion: ReduceMotion.isOn)
+        guard window != nil, let from = SelectionGlide.start(moment) else {
+            debugLastGlide = "jump"
+            return
+        }
+        new.glide(from: new.convert(from, from: document))
+        let c = SelectionGlide.controlPoints
+        debugLastGlide = String(format: "glide %.0f/%.2f,%.2f,%.2f,%.2f dy=%.0f", SelectionGlide.duration * 1000,
+                                c.x1, c.y1, c.x2, c.y2, from.midY - moment.to.midY)
+    }
+
+    static func debugSelectionGlide(ui: SidebarUIState) -> String? { shownList(ui: ui)?.debugLastGlide }
 
     /// A tab made behind the page (a ⌘-click, a middle click, ⌘Return in the command bar): the shown list brings its row,
     /// or its closed group's, into view at its next build, and the selection stays, as Arc 1.177 and Dia 1.61 do
@@ -2680,7 +2758,7 @@ final class SpaceListView: NSView, SidebarDragSource {
         var parts: [SidebarRowView] = [row]
         // Views made for the picture alone: a tall folder's rows past the ones near the screen, which have none.
         var drawnOnly: [SidebarRowView] = []
-        var corner = header ? SidebarFolderCards.cornerRadius(level: depth) : CraMetrics.rowCorner
+        var corner = header ? SidebarFolderCards.cornerRadius(level: depth, roundness: CraMetrics.roundness) : CraMetrics.rowCorner
         var whole = false
         var cardRows = 1
         if header, let i = index, let card = cardLayers[row.key] {
@@ -2739,7 +2817,7 @@ final class SpaceListView: NSView, SidebarDragSource {
     private func floatingRowImage(_ f: FloatingRow, width: CGFloat, depth: Int) -> NSImage? {
         guard let shot = f.shots.first(where: { abs($0.width - width) < 0.5 }) else { return nil }
         let height = SidebarDragGap.floatingHeight(row: f.rowHeight)
-        let corner = f.header ? SidebarFolderCards.cornerRadius(level: depth) : CraMetrics.rowCorner
+        let corner = f.header ? SidebarFolderCards.cornerRadius(level: depth, roundness: CraMetrics.roundness) : CraMetrics.rowCorner
         let stack = Self.floatingStack(f, width: shot.width)
         let whole = stack?.frame ?? CGRect(x: 0, y: 0, width: shot.width, height: height)
         // The stack's rects are y down from the row's top left; the image draws y up from its own bottom left.

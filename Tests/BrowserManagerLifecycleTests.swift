@@ -457,6 +457,7 @@ enum BrowserManagerLifecycleTests {
         captureAfterAGonePageCase()
         failedReadingReadsAgainCase()
         uncommittedLoadSkipsCapturesCase()
+        await captureFreezeOverlayCase()
         pageColoursCase()
         await toolbarSampleCase()
         await toolbarLiveAppearanceCase()
@@ -1901,14 +1902,14 @@ enum BrowserManagerLifecycleTests {
         let redirected = manager.ensureRuntime(for: store.createTab(url: "https://www.google.com/url?q=https://example.test/linked").id)!.browser
         manager.browser(redirected, didChangeCommittedLoad: true)
         redirected.navigate(to: "https://example.test/linked")
-        expect(boostSheet(redirected)?.contains("h1 { color: red }") == true && redirected.scripts == ["window.boosted = 1"],
+        expect(boostSheet(redirected)?.contains("h1 { color: red }") == true && redirected.scripts.map(boostBody) == ["window.boosted = 1"],
                "a page reached through a redirect gets its own site's boost once its address arrives")
         expect(redirected.boostTint == "0.7,0.125,0.27,0.5,0.108,0.838", "and the engine the boosted site's colours")
 
         // Within the page, an address of its own (pushState) styles nothing again: the boost's script runs once.
         let sheets = redirected.isolatedParams.filter { $0.contains("adoptedStyleSheets") }.count
         redirected.navigate(to: "https://example.test/linked#more")
-        expect(redirected.scripts == ["window.boosted = 1"] && redirected.isolatedParams.filter { $0.contains("adoptedStyleSheets") }.count == sheets,
+        expect(redirected.scripts.map(boostBody) == ["window.boosted = 1"] && redirected.isolatedParams.filter { $0.contains("adoptedStyleSheets") }.count == sheets,
                "the page's own address change on its site doesn't run the boost again")
 
         // A new load's address before it commits (a typed address) waits for that load's commit.
@@ -1922,7 +1923,7 @@ enum BrowserManagerLifecycleTests {
         popup.currentURL = ""
         manager.browser(popup, didChangeCommittedLoad: true)
         popup.navigate(to: "https://example.test/popup")
-        expect(boostSheet(popup)?.contains("h1 { color: red }") == true && popup.scripts == ["window.boosted = 1"],
+        expect(boostSheet(popup)?.contains("h1 { color: red }") == true && popup.scripts.map(boostBody) == ["window.boosted = 1"],
                "a link's popup on a boosted site gets the boost")
     }
 
@@ -1979,6 +1980,11 @@ enum BrowserManagerLifecycleTests {
         manager.closeAll()
     }
 
+    /// A boost's script as the page got it, without the line in front that keeps it to its own site (Boost.script, #1740).
+    private static func boostBody(_ script: String) -> String {
+        script.hasPrefix("if ((h => h.startsWith(") ? String(script.drop { $0 != "\n" }.dropFirst()) : script
+    }
+
     /// Arc's "Allow websites to get your theme data" (on by default): each page that commits gets the
     /// space's palette as `--arc-palette-*` variables from Cra's world; off, pages get none.
     @MainActor
@@ -2012,11 +2018,70 @@ enum BrowserManagerLifecycleTests {
         expect(rt.browser.replies.contains { $0.method == isolatedProbe }
                && rt.browser.isolatedParams.contains { $0.contains("__craBoost") && $0.contains("h1 { color: red }") }
                && !rt.browser.isolatedParams.contains { $0.contains("__craBoostCanvas") }
-               && rt.browser.scripts.last == "window.boosted = 1",
-               "a boosted site's page gets its CSS and script, with no Canvas fallback for a boost without a filter")
+               && rt.browser.scripts.last.map(boostBody) == "window.boosted = 1",
+               "a boosted site's page gets its CSS and script (run only on its own site, #1740), with no Canvas fallback for a boost without a filter")
         expect(rt.browser.boostTint == "0.7,0.125,0.27,0.5,0.108,0.838", "and the engine its colours, drawn around images (#602)")
         BrowserManager.boostFor = nil
         manager.closeAll()
+    }
+
+    // promise: #1739
+    /// What the filter lists hide follows them live (refreshElementHiding), and a boost's edits reach its site's pages
+    /// and no others (reapplyBoosts): PageStyle, which a Little Window's page shares with a tab's.
+    @MainActor
+    private static func pageStyleRefreshCase() {
+        let store = SidebarStore()
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: NSView())
+        defer { BlockLists.shared.styles = [:]; BlockLists.shared.procedurals = [:]; BrowserManager.boostFor = nil; manager.closeAll() }
+        let rt = manager.ensureRuntime(for: store.createTab(url: "https://hide.test/a").id)!
+        rt.browser.navigate(to: "https://hide.test/a")
+        let sheets = { rt.browser.isolatedParams.filter { $0.contains("__craListFilters") } }
+        let procedural = { rt.browser.isolatedParams.filter { $0.contains("cra-procedural:") } }
+        BlockLists.shared.styles["hide.test"] = ".promo-slot { display: none !important; }"
+        BlockLists.shared.procedurals["hide.test"] = ["div:has-text(Sponsored)"]
+        manager.browser(rt.browser, didChangeCommittedLoad: true)
+        expect(sheets().count == 1 && sheets()[0].contains("@layer cra-list-filters") && sheets()[0].contains(".promo-slot"),
+               "a committed page gets its site's hiding, in Cra's layer")
+        expect(procedural().count == 1 && procedural()[0].contains("Sponsored"), "and its procedural hiding")
+        BlockLists.shared.styles = [:]
+        BlockLists.shared.procedurals = [:]
+        manager.refreshElementHiding()
+        expect(sheets().count == 2 && !sheets()[1].contains(".promo-slot"), "lists that no longer hide anything there take the sheet back")
+        expect(procedural().count == 2 && !procedural()[1].contains("Sponsored"), "and the procedural hiding")
+        manager.refreshElementHiding()
+        expect(sheets().count == 2 && procedural().count == 2, "once taken back, a refresh runs nothing more")
+        BrowserManager.boostFor = { url, _ in url.contains("hide.test") ? (css: "html { filter: invert(1) }", js: "", tint: nil) : nil }
+        manager.reapplyBoosts(host: "other.test")
+        expect(!rt.browser.isolatedParams.contains { $0.contains("__craBoost") }, "another site's boost leaves the page alone")
+        manager.reapplyBoosts(host: "hide.test")
+        expect(rt.browser.isolatedParams.contains { $0.contains("__craBoost") && $0.contains("invert(1)") }, "its site's boost goes on the page")
+        expect(rt.browser.isolatedParams.contains { $0.contains("__craBoostCanvas") }, "and a filter asks whether the page needs the Canvas background")
+    }
+
+    // promise: #1739
+    /// A Little Window's page moved into a tab brings what was put on it (PageStyle): its boost's script doesn't run
+    /// again, and its theme data becomes the tab's space's, which takes back what the Little Window's space gave it.
+    @MainActor
+    private static func adoptedStyleCase() {
+        let store = SidebarStore()
+        let origin = BrowserManager(store: store, favicons: FaviconCache(), container: NSView())
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: NSView())
+        BrowserManager.boostFor = { url, _ in url.contains("example.test") ? (css: "h1 { color: red }", js: "window.boosted = 1", tint: nil) : nil }
+        defer { BrowserManager.boostFor = nil; store.settings.shareThemeWithWebsites = true; manager.closeAll(); origin.closeAll() }
+        let id = store.createTab(url: "https://example.test/moved").id
+        let browser = origin.ensureRuntime(for: id)!.browser
+        _ = origin.release(id)
+        browser.navigate(to: "https://example.test/moved")
+        let style = PageStyle()
+        style.committed(browser, settings: PageStyle.Settings(blockCookieBanners: false, removesAdblockWarnings: false, keptLightCSS: { _ in "" },
+                                                              cookieBannerCSS: { nil }, themeCSS: { ":root { --arc-palette-title: #0A0D4BFF; }" }))
+        expect(browser.scripts.map(boostBody).filter { $0 == "window.boosted = 1" }.count == 1, "the Little Window's page ran its boost's script")
+        store.settings.shareThemeWithWebsites = false
+        let rt = manager.adopt(browser, for: id, style: style)
+        expect(rt.style === style, "the tab keeps the page's PageStyle")
+        expect(browser.scripts.map(boostBody).filter { $0 == "window.boosted = 1" }.count == 1, "and doesn't run the boost's script again")
+        expect(browser.lastIsolatedParams.contains("__craArcTheme") && !browser.lastIsolatedParams.contains("--arc-palette-title"),
+               "the tab's space gives no theme data here, so what the Little Window's gave is taken back")
     }
 
     /// #869: a page opened from a link (a pop-up with no address yet, or Google's `/url?q=` hop)
@@ -2038,10 +2103,10 @@ enum BrowserManagerLifecycleTests {
         expect(boostSheet() == nil, "the redirector's page gets no boost")
         rt.browser.navigate(to: "https://www.scaler.test/problems/151")
         expect(boostSheet()?.contains(".day { display: none") == true
-               && rt.browser.scripts.filter { $0 == "window.boosted = 1" }.count == 1,
+               && rt.browser.scripts.map(boostBody).filter { $0 == "window.boosted = 1" }.count == 1,
                "the boosted site's page gets its zaps once its address comes")
         rt.browser.navigate(to: "https://www.scaler.test/problems/49")
-        expect(rt.browser.scripts.filter { $0 == "window.boosted = 1" }.count == 1, "a later address on the same site doesn't run the script again")
+        expect(rt.browser.scripts.map(boostBody).filter { $0 == "window.boosted = 1" }.count == 1, "a later address on the same site doesn't run the script again")
         BrowserManager.boostFor = nil
         manager.closeAll()
     }
@@ -4592,6 +4657,176 @@ enum BrowserManagerLifecycleTests {
         expect(priorDocError == nil, "explicit capture completes cleanly once Chromium answers")
         expect(captures() == 0 && queuedError == PageCaptureReadiness.message(for: .closed),
                "a queued capture whose page closed while waiting fails without calling Chromium")
+        manager.closeAll()
+    }
+
+    // promise: #1834
+    /// Beyond-viewport `Page.captureScreenshot` on a visible host freezes the viewport over the host view before
+    /// sending the clipped capture, tracks host resizes, keeps the overlay through the post-capture restore barrier
+    /// before releasing `PageCaptureQueue`, skips windowless/hidden/agent/alpha-0 hosts, and tears down on
+    /// hide, navigation, tab switch, or window close.
+    @MainActor
+    private static func captureFreezeOverlayCase() async {
+        @MainActor
+        func waitUntil(_ message: String, timeout: TimeInterval = 5.0, _ condition: () -> Bool) async {
+            let deadline = Date(timeIntervalSinceNow: timeout)
+            while !condition(), Date() < deadline {
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+            expect(condition(), message)
+        }
+
+        let store = SidebarStore()
+        let hostRoot = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = hostRoot
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: NSView())
+        manager.paneHost = { _ in hostRoot }
+        let id = store.createTab(url: "https://example.test/freeze").id
+        manager.show(id, focus: false)
+        let rt = manager.ensureRuntime(for: id)!
+        let browser = rt.browser
+        let view = browser.containerView
+        view.frame = hostRoot.bounds
+
+        var firstResult: String?
+        var queuedResult: String?
+        let beyondParams = #"{"format":"png","captureBeyondViewport":true,"clip":{"x":0,"y":0,"width":200,"height":800,"scale":1}}"#
+        browser.captureScreenshot(params: beyondParams) { result, _ in firstResult = result }
+        browser.captureScreenshot(params: #"{"format":"jpeg","captureBeyondViewport":false}"#) { result, _ in queuedResult = result }
+
+        expect(browser.replies.count == 1 && !PageCaptureFreeze.capturesBeyondViewport(paramsJSON: browser.replies[0].params),
+               "visible beyond-viewport capture first requests an unclipped viewport pre-snapshot")
+        expect(!browser.isCaptureFrozen && queuedResult == nil,
+               "queued capture waits while pre-snapshot runs")
+
+        browser.reply(to: "Page.captureScreenshot", with: screenshot(header: (0x20, 0x30, 0x40), below: (0x22, 0x66, 0xCC)))
+        await waitUntil("freeze overlay mounts above host view once pre-snapshot decodes") { browser.isCaptureFrozen }
+        expect(hostRoot.subviews.contains { $0 is PageCaptureFreezeView } && hostRoot.subviews.last is PageCaptureFreezeView,
+               "freeze view sits above the host container in superview")
+        expect(browser.replies.count == 1 && PageCaptureFreeze.capturesBeyondViewport(paramsJSON: browser.replies[0].params),
+               "clipped beyond-viewport capture runs only after the freeze overlay is mounted")
+
+        view.frame = NSRect(x: 0, y: 0, width: 420, height: 220)
+        let freezeView = hostRoot.subviews.first { $0 is PageCaptureFreezeView }!
+        expect(freezeView.frame == view.frame, "freeze overlay follows host container resize during capture")
+
+        browser.reply(to: "Page.captureScreenshot", with: #"{"data":"clipped-ok"}"#)
+        expect(firstResult == #"{"data":"clipped-ok"}"#, "clipped capture answer is delivered immediately")
+        expect(browser.isCaptureFrozen && queuedResult == nil && browser.replies.count == 1
+               && !PageCaptureFreeze.capturesBeyondViewport(paramsJSON: browser.replies[0].params),
+               "freeze overlay and PageCaptureQueue hold across the post-capture Viz restore barrier")
+
+        browser.reply(to: "Page.captureScreenshot", with: #"{"data":"barrier"}"#)
+        expect(!browser.isCaptureFrozen && !(hostRoot.subviews.contains { $0 is PageCaptureFreezeView }),
+               "freeze overlay removes cleanly once the restore barrier finishes")
+        expect(browser.replies.count == 1, "queued second capture starts after unfreeze releases the queue")
+        browser.reply(to: "Page.captureScreenshot", with: #"{"data":"second-ok"}"#)
+        expect(queuedResult == #"{"data":"second-ok"}"#, "queued capture completes normally")
+        expect(browser.replies.isEmpty, "first capture step drains all CDP requests")
+
+        // Pre-capture failure still executes the clipped capture without hanging.
+        var fallbackResult: String?
+        browser.captureScreenshot(params: beyondParams) { result, _ in fallbackResult = result }
+        browser.fail("Page.captureScreenshot", with: "pre-capture failed")
+        expect(!browser.isCaptureFrozen && browser.replies.count == 1
+               && PageCaptureFreeze.capturesBeyondViewport(paramsJSON: browser.replies[0].params),
+               "pre-capture error falls back cleanly to clipped capture")
+        browser.reply(to: "Page.captureScreenshot", with: #"{"data":"fallback-ok"}"#)
+        expect(fallbackResult == #"{"data":"fallback-ok"}"#, "clipped capture completes after pre-capture failure")
+        expect(browser.replies.isEmpty, "fallback step drains all CDP requests")
+
+        // Cleanup on navigation (!committed) and on host view hide.
+        browser.captureScreenshot(params: beyondParams) { _, _ in }
+        browser.reply(to: "Page.captureScreenshot", with: screenshot(header: (0x20, 0x30, 0x40), below: (0x22, 0x66, 0xCC)))
+        await waitUntil("freeze overlay active before navigation test") { browser.isCaptureFrozen }
+        manager.browser(browser, didChangeCommittedLoad: false)
+        expect(!browser.isCaptureFrozen, "navigation clears active freeze overlay immediately")
+        browser.reply(to: "Page.captureScreenshot", with: #"{"data":"after-nav"}"#)
+        expect(!browser.isCaptureFrozen && browser.replies.isEmpty, "navigation step drains all CDP requests")
+
+        // Cleanup when host view hides while capture is active.
+        browser.captureScreenshot(params: beyondParams) { _, _ in }
+        browser.reply(to: "Page.captureScreenshot", with: screenshot(header: (0x20, 0x30, 0x40), below: (0x22, 0x66, 0xCC)))
+        await waitUntil("freeze overlay active before hide test") { browser.isCaptureFrozen }
+        view.isHidden = true
+        expect(!browser.isCaptureFrozen, "hiding host view tears down freeze overlay immediately")
+        browser.reply(to: "Page.captureScreenshot", with: #"{"data":"after-hide"}"#)
+        expect(!browser.isCaptureFrozen && browser.replies.isEmpty, "hide step drains all CDP requests")
+        view.isHidden = false
+
+        // Parked Peek (alphaValue == 0) and agent/windowless browsers skip freeze completely.
+        window.alphaValue = 0
+        browser.captureScreenshot(params: beyondParams) { _, _ in }
+        expect(browser.replies.count == 1 && PageCaptureFreeze.capturesBeyondViewport(paramsJSON: browser.replies[0].params)
+               && !browser.isCaptureFrozen,
+               "alpha-0 parked window skips pre-capture and freeze")
+        browser.reply(to: "Page.captureScreenshot", with: #"{"data":"parked-ok"}"#)
+        expect(browser.replies.isEmpty, "parked Peek step drains all CDP requests")
+        window.alphaValue = 1
+
+        let agent = CraBrowser(frame: NSRect(x: 0, y: 0, width: 1280, height: 800), url: nil, delegate: nil, incognito: false, profilePath: nil)
+        agent.isAgent = true
+        agent.captureScreenshot(params: beyondParams) { _, _ in }
+        expect(agent.replies.count == 1 && PageCaptureFreeze.capturesBeyondViewport(paramsJSON: agent.replies[0].params)
+               && !agent.isCaptureFrozen,
+               "windowless agent browser skips pre-capture and freeze")
+        agent.reply(to: "Page.captureScreenshot", with: #"{"data":"agent-ok"}"#)
+        expect(agent.replies.isEmpty, "agent step drains all CDP requests")
+
+        @MainActor
+        func waitUntil(_ timeout: TimeInterval = 4.0, _ condition: () -> Bool) async {
+            let deadline = Date(timeIntervalSinceNow: timeout)
+            while !condition(), Date() < deadline {
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+        }
+
+        // Restore barrier timeout (0.5 s) and PageCaptures.clearFreeze clean up any mounted freeze view.
+        var barrierTimeoutDone = false
+        browser.captureScreenshot(params: beyondParams) { _, _ in barrierTimeoutDone = true }
+        browser.reply(to: "Page.captureScreenshot", with: screenshot(header: (0x20, 0x30, 0x40), below: (0x22, 0x66, 0xCC)))
+        await waitUntil("freeze mounts before barrier timeout test") { browser.isCaptureFrozen }
+        browser.reply(to: "Page.captureScreenshot", with: #"{"data":"clipped-barrier-timeout"}"#)
+        expect(barrierTimeoutDone && browser.isCaptureFrozen, "clipped capture returns while restore barrier waits")
+        await waitUntil("restore barrier timeout unfreezes the host view even if barrier never replies") { !browser.isCaptureFrozen }
+        expect(!(hostRoot.subviews.contains { $0 is PageCaptureFreezeView }),
+               "restore barrier timeout removes the freeze view even if barrier never replies")
+        browser.reply(to: "Page.captureScreenshot", with: #"{"data":"late-barrier"}"#)
+        expect(!browser.isCaptureFrozen && browser.replies.isEmpty, "barrier timeout step drains all CDP requests")
+
+        // PageCaptures.clearFreeze removes any freeze view left attached to a container.
+        browser.captureScreenshot(params: beyondParams) { _, _ in }
+        browser.reply(to: "Page.captureScreenshot", with: screenshot(header: (0x20, 0x30, 0x40), below: (0x22, 0x66, 0xCC)))
+        await waitUntil("freeze mounts before clearFreeze test") { browser.isCaptureFrozen }
+        PageCaptures.clearFreeze(in: hostRoot)
+        expect(!(hostRoot.subviews.contains { $0 is PageCaptureFreezeView }),
+               "PageCaptures.clearFreeze drops any freeze subview attached to the container")
+        browser.endCaptureFreeze()
+        browser.reply(to: "Page.captureScreenshot", with: #"{"data":"after-clear"}"#)
+        expect(!browser.isCaptureFrozen && browser.replies.isEmpty, "clearFreeze step drains all CDP requests")
+
+        // Pre-capture timeout (2.0 s) still proceeds to the main beyond-viewport capture without wedging the queue.
+        var afterPreTimeout: String?
+        browser.captureScreenshot(params: beyondParams) { result, _ in afterPreTimeout = result }
+        expect(browser.replies.count == 1 && !PageCaptureFreeze.capturesBeyondViewport(paramsJSON: browser.replies[0].params),
+               "pre-capture starts before timeout fallback")
+        await waitUntil("pre-capture timeout falls through to the beyond-viewport capture", timeout: 6.0) { browser.replies.count >= 2 }
+        expect(browser.replies.count == 2 && PageCaptureFreeze.capturesBeyondViewport(paramsJSON: browser.replies[1].params),
+               "pre-capture timeout only appends the main beyond-viewport capture")
+        browser.reply(to: "Page.captureScreenshot", with: #"{"data":"late-pre"}"#)
+        browser.reply(to: "Page.captureScreenshot", with: #"{"data":"after-pre-timeout"}"#)
+        expect(afterPreTimeout == #"{"data":"after-pre-timeout"}"# && browser.replies.isEmpty,
+               "main capture finishes and drains all CDP requests after pre-capture timeout")
+
         manager.closeAll()
     }
 

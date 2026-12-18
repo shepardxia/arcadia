@@ -31,6 +31,7 @@ final class JSONStore<T: Codable> {
         guard let data = try? Data(contentsOf: url), let value = try? decoder.decode(T.self, from: data) else { return fallback() }
         return value
     }
+    func remove() { try? FileManager.default.removeItem(at: url) }
     func save(_ value: T) { saveNow(value) }
     @discardableResult
     func saveNow(_ value: T) -> Bool {

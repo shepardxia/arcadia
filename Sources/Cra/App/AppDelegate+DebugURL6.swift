@@ -804,7 +804,7 @@ extension AppDelegate {
         // text (or a page's link to it) let go over the panes, at that fraction from their top left (#419).
         if let text = dict["dropSplit"] {
             main.splitDrop.test(text, link: dict["link"] != nil, name: dict["name"],
-                                x: Double(dict["x"] ?? "") ?? 0.5, y: Double(dict["y"] ?? "") ?? 0.5)
+                                x: Double(dict["x"] ?? "") ?? 0.5, y: Double(dict["y"] ?? "") ?? 0.5, hover: dict["held"] == "1")
             return true
         }
         // agentDownloadCancelEarly=<label>&url=<page>&file=<address>: an agent page (MCP's windowless tab) starts a
@@ -878,6 +878,16 @@ extension AppDelegate {
                   w.isOpaque ? 1 : 0, String(describing: w.backgroundColor), w.isKeyWindow ? 1 : 0, w.isMainWindow ? 1 : 0,
                   v.isHidden ? 1 : 0, v.state.rawValue, v.material.rawValue, v.blendingMode.rawValue, String(describing: v.effectiveAppearance.name.rawValue),
                   (main.shell.layer?.isOpaque ?? false) ? 1 : 0, (w.contentView === main.shell) ? 1 : 0)
+        }
+        // floatingSidebarBase=<label> (#1689): whether the opaque base is under the floating sidebar's capture.
+        if let label = dict["floatingSidebarBase"] {
+            CraLog.note("floating sidebar base \(label): \(main.floatingSidebar?.groundBaseReadout ?? "no controller")")
+            return true
+        }
+        // floatingSidebarBaseTiming=<label> (#1689): how far into the last reveal the base was gone, its fade included.
+        if let label = dict["floatingSidebarBaseTiming"] {
+            CraLog.note("floating sidebar base timing \(label): \(main.floatingSidebar?.groundBaseTimingReadout ?? "no controller")")
+            return true
         }
         return false
     }

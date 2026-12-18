@@ -870,6 +870,39 @@ extension AppDelegate {
             NSLog("Cra favorite shadows %@: %@", label, tiles.enumerated().map { "tile\($0 + 1) \($1.shadowReadout)" }.joined(separator: ", "))
             return true
         }
+        // boostsOn=1|0: every boost of the user's switched on or off, as Library ▸ Boosts' switch does.
+        if let on = dict["boostsOn"] {
+            for var b in BoostStore.shared.boosts where !BuiltInBoosts.isBuiltIn(b.id) { b.enabled = on == "1"; BoostStore.shared.update(b) }
+            CraLog.note("boosts on: \(on)"); return true
+        }
+        // boostsRead=1: the user's Boosts and their switches, "boosts: My Boost@example.com=on|…" (#1857).
+        if dict["boostsRead"] != nil {
+            let rows = BoostStore.shared.boosts.filter { !BuiltInBoosts.isBuiltIn($0.id) }.map { "\($0.name)@\($0.host)=\($0.enabled ? "on" : "off")" }
+            CraLog.note("boosts: \(rows.joined(separator: "|"))"); return true
+        }
+        // boostClose=1: the editor closed, as its close button does (#1857).
+        if dict["boostClose"] != nil { BoostEditorController.shared.close(); CraLog.note("boost editor closed"); return true }
+        // favoriteSlot=<n>|none: the focused space's tiles open drop slot n, as a tab dragged over them does, or close it.
+        if let slot = dict["favoriteSlot"] {
+            let space = store.focusedSpaceID(window: main.windowID)
+            FavoritesGridView.debugOpenSlot(space: space, slot: Int(slot))
+            NSLog("Cra favorite slot %@", slot)
+            return true
+        }
+        // favoriteLayers=<label>: each favorite tile's size and any view or layer in it at another size, in grid order.
+        if let label = dict["favoriteLayers"] {
+            let tiles = visibleFavoriteTiles()
+            NSLog("Cra favorite layers %@: %@", label, tiles.enumerated().map { "tile\($0 + 1) \($1.debugOddFrames)" }.joined(separator: ", "))
+            return true
+        }
+        // favoriteClear=<label>: under Glass style ▸ Clear, each open favorite tile's ring and wash, "tile1 ring=<icon|soft|none>
+        // wash=<alpha|none>", in grid order (ClearGlass, TileIcon).
+        if let label = dict["favoriteClear"] {
+            let tiles = visibleFavoriteTiles()
+            let open = tiles.enumerated().compactMap { i, t in t.debugClearSelection.map { "tile\(i + 1) \($0)" } }
+            NSLog("Cra favorite clear %@: %@", label, open.isEmpty ? "none" : open.joined(separator: ", "))
+            return true
+        }
         return false
     }
 

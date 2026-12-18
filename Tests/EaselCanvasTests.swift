@@ -6,6 +6,7 @@ enum EaselCanvasTests {
     static func main() {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
+        if CommandLine.arguments.contains("--capture-editor") { captureEditor(); return }
         liveViewport()
         if CommandLine.arguments.contains("--live-viewport") { return }
         let item = Easel.Item(kind: .text("Move this text", size: 18), frame: .init(x: 150, y: 200, width: 240, height: 26))
@@ -429,6 +430,7 @@ enum EaselCanvasTests {
         ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 300))
         let capture = ctx.makeImage()!
         let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 1000, height: 800), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
         func open() -> CaptureEditorView {
             let editor = CaptureEditorView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800), image: capture)
             window.contentView = NSView(frame: editor.frame)
@@ -455,6 +457,15 @@ enum EaselCanvasTests {
         precondition(abs(inside.redComponent - 1) + abs(inside.greenComponent - 1) + abs(inside.blueComponent - 1) > 0.2,
                      "the rectangle is drawn into the capture")
         precondition(outside.redComponent > 0.98 && outside.greenComponent > 0.98 && outside.blueComponent > 0.98, "the rest of the capture is as taken")
+        window.contentView!.addSubview(editor)
+        editor.layoutSubtreeIfNeeded()
+        precondition(editor.sheet.document.items.count == 1, "reopening keeps the original object editable")
+        editor.sheet.undo(nil)
+        var restored: CGImage?
+        editor.onDone = { restored = $0 }
+        editor.finish()
+        precondition(restored === capture, "undo after reopening restores the unmarked capture")
+
         let untouched = open()
         var back: CGImage?
         untouched.onDone = { back = $0 }
@@ -621,6 +632,7 @@ enum EaselCanvasTests {
         window.contentView = canvas
         canvas.layoutSubtreeIfNeeded()
         let sheet = canvas.sheetView
+        sheet.syncLives()
         let region = NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
         precondition(pages.isEmpty)
         sheet.scrollToVisible(region)

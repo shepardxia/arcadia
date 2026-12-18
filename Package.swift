@@ -111,7 +111,6 @@ let package = Package(
             dependencies: ["CraCEF", .product(name: "CraCore", package: "CraCore"),
                            .product(name: "Lottie", package: "lottie-spm")],
             path: "Sources/Cra",
-            exclude: ["Services/SettingsSyncService.swift", "UI/Settings/SyncSection.swift"],
             swiftSettings: [.unsafeFlags(["-F", sparkleRoot]), .unsafeFlags(["-Onone"], .when(configuration: .debug))],
             linkerSettings: [.unsafeFlags(["-F", sparkleRoot, "-Xlinker", "-weak_framework", "-Xlinker", "Sparkle",
                                            "-Xlinker", "-weak_framework", "-Xlinker", "Lottie",

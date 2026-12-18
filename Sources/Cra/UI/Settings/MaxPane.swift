@@ -63,7 +63,7 @@ struct MaxPane: View {
                             SettingsCardDivider()
                             SettingsCardRow { Text("Automatically enable future Arc Max features") } trailing: {
                                 Toggle("Automatically enable future Arc Max features", isOn: $store.settings.enableFutureMaxFeatures)
-                                    .toggleStyle(.arcSwitch).labelsHidden()
+                                    .settingsSwitch().labelsHidden()
                             }
                         }
                         .padding(.top, 24)

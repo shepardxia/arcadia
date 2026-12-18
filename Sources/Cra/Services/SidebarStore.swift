@@ -25,6 +25,12 @@ final class SidebarStore {
     var tabContainers: [TabContainer] = TabContainer.starters()
     /// Whether the list is the person's own (changed, or a tab put in one), and so saved in sidebar.json.
     var tabContainersChanged = false
+    /// Profile spaces already asked this session what to do with their container tabs (Discussion #1749): a question closed
+    /// unanswered comes back at the next launch, not at every refresh. Not saved.
+    @ObservationIgnored var containerQuestionAsked: Set<UUID> = []
+    /// Profile spaces a container tab was just dragged or moved into: their question comes at once, from the window in use,
+    /// whichever space it shows (Discussion #1749, Victor 16 Dec 2026). Not saved.
+    @ObservationIgnored var containerQuestionDue: Set<UUID> = []
 
     /// The Default profile's name once renamed (#666); nil shows "Default".
     private(set) var defaultProfileName: String?
@@ -78,6 +84,7 @@ final class SidebarStore {
     private var rankings = ProfileRankings()
     func ranking(for profile: UUID?) -> RankingData { rankings[profile] }
 
+    private(set) var quickActions = QuickActions()
     /// Bumped on every structural change; cheap way for AppKit code to observe.
     private(set) var revision = 0
 
@@ -213,6 +220,7 @@ final class SidebarStore {
         // Settings ▸ General ▸ "Reset pinned tabs when Cra opens" (PinnedLaunchReset): back on their pinned pages before
         // any page loads, so the selected one opens there too.
         if settings.resetPinnedTabsOnLaunch { for it in PinnedLaunchReset.reset(doc.items) { items[it.id] = it } }
+        quickActions = QuickActions(Self.quickActionsFile.load(or: { [:] }))
         for h in historyFile.load(or: { [] }) { history[h.url] = h }
         // A Blank Window's space without its window goes; repair drops what was in it.
         for sid in BlankWindow.orphans(spaces: Array(spaces.values), windows: prefs.windows) {
@@ -1308,7 +1316,7 @@ final class SidebarStore {
     func archiveTab(_ id: UUID, reason: ArchiveReason, window: UUID? = nil) {
         // A two-tab link group dissolves as soon as the tab leaves. Capture it while both rows still exist.
         let going = ReopenClosedGroup.goingWith(id, item: { self.items[$0] }, isOpen: { self.isExpanded($0, window: window) })
-        archiveTabs([id], reason: reason, window: window)
+        if archiveOne(id, reason: reason, window: window, followSidebarOrder: reason == .manual && settings.followSidebarOrderOnClose) { touch() }
         if let going, archive.first?.id == id { closedGroups.keep(going) }
     }
 
@@ -1332,7 +1340,7 @@ final class SidebarStore {
     }
 
     /// One tab out to the archive, without the touch() that saves: archiveTabs does that once.
-    private func archiveOne(_ id: UUID, reason: ArchiveReason?, window: UUID? = nil, clearBatchID: UUID? = nil) -> Bool {
+    private func archiveOne(_ id: UUID, reason: ArchiveReason?, window: UUID? = nil, clearBatchID: UUID? = nil, followSidebarOrder: Bool = false) -> Bool {
         guard let it = items[id], it.isTab else { return false }
         // A close takes precedence over an earlier Tidy or New Group.
         lastTidy = nil
@@ -1399,7 +1407,10 @@ final class SidebarStore {
                           !remaining.isEmpty else { return nil }
                     return remaining[min(index, remaining.count - 1)]
                 }
-                let next = neighbour ?? closeSuccessor(of: id, openedFrom: it.tab?.referrerID, in: sid, window: w, list: listed[w] ?? [])
+                let list = listed[w] ?? []
+                let follow = followSidebarOrder && split == nil && focusedSpaceID(window: w) == sid
+                let next = neighbour ?? (follow ? CloseSuccessor.inSidebarOrder(closing: id, list: list) : nil)
+                    ?? closeSuccessor(of: id, openedFrom: it.tab?.referrerID, in: sid, window: w, list: list)
                 updateWindow(w) { $0.selectedTabPerSpace[sid] = next }
                 guard focusedSpaceID(window: w) == sid else { continue }
                 if split != nil { previousTab[w] = kept }
@@ -1683,6 +1694,13 @@ final class SidebarStore {
         spaces[id] = space
         spaceOrder.insert(id, at: max(0, min(index, spaceOrder.count)))
         if settings.sharedFavorites { shareFavorites() }
+    }
+
+    /// The picture behind the space's home page (#1684); nil for none. Only that field: a theme being previewed stays a preview.
+    func setHomeBackground(_ background: HomeBackground?, forSpace id: UUID) {
+        guard spaces[id] != nil, spaces[id]?.homeBackground != background else { return }
+        spaces[id]?.homeBackground = background
+        touch()
     }
 
     func updateSpace(_ space: Space, committingTheme: Bool = false) {
@@ -2444,7 +2462,7 @@ extension SidebarStore {
     @discardableResult
     func createTab(url: String, title: String = "", in spaceID: UUID? = nil, pinned: Bool = false,
                    select: Bool = true, parent: UUID? = nil, index: Int? = nil, window: UUID? = nil,
-                   referrer: UUID? = nil, container: UUID? = nil) -> SidebarItem {
+                   referrer: UUID? = nil, container: UUID? = nil, fresh: Bool = false) -> SidebarItem {
         var sid = spaceID ?? focusedSpaceID(window: window), window = window, parent = parent, index = index
         // Chrome's Settings, Extensions, History and password pages never load in incognito: as in
         // Chrome they open in the normal window in use last, which comes to the front (#412).
@@ -2466,8 +2484,19 @@ extension SidebarStore {
             t.referrerID = leavesIncognito ? nil : referrer
             // A link, pop-up or Peek's page stays in its opener's container, sign-ins and all (#1535).
             // `container`: a page that comes with its live browser (a Peek's) stays in the container it loaded in.
+            // A space on a profile has none (Discussion #1749): there the tab takes the space's profile.
+            // `fresh`: a tab from nothing (⌘T, the command bar, a link from another app) opens in the space's default
+            // container, if it picked one (Discussion #1749).
             if !leavesIncognito {
-                t.containerID = TabContainerRule.inherited(from: container ?? referrer.flatMap { items[$0]?.tab?.containerID }, in: tabContainers)
+                let inherited = TabContainerRule.inherited(from: container ?? referrer.flatMap { items[$0]?.tab?.containerID }, in: tabContainers)
+                let spaceDefault = SpaceContainerRule.defaultContainer(space.defaultContainerID, spaceProfile: space.profileID,
+                                                                      incognito: isIncognito(space: space.id), in: tabContainers)
+                t.containerID = SpaceContainerRule.kept(
+                    SpaceContainerRule.newTab(inherited: inherited, fresh: fresh, spaceDefault: spaceDefault),
+                    spaceProfile: space.profileID)
+                // A starter in use has a folder now, as Move to Container keeps it: a tab opened straight into one
+                // (an `ext+container:` link, #1716, or Clear Data…) lists its folder with the others.
+                if t.containerID != nil { tabContainersChanged = true }
             }
             // A background tab joins ⌃Tab's recent tabs when opened, as in Arc.
             if !select { t.timeLastActiveAt = clock.now }
@@ -3566,6 +3595,13 @@ extension SidebarStore {
         moveItems(favorites, to: space.favoritesContainerID, index: nil)
         moveItems(pinned, to: space.pinnedContainerID, index: nil)
         moveItems(today, to: space.todayContainerID, index: 0)
+        // A container tab dragged or moved into a space on a profile keeps its container until the person answers that
+        // space's question, which comes at once (SpaceContainerRule.arrival; Discussion #1749, Victor 16 Dec 2026).
+        if moved.contains(where: { spaceID(ofItem: $0) == sid && SpaceContainerRule.arrival(
+            container: container(ofItem: $0)?.id, spaceProfile: space.profileID, routed: false) == .asks }) {
+            containerQuestionAsked.remove(sid)
+            containerQuestionDue.insert(sid)
+        }
         // The window that goes along leaves nothing selected in the old space (Arc 1.171, Move to
         // Today in <space>); another window that had it open there picks the next tab, as on close.
         for (window, from, tab, today) in selections {
@@ -3620,7 +3656,14 @@ extension SidebarStore {
         guard items[id]?.isTab == true, !isPinned(id), spaces[sid] != nil, !isStandalone(space: sid) else { return }
         let from = spaceID(ofItem: id)
         let previous = items[id]?.tab?.activeTabBeforeCreationID
+        let (due, asked) = (containerQuestionDue.contains(sid), containerQuestionAsked.contains(sid))
         moveTab(id, toSpace: sid, window: window)
+        // Its link takes the space's profile, unasked, as Toni asked (Discussion #1749): no question for it.
+        if SpaceContainerRule.arrival(container: container(ofItem: id)?.id, spaceProfile: spaces[sid]?.profileID, routed: true) == .takesProfile {
+            setContainer(nil, forTabs: [id])
+            if !due { containerQuestionDue.remove(sid) }
+            if asked { containerQuestionAsked.insert(sid) }
+        }
         guard let from, from != sid, let previous, items[previous]?.isTab == true, isInSpace(previous, from) else { return }
         let w = self.window(window).id
         if prefs.windows.first(where: { $0.id == w })?.selectedTabPerSpace[from] == nil {
@@ -5127,6 +5170,18 @@ extension SidebarStore {
         touch()
     }
 
+    /// The container new tabs in the space open in (Discussion #1749); nil: none. Only a space on Default takes one, and
+    /// tabs already open stay where they are.
+    func setDefaultContainer(_ containerID: UUID?, forSpace id: UUID) {
+        let cid = container(containerID)?.id
+        guard var s = spaces[id], s.defaultContainerID != cid,
+              cid == nil || SpaceContainerRule.offers(spaceProfile: s.profileID, incognito: isIncognito(space: id)) else { return }
+        s.defaultContainerID = cid
+        spaces[id] = s
+        if cid != nil { tabContainersChanged = true }  // a starter in use has a folder now: keep the list
+        touch()
+    }
+
     /// The space's own search engine by Chromium keyword (GitHub #306); nil searches the default.
     func setSearchEngine(_ keyword: String?, forSpace id: UUID) {
         let keyword = keyword?.isEmpty == true ? nil : keyword
@@ -5339,11 +5394,13 @@ extension SidebarStore {
 
     /// Puts tabs in a container (nil: none). Their pages reload in its folder, as a space moved to another
     /// profile does: the window's refresh unloads a page in the wrong folder (BrowserManager.pruneMissingTabs).
+    /// A tab in a space on a profile goes in none (Discussion #1749).
     func setContainer(_ containerID: UUID?, forTabs ids: [UUID]) {
         let cid = container(containerID)?.id
         var changed = false
         for id in ids {
-            guard var it = items[id], var t = it.tab, t.containerID != cid, !isIncognito(item: id) else { continue }
+            guard var it = items[id], var t = it.tab, t.containerID != cid, !isIncognito(item: id),
+                  cid == nil || offersContainers(item: id) else { continue }
             t.containerID = cid
             it.data = .tab(t)
             items[id] = it
@@ -5353,6 +5410,60 @@ extension SidebarStore {
         if cid != nil { tabContainersChanged = true }  // a starter in use has a folder now: keep the list
         touch()
     }
+
+    /// Whether a space offers containers: on Default only (Discussion #1749, way 3).
+    func offersContainers(space sid: UUID?) -> Bool {
+        guard let sid, let s = spaces[sid] else { return false }
+        return SpaceContainerRule.offers(spaceProfile: s.profileID, incognito: isIncognito(space: sid))
+    }
+
+    func offersContainers(item id: UUID) -> Bool { offersContainers(space: spaceID(ofItem: id)) }
+
+    /// The space's tabs in a container, in sidebar order: its favorites, pinned and Today tabs, in folders and splits too.
+    func containerTabs(inSpace sid: UUID) -> [UUID] {
+        guard let s = spaces[sid] else { return [] }
+        return [s.favoritesContainerID, s.pinnedContainerID, s.todayContainerID].flatMap { tabs(under: $0) }
+            .filter { container(ofItem: $0.id) != nil }.map(\.id)
+    }
+
+    /// Whether the space asks what to do with its container tabs now (SpaceContainerRule.asks).
+    func asksAboutContainerTabs(inSpace sid: UUID) -> Bool {
+        // Cheap on every window refresh: a space on Default, or one asked already, walks none of its tabs.
+        guard let s = spaces[sid], s.profileID != nil, !containerQuestionAsked.contains(sid) else { return false }
+        return SpaceContainerRule.asks(spaceProfile: s.profileID, incognito: isIncognito(space: sid),
+                                       containerTabs: containerTabs(inSpace: sid).count, asked: containerQuestionAsked.contains(sid))
+    }
+
+    /// The space a window asks about now: the one it shows, else one a container tab was just dragged or moved into.
+    func spaceToAskAboutContainers(window: UUID?) -> UUID? {
+        let shown = focusedSpaceID(window: window)
+        if asksAboutContainerTabs(inSpace: shown) { return shown }
+        return orderedSpaces.lazy.map(\.id).first { self.containerQuestionDue.contains($0) && self.asksAboutContainerTabs(inSpace: $0) }
+    }
+
+    /// The space on Default a tab opened straight into a container goes to (SpaceContainerRule.spaceForContainerTab),
+    /// made when every space is on a profile; nil from a standalone window (incognito, Blank Window).
+    func spaceForContainerTab(window: UUID?, make: Bool = true) -> UUID? {
+        let spaces = orderedSpaces.filter { !isStandalone(space: $0.id) }.map { (id: $0.id, profile: $0.profileID) }
+        if let sid = SpaceContainerRule.spaceForContainerTab(focused: focusedSpaceID(window: window), spaces: spaces) { return sid }
+        guard make else { return nil }
+        return createSpace(title: SpaceContainerRule.newSpaceTitle, emoji: "", focus: false).id
+    }
+
+    /// The question's "Move to a Space on Default": the space's container tabs go to a space on Default (one made when
+    /// there is none) and keep their containers and sign-ins. A pane brings its split along. Returns that space.
+    @discardableResult
+    func moveContainerTabs(ofSpace sid: UUID, window: UUID?) -> UUID? {
+        let ids = containerTabs(inSpace: sid)
+        guard !ids.isEmpty, let target = spaceForContainerTab(window: window) else { return nil }
+        var seen = Set<UUID>()
+        let units = ids.map { splitContaining($0)?.id ?? $0 }.filter { seen.insert($0).inserted }
+        moveTabs(units, toSpace: target)
+        return target
+    }
+
+    /// The question's "Keep in <space>": the tabs leave their containers and load again with the space's sign-ins.
+    func keepContainerTabs(inSpace sid: UUID) { setContainer(nil, forTabs: containerTabs(inSpace: sid)) }
 
     @discardableResult
     func addContainer(name: String, color: TabContainer.Color) -> TabContainer {
@@ -5381,9 +5492,40 @@ extension SidebarStore {
             it.data = .tab(t)
             items[tid] = it
         }
+        // A space whose default it was opens new tabs in none again (Discussion #1749).
+        for (sid, var s) in spaces where s.defaultContainerID == id {
+            s.defaultContainerID = nil
+            spaces[sid] = s
+        }
         tabContainers = TabContainerRule.removing(id, from: tabContainers)
         tabContainersChanged = true
         ProfileCleanup.schedule(c.directoryName)
         touch()
+    }
+}
+
+extension SidebarStore {
+    /// Quick Actions (Discussion #1686) are kept in quick-actions.json, apart from settings.json, which syncs to other Macs:
+    /// aliases belong to this one. Written as each edit is made; they change only by hand, in Settings.
+    static var quickActionsFile: JSONStore<[String: String]> { JSONStore("quick-actions.json") }
+
+    /// Saves an alias for `url`, in place of `replacing` when one is being edited; the message to show when it can't.
+    func saveQuickAction(alias: String, url: String, replacing old: String? = nil) -> String? {
+        var actions = quickActions
+        let problem = actions.save(alias: alias, url: url, replacing: old)
+        if problem == nil { setQuickActions(actions) }
+        return problem
+    }
+
+    func removeQuickAction(_ alias: String) {
+        var actions = quickActions
+        actions.remove(alias)
+        setQuickActions(actions)
+    }
+
+    private func setQuickActions(_ actions: QuickActions) {
+        guard actions != quickActions else { return }
+        quickActions = actions
+        _ = Self.quickActionsFile.saveNow(actions.destinations)
     }
 }

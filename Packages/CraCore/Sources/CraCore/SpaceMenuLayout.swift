@@ -6,7 +6,7 @@ import Foundation
 /// "Share Space…" is left out: it publishes the space through Arc's servers.
 public enum SpaceMenuLayout {
     public enum Item: Equatable, Sendable {
-        case changeIcon, rename, editTheme, setProfile, searchEngine
+        case changeIcon, rename, editTheme, setProfile, defaultContainer, searchEngine
         case newFolder, liveFolders
         case export
         case manageSpaces, hideSpaceHeader, showSpaceHeader
@@ -24,9 +24,9 @@ public enum SpaceMenuLayout {
     /// Export (its tabs never move into a saved space) and none of what the window's Spaces menu
     /// turns off there: Manage Spaces…, Hide Space Header, Delete Space.
     public static func sections(spaceCount: Int, incognito: Bool = false, headerHidden: Bool = false,
-                                from origin: Origin = .header) -> [[Item]] {
+                                from origin: Origin = .header, containers: Bool = false) -> [[Item]] {
         if incognito { return [[.changeIcon, .rename, .editTheme, .searchEngine], [.newFolder]] }
-        let look: [Item] = [.changeIcon, .rename, .editTheme, .setProfile, .searchEngine]
+        let look: [Item] = [.changeIcon, .rename, .editTheme, .setProfile] + (containers ? [.defaultContainer] : []) + [.searchEngine]
         var spaces: [Item] = origin == .library ? [] : [.manageSpaces]
         if headerHidden { spaces.append(.showSpaceHeader) } else if spaceCount == 1 { spaces.append(.hideSpaceHeader) }
         return [

@@ -23,6 +23,11 @@ extension MainWindowController {
             _ = TidyTabsService.shared.modelAvailable
             _ = PowerSource.shared.onBattery
             _ = PowerSource.shared.lowBattery
+            _ = BrowserHeadersService.shared.store
+            _ = BrowserHeadersService.shared.conflicts
+            _ = BrowserHeadersService.shared.pausedOwners
+            _ = BrowserHeadersService.shared.dismissedOwners
+            _ = BrowserHeadersService.shared.attachmentRevision
         } onChange: { [weak self] in
             Task { @MainActor in
                 self?.refresh()
@@ -55,8 +60,34 @@ extension MainWindowController {
             drawnShadow?.hide()
         }
         if kind != .system, w.hasShadow { w.hasShadow = false }
+        // The light line inside the edge comes with the system's shadow; without it the window draws its own (#1881).
+        let rim = windowRim ?? WindowRimLayer(window: w)
+        windowRim = rim
+        rim.show(WindowRim.drawn(kind: kind, fullScreen: w.styleMask.contains(.fullScreen) || fullScreenTransitioning),
+                 active: shell.windowActive)
         // The loading bar holds still in a window behind while power saving is active (LoadingIndicator.animates).
         shell.loadingIndicator.powerSaving = saving
+    }
+
+    /// Updates each visible pane card's scoped header override banner strictly for the rules affecting that tab.
+    func syncHeaderOverrideBanners() {
+        let svc = BrowserHeadersService.shared
+        for card in shell.paneCards {
+            let summary = isIncognito ? nil : svc.bannerSummary(forTab: card.tabID)
+            let dismissed = summary.map { svc.isBannerDismissed(for: $0.ownerIDs) } ?? false
+            if let owners = summary?.ownerIDs {
+                card.headerBannerView.onDismiss = { BrowserHeadersService.shared.dismissBanner(owners: owners) }
+                card.headerBannerView.onTogglePause = { BrowserHeadersService.shared.togglePause(owners: owners) }
+                card.headerBannerView.onAbort = { BrowserHeadersService.shared.abortFromBanner(owners: owners) }
+                card.headerStripView.onExpand = { BrowserHeadersService.shared.expandBanner(owners: owners) }
+            } else {
+                card.headerBannerView.onDismiss = nil
+                card.headerBannerView.onTogglePause = nil
+                card.headerBannerView.onAbort = nil
+                card.headerStripView.onExpand = nil
+            }
+            card.updateHeaderOverrideBanner(summary: summary, dismissed: dismissed)
+        }
     }
 
     func refresh() { refresh(focusPageOnSelectionChange: true) }
@@ -90,6 +121,7 @@ extension MainWindowController {
             FavoritesGridView.densityChanged()
             SpaceDockView.densityChanged()
             NowPlayingIslandCardView.densityChanged()
+            SidebarURLPill.densityChanged()
         }
         // Its extensions belong to the space's profile.
         if siteControlCenter.isShown, siteControlCenterSpaceID != space.id { siteControlCenter.close() }
@@ -166,6 +198,7 @@ extension MainWindowController {
         if shell.edgeToEdge != store.settings.edgeToEdgeContent { shell.edgeToEdge = store.settings.edgeToEdgeContent }
         shell.edgeToEdgeRoundedCorners = store.settings.edgeToEdgeRoundedCorners
         shell.pageMargin = store.settings.pageMargin
+        shell.cornerRoundness = store.settings.tabSize.roundness
         shell.sidePanelLook = ExtensionSidePanelLook(headerAbove: store.settings.sidePanelHeaderAbove)
         if shell.sidebarSide != store.settings.sidebarSide { moveSidebar(to: store.settings.sidebarSide) }
         // Before setPanes: a pane whose page is not live yet gets its bar colour now, not white.
@@ -194,6 +227,7 @@ extension MainWindowController {
         }
         syncVideoSpaceStandIns()
         syncElsewhereStandIns()
+        askAboutContainerTabsSoon()
         sidebarUI.splitPaneIDs = panes.count > 1 ? panes : []
         // Arc keeps the find bar with the tab it was opened on: it goes when you switch away (before
         // browsers.show, so the old page stops finding) and comes back when you return.
@@ -220,6 +254,7 @@ extension MainWindowController {
         sidePanel.followSelectedTab()
         // One pill per window (#579): the whole pill only over the agent's tab, from the moment it is in front.
         followAgentPill()
+        syncHeaderOverrideBanners()
         shell.layoutContentChildren()
         floatingSidebar?.finishMaterialHandoff(to: space.id)
         // A pill per page (#1123), after the layout: each agent tab's pill over its pane as the panes now lie, or away.
@@ -513,7 +548,8 @@ extension MainWindowController {
     /// name in edit if the row opened one. `group`: the n-th Tidy Tabs header's menu. `run=Color <name>` picks a color
     /// from a group's swatches (Open folders on cards), as a click on it does; `run=Color custom` presses the ring after
     /// them, which opens its picker beside the group.
-    func testTabMenu(_ n: Int, label: String, run: String?, icons: Bool = false, split: Bool = false, folder: Bool = false, group: Bool = false) {
+    func testTabMenu(_ n: Int, label: String, run: String?, icons: Bool = false, split: Bool = false, folder: Bool = false, group: Bool = false,
+                     show: TimeInterval? = nil) {
         let kind = group ? "group menu" : folder ? "folder menu" : split ? "split menu" : "tab menu"
         func rows(in v: NSView) -> [SidebarRowView] {
             if let column = v as? SpaceColumnView, column.spaceID != focusedSpaceID { return [] }
@@ -555,6 +591,16 @@ extension MainWindowController {
         }
         guard let menu else { CraLog.note("\(kind) \(label): no menu"); return }
         CraLog.note("\(kind) \(label): \(Self.menuReadout(menu))")
+        // show=<seconds>: the menu on screen at the row for that long, as a right-click opens it, for a picture of it.
+        if let show {
+            let close = Timer(timeInterval: show, repeats: false) { _ in menu.cancelTracking() }
+            RunLoop.main.add(close, forMode: .eventTracking)
+            DispatchQueue.main.async {
+                CraLog.note("\(kind) \(label) shown")
+                menu.popUp(positioning: nil, at: NSPoint(x: row.bounds.midX, y: row.bounds.midY), in: row)
+            }
+            return
+        }
         // Every row, submenus' rows too at any depth (a live folder's Pull Requests ▸ Single Sign-On ▸ Required, #1279).
         func flat(_ m: NSMenu) -> [NSMenuItem] { m.items.flatMap { [$0] + ($0.submenu.map(flat) ?? []) } }
         for item in flat(menu) where item.title == "Single Sign-On" {
@@ -822,6 +868,7 @@ extension MainWindowController {
         syncTabSharing()
         if audible != sidebarUI.audibleTabIDs { sidebarUI.audibleTabIDs = audible }
         if soundPlaying != sidebarUI.soundPlayingTabIDs { sidebarUI.soundPlayingTabIDs = soundPlaying }
+        MCPServer.shared.syncWindowMarks(self)
         let b = browsers.visibleRuntime?.browser
         let canGoBack = canNavigateBack(browsers.visibleTabID, b)
         if sidebarUI.canGoBack != canGoBack { sidebarUI.canGoBack = canGoBack }

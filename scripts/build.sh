@@ -427,6 +427,42 @@ if [ -n "${CRA_PROVISIONING_PROFILE:-}" ] && [ "$IDENTITY" != "-" ]; then
   else
     echo "Note: the provisioning profile has no web-browser.public-key-credential; iCloud Keychain passkeys stay off" >&2
   fi
+  # iCloud sync (Settings ▸ General ▸ Sync) needs the container entitlements the profile grants
+  # once iCloud Documents is on for the App ID. The first container is also named in Info.plist,
+  # as app data: not a "Cra" folder in iCloud Drive, as Arc's and Crest's sync isn't (#1368).
+  # The container is the same one, so older copies of Cra and the iPhone still sync with it.
+  if CONTAINER="$($PB -c "Print :Entitlements:com.apple.developer.ubiquity-container-identifiers:0" "$PROFILE" 2>/dev/null)"; then
+    for key in com.apple.developer.ubiquity-container-identifiers com.apple.developer.icloud-container-identifiers; do
+      $PB -c "Add :$key array" "$APP_ENTITLEMENTS"
+      i=0
+      while id="$($PB -c "Print :Entitlements:com.apple.developer.ubiquity-container-identifiers:$i" "$PROFILE" 2>/dev/null)"; do
+        $PB -c "Add :$key:$i string $id" "$APP_ENTITLEMENTS"
+        i=$((i + 1))
+      done
+    done
+    $PB -c "Add :com.apple.developer.icloud-services array" -c "Add :com.apple.developer.icloud-services:0 string CloudDocuments" "$APP_ENTITLEMENTS"
+    # Sync through CloudKit records (#1670, docs/sync-cloudkit.md), which works with iCloud Drive off: the same container,
+    # claimed when the profile allows CloudKit ("*" or CloudKit listed). Enable it in Settings or with CRA_SYNC_CLOUDKIT=1.
+    # A silent push wakes Cra when another Mac saves, once the App ID has Push Notifications and the profile carries it.
+    services="$($PB -c "Print :Entitlements:com.apple.developer.icloud-services" "$PROFILE" 2>/dev/null || true)"
+    if [ "$services" = "*" ] || grep -qx '[[:space:]]*CloudKit' <<<"$services"; then
+      $PB -c "Add :com.apple.developer.icloud-services:1 string CloudKit" "$APP_ENTITLEMENTS"
+    fi
+    if $PB -c "Print :Entitlements:com.apple.developer.aps-environment" "$PROFILE" >/dev/null 2>&1; then
+      $PB -c "Add :com.apple.developer.aps-environment string production" "$APP_ENTITLEMENTS"
+    fi
+    # A Developer ID profile grants Development and Production; a distributed build uses
+    # Production, as Xcode's Developer ID export claims it.
+    if $PB -c "Print :Entitlements:com.apple.developer.icloud-container-environment" "$PROFILE" >/dev/null 2>&1; then
+      $PB -c "Add :com.apple.developer.icloud-container-environment string Production" "$APP_ENTITLEMENTS"
+    fi
+    $PB -c "Add :NSUbiquitousContainers dict" -c "Add :NSUbiquitousContainers:$CONTAINER dict" \
+        -c "Add :NSUbiquitousContainers:$CONTAINER:NSUbiquitousContainerIsDocumentScopePublic bool false" \
+        -c "Add :NSUbiquitousContainers:$CONTAINER:NSUbiquitousContainerName string Cra" \
+        -c "Add :NSUbiquitousContainers:$CONTAINER:NSUbiquitousContainerSupportedFolderLevels string Any" "$APP/Contents/Info.plist"
+  else
+    echo "Note: the provisioning profile grants no iCloud container; iCloud sync stays off" >&2
+  fi
 fi
 sign "$APP" "$APP_ENTITLEMENTS"
 if [ "$IDENTITY" != "-" ]; then

@@ -53,7 +53,9 @@ final class ShellView: NSView {
     let resizeHandle = ResizeHandleView()
     /// The content area (card minus nothing): holds the pane cards and handles.
     let contentContainer = NSView()
-    /// A Peek fades the page above this fill, even where the material skips blur under an opaque card.
+    /// A Peek fades the page above this fill, even where the material skips blur under an opaque card. The fill
+    /// is the card's own ground: it draws back with the card (#1826: it stayed the content area's full size, so
+    /// the card looked as large as ever and only the page inside it shrank).
     private let peekGround = NSView()
     private var peekGroundRelease: DispatchWorkItem?
     var hasPeekGround: Bool { !peekGround.isHidden }
@@ -245,6 +247,8 @@ final class ShellView: NSView {
     var edgeToEdgeRoundedCorners = false { didSet { if edgeToEdgeRoundedCorners != oldValue { needsLayout = true } } }
     /// Settings ▸ General ▸ Pages ▸ Margin (Ideas #366): the room round the card, Arc's 10 pt by default (PageMargin).
     var pageMargin = PageMargin.arc { didSet { if pageMargin != oldValue { needsLayout = true } } }
+    /// Settings ▸ Design ▸ Sidebar ▸ Tab size ▸ Corners (CornerRoundness): the card's corner as a share of Arc's.
+    var cornerRoundness = CornerRoundness.arc { didSet { if cornerRoundness != oldValue { needsLayout = true } } }
     /// The card's inset from the window's edges as it stands: 0 where it fills the window.
     var cardInset: CGFloat { CGFloat(PageMargin.inset(margin: pageMargin, fillsWindow: fillsWindow)) }
     /// The gap between split panes: Arc's 10 pt at Arc's margin, thinner with the margin (#1521).
@@ -658,6 +662,9 @@ final class ShellView: NSView {
         vibrancy.state = (t.forceActiveBlur || windowActive) ? .active : .inactive
         vibrancy.appearance = NSAppearance(named: t.darkBlur ? .darkAqua : .aqua)
     }
+    var statusVisible = false
+    /// The pane whose page has the link under the pointer: the link preview sits over it, not over the focused one (#1771).
+    var statusPaneID: UUID?
     var findVisible = false
     private var trackingArea: NSTrackingArea?
 
@@ -872,12 +879,16 @@ final class ShellView: NSView {
             guard let f = target.frames[c.tabID] else { continue }
             c.frame = horizontal ? NSRect(x: f.minX, y: f.minY, width: 0, height: f.height) : NSRect(x: f.minX, y: f.maxY, width: f.width, height: 0)
             c.alphaValue = 0
-            c.frozenWebBounds = NSRect(x: 0, y: 0, width: f.width, height: max(0, f.height - barInset(c, panes: shownIDs.count, fullscreen: contentFullscreen)))
+            let th = barInset(c, panes: shownIDs.count, fullscreen: contentFullscreen)
+            let hh = c.headerBannerHeight(forCardSize: f.size, topBarInset: th)
+            c.frozenWebBounds = NSRect(x: 0, y: 0, width: f.width, height: max(0, f.height - th - hh - c.bottomBarHeight))
             c.layoutSubtreeIfNeeded()
         }
         for c in paneCards where oldFrames[c.tabID] != nil {
             guard let f = target.frames[c.tabID] else { continue }
-            c.frozenWebBounds = NSRect(x: 0, y: 0, width: f.width, height: max(0, f.height - barInset(c, panes: shownIDs.count, fullscreen: contentFullscreen)))
+            let th = barInset(c, panes: shownIDs.count, fullscreen: contentFullscreen)
+            let hh = c.headerBannerHeight(forCardSize: f.size, topBarInset: th)
+            c.frozenWebBounds = NSRect(x: 0, y: 0, width: f.width, height: max(0, f.height - th - hh - c.bottomBarHeight))
         }
         animatingPanes = true
         let webTargets = paneWebFrames(target)
@@ -1018,8 +1029,9 @@ final class ShellView: NSView {
         for c in paneCards where c.tabID != ShellView.noTabID {
             guard let f = layout.frames[c.tabID] else { continue }
             let th = barInset(c, panes: paneCards.count, fullscreen: contentFullscreen)
+            let hh = c.headerBannerHeight(forCardSize: f.size, topBarInset: th)
             let bh = c.bottomBarHeight
-            var web = NSRect(x: f.minX, y: f.minY + bh, width: f.width, height: max(0, f.height - th - bh))
+            var web = NSRect(x: f.minX, y: f.minY + bh, width: f.width, height: max(0, f.height - th - hh - bh))
             if c.tabID == focusedPaneID, devToolsVisible, !devToolsFrontendDocked, f.width > 640 {
                 web.size.width -= min(max(320, devToolsWidth), f.width * 0.7)
             }
@@ -1030,20 +1042,71 @@ final class ShellView: NSView {
 
     // MARK: Drop region
 
-    /// Show the prospective pane at its final size before the next drag update hit-tests it.
+    private(set) var lastDropSlotMotion: TimeInterval = 0
+    private var dropMotionGeneration: UInt = 0
+
+    /// Hit testing reads the target layout while the cards move into place.
     func setDropPreview(_ preview: SplitDropProposal.Target?, animated: Bool = true) {
         let preview = preview?.opensRegion == true ? preview : nil
         guard preview != dropPreview else { return }
+        let opening = dropPreview == nil
         dropPreview = preview
-        if preview == nil {
-            dropDividerInk.removeFromSuperlayer()
-            dropRegion.removeFromSuperview()
-        } else if dropRegion.superview !== contentContainer {
+        if preview == nil { dropDividerInk.removeFromSuperlayer() }
+        dropMotionGeneration &+= 1
+        let generation = dropMotionGeneration
+        if preview != nil, dropRegion.superview !== contentContainer {
             dropRegion.isDark = isDarkTheme
             contentContainer.addSubview(dropRegion, positioned: .below, relativeTo: sidePanel)
         }
-        needsLayout = true
-        layoutSubtreeIfNeeded()
+        let target = paneLayout(in: contentContainer.bounds)
+        if let f = target.frames[Self.dropRegionID], opening {
+            // It grows from a sliver at its slot, as a new pane does; a stacked one across the split.
+            let along = preview?.insert?.orientation ?? (splitOrientation == .horizontal ? .vertical : .horizontal)
+            let horizontal = along != .vertical
+            dropRegion.frame = horizontal ? NSRect(x: f.midX, y: f.minY, width: 0, height: f.height)
+                                          : NSRect(x: f.minX, y: f.midY, width: f.width, height: 0)
+            dropRegion.alphaValue = 0
+        }
+        let duration = SplitPaneLayout.Constants.dropSlotDuration, timing = SplitPaneLayout.Constants.dropSlotTiming
+        if lastDropSlotMotion != 0, animatingPanes {
+            animatingPanes = false
+            for c in paneCards { c.frozenWebBounds = nil }
+        }
+        guard animated, duration > 0, window != nil else {
+            lastDropSlotMotion = 0
+            if preview == nil { dropRegion.removeFromSuperview() }
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+            return
+        }
+        lastDropSlotMotion = duration
+        for c in paneCards {
+            guard let f = target.frames[c.tabID] else { continue }
+            let th = barInset(c, panes: paneCards.count, fullscreen: contentFullscreen)
+            let hh = c.headerBannerHeight(forCardSize: f.size, topBarInset: th)
+            c.frozenWebBounds = NSRect(x: 0, y: 0, width: f.width, height: max(0, f.height - th - hh - c.bottomBarHeight))
+        }
+        animatingPanes = true
+        onAnimatePaneFrames?(paneWebFrames(target), duration, timing)
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = duration
+            ctx.timingFunction = timing
+            ctx.allowsImplicitAnimation = true
+            for c in paneCards { if let f = target.frames[c.tabID] { c.animator().frame = f } }
+            if let f = target.frames[Self.dropRegionID] {
+                dropRegion.animator().frame = f
+                dropRegion.animator().alphaValue = 1
+            } else {
+                dropRegion.animator().alphaValue = 0
+            }
+        } completionHandler: { [weak self] in
+            guard let self, self.dropMotionGeneration == generation else { return }
+            if self.dropPreview == nil { self.dropRegion.removeFromSuperview() }
+            self.animatingPanes = false
+            for c in self.paneCards { c.frozenWebBounds = nil }
+            self.needsLayout = true
+            self.layoutSubtreeIfNeeded()
+        }
     }
 
     private func layoutDropRegion(_ layout: SplitPaneLayout.Result, animated: Bool) {
@@ -1530,7 +1593,7 @@ final class ShellView: NSView {
         // window's at a narrow margin (PageMargin.cardRadius, #366); Arc's 6 pt at Arc's 10.
         let round = edgeToEdge ? windowRound
             : CGFloat(PageMargin.cardRadius(margin: pageMargin, windowRadius: windowFullscreen ? 0 : Double(windowRound),
-                                            base: Double(CraMetrics.contentCornerRadius)))
+                                            base: Double(CraMetrics.contentCornerRadius), roundness: cornerRoundness))
         return CGFloat(CardFill.cornerRadius(edgeToEdge: edgeToEdge, roundedCorners: edgeToEdgeRoundedCorners, fullScreen: windowFullscreen,
                                              sidebarShown: sidebarVisible, radius: Double(round)))
     }
@@ -1644,10 +1707,11 @@ final class ShellView: NSView {
             resizeHandle.frame = f.handle
             resizeHandle.isHidden = f.handle.isEmpty || !sidebarResizable
         }
-        contentContainer.frame = f.content
-        if hasPeekGround { peekGround.frame = f.content; peekGround.layer?.cornerRadius = f.cornerRadius }
+        let contentFrame = f.content
+        contentContainer.frame = contentFrame
+        if hasPeekGround { peekGround.frame = contentFrame; peekGround.layer?.cornerRadius = f.cornerRadius }
         if sidebarSide == .right { (window as? CraWindow)?.positionTrafficLights() }
-        placeLoadingIndicator(over: f.content)
+        placeLoadingIndicator(over: contentFrame)
         cardCornerRadius = f.cornerRadius
         sidebarHost.layer?.cornerRadius = f.sidebarCorner
         if f.sidebarCorner > 0 {
@@ -1749,8 +1813,9 @@ final class ShellView: NSView {
         let focus = focusedCard
         let fb = focus?.bounds ?? .zero
         let th: CGFloat = toolbarVisible ? focus?.barInset ?? CraMetrics.toolbarHeight : 0
+        let hh: CGFloat = focus?.headerBannerInset ?? 0
         let bh = focus?.bottomBarHeight ?? 0
-        let bodyH = max(0, fb.height - th - bh)
+        let bodyH = max(0, fb.height - th - hh - bh)
         let selfDock = devToolsFrontendDocked
         let showDev = devToolsVisible && hasTab && focus != nil && (selfDock || fb.width > 640)
         let devW: CGFloat = showDev && !selfDock ? min(max(320, devToolsWidth), fb.width * 0.7) : 0
@@ -1780,8 +1845,13 @@ final class ShellView: NSView {
                 contentContainer.addSubview(h, positioned: .above, relativeTo: nil)
             }
         }
+        statusHost.isHidden = !statusVisible
+        // Over the page of the link, which in a split need not be the focused one (#1771).
+        let statusCard = statusPaneID.flatMap(card(for:)).flatMap { $0 === focus ? nil : $0 }
+        let statusInContainer = statusCard.map { contentContainer.convert($0.webArea.frame, from: $0) } ?? webInContainer
+        let sb = overlayParent === contentContainer ? statusInContainer : NSRect(origin: .zero, size: statusInContainer.size)
         // In the overlay panel this fills it: the panel is just this strip of the page (#346).
-        statusHost.frame = StatusBubbleStrip.frame(inPage: wb)
+        statusHost.frame = StatusBubbleStrip.frame(inPage: sb)
         if findHost.superview === overlayParent {
             let size = CraMetrics.findBarSize, inset = CraMetrics.findBarInset
             findHost.isHidden = !findVisible
@@ -1872,7 +1942,8 @@ final class ShellView: NSView {
             var w = f.width
             if c.tabID == focusedPaneID, devToolsVisible, !devToolsFrontendDocked, f.width > 640 { w -= min(max(320, devToolsWidth), f.width * 0.7) }
             let toolbarH = barInset(c, panes: paneCards.count, fullscreen: fullscreen)
-            let page = convert(NSRect(x: target.content.minX + f.minX, y: target.content.minY + f.minY, width: w, height: max(0, f.height - toolbarH)), to: nil)
+            let bannerH = c.headerBannerHeight(forCardSize: f.size, topBarInset: toolbarH)
+            let page = convert(NSRect(x: target.content.minX + f.minX, y: target.content.minY + f.minY + c.bottomBarHeight, width: w, height: max(0, f.height - toolbarH - bannerH - c.bottomBarHeight)), to: nil)
             webTargets[c.tabID] = page
             c.frozenWebBounds = NSRect(x: 0, y: 0, width: w, height: page.height)
             c.frozenPageInWindow = page

@@ -174,7 +174,7 @@ extension AppDelegate {
         // menuShown=next: the next menu that opens logs its rows and closes. A page's right-click menu has to
         // open on screen, not only be built (#466: 0.1.44 built it and never showed it).
         if dict["menuShown"] == "next" {
-            observeNextMenu()
+            observeNextMenu(choose: dict["choose"])
             NSLog("Cra menu shown: waiting")
             return true
         }
@@ -467,11 +467,13 @@ extension AppDelegate {
         }
         // favoritesGrids=<label> (#1077): how many Favorites grids live and how often they have synced.
         if let label = dict["favoritesGrids"] { CraLog.note("favorites grids \(label): \(FavoritesGridView.debugCounts)"); return true }
-        // Settings ▸ Profiles' search engine picker, by keyword; profile=<id> is that profile's card, else Default's (#1057).
+        // Use the active profile unless the scenario names a profile card (#1057).
         if let keyword = dict["searchEngine"] {
-            let profile = dict["profile"].flatMap(UUID.init(uuidString:))
+            let profile = dict["profile"].flatMap(UUID.init(uuidString:)) ?? commandSearchProfile
+            let path = store.profilePath(profile: profile)
             // Cra's own additions (Startpage) are in the picker though Chromium's table lacks them.
-            if let e = SearchEngines.shared.keywords(profilePath: nil).first(where: { $0.keyword == keyword })
+            if let e = SearchEngines.shared.keywords(profilePath: path).first(where: { $0.keyword == keyword })
+                ?? SearchEngines.shared.keywords(profilePath: nil).first(where: { $0.isBuiltIn && $0.keyword == keyword })
                 ?? SearchEngine.beyondChromium.map({ ChromiumSearchEngine($0) }).first(where: { $0.keyword == keyword }) {
                 SearchEngines.shared.setDefault(e, profileID: profile, store: store)
             }

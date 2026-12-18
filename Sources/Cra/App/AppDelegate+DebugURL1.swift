@@ -431,20 +431,23 @@ extension AppDelegate {
             return true
         }
         // dragAt=x,y&by=dx,dy: a press there moved by dx,dy (down is +) and released, through the event
-        // queue as clickAt's click (#547); target=floating as for clickAt.
+        // queue as clickAt's click (#547); mods and target=little|floating as for clickAt.
         if let g = dict["dragAt"]?.split(separator: ",").compactMap({ Double($0) }), g.count == 2,
            let d = dict["by"]?.split(separator: ",").compactMap({ Double($0) }), d.count == 2,
-           let w = dict["target"] == "floating" ? main.floatingSidebar?.panelWindow : main.window {
-            TestGesture.drag(from: NSPoint(x: g[0], y: w.frame.height - g[1]), by: NSPoint(x: d[0], y: -d[1]), in: w)
+           let w = dict["target"] == "little" ? littleWindows.last?.window
+                : dict["target"] == "floating" ? main.floatingSidebar?.panelWindow : main.window {
+            TestGesture.drag(from: NSPoint(x: g[0], y: w.frame.height - g[1]), by: NSPoint(x: d[0], y: -d[1]),
+                             modifiers: NSEvent.ModifierFlags(rawValue: dict["mods"].flatMap(UInt.init) ?? 0), in: w)
             return true
         }
         // clickAt=x,y: a click there through the event queue, as the pointer's would go (#195);
         // target=little as for menuAt. button=back|forward: that mouse button released there,
         // handed to what the window's otherMouseUp monitor runs (#233); AppKit can't make a
         // window's event with button 3 or 4.
-        // target=floating: the sidebar sliding out at the edge, in its own panel (#424).
+        // target=floating uses the sidebar panel (#424), target=boost uses the Boost editor.
         if let g = dict["clickAt"]?.split(separator: ",").compactMap({ Double($0) }), g.count == 2,
            let w = dict["target"] == "little" ? littleWindows.last?.window
+                : dict["target"] == "boost" ? BoostEditorController.shared.panel
                 : dict["target"] == "floating" ? main.floatingSidebar?.panelWindow
                 : dict["target"] == "historyMenu" ? main.backForwardMenu.content?.window : main.window {
             let point = NSPoint(x: g[0], y: w.frame.height - g[1])

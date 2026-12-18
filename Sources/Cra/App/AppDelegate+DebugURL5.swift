@@ -95,10 +95,9 @@ extension AppDelegate {
             }
             return true
         }
-        // What the Dock tile and the ⌘-Tab switcher show for Cra (#319).
-        // What the last look at the sync folder found, and whether a mix is being waited out (#378).
         // handoff=<label>: the page Handoff offers the user's iPhone now (#745).
         if let label = dict["handoff"] { CraLog.note("handoff \(label): \(handoff.offered?.absoluteString ?? "none")"); return true }
+        // What the Dock tile and the ⌘-Tab switcher show for Cra (#319).
         if let label = dict["dockTile"] {
             let readout = AppIconManager.shared.dockTileReadout()
             CraLog.note("dock tile \(label): \(readout)")
@@ -123,7 +122,10 @@ extension AppDelegate {
         if let label = dict["settingsIconTiles"] { CraLog.note(AppIconPickerLayout.readout(label, window: settingsWindow)); return true }
         if dict["iconStyleChanged"] != nil { AppIconManager.shared.iconStyleChanged(); return true }
         // appIcon=<id>: picks an icon without remembering it; bundleIcon=<label>: Finder's icon on the app.
-        if let id = dict["appIcon"] { AppIconManager.shared.select(id, remember: false); return true }
+        if let id = dict["appIcon"] {
+            AppIconManager.shared.select(id == "bundled" ? AppIconManager.defaultID : id, remember: false)
+            return true
+        }
         // appIconMark=<mark>, appIconBackground=<background>: Settings ▸ Icon's two rows, also without remembering;
         // appIconSelected=<label>: "app icon <label>: <id>", the icon in use (#1399).
         if let mark = dict["appIconMark"] { AppIconManager.shared.pick(mark: mark, remember: false); return true }
@@ -161,7 +163,7 @@ extension AppDelegate {
         }
         // downloadsList=<label>: the hover list's rows, oldest first, screenshots marked (Arc's Library button).
         if let label = dict["downloadsList"] {
-            let rows = DownloadHistory.shared.recent().map { row -> String in
+            let rows = DownloadHistory.shared.recent.map { row -> String in
                 if case .finished(let e) = row, DownloadHistory.shared.isScreenshot(e) { return "screenshot:" + row.name }
                 return row.name
             }

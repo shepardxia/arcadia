@@ -137,11 +137,4 @@ enum DownloadDestinations {
         asks.removeFirst()
         if let ask = asks.first { ask(next) }
     }
-
-    /// For `cra://debug?downloadDestination=cancel`: the held questions answered as Cancel is.
-    static func debugCancelHeld() {
-        let answers = held
-        held.removeAll()
-        answers.forEach { $0(nil) }
-    }
 }

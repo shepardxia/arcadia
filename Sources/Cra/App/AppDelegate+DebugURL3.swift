@@ -122,8 +122,8 @@ extension AppDelegate {
         // drawn off screen (#258), so its popups can be checked without taking the screen.
         if let out = dict["airTrafficControl"] {
             let host = NSHostingView(rootView: AirTrafficControlView().environment(store))
-            host.frame = NSRect(x: 0, y: 0, width: 508, height: 440)
-            let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 508, height: 440),
+            host.frame = NSRect(origin: .zero, size: AirTrafficControlView.size)
+            let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: AirTrafficControlView.size),
                                   styleMask: .borderless, backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = host

@@ -29,11 +29,10 @@ struct ImportedItem {
     var referrerID: String?
     var activeBeforeCreationID: String?
     var unread = false
-    var muted = false
     var folderSymbol: FolderSymbol?
     var sessionTabID: Int32?
     var sessionHistory: PageHistory?
-    var currentPage: (url: String, title: String, history: PageHistory?)?
+    var currentPage: (url: String, title: String)?
 }
 
 struct ImportedSplit {
@@ -94,7 +93,6 @@ struct ImportedArchiveEntry {
     var archivedAt: Date
     var reason: ArchiveReason
     var origin: ImportedArchiveOrigin
-    var muted = false
     /// Cached favicon file in the source browser, if any.
     var faviconPath: String? = nil
 }
@@ -148,7 +146,6 @@ struct ImportedSettings {
 struct ImportPlan {
     var source: String
     var lastFocusedSpaceID: String?
-    var selectedItemBySpace: [String: String] = [:]
     var collapsedPinnedSpaces: Set<String> = []
     /// A present key with no tabs means the folder is fully expanded.
     var expandedFolders: [String: [String]] = [:]
@@ -299,13 +296,13 @@ enum ArcImporter {
         let id: String
     }
 
-    private static func sessionPages() -> [SessionItem: (url: String, title: String, history: PageHistory?)] {
+    private static func sessionPages() -> [SessionItem: (url: String, title: String)] {
         let file = supportDir.appendingPathComponent("StorableSessionRestorationData.json")
         guard let data = try? Data(contentsOf: file),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let mapping = root["mapping"] as? [String: Any], let entries = mapping["keysToValues"] as? [Any] else { return [:] }
         var profiles: [String: [Int32: ImportedItem]] = [:]
-        var pages: [SessionItem: (url: String, title: String, history: PageHistory?)] = [:]
+        var pages: [SessionItem: (url: String, title: String)] = [:]
         var ambiguous = Set<SessionItem>()
         for index in stride(from: 0, to: entries.count - 1, by: 2) {
             guard let key = entries[index] as? [String: Any], let item = key["itemId"] as? String,
@@ -316,13 +313,13 @@ enum ArcImporter {
             let folder = profile["default"] != nil ? "Default" : ImportProfileMap.arcProfileFolder(profile)
             guard let folder, folder != ".", folder != "..", !folder.contains("/") else { continue }
             if profiles[folder] == nil {
-                let rows = ChromiumImporter.openTabs(profile: userData.appendingPathComponent(folder))
+                let rows = ChromiumImporter.openTabs(profile: userData.appendingPathComponent(folder), includeHistory: false)
                 profiles[folder] = Dictionary(uniqueKeysWithValues: rows.compactMap { row in row.sessionTabID.map { ($0, row) } })
             }
             guard let row = profiles[folder]?[number], let url = row.url else { continue }
             let owner = SessionItem(folder: folder, id: item)
             if let existing = pages[owner], existing.url != url { ambiguous.insert(owner) }
-            pages[owner] = (url, row.pageTitle, row.sessionHistory)
+            pages[owner] = (url, row.pageTitle)
         }
         for id in ambiguous { pages[id] = nil }
         return pages
@@ -353,7 +350,6 @@ enum ArcImporter {
             return ArcSpaceIcon.icon(type, symbolExists: { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil })
         }
 
-        var survivingPane: [String: String] = [:]
         var ancestors = Set<String>()
         func convert(_ id: String) -> ImportedItem? {
             guard ancestors.insert(id).inserted else { return nil }
@@ -371,7 +367,7 @@ enum ArcImporter {
                                     faviconPath: faviconFile(forItemID: id), liveItemURL: tagged(tab["liveItemID"], "url"),
                                     arcItemID: id, referrerID: tab["referrerID"] as? String,
                                     activeBeforeCreationID: tab["activeTabBeforeCreationID"] as? String, unread: it["isUnread"] as? Bool ?? false,
-                                    muted: tab["savedMuteStatus"] as? String == "mute", currentPage: currentPages[SessionItem(folder: sourceFolder, id: id)])
+                                    currentPage: currentPages[SessionItem(folder: sourceFolder, id: id)])
             }
             if let list = dataDict["list"] as? [String: Any] {
                 let symbol = icon(list).symbol.flatMap { name in FolderSymbol.allCases.first { $0.spaceSymbol == name } }
@@ -381,14 +377,7 @@ enum ArcImporter {
             }
             if let layout = dataDict["splitView"] as? [String: Any] {
                 let panes = childIDs.compactMap { id in convert(id).map { (id, $0) } }
-                guard panes.count > 1 else {
-                    guard let (_, only) = panes.first else { return nil }
-                    if only.url != nil, let tab = only.arcItemID {
-                        survivingPane[id] = tab
-                        for child in childIDs where child != tab { survivingPane[child] = tab }
-                    }
-                    return only
-                }
+                guard panes.count > 1 else { return panes.first?.1 }
                 if panes.contains(where: { $0.1.url == nil }) {
                     return ImportedItem(customTitle: custom ?? "Split", isFolder: true, children: panes.map { $0.1 }, createdAt: created)
                 }
@@ -402,7 +391,7 @@ enum ArcImporter {
                 let split = ImportedSplit(orientation: (layout["layoutOrientation"] as? String).flatMap(SplitOrientation.init(rawValue:)) ?? .horizontal,
                                           focusIndex: panes.firstIndex { $0.0 == layout["focusItemID"] as? String },
                                           widths: panes.map { widths[$0.0] }, icon: icon(layout))
-                return ImportedItem(customTitle: custom, pageTitle: "Split", split: split, children: panes.map { $0.1 }, createdAt: created, arcItemID: id)
+                return ImportedItem(customTitle: custom, pageTitle: "Split", split: split, children: panes.map { $0.1 }, createdAt: created)
             }
             if let group = dataDict["tabGroup"] as? [String: Any] {
                 let children = childIDs.compactMap(convert)
@@ -499,7 +488,6 @@ enum ArcImporter {
                 plan.archive.append(ImportedArchiveEntry(arcItemID: si["id"] as? String, customTitle: si["title"] as? String,
                                                          pageTitle: tab["savedTitle"] as? String ?? "", url: u,
                                                          archivedAt: refDate(e["archivedAt"]), reason: reason, origin: origin,
-                                                         muted: tab["savedMuteStatus"] as? String == "mute",
                                                          faviconPath: (si["id"] as? String).flatMap { faviconFile(forItemID: $0, in: "ArchiveItemsFaviconCache") }))
             }
             plan.archive.sort { $0.archivedAt > $1.archivedAt }
@@ -530,19 +518,6 @@ enum ArcImporter {
             }
             plan.settings.sidebarVisibleInNewWindows = sidebarVisible(in: prefs)
             plan.settings.sidebarVisible = sidebarVisible(in: focusedWindow) ?? plan.settings.sidebarVisibleInNewWindows
-            for window in windows {
-                guard let space = window["focusedSpaceID"] as? String, plan.selectedItemBySpace[space] == nil,
-                      let contents = window["contents"] as? [String: Any],
-                      let layout = contents["splitViewState"] as? [String: Any],
-                      let focus = layout["focusedContentID"] as? String,
-                      let map = contents["windowContentSidebarItemMap"] as? [String: Any],
-                      let pairs = map["keysToValues"] as? [String] else { continue }
-                for index in stride(from: 0, to: pairs.count - 1, by: 2) where pairs[index] == focus {
-                    let selected = pairs[index + 1]
-                    plan.selectedItemBySpace[space] = survivingPane[selected] ?? selected
-                    break
-                }
-            }
             if let window = focusedWindow {
                 plan.collapsedPinnedSpaces = Set(window["spacesWithCollapsedPinnedSections"] as? [String] ?? [])
                 for (id, state) in pairs(window["expandedItems"]) {
@@ -847,7 +822,6 @@ extension SidebarStore {
             // An open tab was alive in the other browser: auto-archive counts from the import,
             // not from when the tab was made (Dia keeps tabs for weeks with auto-clean off).
             if var t = tab.tab {
-                t.muted = it.muted
                 if pinned { t.makeCurrentPageHome() }
                 if let page = it.currentPage {
                     t.url = page.url
@@ -860,7 +834,7 @@ extension SidebarStore {
                 tab.data = .tab(t)
             }
             insertItem(tab, into: parent, at: nil)
-            if let history = it.currentPage?.history ?? it.sessionHistory {
+            if let history = it.sessionHistory {
                 PageHistoryStore.shared.save(history, for: tab.id, profileDirectory: profileDirectoryName(item: tab.id))
             }
             if let source = it.arcItemID { importedTabs[source, default: []].append(tab.id) }
@@ -904,9 +878,6 @@ extension SidebarStore {
                         row.title == it.customTitle && children(of: row.id).map { $0.tab?.savedURL ?? $0.tab?.url } == urls
                     }) {
                         let existing = priorSplits.remove(at: index)
-                        if let source = it.arcItemID, let focus = focusedPane(of: existing, selected: nil) {
-                            importedTabs[source, default: []].append(focus)
-                        }
                         for (pane, id) in zip(it.children.filter { $0.url != nil }, existing.children) {
                             if let source = pane.arcItemID { importedTabs[source, default: []].append(id) }
                         }
@@ -926,9 +897,6 @@ extension SidebarStore {
                         if index == layout.focusIndex { data.focusTabID = id }
                     }
                     self.items[row.id]?.data = .split(data)
-                    if let source = it.arcItemID, let split = self.items[row.id], let focus = focusedPane(of: split, selected: nil) {
-                        importedTabs[source, default: []].append(focus)
-                    }
                 } else if it.isFolder || it.isTabGroup {
                     let name = it.customTitle ?? it.pageTitle
                     // Re-importing must not duplicate folders: reuse one with the same name.
@@ -1071,16 +1039,9 @@ extension SidebarStore {
             result.preferredSpaceID = id
         }
         let collapsed = Set(plan.collapsedPinnedSpaces.compactMap { importedIDs[$0] }).intersection(newSpaces)
-        var selections: [UUID: UUID] = [:]
-        for (sourceSpace, sourceItem) in plan.selectedItemBySpace {
-            guard let space = importedIDs[sourceSpace], newSpaces.contains(space),
-                  let tab = importedTabs[sourceItem]?.first(where: { isInSpace($0, space) }) else { continue }
-            selections[space] = tab
-        }
-        if !collapsed.isEmpty || !selections.isEmpty {
+        if !collapsed.isEmpty {
             updateWindow(lastNormalWindowID) { window in
-                if !collapsed.isEmpty { window.collapsedPinnedSpaces = (window.collapsedPinnedSpaces ?? []).union(collapsed) }
-                window.selectedTabPerSpace.merge(selections) { _, imported in imported }
+                window.collapsedPinnedSpaces = (window.collapsedPinnedSpaces ?? []).union(collapsed)
             }
         }
         for id in replacing { deleteSpace(id) }
@@ -1136,9 +1097,8 @@ extension SidebarStore {
                 }
                 var item = SidebarItem.tab(e.url, title: e.pageTitle, parent: nil)
                 item.title = e.customTitle
-                if var t = item.tab {
-                    t.muted = e.muted
-                    if let key = ownIconKey(e.faviconPath, url: e.url, tabID: item.id) { t.faviconKey = key }
+                if var t = item.tab, let key = ownIconKey(e.faviconPath, url: e.url, tabID: item.id) {
+                    t.faviconKey = key
                     item.data = .tab(t)
                 }
                 var entry = ArchivedItem(archivedAt: e.archivedAt, reason: e.reason, sourceSpaceID: sid,

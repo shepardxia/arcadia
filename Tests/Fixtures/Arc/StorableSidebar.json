@@ -218,7 +218,7 @@
         "referrerID": "home-t2",
         "activeTabBeforeCreationID": "home-t3",
         "savedTitle": "Today 1",
-        "savedMuteStatus": "allowAudio",
+        "savedMuteStatus": "mute",
         "timeLastActiveAt": 800000000.0
        }
       }

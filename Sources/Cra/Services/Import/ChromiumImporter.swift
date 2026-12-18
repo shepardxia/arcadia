@@ -118,7 +118,7 @@ enum ChromiumImporter {
     /// (older Chromium: "Current Session"). Commands are
     /// `uint16 size, uint8 id, payload`; ids from session_service_commands.cc. `skip` hears of each
     /// tab left out, or of a session file that could not be read.
-    static func openTabs(profile dir: URL, skip: (ImportSkip) -> Void = { _ in }) -> [ImportedItem] {
+    static func openTabs(profile dir: URL, includeHistory: Bool = true, skip: (ImportSkip) -> Void = { _ in }) -> [ImportedItem] {
         let fm = FileManager.default
         let sessions = dir.appendingPathComponent("Sessions", isDirectory: true)
         let candidates = ((try? fm.contentsOfDirectory(at: sessions, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
@@ -130,11 +130,12 @@ enum ChromiumImporter {
             if FileManager.default.fileExists(atPath: file.path) { skip(.unreadable("Open tabs", file: file.path)) }
             return []
         }
-        return parseSession(data, file: file.path, skip: skip)
+        return parseSession(data, file: file.path, includeHistory: includeHistory, skip: skip)
     }
 
     /// `file` names the session in the row an unreadable one adds.
-    static func parseSession(_ data: Data, file: String = "", skip: (ImportSkip) -> Void = { _ in }) -> [ImportedItem] {
+    static func parseSession(_ data: Data, file: String = "", includeHistory: Bool = true,
+                             skip: (ImportSkip) -> Void = { _ in }) -> [ImportedItem] {
         let b = [UInt8](data)
         guard b.count > 8, b[0] == 0x53, b[1] == 0x4E, b[2] == 0x53, b[3] == 0x53 else { skip(.unreadable("Open tabs", file: file)); return [] }
         let version = le32(b, 4)
@@ -179,7 +180,7 @@ enum ChromiumImporter {
                 let title = r.string16() ?? ""
                 // Skip the command pickle header and tab ID. The remaining bytes are
                 // Chromium's SerializedNavigationEntry, including the document state.
-                let entry = r.p < body.count && Int(le32(body, 0)) == body.count - 4 ? Data(body.dropFirst(8)) : Data()
+                let entry = includeHistory && r.p < body.count && Int(le32(body, 0)) == body.count - 4 ? Data(body.dropFirst(8)) : Data()
                 tabs[tab, default: Tab()].navs[idx] = (url, title, entry)
             case 7 where body.count >= 8:   // SetSelectedNavigationIndex {tab, index}
                 tabs[le32s(body, 0), default: Tab()].selected = le32s(body, 4)
@@ -201,6 +202,7 @@ enum ChromiumImporter {
                 let nav = index.flatMap { t.navs[$0] }
                 guard let nav, ImportedAddress.keeps(nav.0) else { ImportSkip.leftOut(nav?.0, title: nav?.1 ?? "").map(skip); return nil }
                 var row = ImportedItem(pageTitle: nav.title, url: nav.url, sessionTabID: id)
+                guard includeHistory else { return row }
                 let keys = t.navs.keys.sorted()
                 if let index, let current = keys.firstIndex(of: index) {
                     func canRestore(_ position: Int) -> Bool {

@@ -294,6 +294,10 @@ enum StoreTests {
         let importedWork = composition.store.orderedSpaces.first { $0.title == "Work" }!
         let importedHome = composition.store.orderedSpaces.first { $0.title == "Home" }!
         let today = composition.store.children(of: importedHome.todayContainerID)
+        expect(today[0].tab?.muted == false && composition.store.archive.first { $0.importedArcItemID == "a1" }?.item.tab?.muted == false,
+               "Arc's saved mute setting is ignored for open and archived tabs")
+        expect(composition.store.window().selectedTabPerSpace[importedWork.id] == nil,
+               "importing a split leaves the Space without a selected tab")
         expect(today[0].tab?.referrerID == today[1].id && today[0].tab?.activeTabBeforeCreationID == today[2].id,
                "an imported tab remembers its opener and its previously active tab even when listed first")
         let reading = composition.store.children(of: importedHome.pinnedContainerID).first { $0.isFolder }!
@@ -1139,11 +1143,15 @@ enum StoreTests {
             + command(6, pickle([le32(7), le32(0), string("cra://settings"), string16("Cra Settings")]))
             + command(7, le32(7) + le32(0))
         let sparse = session
-            + command(6, pickle([le32(7), le32(3), string("https://example.org/three"), string16("Three")]))
-            + command(6, pickle([le32(7), le32(5), string("https://example.org/five"), string16("Five")]))
+            + command(6, pickle([le32(7), le32(3), string("https://example.org/three"), string16("Three"), le32(0)]))
+            + command(6, pickle([le32(7), le32(5), string("https://example.org/five"), string16("Five"), le32(0)]))
             + command(7, le32(7) + le32(2))
-        expect(ChromiumImporter.parseSession(sparse).first?.url == "https://example.org/three",
+        let tab = ChromiumImporter.parseSession(sparse).first
+        expect(tab?.url == "https://example.org/three",
                "a missing selected entry opens the next surviving page in history")
+        let page = ChromiumImporter.parseSession(sparse, includeHistory: false).first
+        expect(tab?.sessionHistory != nil && page?.url == tab?.url && page?.sessionHistory == nil,
+               "Arc can read the current page without importing the Chromium navigation list")
         var rows: [ImportSkip] = []
         _ = ChromiumImporter.parseSession(session, file: "Session_8") { rows.append($0) }
         expect(rows == [cra("Cra Settings", "cra://settings")], "a cra: tab in the session is listed")

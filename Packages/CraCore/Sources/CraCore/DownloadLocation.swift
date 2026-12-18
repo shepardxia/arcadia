@@ -12,15 +12,16 @@ public struct DownloadLocation: Codable, Equatable, Sendable {
     /// until a panel saves something.
     public var lastSaveFolder: String?
 
-    public init(folder: String? = nil, askWhereToSave: Bool = false) {
+    /// Profiles ask for each file until the user chooses a download folder.
+    public init(folder: String? = nil, askWhereToSave: Bool? = nil) {
         self.folder = folder
-        self.askWhereToSave = askWhereToSave
+        self.askWhereToSave = askWhereToSave ?? (folder == nil)
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        folder = try c.decodeIfPresent(String.self, forKey: .folder).flatMap { $0.hasPrefix("/") ? $0 : nil }
-        askWhereToSave = try c.decodeIfPresent(Bool.self, forKey: .askWhereToSave) ?? false
+        let folder = try c.decodeIfPresent(String.self, forKey: .folder).flatMap { $0.hasPrefix("/") ? $0 : nil }
+        self.init(folder: folder, askWhereToSave: try c.decodeIfPresent(Bool.self, forKey: .askWhereToSave))
         lastSaveFolder = try c.decodeIfPresent(String.self, forKey: .lastSaveFolder).flatMap { $0.hasPrefix("/") ? $0 : nil }
     }
 

@@ -1273,7 +1273,7 @@ public struct AppSettings: Codable, Equatable {
     /// other features are.
     public var notifyMe: Bool = false
     /// Arc's per-profile Download location (#190), by DownloadLocation.key(profileID:). A profile
-    /// that isn't here saves to the Downloads folder without asking.
+    /// without a saved choice asks where to save each file.
     public var downloadLocations: [String: DownloadLocation] = [:]
     /// Arc's per-profile "New documents" (#375), by NewDocumentApp.key(profileID:): the app the
     /// command bar's "New …" command opens. A profile that isn't here has none (Arc's "——").

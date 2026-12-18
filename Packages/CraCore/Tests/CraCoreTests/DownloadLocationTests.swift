@@ -6,10 +6,13 @@ import Testing
 struct DownloadLocationTests {
     let downloads = URL(fileURLWithPath: "/Users/me/Downloads", isDirectory: true)
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/190")) func profilesWithoutAChoiceUseDownloadsWithoutAsking() {
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/190")) func profilesWithoutAChoiceAskWhereToSave() throws {
         let s = AppSettings()
-        #expect(s.downloadLocation(profileID: nil) == DownloadLocation())
-        #expect(s.downloadLocation(profileID: UUID()).folderURL(downloads: downloads) { _ in true } == downloads)
+        #expect(s.downloadLocation(profileID: nil).askWhereToSave)
+        let existing = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        let location = existing.downloadLocation(profileID: UUID())
+        #expect(location.askWhereToSave)
+        #expect(location.savePanelFolder(downloads: downloads) { _ in true } == downloads)
     }
 
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/190")) func eachProfileKeepsItsOwn() throws {
@@ -23,14 +26,19 @@ struct DownloadLocationTests {
         // Saved and loaded again.
         let back = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(s))
         #expect(back.downloadLocations == s.downloadLocations)
-        #expect(Set(back.downloadLocations.keys) == [work.uuidString, "Default"])
+        #expect(Set(back.downloadLocations.keys) == [work.uuidString])
+        #expect(!back.downloadLocation(profileID: work).askWhereToSave)
+        #expect(back.downloadLocation(profileID: nil).askWhereToSave)
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/190")) func goingBackToTheDefaultDropsTheEntry() {
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/190")) func goingBackToTheDefaultDropsTheEntry() throws {
         var s = AppSettings()
-        s.setDownloadLocation(DownloadLocation(askWhereToSave: true), profileID: nil)
+        s.setDownloadLocation(DownloadLocation(askWhereToSave: false), profileID: nil)
+        let saved = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(s))
+        #expect(!saved.downloadLocation(profileID: nil).askWhereToSave)
         s.setDownloadLocation(DownloadLocation(), profileID: nil)
         #expect(s.downloadLocations.isEmpty)
+        #expect(s.downloadLocation(profileID: nil).askWhereToSave)
     }
 
     /// Test runs (scripts/scenario.sh) name a Downloads folder of their own, so a test copy never saves into the real
@@ -98,7 +106,7 @@ struct DownloadLocationTests {
         // A bad entry drops the whole map rather than the settings file.
         #expect(s.downloadLocations.isEmpty)
         let one = try JSONDecoder().decode(DownloadLocation.self, from: Data(#"{"folder": "../etc"}"#.utf8))
-        #expect(one.folder == nil && !one.askWhereToSave)
+        #expect(one.folder == nil && one.askWhereToSave)
     }
 
     @Test(arguments: [

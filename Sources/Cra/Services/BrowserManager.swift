@@ -1,5 +1,5 @@
 import AppKit
-import CraCEF
+import CraEngine
 
 /// MCP stays attached to the live page when another window adopts it into a new TabRuntime.
 @MainActor
@@ -1227,7 +1227,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         })
     }
 
-    /// A hidden page whose process ran away (PerfCEF, past PerfRunawaySleep.bytes) sleeps at once,
+    /// A hidden page whose process ran away (PerfEngine, past PerfRunawaySleep.bytes) sleeps at once,
     /// without the probes a timer pass asks first, as Chrome's urgent discarding: a page holding
     /// gigabytes costs the whole Mac more than what it would keep. Shown pages, Picture in Picture
     /// and calls stay. Returns whether it was asked.
@@ -2529,7 +2529,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// When the Chromium engine has the per-WebContents Adaptive Dark Mode hook, per-site light overrides
     /// happen inside Blink at paint time with zero DOM/CSS injection (fingerprint-safe). Older prebuilt engines
     /// fall back to `KeptLightPage.css`.
-    var engineHandlesAdaptiveDark: Bool = CraCEFRuntime.responds(to: NSSelectorFromString("setAdaptiveDarkMode:everywhere:sites:lightSubdomainHosts:"))
+    var engineHandlesAdaptiveDark: Bool = CraEngineRuntime.responds(to: NSSelectorFromString("setAdaptiveDarkMode:everywhere:sites:lightSubdomainHosts:"))
 
     /// Dark websites' sites kept light (#1452): on older prebuilt engines without the per-WebContents hook,
     /// a page on a listed site opts out of Chromium's force dark with a stylesheet from Cra's world

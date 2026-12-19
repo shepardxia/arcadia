@@ -1,5 +1,5 @@
 import AppKit
-import CraCEF
+import CraEngine
 
 /// A sidebar tab backed by an AppKit view. BrowserManager attaches it like any other page.
 class NativeBrowser: CraBrowser, NativePage {

@@ -1,5 +1,5 @@
 import AppKit
-import CraCEF
+import CraEngine
 
 if CommandLine.arguments.dropFirst().first == ChromiumFilterLists.origin { ChromiumFilterLists.watch() }
 // Chromium's DevTools pipe (extension buttons' popups) can only use descriptors 3 and 4: hold them before AppKit
@@ -82,7 +82,7 @@ MainActor.assumeIsolated {
             scopes = scopes.map { $0 + ",*" }
         } catch { CraLog.note("network filter setup failed: " + error.localizedDescription) }
     }
-    CraCEFRuntime.setExtensionPaths(paths, profiles: scopes)
+    CraEngineRuntime.setExtensionPaths(paths, profiles: scopes)
     if let p = extensions.profiles { CraLog.note("extension profiles: \(p)") }
 
     // Chromium's language follows macOS as in Chrome and Arc: it picks the voice for speech
@@ -95,7 +95,7 @@ MainActor.assumeIsolated {
     // Freed last, right before the pipe is made (as runMessageLoop starts).
     let freed = DevToolsPipeDescriptors.release()
     CraLog.note(DevToolsPipeDescriptors.logLine(found: pipeDescriptorsAtLaunch, freed: freed))
-    let started = CraCEFRuntime.initialize(withCachePath: AppPaths.chromiumCache.path,
+    let started = CraEngineRuntime.initialize(withCachePath: AppPaths.chromiumCache.path,
                                            userAgentProduct: "",
                                            logPath: AppPaths.log.path,
                                            locale: locale,
@@ -103,7 +103,7 @@ MainActor.assumeIsolated {
                                            useMockKeychain: !SafeStorage.usesKeychain)
     // Chromium didn't start: another Cra is running and got our command line (just activate it), or it failed.
     @MainActor func didNotStart() -> Never {
-        if CraCEFRuntime.anotherInstanceWasNotified() {
+        if CraEngineRuntime.anotherInstanceWasNotified() {
             NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "dk.kildahl.cra")
                 .first { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }?
                 .activate()
@@ -118,7 +118,7 @@ MainActor.assumeIsolated {
 
     // Once Chromium is up, inside runMessageLoop.
     var ready = false
-    CraCEFRuntime.whenReady {
+    CraEngineRuntime.whenReady {
         ready = true
         ChromiumFilterLists.finishStartupProfileInstall()
         ChromiumBluetoothCache.install()
@@ -139,7 +139,7 @@ MainActor.assumeIsolated {
                                recording: recording,
                                config: .init(folder: AppPaths.file("Perf"), chromiumFolder: AppPaths.chromiumCache),
                                craVersion: "\(shortVersion) (\(bundleVersion))",
-                               chromiumVersion: CraCEFRuntime.chromiumVersion(), onboarding: delegate.needsOnboarding)
+                               chromiumVersion: CraEngineRuntime.chromiumVersion(), onboarding: delegate.needsOnboarding)
 
         // Belt and braces: Chromium's run loop drives NSApplication and should call
         // applicationDidFinishLaunching, but bootstrapping is idempotent either way.
@@ -162,13 +162,13 @@ MainActor.assumeIsolated {
     let notificationsUsable = ChromiumStartFeatures.notificationCenterUsable(bundleIdentifier: Bundle.main.bundleIdentifier,
                                                                              bundlePath: Bundle.main.bundlePath)
     if !notificationsUsable { CraLog.note("Notifications: macOS can't read Cra's bundle identifier; page banners are off") }
-    CraCEFRuntime.setEnabledFeatures(ChromiumStartFeatures.atStart(macOSMajor: macOS, notificationCenterUsable: notificationsUsable))
-    CraCEFRuntime.runMessageLoop()
+    CraEngineRuntime.setEnabledFeatures(ChromiumStartFeatures.atStart(macOSMajor: macOS, notificationCenterUsable: notificationsUsable))
+    CraEngineRuntime.runMessageLoop()
     if !ready { didNotStart() }
     PerfRecorder.quit()
     // A log that ends without this line ended in a crash or a forced quit.
     CraLog.note("Cra quits")
     CraLog.flush()
     delegate.applicationWillShutdown()
-    CraCEFRuntime.shutdown()
+    CraEngineRuntime.shutdown()
 }

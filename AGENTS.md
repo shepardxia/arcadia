@@ -11,7 +11,7 @@ Arcadia is a native macOS browser with a Swift shell and an embedded Chromium en
 | Command-T suggestions or ranking | `Sources/Cra/UI/CommandBar/CommandBarController.swift` for input and selection, `Sources/Cra/Services/SuggestionEngine.swift` for results |
 | Arc import or missing extensions | `Sources/Cra/UI/Onboarding/ImportFlow.swift`, `Sources/Cra/Services/Import/`, and `Sources/Cra/Services/ExtensionStore.swift` |
 
-Shared models and layout rules belong in `Packages/CraCore/`. Keep it independent of AppKit, SwiftUI, and Chromium. Native window and view code belongs in `Sources/Cra/`. The Chromium bridge lives in `engine/chromium/cra/` and exposes its Swift interface through `Sources/CraCEF/include/CraCEF.h`. Bundled artwork and app metadata live in `resources/`. Follow the surrounding Swift style: four spaces, `UpperCamelCase` types, and `lowerCamelCase` members.
+Shared models and layout rules belong in `Packages/CraCore/`. Keep it independent of AppKit, SwiftUI, and Chromium. Native window and view code belongs in `Sources/Cra/`. The Chromium bridge lives in `engine/chromium/cra/` and exposes its Swift interface through `Sources/CraEngine/include/CraEngine.h`. Bundled artwork and app metadata live in `resources/`. Follow the surrounding Swift style: four spaces, `UpperCamelCase` types, and `lowerCamelCase` members.
 
 ## Build and run
 

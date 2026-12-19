@@ -1,5 +1,5 @@
 import AppKit
-import CraCEF
+import CraEngine
 
 extension LittleWindowController {
     var canCapturePage: Bool { hasPage && !isCard && !isParked && !closingPeek && window?.isVisible == true }

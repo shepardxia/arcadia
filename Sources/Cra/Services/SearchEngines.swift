@@ -1,10 +1,10 @@
-import CraCEF
+import CraEngine
 import Foundation
 import SQLite3
 
 /// Chromium's search engines, which chrome://settings/searchEngines edits (ChromiumSearchEngine):
 /// the default from the profile's pref, read live, and the keywords from its Web Data, read again
-/// when the file changes. Profiles are named as CraCEFRuntime takes them: nil is Default.
+/// when the file changes. Profiles are named as CraEngineRuntime takes them: nil is Default.
 @MainActor
 final class SearchEngines {
     static let shared = SearchEngines()
@@ -38,12 +38,12 @@ final class SearchEngines {
         if let waiting = pending[profilePath ?? ""] { return waiting }
         if let chosen = engine(pref: Self.chosenPref, profilePath: profilePath) { return chosen }
         // A profile that hasn't loaded: the default it had when it last ran, from its Preferences file.
-        if let profilePath, CraCEFRuntime.loadState(ofProfile: profilePath) != 2,
+        if let profilePath, CraEngineRuntime.loadState(ofProfile: profilePath) != 2,
            let data = try? Data(contentsOf: Self.preferencesFile(profilePath)),
            let last = ProfileSearchEngine.engine(inPreferencesFile: data) { return last }
         let key = profilePath ?? ""
         // The pref reads as nil until the profile has loaded, as {} once it has and holds no engine.
-        if legacy != .google, !migrated.contains(key), CraCEFRuntime.preference(Self.chosenPref, forProfile: profilePath) != nil {
+        if legacy != .google, !migrated.contains(key), CraEngineRuntime.preference(Self.chosenPref, forProfile: profilePath) != nil {
             migrated.insert(key)
             // Chromium keeps a pick as the engine's GUID and empties the pref above once it has taken it: a profile
             // with a pick of its own keeps it, or Default's engine would take over every other profile at each launch (#1057).
@@ -113,7 +113,7 @@ final class SearchEngines {
 
     private func setProfileDefault(_ engine: ChromiumSearchEngine, profilePath: String?) {
         let key = profilePath ?? ""
-        if CraCEFRuntime.loadState(ofProfile: profilePath) == 2 {
+        if CraEngineRuntime.loadState(ofProfile: profilePath) == 2 {
             pending[key] = nil
             if !setDefault(engine, profilePath: profilePath) { CraLog.note("search engine: the profile refused \(engine.keyword)") }
             return
@@ -129,7 +129,7 @@ final class SearchEngines {
     private func applyWhenLoaded(_ profilePath: String?) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             guard let self, let engine = self.pending[profilePath ?? ""] else { return }
-            guard CraCEFRuntime.loadState(ofProfile: profilePath) == 2 else { return self.applyWhenLoaded(profilePath) }
+            guard CraEngineRuntime.loadState(ofProfile: profilePath) == 2 else { return self.applyWhenLoaded(profilePath) }
             self.pending[profilePath ?? ""] = nil
             let ok = self.setDefault(engine, profilePath: profilePath)
             CraLog.note("search engine: \(engine.keyword) \(ok ? "set" : "refused") once its profile loaded")
@@ -140,7 +140,7 @@ final class SearchEngines {
     static let pickedGUIDPref = "default_search_provider.guid"
 
     private func hasOwnPick(profilePath: String?) -> Bool {
-        guard let json = CraCEFRuntime.preference(Self.pickedGUIDPref, forProfile: profilePath),
+        guard let json = CraEngineRuntime.preference(Self.pickedGUIDPref, forProfile: profilePath),
               let guid = try? JSONSerialization.jsonObject(with: Data(json.utf8), options: .fragmentsAllowed) as? String else { return false }
         return !guid.isEmpty
     }
@@ -153,8 +153,8 @@ final class SearchEngines {
 
     /// Load a cold profile through the engine without opening a tab or contacting a site.
     func loadProfile(_ path: String?, completion: @escaping @MainActor () -> Void) {
-        if CraCEFRuntime.loadState(ofProfile: path) == 2 { completion(); return }
-        CraCEFRuntime.fetchURL("data:,", headers: nil, profilePath: path) { _, _, _, _ in
+        if CraEngineRuntime.loadState(ofProfile: path) == 2 { completion(); return }
+        CraEngineRuntime.fetchURL("data:,", headers: nil, profilePath: path) { _, _, _, _ in
             DispatchQueue.main.async { completion() }
         }
     }
@@ -168,7 +168,7 @@ final class SearchEngines {
     @discardableResult
     func setSuggestions(_ enabled: Bool, profile: UUID?, store: SidebarStore) -> Bool {
         guard profile == nil || store.profile(profile) != nil else { return false }
-        guard CraCEFRuntime.setPreference(Self.suggestionsPref, json: enabled ? "true" : "false",
+        guard CraEngineRuntime.setPreference(Self.suggestionsPref, json: enabled ? "true" : "false",
                                           forProfile: store.profilePath(profile: profile)) else { return false }
         let key = DownloadLocation.key(profileID: profile)
         if store.settings.pendingSuggestionOptOuts?.contains(key) == true {
@@ -182,7 +182,7 @@ final class SearchEngines {
         if store.settings.pendingSuggestionOptOuts?.contains(key) == true { return false }
         let path = store.profilePath(profile: profile)
         // Wait for the live preference, including managed policies, before sending any typed text.
-        return CraCEFRuntime.preference(Self.suggestionsPref, forProfile: path) == "true"
+        return CraEngineRuntime.preference(Self.suggestionsPref, forProfile: path) == "true"
     }
 
     /// Makes `engine` the profile's default, as picking it on the settings page does.
@@ -190,11 +190,11 @@ final class SearchEngines {
     func setDefault(_ engine: ChromiumSearchEngine, profilePath: String?) -> Bool {
         guard let data = try? JSONSerialization.data(withJSONObject: engine.templateURLData),
               let json = String(data: data, encoding: .utf8) else { return false }
-        return CraCEFRuntime.setPreference(Self.chosenPref, json: json, forProfile: profilePath)
+        return CraEngineRuntime.setPreference(Self.chosenPref, json: json, forProfile: profilePath)
     }
 
     private func engine(pref: String, profilePath: String?) -> ChromiumSearchEngine? {
-        guard let json = CraCEFRuntime.preference(pref, forProfile: profilePath),
+        guard let json = CraEngineRuntime.preference(pref, forProfile: profilePath),
               let d = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return nil }
         return ChromiumSearchEngine(templateURLData: d)
     }
@@ -206,13 +206,13 @@ final class SearchEngines {
     /// the settings page says. A loaded profile that never picked takes Arc's Tab alone, once (SiteSearch.takesArcSpaceDefault).
     func spaceTriggers(profilePath: String?) -> Bool {
         let key = profilePath ?? ""
-        let live = CraCEFRuntime.preference(SiteSearch.spaceTriggersPref, forProfile: profilePath)
+        let live = CraEngineRuntime.preference(SiteSearch.spaceTriggersPref, forProfile: profilePath)
         if live != nil, !spaceDefaultChecked.contains(key) {
             spaceDefaultChecked.insert(key)
             let dir = profilePath.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? AppPaths.chromiumCache.appendingPathComponent("Default", isDirectory: true)
             let file = try? Data(contentsOf: dir.appendingPathComponent("Preferences"))
             if SiteSearch.takesArcSpaceDefault(livePrefJSON: live, preferencesFile: file),
-               CraCEFRuntime.setPreference(SiteSearch.spaceTriggersPref, json: "false", forProfile: profilePath) {
+               CraEngineRuntime.setPreference(SiteSearch.spaceTriggersPref, json: "false", forProfile: profilePath) {
                 CraLog.note("search engines: keyword shortcuts take Tab alone, as Arc's, in a profile that never picked")
                 return false
             }

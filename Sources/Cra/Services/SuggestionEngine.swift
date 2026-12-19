@@ -1,4 +1,4 @@
-import CraCEF
+import CraEngine
 import Foundation
 
 enum SuggestionKind: Equatable {
@@ -461,7 +461,7 @@ final class SuggestionEngine {
     func delete(_ s: Suggestion) -> Bool {
         guard !incognito, let url = SuggestionDeletion.page(rowID: s.id) else { return false }
         store.deleteHistoryPage(url, profile: barProfile)
-        let deleted = CraCEFRuntime.deleteHistoryURL(url, profilePath: store.profilePath(profile: barProfile))
+        let deleted = CraEngineRuntime.deleteHistoryURL(url, profilePath: store.profilePath(profile: barProfile))
         CraLog.note("command bar deleted a visited page\(deleted ? "" : " (Chromium's history not loaded)")")
         chromium.forget(url)
         index = nil

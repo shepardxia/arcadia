@@ -1,5 +1,5 @@
 import AppKit
-import CraCEF
+import CraEngine
 
 /// What the hover controls do; set by BrowserManager for the tab whose video is out.
 struct PictureInPictureActions {
@@ -601,7 +601,7 @@ final class PictureInPictureChrome {
         // controls under Arc's (#460).
         ChromiumPictureInPictureSeal.seal(window)
         // Over another app's full-screen Space too, like Arc's (#206). The overlay copies this below.
-        CraCEFRuntime.floatOverFullScreenSpaces(window)
+        CraEngineRuntime.floatOverFullScreenSpaces(window)
         if let cv = window.contentView {
             cv.wantsLayer = true
             cv.layer?.cornerRadius = Self.cornerRadius
@@ -610,7 +610,7 @@ final class PictureInPictureChrome {
         }
         window.setFrame(initialFrame(size: window.frame.size, screen: window.screen ?? NSScreen.main), display: true)
         window.invalidateShadow()
-        // Chrome's own title strip (favicon, host, top scrim) stays hidden because CraCEF starts
+        // Chrome's own title strip (favicon, host, top scrim) stays hidden because CraEngine starts
         // Chromium with every video PiP trusted (VideoPipForceTrustedForMediaPlaybackForTesting,
         // #246); without that it stayed until a click reached this window, which never happens.
     }

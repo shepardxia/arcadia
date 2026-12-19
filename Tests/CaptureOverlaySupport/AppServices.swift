@@ -1,5 +1,5 @@
 import AppKit
-import CraCEF
+import CraEngine
 
 extension CraBrowser { var isAgent: Bool { false } }
 

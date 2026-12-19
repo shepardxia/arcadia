@@ -527,3 +527,6 @@ on 17 Dec 2026 (#1793); the history below names them as they were.
   on 159's branch and stays. `cra-cast-dialog.patch` moved with Chrome's change to `CastDialogCoordinator::Show`, which
   now returns whether the dialog is still up: `ShowDialogCentered` passes Cra's parent window into the call Chrome now
   wraps in an `if`. Every other patch applied unchanged. `scripts/check-engine-update.sh --check` passes.
+- 18 Dec 2026, Arcadia uses **engine-159.0.8154.113-1** from Cra for the December 17 Chrome fixes.
+  The source build and framework download both pin 159.0.8154.113. The source bridge also keeps the local
+  private agent initializer. Callers check for it at runtime because the downloaded build omits it.

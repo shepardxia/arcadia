@@ -1420,7 +1420,20 @@ final class CaptureMenuRow: NSView {
 
 // MARK: - Pointers and sound
 
-private let captureArtwork = Bundle.main.url(forResource: "CaptureArtwork", withExtension: "bundle").flatMap(Bundle.init(url:))
+@MainActor
+enum CaptureArtwork {
+    static let bundle = Bundle.main.url(forResource: "CaptureArtwork", withExtension: "bundle").flatMap(Bundle.init(url:))
+    static let toolbarIcon = template("window-screenshot-icon", size: NSSize(width: 18, height: 14))
+    static let siteControlIcon = template("window-screenshot-icon", size: NSSize(width: 22, height: 17))
+    static let extensionsIcon = template("extensions-icon")
+
+    private static func template(_ name: String, size: NSSize? = nil) -> NSImage? {
+        let image = bundle?.image(forResource: name)?.copy() as? NSImage
+        if let size { image?.size = size }
+        image?.isTemplate = true
+        return image
+    }
+}
 
 @MainActor
 enum CaptureCursors {
@@ -1428,7 +1441,7 @@ enum CaptureCursors {
     static let cross = cursor("camera-cross-cursor", hotSpot: CGPoint(x: 25, y: 25))
 
     private static func cursor(_ name: String, hotSpot: CGPoint) -> NSCursor {
-        guard let image = captureArtwork?.image(forResource: name) else { return .crosshair }
+        guard let image = CaptureArtwork.bundle?.image(forResource: name) else { return .crosshair }
         return NSCursor(image: image, hotSpot: hotSpot)
     }
 }
@@ -1437,7 +1450,7 @@ enum CaptureCursors {
 enum CaptureSound {
     private static let id: SystemSoundID? = {
         var id: SystemSoundID = 0
-        guard let url = captureArtwork?.url(forResource: "capture", withExtension: "wav") else { return nil }
+        guard let url = CaptureArtwork.bundle?.url(forResource: "capture", withExtension: "wav") else { return nil }
         return AudioServicesCreateSystemSoundID(url as CFURL, &id) == noErr ? id : nil
     }()
 

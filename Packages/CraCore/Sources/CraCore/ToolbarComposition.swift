@@ -76,7 +76,6 @@ public struct ToolbarComposition: Equatable, Sendable {
         /// The developer bar's Capture (Arc's camera): Capture… (⇧⌘2).
         case capture
         case secondDivider
-        case portraitCapture, captureDivider
         case console
         case network
         case inspect
@@ -121,7 +120,7 @@ public struct ToolbarComposition: Equatable, Sendable {
             left += [.back(enabled: canGoBack), .forward(enabled: canGoForward)]
             if !essentialOnly { left.append(.reload(loading: isLoading, enabled: true)) }
         case .developer:
-            right += [.copyURL, .divider, .portraitCapture, .capture, .captureDivider, .console, .network, .inspect]
+            right += [.copyURL, .divider, .captureWindow, .capture, .secondDivider, .console, .network, .inspect]
         }
         // Arc's right end: pinned extensions, the Extensions button, then Split View (not in a
         // split); also on the no-tab bar. The developer bar has the Extensions button first.

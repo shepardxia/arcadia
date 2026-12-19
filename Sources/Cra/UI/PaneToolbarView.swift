@@ -109,7 +109,6 @@ final class PaneToolbarView: NSView {
     private let devDivider = NSView()
     /// Arc's rule between Capture and Console (#1295).
     private let devSecondDivider = NSView()
-    private let captureDivider = NSView()
     /// Arc's rule between the developer buttons and the extensions.
     private let devTrailingDivider = NSView()
     private let stripes = DeveloperStripesView()
@@ -133,7 +132,7 @@ final class PaneToolbarView: NSView {
         wantsLayer = true
         hairline.wantsLayer = true
         devDivider.wantsLayer = true
-        captureDivider.wantsLayer = true
+        devSecondDivider.wantsLayer = true
         devTrailingDivider.wantsLayer = true
         stripes.isHidden = true
         addSubview(stripes)
@@ -163,7 +162,7 @@ final class PaneToolbarView: NSView {
         }
         editVeil.wantsLayer = true
         editVeil.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.09).cgColor
-        for v in [hairline, editVeil, devDivider, captureDivider, devTrailingDivider, urlButton, placeholderLabel] as [NSView] {
+        for v in [hairline, editVeil, devDivider, devSecondDivider, devTrailingDivider, urlButton, placeholderLabel] as [NSView] {
             v.isHidden = true
             addSubview(v)
         }
@@ -473,13 +472,6 @@ final class PaneToolbarView: NSView {
         "inspect": NSPoint(x: -1, y: -0.5), "console": NSPoint(x: 0, y: -0.5),
         "split": NSPoint(x: 0, y: -0.5),
     ]
-    private static let developerExtensionsIcon: NSImage? = {
-        let bundle = Bundle.main.url(forResource: "CaptureArtwork", withExtension: "bundle").flatMap(Bundle.init(url:))
-        let image = bundle?.image(forResource: "extensions-icon")
-        image?.isTemplate = true
-        return image
-    }()
-
     private func glyph(_ key: String, _ symbol: String, image: NSImage? = nil, help: String, enabled: Bool = true, width: CGFloat = 26, iconSize: CGFloat = 13,
                        weight: NSFont.Weight = .regular, tint: NSColor? = nil, animated: Bool = false,
                        history: BackForwardMenu.Direction? = nil,
@@ -554,30 +546,17 @@ final class PaneToolbarView: NSView {
                 return glyph("copy", "link", help: m.copyHelp, width: 28, iconSize: 14) { $0.copyURL() }
             case .secondDivider:
                 return devSecondDivider
-            case .captureWindow:
-                // Arc's Capture Window: Capture in Portrait Mode's popover, hung under the button (#1295).
-                return glyph("captureWindow", "photo", help: "Capture in Portrait Mode", width: 28) { bar in
-                    if let b = bar.buttons["captureWindow"] { PageCommands.nextPortraitAnchor = (b, b.bounds, .minY) }
-                    bar.actions.performAction("capturePortrait")
-                }
             case .divider:
                 return devDivider
-            case .portraitCapture:
-                let button = button("portraitCapture") { ToolbarGlyphButton() }
-                button.configure(symbol: nil, image: PortraitCapture.toolbarIcon, help: "Capture Window", enabled: true,
-                                 width: 28, iconSize: 18, tint: m.fgDim, hover: m.hover)
-                button.action = { [weak self, weak button] in
-                    guard let self, let button else { return }
-                    guard let id = model.tabID else { return }
-                    actions.capturePortrait(id, button, NSEvent.modifierFlags.contains(.option))
+            case .captureWindow:
+                return glyph("captureWindow", "photo", image: CaptureArtwork.toolbarIcon, help: "Capture in Portrait Mode", width: 28, iconSize: 18) { bar in
+                    guard let id = bar.model.tabID, let button = bar.buttons["captureWindow"] else { return }
+                    bar.actions.capturePortrait(id, button, NSEvent.modifierFlags.contains(.option))
                 }
-                return button
             case .capture:
                 return glyph("capture", "camera", help: "Capture", width: 28, iconSize: 14) { bar in
                     if let id = bar.model.tabID { bar.actions.captureTab(id, false) }
                 }
-            case .captureDivider:
-                return captureDivider
             case .console:
                 return glyph("console", "terminal", help: "Toggle Console (⌥⌘J)", width: 28, iconSize: 14) { bar in
                     if let id = bar.model.tabID { bar.actions.paneDevTools(id, .console, "jsConsole") }
@@ -640,7 +619,7 @@ final class PaneToolbarView: NSView {
                     bar.actions.showDeveloperExtensions(bar.paneTabID, bar.buttonFrameOnScreen("extensions"))
                 }
             case .extensions:
-                let image = m.kind == .developer ? Self.developerExtensionsIcon : nil
+                let image = m.kind == .developer ? CaptureArtwork.extensionsIcon : nil
                 return glyph("extensions", "slider.horizontal.2.square", image: image, help: "Extensions",
                              width: rightBox, iconSize: image == nil ? 16 : 28) {
                     if let pane = $0.paneTabID { $0.actions.paneExtensionsMenu(pane) } else { $0.actions.showExtensionsMenu() }
@@ -659,7 +638,7 @@ final class PaneToolbarView: NSView {
         rightItems = bar.right
         let r = bar.right.map(view)
         devDivider.layer?.backgroundColor = m.dividerColor.cgColor
-        captureDivider.layer?.backgroundColor = m.dividerColor.cgColor
+        devSecondDivider.layer?.backgroundColor = m.dividerColor.cgColor
         devTrailingDivider.layer?.backgroundColor = m.dividerColor.cgColor
         let used = Set((l as [NSView] + r).map(ObjectIdentifier.init))
         for (k, b) in buttons where !used.contains(ObjectIdentifier(b)) {
@@ -667,7 +646,7 @@ final class PaneToolbarView: NSView {
             buttons[k] = nil
         }
         devDivider.isHidden = !r.contains { $0 === devDivider }
-        captureDivider.isHidden = devDivider.isHidden
+        devSecondDivider.isHidden = devDivider.isHidden
         devTrailingDivider.isHidden = devDivider.isHidden || r.last === buttons["inspect"]
         left = l
         right = r
@@ -788,7 +767,7 @@ final class PaneToolbarView: NSView {
                 rx -= 7
             }
             for v in devGroup.reversed() {
-                if v === devDivider || v === captureDivider {
+                if v === devDivider || v === devSecondDivider {
                     rx -= (v === devDivider ? 13 : 8) + 1
                     v.frame = NSRect(x: rx - (v === devDivider ? 0.5 : 0), y: (h - 20) / 2, width: 1, height: 20)
                     rx -= v === devDivider ? 14 : 8

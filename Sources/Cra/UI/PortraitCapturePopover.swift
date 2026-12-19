@@ -1,4 +1,3 @@
-import CraCore
 import AppKit
 
 /// Arc's Capture in Portrait Mode popover (ContentPanel's WindowScreenshotPopoverContent, Arc 1.176.1, GitHub #1295):
@@ -14,7 +13,7 @@ final class PortraitCapturePopover: NSObject, NSPopoverDelegate {
         /// The visible page, as the engine painted it.
         var page: NSImage
         /// The site's colour (the toolbar's), for Use Website Color.
-        var siteColor: CraCore.PortraitCapture.RGB?
+        var siteColor: PortraitCapture.RGB?
         /// The desktop picture of the window's screen, when the Mac gives one.
         var wallpaper: NSImage?
     }
@@ -23,20 +22,13 @@ final class PortraitCapturePopover: NSObject, NSPopoverDelegate {
     private(set) weak var content: PortraitCaptureView?
     var isShown: Bool { popover?.isShown == true }
 
-    func show(relativeTo rect: NSRect, of view: NSView, edge: NSRectEdge, source: Source, capture: @escaping (Data, CGSize) -> Void) {
+    func show(relativeTo rect: NSRect, of view: NSView, edge: NSRectEdge, source: Source, quick: Bool = false, capture: @escaping (Data, CGSize) -> Void) {
         popover?.performClose(nil)
-        shownEdge = edge
-        let p = NSPopover()
-        p.behavior = .transient
-        p.animates = true
-        p.delegate = self
-        p.appearance = NSAppearance(named: SystemAppearance.shared.isDark ? .darkAqua : .aqua)
-        let v = PortraitCaptureView(source: source)
-        v.onCapture = { [weak p] in
+        let take = { [weak self] in
             let choices = PortraitCaptureChoices.current
             guard let image = PortraitCaptureRenderer.render(source: source, choices: choices) else { return }
             // Closed at once, not animated: the click is the capture, as in Arc.
-            p?.close()
+            self?.popover?.close()
             // A 5088 px image takes a while to encode: off the main thread, then onto the clipboard.
             let size = image.size
             DispatchQueue.global(qos: .userInitiated).async {
@@ -44,6 +36,16 @@ final class PortraitCapturePopover: NSObject, NSPopoverDelegate {
                 DispatchQueue.main.async { capture(png, size) }
             }
         }
+        // Option-click uses the last choices without showing the picker.
+        if quick { take(); return }
+        shownEdge = edge
+        let p = NSPopover()
+        p.behavior = .transient
+        p.animates = true
+        p.delegate = self
+        p.appearance = NSAppearance(named: SystemAppearance.shared.isDark ? .darkAqua : .aqua)
+        let v = PortraitCaptureView(source: source)
+        v.onCapture = take
         let host = NSViewController()
         host.view = v
         host.preferredContentSize = v.frame.size
@@ -68,7 +70,7 @@ final class PortraitCapturePopover: NSObject, NSPopoverDelegate {
         let c = PortraitCaptureChoices.current
         guard let v = content, isShown else { return "portrait capture \(label): shown=0 background=\(c.background) watermark=\(c.hidesWatermark ? 0 : 1)" }
         let page = v.source.page.size
-        let layout = CraCore.PortraitCapture.layout(page: page, watermarkAspect: c.hidesWatermark ? nil : PortraitCaptureRenderer.watermarkAspect)
+        let layout = PortraitCapture.layout(page: page, watermarkAspect: c.hidesWatermark ? nil : PortraitCaptureRenderer.watermarkAspect)
         return "portrait capture \(label): shown=1 background=\(c.background) position=\(String(format: "%.2f", c.colorPosition))"
             + " watermark=\(c.hidesWatermark ? 0 : 1) site=\(v.source.siteColor.map { $0.bytes.map(String.init).joined(separator: "/") } ?? "none")"
             + " wallpaper=\(v.source.wallpaper == nil ? 0 : 1) image=\(Int(layout.canvas.width))x\(Int(layout.canvas.height))"
@@ -86,15 +88,15 @@ final class PortraitCapturePopover: NSObject, NSPopoverDelegate {
 /// instance (CRA_DATA_DIR) keeps them in a file in its own data folder, as Picture in Picture's placement, so a
 /// scenario never changes the user's.
 enum PortraitCaptureChoices {
-    private static let keys = [CraCore.PortraitCapture.Choices.backgroundKey, CraCore.PortraitCapture.Choices.colorPositionKey, CraCore.PortraitCapture.Choices.hidesWatermarkKey]
+    private static let keys = [PortraitCapture.Choices.backgroundKey, PortraitCapture.Choices.colorPositionKey, PortraitCapture.Choices.hidesWatermarkKey]
     private static let testFile = ProcessInfo.processInfo.environment["CRA_DATA_DIR"] == nil ? nil : AppPaths.file("portrait-capture.plist")
 
-    static var current: CraCore.PortraitCapture.Choices {
+    static var current: PortraitCapture.Choices {
         get {
-            if let testFile { return CraCore.PortraitCapture.Choices(stored: (NSDictionary(contentsOf: testFile) as? [String: Any]) ?? [:]) }
+            if let testFile { return PortraitCapture.Choices(stored: (NSDictionary(contentsOf: testFile) as? [String: Any]) ?? [:]) }
             var stored: [String: Any] = [:]
             for k in keys { if let v = UserDefaults.standard.object(forKey: k) { stored[k] = v } }
-            return CraCore.PortraitCapture.Choices(stored: stored)
+            return PortraitCapture.Choices(stored: stored)
         }
         set {
             if let testFile { (newValue.stored as NSDictionary).write(to: testFile, atomically: true); return }
@@ -126,8 +128,8 @@ enum PortraitCaptureRenderer {
     static var watermarkAspect: CGFloat { watermark.size.width / watermark.size.height }
 
     /// The copied image at Arc's size (5088 px wide), drawn; the caller encodes it.
-    static func render(source: PortraitCaptureView.Source, choices: CraCore.PortraitCapture.Choices) -> (rep: NSBitmapImageRep, size: CGSize)? {
-        let layout = CraCore.PortraitCapture.layout(page: source.page.size, watermarkAspect: choices.hidesWatermark ? nil : watermarkAspect)
+    static func render(source: PortraitCaptureView.Source, choices: PortraitCapture.Choices) -> (rep: NSBitmapImageRep, size: CGSize)? {
+        let layout = PortraitCapture.layout(page: source.page.size, watermarkAspect: choices.hidesWatermark ? nil : watermarkAspect)
         let w = Int(layout.canvas.width), h = Int(layout.canvas.height)
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4,
                                          hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
@@ -140,22 +142,22 @@ enum PortraitCaptureRenderer {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = flipped
         draw(source: source, choices: choices, canvas: CGRect(origin: .zero, size: layout.canvas), page: layout.page,
-             frameWidth: CraCore.PortraitCapture.frameWidth, rim: CraCore.PortraitCapture.rimWidth, outerRadius: CraCore.PortraitCapture.frameRadius,
-             pageRadius: CraCore.PortraitCapture.pageRadius, watermark: layout.watermark)
+             frameWidth: PortraitCapture.frameWidth, rim: PortraitCapture.rimWidth, outerRadius: PortraitCapture.frameRadius,
+             pageRadius: PortraitCapture.pageRadius, watermark: layout.watermark)
         NSGraphicsContext.restoreGraphicsState()
         return (srgb, layout.canvas)
     }
 
     /// The background, the glass ring, the page and the watermark, in a flipped context.
-    static func draw(source: PortraitCaptureView.Source, choices: CraCore.PortraitCapture.Choices, canvas: CGRect, page: CGRect,
+    static func draw(source: PortraitCaptureView.Source, choices: PortraitCapture.Choices, canvas: CGRect, page: CGRect,
                      frameWidth: CGFloat, rim: CGFloat, outerRadius: CGFloat, pageRadius: CGFloat, watermark: CGRect?) {
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(rect: canvas).addClip()
         drawBackground(source: source, choices: choices, in: canvas)
         let frame = page.insetBy(dx: -frameWidth, dy: -frameWidth)
-        NSColor.white.withAlphaComponent(CraCore.PortraitCapture.frameAlpha).setFill()
+        NSColor.white.withAlphaComponent(PortraitCapture.frameAlpha).setFill()
         NSBezierPath(roundedRect: frame, xRadius: outerRadius, yRadius: outerRadius).fill()
-        NSColor.white.withAlphaComponent(CraCore.PortraitCapture.rimAlpha).setStroke()
+        NSColor.white.withAlphaComponent(PortraitCapture.rimAlpha).setStroke()
         let rimPath = NSBezierPath(roundedRect: frame.insetBy(dx: rim / 2, dy: rim / 2), xRadius: outerRadius - rim / 2, yRadius: outerRadius - rim / 2)
         rimPath.lineWidth = rim
         rimPath.stroke()
@@ -165,13 +167,13 @@ enum PortraitCaptureRenderer {
         source.page.draw(in: page, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         NSGraphicsContext.restoreGraphicsState()
         if let watermark {
-            self.watermark.draw(in: watermark, from: .zero, operation: .sourceOver, fraction: CraCore.PortraitCapture.watermarkAlpha,
+            self.watermark.draw(in: watermark, from: .zero, operation: .sourceOver, fraction: PortraitCapture.watermarkAlpha,
                                 respectFlipped: true, hints: nil)
         }
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    static func drawBackground(source: PortraitCaptureView.Source, choices: CraCore.PortraitCapture.Choices, in rect: CGRect) {
+    static func drawBackground(source: PortraitCaptureView.Source, choices: PortraitCapture.Choices, in rect: CGRect) {
         if choices.background == .wallpaper, let wallpaper = source.wallpaper, wallpaper.size.width > 0, wallpaper.size.height > 0 {
             // Aspect fill, centred.
             let scale = max(rect.width / wallpaper.size.width, rect.height / wallpaper.size.height)
@@ -181,12 +183,12 @@ enum PortraitCaptureRenderer {
                            from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
             return
         }
-        let base = choices.background == .color ? CraCore.PortraitCapture.sliderColor(at: choices.colorPosition)
-            : source.siteColor ?? CraCore.PortraitCapture.sliderColor(at: choices.colorPosition)
-        let g = CraCore.PortraitCapture.gradient(for: base)
+        let base = choices.background == .color ? PortraitCapture.sliderColor(at: choices.colorPosition)
+            : source.siteColor ?? PortraitCapture.sliderColor(at: choices.colorPosition)
+        let g = PortraitCapture.gradient(for: base)
         guard let gradient = NSGradient(starting: color(g.leading), ending: color(g.trailing)) else { return }
         // Along an axis 12° below the horizontal, from the top left (flipped: y grows down).
-        let a = CraCore.PortraitCapture.gradientAngle * .pi / 180
+        let a = PortraitCapture.gradientAngle * .pi / 180
         let length = rect.width * cos(a) + rect.height * sin(a)
         let start = CGPoint(x: rect.minX, y: rect.minY)
         let end = CGPoint(x: rect.minX + length * cos(a), y: rect.minY + length * sin(a))
@@ -196,14 +198,14 @@ enum PortraitCaptureRenderer {
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    static func color(_ c: CraCore.PortraitCapture.RGB) -> NSColor { NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1) }
+    static func color(_ c: PortraitCapture.RGB) -> NSColor { NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1) }
 }
 
 /// The popover's content: one view that draws Arc's controls and answers clicks on them.
 @MainActor
 final class PortraitCaptureView: NSView {
     typealias Source = PortraitCapturePopover.Source
-    private typealias L = CraCore.PortraitCapture.Popover
+    private typealias L = PortraitCapture.Popover
     let source: Source
     var onCapture: () -> Void = {}
     private var buttonDown = false
@@ -221,7 +223,7 @@ final class PortraitCaptureView: NSView {
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    private var choices: CraCore.PortraitCapture.Choices {
+    private var choices: PortraitCapture.Choices {
         get { PortraitCaptureChoices.current }
         set { PortraitCaptureChoices.current = newValue; needsDisplay = true }
     }
@@ -245,7 +247,7 @@ final class PortraitCaptureView: NSView {
         NSGraphicsContext.restoreGraphicsState()
         drawWatermarkSwitch(on: !c.hidesWatermark)
         // The site's colour.
-        let site = source.siteColor.map(PortraitCaptureRenderer.color) ?? PortraitCaptureRenderer.color(CraCore.PortraitCapture.sliderColor(at: c.colorPosition))
+        let site = source.siteColor.map(PortraitCaptureRenderer.color) ?? PortraitCaptureRenderer.color(PortraitCapture.sliderColor(at: c.colorPosition))
         drawDot(at: L.websiteDotX, chosen: c.background == .website) { rect in
             site.setFill()
             NSBezierPath(ovalIn: rect).fill()
@@ -311,7 +313,7 @@ final class PortraitCaptureView: NSView {
     }
 
     /// A choice's dot; the chosen one sits in a white ring (Arc's selection).
-    private func drawDot(at x: CGFloat, chosen: Bool, size: CGFloat = CraCore.PortraitCapture.Popover.dot, fill: (CGRect) -> Void) {
+    private func drawDot(at x: CGFloat, chosen: Bool, size: CGFloat = PortraitCapture.Popover.dot, fill: (CGRect) -> Void) {
         if chosen {
             NSColor.white.setFill()
             NSBezierPath(ovalIn: dotRect(x: x)).fill()
@@ -322,7 +324,7 @@ final class PortraitCaptureView: NSView {
 
     private func drawSlider(position: Double) {
         let track = L.slider
-        let colors = CraCore.PortraitCapture.sliderStops.map(PortraitCaptureRenderer.color)
+        let colors = PortraitCapture.sliderStops.map(PortraitCaptureRenderer.color)
         let locations = colors.indices.map { CGFloat($0) / CGFloat(colors.count - 1) }
         let path = NSBezierPath(roundedRect: track, xRadius: track.height / 2, yRadius: track.height / 2)
         locations.withUnsafeBufferPointer { buf in

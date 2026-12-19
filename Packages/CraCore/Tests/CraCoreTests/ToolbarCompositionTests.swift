@@ -154,7 +154,7 @@ struct ToolbarCompositionTests {
         // Copy, captures, then Console, Network, Inspect before the right end (Arc 1.170, #88).
         let dev = bar(.developer, pinned: ["a", "b"])
         #expect(dev.left == [.toggleSidebar])
-        #expect(dev.right == [.copyURL, .divider, .portraitCapture, .capture, .captureDivider, .console, .network, .inspect, .extensions, .pinnedExtension("a"),
+        #expect(dev.right == [.copyURL, .divider, .captureWindow, .capture, .secondDivider, .console, .network, .inspect, .extensions, .pinnedExtension("a"),
                               .pinnedExtension("b"), .addSplit])
     }
 }

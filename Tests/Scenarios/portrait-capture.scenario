@@ -3,6 +3,8 @@
 # as the window shows it, not a phone-width shot. It starts on the site's colour (the toolbar's, #1F6FEB here) with
 # the watermark on; the slider picks a colour, the switch drops the watermark, and its button copies Arc's
 # 5088 px wide framed image and closes it. The choices stay for the next time.
+# Check the exact sRGB header bytes regardless of the monitor's colour profile.
+arg --force-color-profile=srgb
 budget rss=700 stalls50=10
 cra://debug?windowSize=1280x800
 cra://open?url=${ORIGIN}/portrait-capture.html

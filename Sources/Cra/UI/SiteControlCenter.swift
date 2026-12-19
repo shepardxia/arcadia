@@ -742,7 +742,7 @@ private final class SiteActionButton: SiteHoverView {
     private func updateCaptureMode(_ flags: NSEvent.ModifierFlags) {
         guard let portraitAction else { return }
         showingPortrait = flags.contains(.option)
-        glyph.image = showingPortrait ? PortraitCapture.siteControlIcon : standardImage
+        glyph.image = showingPortrait ? CaptureArtwork.siteControlIcon : standardImage
         setAccessibilityLabel(showingPortrait ? Self.portraitLabel : standardLabel)
         onClick = showingPortrait ? portraitAction : standardAction
         needsLayout = true

@@ -39,6 +39,14 @@ struct PortraitCaptureTests {
         #expect(P.Choices(colorPosition: 3).colorPosition == 1)
     }
 
+    @Test func readsArcadiaBackgroundNames() {
+        for background in P.Background.allCases {
+            let choices = P.Choices(stored: [P.Choices.backgroundKey: String(describing: background)])
+            #expect(choices.background == background)
+            #expect(choices.stored[P.Choices.backgroundKey] as? Int == background.rawValue)
+        }
+    }
+
     /// The slider runs Arc's colours: pale pink, pink, red, orange, yellow, green, cyan, slate blue.
     @Test(.bug("https://github.com/VictorKildahl/cra/issues/1295"))
     func sliderColours() {

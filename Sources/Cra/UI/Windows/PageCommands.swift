@@ -141,13 +141,6 @@ enum PageCommands {
         }
     }
 
-    /// Arc's Capture in Portrait Mode (GitHub #1295): the visible page, as laid out in the window, in Arc's popover
-    /// (PortraitCapturePopover), hung off the page's left edge as Arc 1.176.1 does from File ▸ Capture in Portrait
-    /// Mode, or under `anchor` (a button). Its button copies the framed image with the shutter sound and the toast.
-    /// Set by the developer bar's Capture Window button just before it asks for the capture, so the popover hangs
-    /// under that button as Arc's does; File ▸ Capture in Portrait Mode leaves it nil (the page's left edge).
-    static var nextPortraitAnchor: (view: NSView, rect: NSRect, edge: NSRectEdge)?
-
     private static func captureReply(_ browser: CraBrowser, _ method: String, params: String) async -> String? {
         await withCheckedContinuation { done in
             browser.sendDevToolsMethod(method, params: params) { result, _ in done.resume(returning: result) }
@@ -169,11 +162,13 @@ enum PageCommands {
     /// Decorate the visible tab at its current viewport and scroll position.
     static func capturePortrait(_ host: PageCommandHost, anchor: NSView? = nil, quick: Bool = false) {
         host.pageCapture.cancel()
-        guard let browser = host.commandBrowser, let window = host.commandWindow else { return }
+        let popover = PortraitCapturePopover.shared
+        if popover.isShown && !quick { popover.close(); return }
+        guard let browser = host.commandBrowser, host.commandWindow != nil else { return }
         let generation = host.pageCapture.generation
         let navigation = browser.navigationStarts
         let url = host.commandPage?.url
-        browser.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"png","captureBeyondViewport":false}"#) { [weak browser, weak host, weak anchor] shot, _ in
+        browser.captureScreenshot(params: #"{"format":"png","captureBeyondViewport":false}"#) { [weak browser, weak host, weak anchor] shot, _ in
             MainActor.assumeIsolated {
                 guard let host, host.pageCapture.generation == generation, let window = host.commandWindow, window.isVisible,
                       let browser, browser === host.commandBrowser, browser.navigationStarts == navigation, host.commandPage?.url == url else { return }
@@ -181,9 +176,17 @@ enum PageCommands {
                     host.showCommandToast("Capture Failed", action: nil)
                     return
                 }
-                PortraitCapture.show(image, in: window, anchor: anchor, page: host.commandPageScreenRect, quick: quick) { [weak host, weak browser] png in
-                    guard let host, host.pageCapture.generation == generation, let browser,
-                          host.commandBrowser === browser, browser.navigationStarts == navigation else { return }
+                guard let content = window.contentView else { return }
+                let page = NSImage(cgImage: image, size: CGSize(width: image.width, height: image.height))
+                let source = PortraitCapturePopover.Source(page: page, siteColor: PortraitCapture.parseColor(host.commandPageColor),
+                                                           wallpaper: desktopPicture(for: window))
+                let button = anchor?.window === window ? anchor : nil
+                let pageRect = host.commandPageScreenRect.map { content.convert(window.convertFromScreen($0), from: nil) } ?? content.bounds
+                popover.show(relativeTo: button?.bounds ?? pageRect, of: button ?? content, edge: button == nil ? .minX : .minY,
+                             source: source, quick: quick) { [weak host, weak browser] png, size in
+                    guard let host, host.commandWindow?.isVisible == true, host.pageCapture.generation == generation,
+                          let browser, host.commandBrowser === browser, browser.navigationStarts == navigation else { return }
+                    CraLog.note("portrait capture copied \(Int(size.width))x\(Int(size.height))")
                     deliverCapture(png, to: host)
                 }
             }

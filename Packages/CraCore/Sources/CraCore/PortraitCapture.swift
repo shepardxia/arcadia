@@ -38,7 +38,11 @@ public enum PortraitCapture {
 
         /// Read from stored values (UserDefaults): anything missing or unknown keeps its default.
         public init(stored: [String: Any]) {
-            self.init(background: (stored[Self.backgroundKey] as? Int).flatMap(Background.init(rawValue:)) ?? .website,
+            // Arcadia's original picker stored the background name instead of its index.
+            let value = stored[Self.backgroundKey]
+            let background = (value as? Int).flatMap(Background.init(rawValue:))
+                ?? (value as? String).flatMap { name in Background.allCases.first { String(describing: $0) == name } }
+            self.init(background: background ?? .website,
                       colorPosition: (stored[Self.colorPositionKey] as? Double) ?? 0.5,
                       hidesWatermark: (stored[Self.hidesWatermarkKey] as? Bool) ?? false)
         }

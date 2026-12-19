@@ -1,9 +1,9 @@
 # Chromium engine: Cra on Chrome's own framework, without CEF
 
-Decided 13 Nov 2026. Cra moves from CEF to Chrome's own `//chrome:chrome_framework` with a thin layer of Cra's own
-code linked in. The Swift app and CraCore don't change: the layer is a second implementation of the bridge in
-`Sources/CraEngine/include/CraEngine.h`, in its own app build, and Cra switches over in one go once it does everything the
-CEF one does.
+Decided 13 Nov 2026, merged 15 Nov. Cra runs on Chrome's own `//chrome:chrome_framework` with a thin layer of Cra's
+own code linked in. The Swift app and CraCore drive it through the bridge in `Sources/CraEngine/include/CraEngine.h`,
+which the layer implements. Until the switch CEF implemented the same bridge; CEF builds were removed on 17 Dec 2026
+(#1793). Why, Steps and Before the switch ships are the plan as it was made; Status is the record.
 
 ## Why
 
@@ -24,11 +24,11 @@ CEF one does.
 - **The layer** (`engine/chromium/cra/`, copied into the tree as `//cra`): a `ChromeMainDelegate` and
   `ChromeContentBrowserClient` of Cra's own, the bridge's Objective-C classes, exported from the framework.
   `chrome/app/chrome_main.cc` takes Cra's delegate through one hook.
-- **Patches** (`engine/chromium/patches/`): the ones in `scripts/cef-patches` that change Chrome's own code come
-  along (extensions, fingerprinting, translate, keychain, freezing, live connections, spare pages, ...); the ones that
-  fix CEF become the layer's own code. Google's background services go with ungoogled-chromium's patches (BSD,
-  taken one by one); never Helium's (GPL-3.0; Cra is MIT). Chrome's security updaters stay on: CRLSet, PKI
-  metadata, Safe Browsing lists.
+- **Patches** (`engine/chromium/patches/`, applied in `series` order): Cra's changes to Chrome's own code
+  (extensions, fingerprinting, translate, keychain, freezing, live connections, spare pages, ...). The first were
+  ported from Cra's CEF patches; the ones that fixed CEF itself became the layer's own code. Google's background
+  services go with ungoogled-chromium's patches (BSD, taken one by one); never Helium's (GPL-3.0; Cra is MIT).
+  Chrome's security updaters stay on: CRLSet, PKI metadata, Safe Browsing lists.
 - **The hidden Browser's elements**: Chrome's views for a Browser are never seen, so Chrome's element tracker may
   not find them (its `BrowserView`, its toolbar's buttons). Chrome code that `CHECK`s it found one crashes Cra: Clear
   browsing data's Cancel did in 0.1.50 (`cra-browser-element-checks.patch`, scenario `clear-browsing-data-cancel`).
@@ -46,7 +46,7 @@ CEF one does.
 3. **The bridge**, method by method, in the order the scenarios need them: page lifecycle and navigation, popups and
    new tabs, keys and focus, downloads, permissions, DevTools, find, Picture in Picture, extensions, spare pages,
    agent pages, profiles and incognito, prefs and secure DNS, the browser DevTools pipe.
-4. **Switch**: `scripts/test.sh`, every scenario and `Tests/promises.lock` on the new build, then `scripts/perf`
+4. **Switch**: `scripts/test.sh`, every scenario and `Tests/promises/` on the new build, then `scripts/perf`
    against the CEF build, then the release.
 
 ## Start-up (step 3's first piece)
@@ -55,18 +55,17 @@ CEF let Cra drive Chromium: `CraEngineRuntime.initialize…` started it and `run
 framework `ChromeMain` owns the whole run, start to quit. So:
 
 - `Sources/Cra/App/main.swift` keeps its order. The part after `initialize…` (Chromium's handlers, the perf
-  recorder, `bootstrapIfNeeded`) moves into a block the bridge runs once Chromium is ready, and `runMessageLoop`
-  becomes `CraEngineMain`, which returns at quit; the CEF bridge runs the same block at once, so both engines take
-  the same main.swift.
+  recorder, `bootstrapIfNeeded`) moves into a block the bridge runs once Chromium is ready (`whenReady:`), and
+  `runMessageLoop` runs `CraEngineMain`, which returns at quit.
 - `CraApplication` subclasses Chrome's `BrowserCrApplication` and exists before `ChromeMain`, so Chrome uses it.
 - Chrome's `AppController` (NSApp's delegate) and main menu must not replace Cra's `AppDelegate` and menus: a hook
   in `ChromeBrowserMainPartsMac` skips them when Cra's parts are present.
 - The bridge's Objective-C classes live in the framework (`//cra`), exported in `framework.exports`; the SwiftPM
-  `CraEngine` target keeps `include/CraEngine.h` and, for this engine, only links Chrome's framework.
+  `CraEngine` target keeps `include/CraEngine.h` and only links Chrome's framework.
 
 ## Waiting on the bridge
 
-Fixes that need a signal CEF doesn't give Cra. Each is part of switching over, with its test.
+Fixes that needed a signal CEF didn't give Cra, made as part of switching over, each with its test.
 
 - **The sidebar player follows the media session (#411's follow-up), done on this branch 13 Nov 2026.** Arc's
   card holds the media session's status. The layer's `MediaSessionWatch` sends Chromium's `MediaSessionInfo`
@@ -80,9 +79,9 @@ Fixes that need a signal CEF doesn't give Cra. Each is part of switching over, w
     (`MediaSessionImpl::AddPlayer` clears its players), so the inactive state after a ding never removes a
     paused card.
 
-  On CEF and on WebKit pages the player still follows the audible state. Tests, locked to #411:
+  On WebKit pages the player still follows the audible state. Tests, locked to #411:
   `PlayerCardSessionTests`, the harness's `nowPlayingFollowsMediaSessionCase` and the scenario
-  `player-follows-session`, which runs only on the new engine (on CEF the ended card stays).
+  `player-follows-session`.
   Known difference from a plain reading of the issue: a page whose media session sets `playbackState`
   (YouTube) stays controllable through a ding, so its paused card shows playing during the ding, as Chrome's
   own media controls do.
@@ -527,6 +526,40 @@ on 17 Dec 2026 (#1793); the history below names them as they were.
   on 159's branch and stays. `cra-cast-dialog.patch` moved with Chrome's change to `CastDialogCoordinator::Show`, which
   now returns whether the dialog is still up: `ShowDialogCentered` passes Cra's parent window into the call Chrome now
   wraps in an `if`. Every other patch applied unchanged. `scripts/check-engine-update.sh --check` passes.
-- 18 Dec 2026, Arcadia uses **engine-159.0.8154.113-1** from Cra for the December 17 Chrome fixes.
-  The source build and framework download both pin 159.0.8154.113. The source bridge also keeps the local
-  private agent initializer. Callers check for it at runtime because the downloaded build omits it.
+- 17 Dec 2026: **engine -7** (#1768, Victor: "Rebrand it to Cra, and hide settings that conflict").
+  - Chromium's product strings say Cra (`rebrand_strings.py`, run by `apply-patches.py` on its scratch copies of
+    `chrome/app/chromium_strings.grd`, `settings_chromium_strings.grdp`, `components/components_chromium_strings.grd`
+    and their 162 .xtb files): chrome://settings/help is About Cra, "Copyright 2026 The Cra Authors", and its license
+    line still links the Chromium project ("Cra is made possible by the Chromium open source project…"). ChromiumOS
+    keeps its name. The trap: grit finds a translation by an id fingerprinted from the English text, so changing the
+    English alone would have put every language back to English; the .xtb ids are rewritten with grit's own ids from
+    before and after. On Chrome's files 692 of chromium_strings' 1036 messages and 20 of components' 23 change id; in
+    da, de, ja, fi, sv, ru and zh-CN all 945 and 23 translated messages still find their translation. The name is
+    replaced inside translated words too (Danish "Chromiums" → "Cras", Finnish "Tietoja Chromiumista" → "Tietoja
+    Craista"), since leaving them kept the old name on Finnish's About page. Scenario `chromium-about-cra-danish`.
+  - The product logo (chrome://theme/current-channel-logo, IDR_PRODUCT_LOGO_16/32 and the unscaled 16–256) is Cra's
+    icon from resources/AppIcon.icns (`branding/theme`, copied by apply.sh), without the eXIf chunk sips writes, which
+    grit drops, so what chrome://theme serves is the committed file byte for byte.
+  - `settings-cra-owns.patch` hides the chrome://settings rows Cra's own Settings control: Warn before quitting, the
+    Default browser page, the default search engine row, Always use secure connections (Cra writes both HTTPS-First
+    prefs from its switch at every profile load), Use secure DNS, the download location and Ask where to save (and so
+    the Downloads page), and Spell check. Memory Saver stays: Cra's tab sleeping neither reads nor writes it, and its
+    "Always keep these sites active" list is Cra's own (#458). Scenario `chromium-settings-cra-owns`.
+  - `apply-patches.py` reads Chrome's copies with one `git cat-file --batch`: a `git show` a file took 0.2 s in this
+    checkout, 97 s for the series and the translations, now 7 s.
+- 17 Dec 2026: **engine-159.0.8154.108-8**, two crash fixes. `cra-accessibility-selection-no-node.patch`: an
+  assistive app that sets a text range as a role=tab element's value (`-[AXPlatformNodeCocoa setAccessibilityValue:]`
+  turns a tab's value into `kSetSelection`) sends a selection that names no node, and
+  `BrowserAccessibility::AccessibilityPerformAction` read the missing node as a leaf (a 1.0.0 crash report); such a
+  selection now selects nothing. `cra-helper-framework-gone.patch`: a helper started while Cra.app is being replaced
+  runs from a versioned framework whose folder has lost its files, and stopped on Chrome's checks on its bundle
+  (`SetOverrideFrameworkBundlePath`) or ICU data (`InitializeICU`), helper crash reports on 1.0.1's release day.
+  `ChromeMain` now returns `CHROME_RESULT_CODE_MISSING_DATA` first when a child process's
+  `Versions/<v>/Resources/icudtl.dat` is gone. Scenarios `accessibility-tab-set-selection` (SIGSEGV on -6) and
+  `helper-framework-gone` (both renderer helpers on SIGTRAP on -6) pass on -8.
+- 18 Dec 2026: **engine-159.0.8154.113-1**, Chrome 159.0.8154.113 for the security fixes of Chrome stable's 17 Dec
+  update (16 CVEs, CVE-2026-155242 critical; #1925), a newer build on the same branch, so the checkout was reused after
+  `git checkout -- .` put Chrome's own files back (the sync's tag checkout stops on files the patches changed;
+  `apply-patches.py` rebuilds them from Chrome's copies either way). Every patch applied unchanged, with -9's history
+  import, -10's and -11's changes; `blink-xr-camera-update-uaf.patch` still isn't on the branch and stays.
+  `scripts/check-engine-update.sh --check` passes.

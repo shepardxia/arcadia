@@ -27,8 +27,11 @@ final class CommandBarController {
 
     var fieldTextVersion = 0
 
-    /// Pushed text arrives selected (a prefill); false puts the caret after it.
+    /// Pushed text arrives selected (a prefill); false puts the caret after it, or at `fieldTextCaret`.
     var fieldTextSelected = true
+
+    /// Where the caret goes in pushed text that isn't selected: the developer bar's caret, carried into the panel (#1736).
+    var fieldTextCaret: Int?
 
     var allowCompletion = true
 
@@ -252,7 +255,6 @@ extension CommandBarController {
     func open(mode: CommandBarMode, prefill: String?, group: UUID? = nil) {
         openings += 1
         engine.resetIndex()
-        // Its keys are built off the main thread while the bar comes up (#617).
         engine.prepareIndex()
         searchEngineWatcher?.cancel()
         searchEngineWatcher = engine.watchSearchEngines { [weak self] in self?.relist() }
@@ -321,12 +323,16 @@ extension CommandBarController {
 
     private var quiet: Bool { quietUntilTyped && !HomePage.listsRows(query: query, scoped: scope != nil) }
 
-    /// Text typed on the home page before the bar was open: it goes in with the caret after it, so typing goes on.
-    func typeIn(_ text: String) {
+    /// Text typed on the home page before the bar was open: it goes in with the caret after it, so typing goes on. The
+    /// developer bar's edit comes with its caret (#1736): inside the text, nothing is completed after it.
+    func typeIn(_ text: String, caret: Int? = nil) {
+        let end = (text as NSString).length
+        let at = caret.map { min(max(0, $0), end) }
         fieldText = text
         fieldTextSelected = false
+        fieldTextCaret = at
         fieldTextVersion += 1
-        update(query: text, allowCompletion: true)
+        update(query: text, allowCompletion: at == nil || at == end)
     }
 
     /// Replace the typed text (scripting / tests).
@@ -574,6 +580,9 @@ extension CommandBarController {
     /// The row Return runs and the text it takes, nil when it runs nothing.
     private var target: (Suggestion?, String)? {
         if quiet { return nil }
+        if case .site(let site)? = scope, result.query.isEmpty {
+            return site.homeURL.map { (nil, $0) }
+        }
         let selected = result.items.indices.contains(selectedIndex) ? result.items[selectedIndex] : nil
         // No tab or action matched: Return has nowhere to go, and neither scope searches the web.
         if scope == .tabs || scope == .actions, selected == nil { return nil }
@@ -644,14 +653,15 @@ extension CommandBarController {
         onNoticeLearnMore()
     }
 
-    /// Whether row `index` is a visited page's, which Arc's ✕ and ⌥⌘⌫ delete (#779).
+    /// Whether row `index` is a visited page's or an archived tab's, which Arc's ✕ and ⌥⌘⌫ delete (#779).
     func canDelete(row index: Int) -> Bool {
         guard scope == nil, result.items.indices.contains(index), !engine.incognito else { return false }
         return SuggestionDeletion.page(rowID: result.items[index].id) != nil
     }
 
     /// Arc's Delete Suggestion (#779): row `index` (the ✕ clicked) or the selected row (⌥⌘⌫) leaves the bar's
-    /// profile's history and the list; the selection stays on its line. false when the row isn't a visited page's.
+    /// profile's history and the list (an archived tab's row leaves the archive too); the selection stays on its line.
+    /// false when the row is neither a visited page's nor an archived tab's.
     @discardableResult
     func delete(row index: Int? = nil) -> Bool {
         let i = index ?? selectedIndex

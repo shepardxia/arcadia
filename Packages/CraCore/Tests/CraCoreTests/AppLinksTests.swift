@@ -1,7 +1,36 @@
 import CraCore
+import Foundation
 import Testing
 
 struct AppLinksTests {
+    @Test(arguments: [("ms-powerpoint", "pptx"), ("ms-word", "docx"), ("ms-excel", "xlsx")])
+    func sharePointOpenInApp(scheme: String, ext: String) {
+        let document = "https://tenant.sharepoint.com/sites/team/Shared%20Documents/A%20%26%20B/Q%2520.\(ext)?OR=a&CID=b%2Fc&CT=3"
+        let escaped = "\(scheme):ofe%7Cu%7C\(document)"
+        #expect(SerializedURL.parse("\(scheme):ofe|u|\(document)")?.absoluteString == escaped)
+        #expect(SerializedURL.parse(escaped)?.absoluteString == escaped)
+    }
+
+    @Test(arguments: [
+        ("mailto:a@example.com?subject=[Bug]%20Login&body=A%26B", "mailto:a@example.com?subject=%5BBug%5D%20Login&body=A%26B"),
+        ("vscode://file/My%20Project/[slug]/page.ts:9", "vscode://file/My%20Project/%5Bslug%5D/page.ts:9"),
+        ("obsidian://open?vault=A%20B&file=[Draft]%2FNote", "obsidian://open?vault=A%20B&file=%5BDraft%5D%2FNote"),
+        ("example:one|two:three", "example:one%7Ctwo:three"),
+        ("example://open/a%20b#tab|a%2Fb", "example://open/a%20b#tab%7Ca%2Fb"),
+    ])
+    func appLinksKeepEscapes(address: String, expected: String) {
+        #expect(SerializedURL.parse(address)?.absoluteString == expected)
+        #expect(SerializedURL.parse(expected)?.absoluteString == expected)
+    }
+
+    @Test(arguments: [
+        "ms-word://server:xyz/file", "example://bad host/path", "example://bücher.example/a%20b",
+        "example://[::1]:8000/path?a=%2F&b=+%2B&c=%252F", "spotify:track:abc123",
+    ])
+    func appLinksKeepFoundationValidationAndHost(address: String) {
+        #expect(SerializedURL.parse(address)?.absoluteString == URL(string: address)?.absoluteString)
+    }
+
     @Test(arguments: [
         // Spotify's "Open in Desktop app" (GitHub #207) and other apps' links.
         ("spotify:album:06CjF89lLSSiVWXujVVtQs", AppLinks.Kind.asksFirst),
@@ -190,6 +219,30 @@ struct AppLinksHandedBackTests {
         #expect(AppLinks.closesRequester(currentURL: "about:blank", canGoBack: false, committedLoad: true, navigationStarts: 3))
         #expect(AppLinks.closesRequester(currentURL: "mailto:a@example.com", canGoBack: false, committedLoad: false, navigationStarts: 0))
         #expect(!AppLinks.closesRequester(currentURL: "about:blank", canGoBack: true, committedLoad: false, navigationStarts: 1))
+    }
+
+    /// Slack's "Open <workspace>" link opens https://<team>.slack.com/ssb/redirect in a new tab, which the server sends on
+    /// to slack:// before it shows anything. On a Mac without the Slack app nothing opens it, and Cra closed the tab
+    /// anyway, so the click did nothing at all. Chrome closes that tab only once an app launches
+    /// (external_protocol_dialog.cc: no app, "don't bother", the tab stays). A tab that never showed a page keeps
+    /// closing on the address rule, app or not: it has nothing to show.
+    @Test func aNewTabWhoseFirstLoadWentToNoAppStays() {
+        let slack = "https://civo-community.slack.com/ssb/redirect"
+        #expect(!AppLinks.closesRequester(currentURL: slack, canGoBack: false, committedLoad: false, navigationStarts: 1,
+                                          appOpens: false),
+                "nothing opened the address, so the tab is all the person has")
+        #expect(AppLinks.closesRequester(currentURL: slack, canGoBack: false, committedLoad: false, navigationStarts: 1,
+                                         appOpens: true),
+                "Slack's app opened it: the tab only took it there (#1221)")
+        #expect(AppLinks.closesRequester(currentURL: "about:blank", canGoBack: false, committedLoad: false, navigationStarts: 1,
+                                         appOpens: false),
+                "a blank window.open() window shows nothing either way (#684)")
+        #expect(AppLinks.closesRequester(currentURL: "mailto:a@example.com", canGoBack: false, committedLoad: false,
+                                         navigationStarts: 0, appOpens: false),
+                "a window opened on the app's own address shows nothing either way (#821)")
+        #expect(!AppLinks.closesRequester(currentURL: slack, canGoBack: false, committedLoad: true, navigationStarts: 1,
+                                          appOpens: true),
+                "it showed a page, then a link on it went to the app")
     }
 
     /// Typed in the command bar, such an address has no other app to open it: searched, as Chrome does (#604).

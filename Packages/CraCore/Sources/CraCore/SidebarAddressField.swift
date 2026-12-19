@@ -10,12 +10,17 @@ public struct SidebarAddressField: Equatable, Sendable {
     public var showsGlass: Bool
     /// From the field's left edge to the text.
     public var textLeading: Double
+    /// Arc's red crossed-out lock where the magnifier sits: an http page off this Mac (#1737).
+    public var showsInsecureLock = false
 
     public static let placeholder = "Search..."
 
     /// Arc sets the placeholder in medium and a page's address in regular, both 13 pt (PR #1451, measured on its
     /// field: the placeholder's strokes as wide as Cra's in medium, a fifth wider than in regular).
     public var textIsMedium: Bool { showsGlass }
+    /// From the field's left edge to a page's address: Arc's first letter sits one pixel right of where Cra had it in
+    /// @giladgd's captures of the two side by side at 1x (#1763; it was 12).
+    public static let addressLeading = 13.0
     /// From the field's left edge to the glass's middle.
     public static let glassCentre = 17.5
 
@@ -30,14 +35,15 @@ public struct SidebarAddressField: Equatable, Sendable {
 
     /// Arc slides the text and magnifier when the magnifier comes or goes (a space with a page and an empty one,
     /// GitHub #1492), measured frame by frame on the reporter's 60 fps recording: no fade, the new text starts where
-    /// the old one stood and moves the 22 pt between the two leadings, ease-out, the magnifier riding along and
+    /// the old one stood and moves the 21 pt between the two leadings (22 before #1763 put a page's address at 13), ease-out, the magnifier riding along and
     /// clipped at the field's edge. The link and slider buttons come and go at once.
     public static let slideDuration = 0.11
 
     /// Where the new text starts, from its own place, as it slides home; nil swaps in place (the magnifier stays,
-    /// the field is first drawn, or Reduce Motion is on). The magnifier moves by the same amount.
+    /// the field is first drawn, or Reduce Motion is on), and when the text starts where it stood (the magnifier and
+    /// the lock of #1737 trade places at 34 pt). The magnifier moves by the same amount.
     public static func slide(from old: SidebarAddressField?, to new: SidebarAddressField, reduceMotion: Bool = false) -> Double? {
-        guard let old, old.showsGlass != new.showsGlass, !reduceMotion else { return nil }
+        guard let old, old.showsGlass != new.showsGlass, old.textLeading != new.textLeading, !reduceMotion else { return nil }
         return old.textLeading - new.textLeading
     }
 
@@ -56,9 +62,21 @@ public struct SidebarAddressField: Equatable, Sendable {
         return max(0, end - fadeWidth)...end
     }
 
+    /// An http page off this Mac (DeveloperBarAddress.Glyph.insecure) gets Arc's red crossed-out lock before its address,
+    /// in the magnifier's place, the address from the same 34 pt (GitHub #1737, @giladgd's captures of Arc in #942: about
+    /// 10 pt of ink, its middle where the magnifier's is). SF's `lock.slash.fill` at 10 pt semibold is 10 × 11 pt of ink,
+    /// in the developer bar's red (`DeveloperBarAddress.insecureRed`). A click on it does nothing, as in Arc.
+    public static let lockSymbol = "lock.slash.fill"
+    public static let lockPointSize = 10.0
+
     /// `searching`: ⌃Space gave the field the keys (SidebarKeyRing, #1387); Arc's reads its placeholder then, with a page open.
+    /// `insecure`: the page is http off this Mac, for the lock (#1737; `reads(address:hasPage:searching:url:)` decides it).
     public static func reads(address: String, hasPage: Bool, searching: Bool = false) -> SidebarAddressField {
-        hasPage && !searching ? SidebarAddressField(text: address, showsGlass: false, textLeading: 12)
-            : SidebarAddressField(text: placeholder, showsGlass: true, textLeading: 34)
+        reads(address: address, hasPage: hasPage, searching: searching, insecure: false)
+    }
+
+    public static func reads(address: String, hasPage: Bool, searching: Bool = false, insecure: Bool) -> SidebarAddressField {
+        guard hasPage, !searching else { return SidebarAddressField(text: placeholder, showsGlass: true, textLeading: 34) }
+        return SidebarAddressField(text: address, showsGlass: false, textLeading: insecure ? 34 : addressLeading, showsInsecureLock: insecure)
     }
 }

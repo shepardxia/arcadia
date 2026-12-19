@@ -229,7 +229,8 @@ final class CombineDropPreview: NSView {
         let label = NSTextField.sidebarLabel(size: 14)
         label.stringValue = item.displayTitle
         label.textColor = colors.textPrimary
-        let x = SplitRowMetrics.cellInset + SplitRowMetrics.favicon + CraMetrics.favicon + SplitRowMetrics.titleGap
+        // HStack(spacing: 8) after 8 pt, Spacer(minLength: 2), 4 pt trailing.
+        let x = SplitRowMetrics.cellInset + SplitRowMetrics.favicon + CraMetrics.favicon + 11
         label.frame = NSRect(x: x - SidebarText.inset, y: (h - 17) / 2, width: max(0, width - x - 14) + 2 * SidebarText.inset, height: 17)
         v.addSubview(label)
         return v
@@ -268,9 +269,11 @@ final class CombineDropPreview: NSView {
         Self.spring(draggedCell.layer, "bounds.size.width", from: 0.0, to: pane)
         Self.spring(draggedCell.layer, "opacity", from: 0.0, to: 1.0)
         Self.spring(dash, "path", from: box(9.25), to: dash.path!)
-        let line = NSView(frame: SplitRowMetrics.separator(at: x0 + w / 2, midY: bounds.midY, scale: window?.backingScaleFactor ?? 2))
+        // The split row's own line, as tall as the icons (#1817).
+        let f = SplitRowSeparator.frame(rowHeight: Double(h), iconSize: Double(CraMetrics.favicon))
+        let line = NSView(frame: NSRect(x: x0 + w / 2 - 0.5, y: CGFloat(f.y), width: 1, height: CGFloat(f.height)))
         line.wantsLayer = true
-        line.layer?.backgroundColor = colors.splitSeparator.cgColor
+        line.layer?.backgroundColor = colors.separator.cgColor
         addSubview(line)
         Self.spring(line.layer, "opacity", from: 0.0, to: 1.0)
     }

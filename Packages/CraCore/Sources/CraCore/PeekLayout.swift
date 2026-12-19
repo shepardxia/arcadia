@@ -19,6 +19,17 @@ public enum PeekLayout {
     public static let widthFraction: CGFloat = 0.8
     public static let verticalInset: CGFloat = 12
     public static let cornerRadius: CGFloat = 8
+    public static let shadowRadius: CGFloat = 4
+    public static let shadowOpacity: Float = 0.33
+    public static let shadowDrop: CGFloat = 0
+
+    /// How much the card's shadow darkens the page `d` points out from a straight edge of the card, far from its
+    /// corners: Core Animation spreads a shadow as a Gaussian of σ 0.94 × its radius at its full opacity, as Cra's own
+    /// card measured on a 2x screen over the dim (at 0.4: 18, 14, 11, 7.8, 5.2, 3.1 % at 0.5 to 5.5 pt).
+    public static func shadowDarkness(outside d: Double) -> Double {
+        let sigma = 0.94 * Double(shadowRadius)
+        return Double(shadowOpacity) * 0.5 * erfc((d + Double(shadowDrop)) / (sigma * 2.0.squareRoot()))
+    }
     public static let barHeight: CGFloat = 32
     public static let buttonSize = CGSize(width: 34, height: 33)
     public static let buttonGap: CGFloat = 13
@@ -26,11 +37,17 @@ public enum PeekLayout {
     public static let buttonPitch: CGFloat = 43.5
     public static let buttonCount = PeekControl.allCases.count
     /// Arc 1.174 composites the page at 30% over the window. Measured on adjacent white and ochre areas.
-    public static let pageAlpha: CGFloat = 0.30
-    /// The page under a Peek also draws back a little, its margins widening, unless pages fill the
-    /// window edge to edge (no margins to widen) (PR #221).
-    /// At 2× in a 1040 × 720 pt window, the 753 × 700 pt page retreats about 9 pt on each edge.
-    public static let pageScale: CGFloat = 0.975
+    public static let pageAlpha: CGFloat = 0.3
+    /// The page card under a Peek also draws back, this far in on every side whatever the window's size, unless pages
+    /// fill the window edge to edge (no card to draw back) (PR #221). Arc 1.177 scales its page card
+    /// (`viewWithScrimInset`) about its centre by 1 − 18 / its width across and 1 − 18 / its height down (#1826); Cra's
+    /// 0.985 both ways put it 10 pt in at the sides and 5.5 pt at the top and bottom of a 1381 × 736 pt page.
+    public static let pageInset: CGFloat = 9
+    /// It draws back on the spring Arc's Peek card closes on and comes back on the one the card opens on, the card's
+    /// springs used the other way round, the fade on the same springs (Arc 1.177's binary, #1826). They reach 95 % in
+    /// 143 ms and 147 ms; Cra's ease-out cubic ran 0.18 s and 0.2 s.
+    public static let backdropSpring = PeekControlLook.Spring(response: 0.225, dampingFraction: 0.895)
+    public static let backdropReturnSpring = PeekControlLook.Spring(response: 0.245, dampingFraction: 0.865)
 
     /// Arc's Peek is a card inside the browser window, so the window's own resize band beats the click
     /// that closes it. Arc 1.172.1 (offline Arc, HID clicks on a 1100 × 760 pt window, 6 Nov 2026, PR
@@ -56,26 +73,42 @@ public enum PeekLayout {
 
     public struct Backdrop: Sendable, Equatable {
         public let alpha: CGFloat
-        public let scale: CGFloat
-        public init(alpha: CGFloat, scale: CGFloat) { (self.alpha, self.scale) = (alpha, scale) }
+        /// How far in the card draws on every side, in points; 0 keeps it whole.
+        public let inset: CGFloat
+        public init(alpha: CGFloat, inset: CGFloat) { (self.alpha, self.inset) = (alpha, inset) }
+
+        /// Its scale across and down for a card of `size`: `inset` in on every side, as Arc's 1 − 18 / width and
+        /// 1 − 18 / height. Whole for a card too small to draw back.
+        public func scale(of size: CGSize) -> CGSize {
+            guard inset > 0, size.width > 4 * inset, size.height > 4 * inset else { return CGSize(width: 1, height: 1) }
+            return CGSize(width: 1 - 2 * inset / size.width, height: 1 - 2 * inset / size.height)
+        }
     }
 
     /// How the page behind looks with a Peek over it (`veiled`) or without.
     public static func backdrop(veiled: Bool, edgeToEdge: Bool) -> Backdrop {
-        .init(alpha: veiled ? pageAlpha : 1, scale: veiled && !edgeToEdge ? pageScale : 1)
+        .init(alpha: veiled ? pageAlpha : 1, inset: veiled && !edgeToEdge ? pageInset : 0)
     }
 
-    /// A sublayer transform (applied about the layer's anchor) that scales by `scale` around
+    /// The spring the page behind moves on: drawing back (`veiled`), or coming back whole.
+    public static func backdropSpring(veiled: Bool) -> PeekControlLook.Spring { veiled ? backdropSpring : backdropReturnSpring }
+
+    /// A sublayer transform (applied about the layer's anchor) that scales by `scale` across and down around
     /// `center`, both in the layer's own coordinates.
+    public static func backdropTransform(scale: CGSize, around center: CGPoint, anchor: CGPoint) -> CGAffineTransform {
+        CGAffineTransform(a: scale.width, b: 0, c: 0, d: scale.height,
+                          tx: (center.x - anchor.x) * (1 - scale.width), ty: (center.y - anchor.y) * (1 - scale.height))
+    }
+
+    /// The same scale both ways.
     public static func backdropTransform(scale: CGFloat, around center: CGPoint, anchor: CGPoint) -> CGAffineTransform {
-        CGAffineTransform(a: scale, b: 0, c: 0, d: scale,
-                          tx: (center.x - anchor.x) * (1 - scale), ty: (center.y - anchor.y) * (1 - scale))
+        backdropTransform(scale: CGSize(width: scale, height: scale), around: center, anchor: anchor)
     }
     /// Arc's open, frame by frame at 60 fps, from the start of the link picture's fade: the picture
     /// fades out on an ease-out over 0.075 s (0.40, 0.21, 0.065 a frame apart). The frame's centre
     /// and width go from the link's to the card's on an ease-out cubic over 0.205 s from 0.016 s;
     /// its height lags, on an ease-out cubic over 0.21 s from 0.028 s. The page fades to
-    /// `pageAlpha` on an ease-out cubic over 0.18 s. The buttons fade in once the picture is gone.
+    /// `pageAlpha` on `backdropSpring`. The buttons fade in once the picture is gone.
     public static let openFadeDuration: Double = 0.075
     public static let openScaleDelay: Double = 0.016
     public static let openScaleDuration: Double = 0.205
@@ -95,6 +128,23 @@ public enum PeekLayout {
     public static let closeButtonsDuration: Double = 0.05
     public static let closeVeilDuration: Double = 0.2
     /// How long the whole open runs.
+    /// Arc's slight bounce: 0.24 s, the peak at 0.11 s (giladgd's Arc 1.177 recording at 44 fps, 16 Dec 2026: both
+    /// expands grow 9 to 11 px past each side of a 1,403 px card, at 0.09 and 0.14 s, settled by 0.23 and 0.25 s).
+    public static let expandPopScale: Double = 1.014
+    public static let expandPopDuration: Double = 0.24
+    public static let expandPopPeak: Double = 0.11
+    /// The card's scale `t` seconds into Expand's bounce: out to the peak easing out, back easing in and out.
+    public static func expandPop(at t: Double) -> Double {
+        let swell = expandPopScale - 1
+        guard t > 0, t < expandPopDuration else { return 1 }
+        if t <= expandPopPeak {
+            let x = t / expandPopPeak
+            return 1 + swell * (1 - (1 - x) * (1 - x))
+        }
+        let x = (t - expandPopPeak) / (expandPopDuration - expandPopPeak)
+        return 1 + swell * (1 - x * x * (3 - 2 * x))
+    }
+
     public static var openDuration: Double {
         max(openScaleDelay + openScaleDuration, openHeightDelay + openHeightDuration, openButtonsDelay + openButtonsDuration)
     }
@@ -353,6 +403,29 @@ public enum PeekLayout {
         case link(CGRect)
         /// Out to the whole area, fading, without one.
         case area(CGRect)
+    }
+
+    /// How long a close runs. Arc's own close (above) takes 0.16 s into the link or out to the area; a close that carries
+    /// on from a swipe eases from where the fingers left the card (`closingToOrigin`, #944). Every close into a link took
+    /// that slower path for a while, 0.27 s with a slow start, and a Peek closed visibly later than Arc's (#1757).
+    public static func closeDuration(to target: CloseTarget, swiped: Bool) -> Double {
+        switch target {
+        case .link where swiped: return originCloseDuration
+        case .link: return closeDuration(scale: closeScaleDuration)
+        case .area: return closeDuration(scale: closeToAreaDuration)
+        }
+    }
+
+    /// The close, `t` seconds in, from `start` (the card, or where a swipe left it) to `target`.
+    public static func closing(from start: Moment, to target: CloseTarget, swiped: Bool, at t: Double) -> Moment {
+        var moment: Moment
+        switch target {
+        case .link(let rect) where swiped: return closingToOrigin(from: start, to: rect, at: t)
+        case .link(let rect): moment = closing(from: start.frame, to: rect, at: t, duration: closeScaleDuration)
+        case .area(let rect): moment = closing(from: start.frame, to: rect, at: t, duration: closeToAreaDuration)
+        }
+        moment.column = start.column
+        return moment
     }
 
     /// Arc closes a Peek into the link it came from, where the page has it now, and out to the whole area only

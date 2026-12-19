@@ -1,6 +1,24 @@
 import AppKit
 import CraEngine
 
+/// During a custom full-screen entry, deliver typing to the new bar's field editor before AppKit
+/// can discard it on the way to the key window (#1318).
+@objc(CraBrowserApplication)
+final class CraBrowserApplication: CraApplication {
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, isActive,
+           let panel = keyWindow as? CommandBarPanel, event.window === panel,
+           let host = panel.parent?.windowController as? MainWindowController,
+           host.acceptsEarlyTyping, host.openCommandPanel === panel,
+           event.modifierFlags.isDisjoint(with: [.command, .control, .function]), event.characters?.isEmpty == false,
+           let editor = panel.firstResponder as? NSTextView, editor.isFieldEditor {
+            panel.sendEvent(event)
+            return
+        }
+        super.sendEvent(event)
+    }
+}
+
 if CommandLine.arguments.dropFirst().first == ChromiumFilterLists.origin { ChromiumFilterLists.watch() }
 // Chromium's DevTools pipe (extension buttons' popups) can only use descriptors 3 and 4: hold them before AppKit
 // or anything else opens a file, and let go just before Chromium starts (#752).
@@ -11,8 +29,14 @@ let pipeDescriptorsAtLaunch = DevToolsPipeDescriptors.reserve()
 // macOS let this copy load Cra Framework (crash-update-relaunch-library-denied).
 if ProcessInfo.processInfo.environment[UpdatePrewarm.environmentKey] == "1" { exit(StagedUpdateFiles.prewarmStatus()) }
 
-if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--mcp" {
-    MCPConnection.bridge(path: CommandLine.arguments[2])
+switch MCPCommandLine.bridgeLaunch(arguments: CommandLine.arguments) {
+case .connect(let path):
+    MCPConnection.bridge(path: path)
+case .usage(let message):
+    _ = MCPConnection.write(Data((message + "\n").utf8), to: STDERR_FILENO)
+    exit(MCPCommandLine.Exit.usage.rawValue)
+case .notBridge:
+    break
 }
 // The agent tools from a shell, one command per connection (MCPCommandLine), on the browser's own socket.
 if CommandLine.arguments.count >= 2, CommandLine.arguments[1] == "--cli" {
@@ -21,15 +45,16 @@ if CommandLine.arguments.count >= 2, CommandLine.arguments[1] == "--cli" {
                           readOnlyPath: { AppPaths.readOnlyFile("mcp.sock").path })
 }
 
-// No AutoFill panel flashing over the command bar or any other field of Cra's (AutoFillHeuristics).
-AutoFillHeuristics.turnOff()
+// `Cra 'ext+container:…'` from a shell (#1716): handed to Cra through macOS, as `open` would, before anything of Cra starts.
+ContainerLinkOpen.handOverFromCommandLine(Array(CommandLine.arguments.dropFirst()))
 
 MainActor.assumeIsolated {
     // Start-up phases count from here, before AppDelegate decodes the data folder's files.
+    AutoFillHeuristics.install()
     Perf.launch()
     // Order matters: the bridge's NSApplication (CraApplication) must exist before Chromium
     // initializes, and Chromium must be initialized before any browser is made.
-    let app = CraApplication.shared
+    let app = CraBrowserApplication.shared
     let delegate = AppDelegate()
     app.delegate = delegate
     Perf.phase("storeLoaded")

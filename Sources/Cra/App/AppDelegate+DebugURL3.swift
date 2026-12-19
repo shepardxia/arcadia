@@ -17,6 +17,31 @@ import SwiftUI
 extension AppDelegate {
     /// True when one of its commands took the URL, false to go on to the next part.
     func debugURL3(_ u: URL, _ dict: [String: String]) -> Bool {
+        // spaceIconImage=<file>[&tint=0|1]: the current space's picture, as Change Space Icon… ▸ Image sets it, then its
+        // Tint with theme switch.
+        if let path = dict["spaceIconImage"] {
+            let id = store.focusedSpaceID(window: main.windowID)
+            guard let data = SpaceIconImage.normalized(from: URL(fileURLWithPath: path)) else {
+                CraLog.note("space icon image: unreadable")
+                return true
+            }
+            SpaceIconImage.setPicture(data, space: id, in: store)
+            if let tint = dict["tint"], var s = store.space(id) { s.iconImageTinted = tint == "1" ? true : nil; store.updateSpace(s) }
+            CraLog.note("space icon image: tinted=\(store.space(id)?.tintsIconImage == true)")
+            return true
+        }
+        // spaceEmoji=<emoji>: the current space's icon, as Change Space Icon… ▸ Emoji sets it.
+        if let emoji = dict["spaceEmoji"], var s = store.space(store.focusedSpaceID(window: main.windowID)) {
+            s.icon = .emoji(emoji)
+            store.updateSpace(s)
+            return true
+        }
+        // spaceDockPictures=<label>: "space dock pictures <label>: <space> <mark>[ picture[ tinted]], …", what each dock
+        // cell shows, its picture only while it's on screen.
+        if let label = dict["spaceDockPictures"] {
+            CraLog.note("space dock pictures \(label): \(SpaceDockView.debugPictures(ui: main.sidebarUI) ?? "none")")
+            return true
+        }
         // favoriteBadges=<label>: the favorite tiles wearing a Peek's favicon badge, in grid order,
         // with the badge's frame in the tile and how far it sticks out past the tile's right edge (#381).
         if let label = dict["favoriteBadges"] {
@@ -29,6 +54,23 @@ extension AppDelegate {
             tiles.sort { ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX) }
             let badges = tiles.enumerated().compactMap { i, t in t.peekBadgeReadout.map { "tile\(i + 1) \($0)" } }
             NSLog("Cra favorite badges %@: %@", label, badges.isEmpty ? "none" : badges.joined(separator: ", "))
+            return true
+        }
+        // favoriteBadgeSlow=<n>: the Peek badges move n times slower, and favoriteBadges= tells where one is on its way (#1767).
+        if let n = dict["favoriteBadgeSlow"].flatMap(Float.init) {
+            FavoritePeekBadge.debugSlow = n
+            func slow(_ v: NSView) {
+                if let b = v as? FavoritePeekBadge { b.layer?.speed = 1 / max(n, 1) }
+                v.subviews.forEach(slow)
+            }
+            main.window?.contentView.map(slow)
+            CraLog.note("favorite badges slowed \(n)x")
+            return true
+        }
+        // peekBadgeKeys=<label>: the icon each Peek badge shows, by the site's key (#1767).
+        if let label = dict["peekBadgeKeys"] {
+            let keys = main.sidebarUI.peekBadges.values.map { $0.iconKey ?? "-" }.sorted()
+            NSLog("Cra peek badge keys %@: %@", label, keys.isEmpty ? "none" : keys.joined(separator: ", "))
             return true
         }
         // favoriteBadgeHost=<host>:<gmail|x|whatsApp|messenger>: the test server's host counts as one of the badged apps
@@ -104,6 +146,13 @@ extension AppDelegate {
             w.setFrameTopLeftPoint(NSPoint(x: w.frame.minX, y: visible.maxY))
             return true
         }
+        // windowAtEdge=left|right: the window against that edge of its screen; at the right a Spaces page card's theme
+        // editor has no room on the card's right (#1984).
+        if let edge = dict["windowAtEdge"], let w = main.window, let visible = w.screen?.visibleFrame {
+            w.setFrameOrigin(NSPoint(x: edge == "right" ? visible.maxX - w.frame.width : visible.minX, y: w.frame.minY))
+            CraLog.note("window at the screen's \(edge): \(Int(w.frame.minX))–\(Int(w.frame.maxX)) of \(Int(visible.minX))–\(Int(visible.maxX))")
+            return true
+        }
         // macOS' appearance as the app sees it (light, dark, or system to undo): Auto space
         // themes switch halves without changing the Mac's own setting (#155).
         if let v = dict["systemAppearance"] {
@@ -116,6 +165,11 @@ extension AppDelegate {
         // appLinkOwnedByCra=<scheme>: Cra stands as the Mac's app for it (#821; AppLinkPrompt).
         if let scheme = dict["appLinkOwnedByCra"] {
             AppLinkPrompt.debugSchemesOwnedByCra = scheme.isEmpty ? [] : [scheme.lowercased()]
+            return true
+        }
+        // appLinkOpenedByApp=<scheme>: another app stands as the Mac's app for it, and opens nothing (AppLinkPrompt).
+        if let scheme = dict["appLinkOpenedByApp"] {
+            AppLinkPrompt.debugSchemesOpenedByApp = scheme.isEmpty ? [] : [scheme.lowercased()]
             return true
         }
         // airTrafficControl=<png path>: the Air Traffic Control sheet with the current routes,
@@ -162,11 +216,39 @@ extension AppDelegate {
             }
             return true
         }
+        // littleGlyphs=<label>: the weights the newest Little Window's puzzle piece and Copy Link are drawn in (PR #1905):
+        // "little glyphs <label>: puzzle=<weight> link=<weight>".
+        if let label = dict["littleGlyphs"] {
+            CraLog.note("little glyphs \(label): \(littleWindows.last(where: { !$0.isPeek })?.debugGlyphs ?? "none")")
+            return true
+        }
         // littlePuzzle=point: where the newest Little Window's puzzle piece is, the same way (#1157).
         if dict["littlePuzzle"] != nil {
             guard let p = littleWindows.last(where: { !$0.isPeek })?.puzzlePointOnScreen, let top = NSScreen.screens.first?.frame.maxY
             else { CraLog.note("little puzzle point: none"); return true }
             CraLog.note("little puzzle point: \(Int(p.x)) \(Int(top - p.y))")
+            return true
+        }
+        // littleEdge=point (#1698): the middle of the newest Little Window's right edge, 1 pt inside, where a press
+        // resizes it, the same way: "little edge point: <x> <y>", for scenario.sh's `drag little-edge`.
+        if dict["littleEdge"] != nil {
+            guard let w = littleWindows.last(where: { !$0.isPeek })?.window, let top = NSScreen.screens.first?.frame.maxY
+            else { CraLog.note("little edge point: none"); return true }
+            CraLog.note("little edge point: \(Int(w.frame.maxX) - 1) \(Int(top - w.frame.midY))")
+            return true
+        }
+        // littleSpot=bar|page&window=<n> (#1698): where a hand clicks the nth Little Window (oldest first; the newest
+        // without &window) back to the front: the empty strip of its bar under the address (the press moves the
+        // window, nothing in the bar takes it), or the middle of its page: "little spot point: <x> <y>".
+        if let spot = dict["littleSpot"] {
+            guard let little = debugLittle(dict["window"]), let w = little.window,
+                  let top = NSScreen.screens.first?.frame.maxY else { CraLog.note("little spot point: none"); return true }
+            let view = spot == "bar" ? little.shell.toolbarHost : little.browser?.containerView
+            guard let view, view.window === w else { CraLog.note("little spot point: none"); return true }
+            let local = spot == "bar" ? NSPoint(x: view.bounds.midX, y: view.isFlipped ? view.bounds.maxY - 3 : 3)
+                : NSPoint(x: view.bounds.midX, y: view.bounds.midY)
+            let p = w.convertPoint(toScreen: view.convert(local, to: nil))
+            CraLog.note("little spot point: \(Int(p.x)) \(Int(top - p.y))")
             return true
         }
         if dict["littleClose"] != nil {
@@ -208,6 +290,28 @@ extension AppDelegate {
             let hit = frame.hitTest(frame.convert(inWindow, from: nil))
             CraLog.note("sidebar empty hit: \(hit.map { String(describing: type(of: $0)) } ?? "nil")")
             CraLog.note("sidebar empty point: \(Int(onScreen.x)) \(Int(top - onScreen.y))")
+            return true
+        }
+        // newTabRowPoint=1: where scenario.sh's `click new-tab-row` presses, the middle of the sidebar's New Tab row, in the
+        // floating sidebar's panel too: "new tab row point: <x> <y>", top-left screen points.
+        if dict["newTabRowPoint"] != nil {
+            guard let row = ViewSnapshot.find("NewTabRowView", in: main.shell.sidebarHost.window), let w = row.window,
+                  let top = NSScreen.screens.first?.frame.maxY else {
+                CraLog.note("new tab row point: none"); return true
+            }
+            let p = w.convertPoint(toScreen: row.convert(NSPoint(x: row.bounds.midX, y: row.bounds.midY), to: nil))
+            CraLog.note("new tab row point: \(Int(p.x)) \(Int(top - p.y))")
+            return true
+        }
+        // todayClearPoint=1 (#1748): where scenario.sh's `click today-clear` presses, the middle of the shown space's Clear
+        // above Today, shown while the pointer is in the sidebar: "today clear point: <x> <y>", top-left screen points.
+        if dict["todayClearPoint"] != nil {
+            guard let clear = ViewSnapshot.find("ClearButton", in: main.shell.sidebarHost.window), let w = clear.window,
+                  let top = NSScreen.screens.first?.frame.maxY else {
+                CraLog.note("today clear point: none"); return true
+            }
+            let p = w.convertPoint(toScreen: clear.convert(NSPoint(x: clear.bounds.midX, y: clear.bounds.midY), to: nil))
+            CraLog.note("today clear point: \(Int(p.x)) \(Int(top - p.y))")
             return true
         }
         // sidebarSliders=point (#1514): where scenario.sh's `click sidebar-sliders` presses, the middle of the sidebar's address
@@ -397,6 +501,18 @@ extension AppDelegate {
             main.debugOffActiveSpace = off == "1"
             return true
         }
+        // littleKeys=<label> (#1698): what in the newest Little Window takes typed keys (⌘C) once it is key, whether or
+        // not Cra is in front: "page" when it is the page's own view, else its class; whether the window is key, and its
+        // width (a resize by its edge).
+        if let label = dict["littleKeys"] {
+            guard let little = debugLittle(dict["window"]), let w = little.window else {
+                CraLog.note("little keys \(label): no little window"); return true
+            }
+            let render = little.browser.flatMap { EmbeddedPages.renderView(in: $0.containerView) }
+            let to = w.firstResponder.map { $0 === render ? "page" : NSStringFromClass(type(of: $0)) } ?? "nothing"
+            CraLog.note("little keys \(label): to \(to) key=\(w.isKeyWindow ? 1 : 0) width=\(Int(w.frame.width))")
+            return true
+        }
         if let label = dict["littleFocus"] {
             var key = NSApp.keyWindow
             while let parent = key?.parent { key = parent }
@@ -462,6 +578,22 @@ extension AppDelegate {
         if let step = dict["littleCard"] { littleWindows.last?.debugCardStep(step); return true }
         // littleToolbar=<command>: the newest Little Window's floating toolbar, see debugToolbar (#435).
         if let command = dict["littleToolbar"] { littleWindows.last?.debugToolbar(command); return true }
+        // littleWindowZoom=<label>: a click on the last Little Window's green button (#1849), then its size before and
+        // half a second after: "little window zoom <label>: clicked 1000x700 -> 1728x1084 fills=1" (fills: its screen's
+        // visible frame).
+        if let label = dict["littleWindowZoom"] {
+            let window = littleWindows.last?.window
+            let button = window?.standardWindowButton(.zoomButton)
+            let before = window?.frame.size ?? .zero
+            button?.performClick(nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                let after = window?.frame ?? .zero
+                let fills = window?.screen.map { after.equalTo($0.visibleFrame) } ?? false
+                CraLog.note("little window zoom \(label): \(button == nil ? "no button" : "clicked") \(Int(before.width))x\(Int(before.height))"
+                    + " -> \(Int(after.width))x\(Int(after.height)) fills=\(fills ? 1 : 0)")
+            }
+            return true
+        }
         // littleExtensions=<label>[&press=1][&click=puzzle][&run=<id>]: the newest Little Window's puzzle piece
         // and Arc's extensions menu under it (#1157).
         if let label = dict["littleExtensions"] {
@@ -573,6 +705,18 @@ extension AppDelegate {
             }
             return true
         }
+        // devToolsHandle=<label>: "devtools handle <label>: side=… size=… dot=… look=… gap=… moved=…", Arc's handle
+        // between the current page and its docked DevTools (#1762). devToolsHandleDrag=<points>: drag it, towards DevTools
+        // when positive.
+        if let label = dict["devToolsHandle"] {
+            let page = main.currentBrowser?.containerView
+            CraLog.note("devtools handle \(label): \(page.map(EmbeddedDevTools.debugHandle(page:)) ?? "none")")
+            return true
+        }
+        if let d = dict["devToolsHandleDrag"].flatMap(Double.init), let page = main.currentBrowser?.containerView {
+            EmbeddedDevTools.debugDragHandle(page: page, by: CGFloat(d))
+            return true
+        }
         if let label = dict["devToolsShown"] {
             for (i, l) in littleWindows.enumerated() { CraLog.note("little devtools \(label): little\(i) \(l.debugDevTools)") }
             // drawn: the frontend draws in Cra's window, which then holds the layer its frames come in
@@ -625,6 +769,26 @@ extension AppDelegate {
             CraLog.note("tab devtools \(label) chrome subroles: \(subroles.isEmpty ? "-" : subroles.joined(separator: ","))")
             return true
         }
+        // littleContainer=<label> (#1751): "little container <label>: <container or none> folder=<the Chromium folder its
+        // page loads in>" for the newest Little Window, as rowContainer reads a tab's.
+        if let label = dict["littleContainer"] {
+            guard let w = littleWindows.last else { CraLog.note("little container \(label): no window"); return true }
+            let folder = w.browser.map { $0.profilePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Default" } ?? "unloaded"
+            let named = store.tabContainers.first { $0.directoryName == folder }.map { "container " + $0.name } ?? folder
+            CraLog.note("little container \(label): \(store.container(w.state.containerID)?.name ?? "none") folder=\(named)")
+            return true
+        }
+        // littlePlace=<label>: "little place <label>: dx=… dy=… size=…", how far the newest Little Window that isn't a Peek
+        // sits from the middle of its screen's visible frame (x right, y down, #1871).
+        if let label = dict["littlePlace"] {
+            guard let w = littleWindows.last(where: { !$0.isPeek })?.window, let screen = w.screen ?? NSScreen.main else {
+                CraLog.note("little place \(label): none"); return true
+            }
+            let f = w.frame, v = screen.visibleFrame
+            CraLog.note(String(format: "little place %@: dx=%.0f dy=%.0f size=%.0fx%.0f", label, f.midX - v.midX, v.midY - f.midY,
+                               f.width, f.height))
+            return true
+        }
         if let label = dict["littleShown"] {
             var space = "-", profile = "-", shown = ""
             if let w = littleWindows.last {
@@ -655,17 +819,21 @@ extension AppDelegate {
         // their alpha; "-" when a window has none. Then a "window lights" line: with the sidebar out over the page, its own
         // buttons, in its row or taken by AppKit, and where the window's are from it (#1205).
         // titleRow=<label>: how far each shown sidebar glyph in the traffic lights' row sits above (+) or below (−) the
-        // lights' centre, in points, left to right (#876; Arc's toggle, ← → ↻ share the lights' centre).
+        // lights' centre, in points, left to right (#876; Arc's toggle, ← → ↻ share the lights' centre). Then a
+        // "title row <label> boxes" line: the same for each button's box, which on Arc's stands 1 pt above (#1730).
         if let label = dict["titleRow"] {
             for (i, m) in mainWindows.enumerated() {
                 guard let w = m.window, let close = w.standardWindowButton(.closeButton), let content = w.contentView else { continue }
                 let lights = close.convert(close.bounds, to: nil).midY
-                func glyphs(_ v: NSView) -> [NSView] {
-                    (v is SidebarGlyphButton && !v.isHiddenOrHasHiddenAncestor ? [v] : []) + v.subviews.flatMap(glyphs)
+                func buttons(_ v: NSView) -> [SidebarGlyphButton] {
+                    ((v as? SidebarGlyphButton).flatMap { $0.isHiddenOrHasHiddenAncestor ? nil : [$0] } ?? []) + v.subviews.flatMap(buttons)
                 }
-                let row = glyphs(content).map { $0.convert($0.bounds, to: nil) }.filter { abs($0.midY - lights) < 12 }
-                    .sorted { $0.minX < $1.minX }.map { String(format: "%+.1f", $0.midY - lights) }
-                CraLog.note("title row \(label): main\(i) glyphs=\(row.joined(separator: ","))")
+                let row = buttons(content).filter { abs($0.convert($0.bounds, to: nil).midY - lights) < 12 }
+                    .sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
+                let glyphs = row.map { String(format: "%+.1f", $0.convert($0.glyphFrame, to: nil).midY - lights) }
+                let boxes = row.map { String(format: "%+.1f", $0.convert($0.bounds, to: nil).midY - lights) }
+                CraLog.note("title row \(label): main\(i) glyphs=\(glyphs.joined(separator: ","))")
+                CraLog.note("title row \(label) boxes: main\(i) boxes=\(boxes.joined(separator: ","))")
             }
         }
         // listHeight=<label>: the shown space's list in the main window, its document's height against the list's and
@@ -681,6 +849,12 @@ extension AppDelegate {
         // as selectTab= does, for a tab a ⌘-click made.
         if let to = dict["listScroll"] {
             if !SpaceListView.debugScroll(toEnd: to == "end", ui: main.sidebarUI) { CraLog.note("list scroll: no list") }
+            return true
+        }
+        // listChase=<step>: the list resized and scrolled inside its own fit, as in a 1.0.1 crash report
+        // (crash-sidebar-list-fit-recursion): "list chase: depth=<n> doc=<pt> fit=<pt>".
+        if let step = dict["listChase"].flatMap(Double.init) {
+            CraLog.note("list chase: \(SpaceListView.debugChase(step: CGFloat(step), ui: main.sidebarUI))")
             return true
         }
         if let r = dict["listRow"],
@@ -706,8 +880,12 @@ extension AppDelegate {
                 // The floating sidebar's buttons, which follow the browser window's (#1321); `-` while it isn't out.
                 CraLog.note("window buttons \(label): main\(i) floating colour=\(m.floatingSidebar?.lightsColourReadout ?? "-")")
                 // Close, minimize and zoom as three equal discs, the window's and the floating sidebar's (#1548).
-                CraLog.note("window buttons \(label): main\(i) discs \(Self.discsReadout(w))"
-                    + " floating=\((m.floatingSidebar?.isShown == true ? m.floatingSidebar?.panelWindow : nil).map(Self.discsReadout) ?? "-")")
+                // With the sidebar drawn in the window the window's own buttons are the sidebar's while it is out
+                // (windowLightsStandIn): none at the window's corner, and the sidebar's are those.
+                let standIn = m.floatingSidebar?.windowLightsStandIn == true
+                let floating: NSWindow? = m.floatingSidebar?.isShown == true ? (standIn ? w : m.floatingSidebar?.panelWindow) : nil
+                CraLog.note("window buttons \(label): main\(i) discs \(standIn ? "hidden" : Self.discsReadout(w))"
+                    + " floating=\(floating.map(Self.discsReadout) ?? "-")")
             }
         }
         // fullScreenSpaces=<label>: the full-screen Spaces the displays have beyond those at `&baseline=1` (other apps'
@@ -723,10 +901,12 @@ extension AppDelegate {
             return true
         }
         if let label = dict["windowState"] {
-            func lights(_ w: NSWindow) -> String {
+            // The window's lights at its corner. With the sidebar drawn in the window they can be out in the sidebar's top
+            // row instead, as its lights (FloatingSidebarController.windowLightsStandIn): floatLights reads them then.
+            func lights(_ w: NSWindow, standIn: Bool = false) -> String {
                 [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].map { type in
                     guard let b = w.standardWindowButton(type) else { return "-" }
-                    return b.isHidden ? "hidden" : String(format: "%.1f", b.alphaValue)
+                    return b.isHidden || standIn ? "hidden" : String(format: "%.1f", b.alphaValue)
                 }.joined(separator: ",")
             }
             func flag(_ b: Bool) -> Int { b ? 1 : 0 }
@@ -742,7 +922,7 @@ extension AppDelegate {
                 CraLog.note("window state \(label): main\(i) fullscreen=\(flag(w.styleMask.contains(.fullScreen))) "
                     + "visible=\(flag(w.isVisible)) onSpace=\(flag(w.isOnActiveSpace)) "
                     + "layout=\(flag(m.shell.windowFullscreen)) sidebarUI=\(flag(m.sidebarUI.windowFullscreen)) "
-                    + "lightsHidden=\(flag((w as? CraWindow)?.trafficLightsHidden ?? false)) lights=\(lights(w)) "
+                    + "lightsHidden=\(flag((w as? CraWindow)?.trafficLightsHidden ?? false)) lights=\(lights(w, standIn: m.floatingSidebar?.windowLightsStandIn == true)) "
                     + "movable=\(flag(w.isMovable)) backgroundMovable=\(flag(w.isMovableByWindowBackground)) "
                     + "lightsIn=\(lightsPlace(w)) bar=\(w.styleMask.contains(.fullScreen) ? MainWindowController.fullScreenTitleBarReadout(w).replacingOccurrences(of: " ", with: "_") : "-") barFill=\(MainWindowController.fullScreenTitleBarFill(w).replacingOccurrences(of: " ", with: "_")) card=\(m.shell.cardReadout) sidebar=\(m.shell.sidebarReadout) "
                     + "floating=\(m.floatingSidebar?.edgeReadout ?? "-") shadow=\(m.floatingSidebar?.shadowReadout ?? "-") "
@@ -822,48 +1002,11 @@ extension AppDelegate {
             CraLog.note("sidebar colour \(label): \(view.flatMap { WindowColourProbe.colour(at: $0) } ?? "none")")
             return true
         }
-        // mcpScreenshot=<label>[&fullPage=1][&thumbnails=1]: MCP's page_screenshot on the shown tab, the page's view
-        // (RenderWidgetHostViewCocoa) measured every 4 ms while it runs: "view WxH, smallest WxH". A clipped capture
-        // resized the view to the image's size until it came back, and kept it there when it never did (#1180).
-        // thumbnails=1 takes the tab's thumbnail while the view is resized for the capture (up to five), as the one two
-        // seconds after a load landed inside a full-page capture and left the page small for good (#1180, 0.1.65).
+        // mcpScreenshot=<label>[&fullPage=1][&thumbnails=1][&selector=<css>][&native=1][&probe=<hex>][&repeat=<n>&intervalMs=<ms>]:
+        // MCP's page_screenshot on the shown tab, the page's view (RenderWidgetHostViewCocoa) measured while it runs:
+        // "view WxH, smallest WxH, now WxH", plus optional multi-point WindowColourProbe verification during shrinkage (#1834).
         if let label = dict["mcpScreenshot"] {
-            guard let rt = main.browsers.visibleRuntime, let view = rt.pageViews.last.flatMap(EmbeddedPages.renderView(in:)) else {
-                CraLog.note("mcp screenshot \(label): no page view"); return true
-            }
-            let full = view.frame.size
-            var smallest = full
-            var thumbnails = 0
-            let thumbnailsDuring = dict["thumbnails"] == "1"
-            let sampler = Task { @MainActor [weak self] in
-                while !Task.isCancelled {
-                    let s = view.frame.size
-                    if s.width * s.height < smallest.width * smallest.height { smallest = s }
-                    if thumbnailsDuring, s != full, thumbnails < 5 {
-                        thumbnails += 1
-                        self?.main.browsers.captureSnapshot(rt.tabID)
-                    }
-                    try? await Task.sleep(for: .milliseconds(4))
-                }
-            }
-            let browser = rt.browser, page = MCPPage(browser), cdp = MCPCDP(browser) { true }
-            Task { @MainActor in
-                await page.attach(cdp)
-                var outcome: String
-                do {
-                    let arguments: [String: Any] = dict["fullPage"] == "1" ? ["fullPage": true] : [:]
-                    let reply = try await page.run("page_screenshot", arguments: arguments, cdp: cdp)
-                    let parts = reply["content"] as? [[String: Any]] ?? []
-                    let info = (parts.last?["text"] as? String).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [String: Any]
-                    let data = (parts.first?["data"] as? String).flatMap { Data(base64Encoded: $0) }
-                    let image = data.flatMap { NSBitmapImageRep(data: $0) }
-                    outcome = "image \(image?.pixelsWide ?? 0)x\(image?.pixelsHigh ?? 0) says \(info?["width"] ?? 0)x\(info?["height"] ?? 0)"
-                } catch { outcome = "failed: \(error.localizedDescription)" }
-                try? await Task.sleep(for: .milliseconds(dict["thumbnails"] == "1" ? 1500 : 300))
-                sampler.cancel()
-                page.detach()
-                CraLog.note("mcp screenshot \(label): \(outcome); view \(Int(full.width))x\(Int(full.height)), smallest \(Int(smallest.width))x\(Int(smallest.height)), now \(Int(view.frame.width))x\(Int(view.frame.height))")
-            }
+            runMCPScreenshotDebug(label: label, dict: dict)
             return true
         }
         // mcpStroke=<label>: MCP's page_drag with a path (a stroke from 100,100 to 300,100 in five points) on the shown
@@ -973,5 +1116,82 @@ extension AppDelegate {
         if lights.isEmpty { return "hidden" }
         let each = lights.map { String(format: "%.0fx%.0f@%.1f", $0.width, $0.height, $0.alpha) }.joined(separator: ",")
         return (TrafficLightLayout.equalDiscs(lights) ? "equal " : "unequal ") + each
+    }
+
+    private func runMCPScreenshotDebug(label: String, dict: [String: String]) {
+        guard let rt = main.browsers.visibleRuntime, let view = rt.pageViews.last.flatMap(EmbeddedPages.renderView(in:)) else {
+            CraLog.note("mcp screenshot \(label): no page view"); return
+        }
+        let container = rt.browser.containerView
+        let full = view.frame.size
+        let thumbnailsDuring = dict["thumbnails"] == "1"
+        let expectedHex = dict["probe"]
+        let repeatCount = max(1, dict["repeat"].flatMap(Int.init) ?? 1)
+        let intervalMs = max(0, dict["intervalMs"].flatMap(Int.init) ?? 0)
+        var arguments: [String: Any] = [:]
+        if dict["fullPage"] == "1" { arguments["fullPage"] = true }
+        if let selector = dict["selector"], !selector.isEmpty { arguments["selector"] = selector }
+        if dict["native"] == "1" { arguments["nativeResolution"] = true }
+
+        var smallest = full
+        var thumbnails = 0
+        var shrunkProbes = 0
+        var mismatches = 0
+        var worstHex = "-"
+        var worstDistance = -1
+        let sampler = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                let s = view.frame.size
+                if s.width * s.height < smallest.width * smallest.height { smallest = s }
+                if thumbnailsDuring, s != full, thumbnails < 5 {
+                    thumbnails += 1
+                    self?.main.browsers.captureSnapshot(rt.tabID)
+                }
+                let probeView = (!rt.browser.isCaptureFrozen && view.window != nil && view.window !== container.window) ? view : container
+                if let expectedHex, s != full, let colours = WindowColourProbe.colours(in: probeView, at: WindowColourProbe.fivePoints(in: probeView)) {
+                    shrunkProbes += 1
+                    for colour in colours {
+                        let d = WindowColourProbe.channelDistance(colour, expectedHex)
+                        if d > worstDistance { worstDistance = d; worstHex = colour }
+                        if d > 40 { mismatches += 1 }
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(expectedHex == nil ? 4 : 2))
+            }
+        }
+        let browser = rt.browser, page = MCPPage(browser), cdp = MCPCDP(browser) { true }
+        Task { @MainActor in
+            await page.attach(cdp)
+            var outcome = "none"
+            for i in 0..<repeatCount {
+                if i > 0, intervalMs > 0 { try? await Task.sleep(for: .milliseconds(intervalMs)) }
+                do {
+                    let reply = try await page.run("page_screenshot", arguments: arguments, cdp: cdp)
+                    let parts = reply["content"] as? [[String: Any]] ?? []
+                    let info = (parts.last?["text"] as? String).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [String: Any]
+                    let data = (parts.first?["data"] as? String).flatMap { Data(base64Encoded: $0) }
+                    let image = data.flatMap { NSBitmapImageRep(data: $0) }
+                    outcome = "image \(image?.pixelsWide ?? 0)x\(image?.pixelsHigh ?? 0) says \(info?["width"] ?? 0)x\(info?["height"] ?? 0)"
+                } catch {
+                    outcome = "failed: \(error.localizedDescription)"
+                    break
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(thumbnailsDuring ? 1500 : 300))
+            sampler.cancel()
+            page.detach()
+            let frozenAfter = browser.isCaptureFrozen ? 1 : 0
+            let suffix = expectedHex == nil ? "" : "; probes=\(shrunkProbes) mismatch=\(mismatches) worst=\(worstHex) frozenAfter=\(frozenAfter)"
+            CraLog.note("mcp screenshot \(label): \(outcome); view \(Int(full.width))x\(Int(full.height)), smallest \(Int(smallest.width))x\(Int(smallest.height)), now \(Int(view.frame.width))x\(Int(view.frame.height))\(suffix)")
+        }
+    }
+}
+
+extension AppDelegate {
+    /// The nth Little Window that isn't a peek, oldest first, or the newest when `n` is nil (#1698).
+    func debugLittle(_ n: String?) -> LittleWindowController? {
+        let all = littleWindows.filter { !$0.isPeek }
+        guard let n else { return all.last }
+        return Int(n).flatMap { all.indices.contains($0) ? all[$0] : nil }
     }
 }

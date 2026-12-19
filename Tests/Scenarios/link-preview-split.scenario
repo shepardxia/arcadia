@@ -17,7 +17,7 @@ wait 1
 cra://action/previousSplitPane
 wait 1
 cra://debug?split=focused
-expect-log split focused: panes=\S+n=left \| \S+n=right selected=\S+n=left
+expect-log split focused: panes=\S+n=left \| \S+n=right selected=\S+n=left 
 
 # The right pane's link, while the left pane is focused.
 cra://debug?cdp=Input.dispatchMouseEvent&pane=1&params={"type":"mouseMoved","x":120,"y":70}

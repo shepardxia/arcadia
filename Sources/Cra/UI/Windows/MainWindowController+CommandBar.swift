@@ -63,6 +63,9 @@ extension MainWindowController {
         // On the home page the bar opens on its box (CraCore HomePage), except from the sidebar's address, and except ⌘T from
         // a folder's + row: Arc's bar over it (the page's own box and keys still open its search).
         let arcBarOverPage = mode == .newTab && !homeSearchFromPage && newTab == .bar
+        // A window just shown (an incognito or Blank Window with Home Page) asks for the bar before its page is laid out:
+        // the box has no frame yet, and Arc's bar floated over the page (Victor, 15 Dec 2026). Lay it out first.
+        if homeShown, homePage.boxOnScreen == nil { window.contentView?.layoutSubtreeIfNeeded() }
         commandBarOnHome = homeShown && !fromSidebarAddress && !commandBarOverDeveloperBar && homePage.boxOnScreen != nil && !arcBarOverPage
         // One presentation at a time. The panel takes over from the page's own search when that is open: left open, the
         // panel's close went to it and the panel stayed on screen over the page that loaded (Victor, 11 Dec 2026; scenario
@@ -195,6 +198,11 @@ extension MainWindowController {
 
     func hideCommandPanel() {
         defer { homeBarClosed(escaped: commandBar.closingByEscape, typed: commandBar.query) }
+        // Over the developer bar: a click into the page leaves what was typed on the bar, as Arc's does (#1736).
+        if commandBarOverDeveloperBar, let bar = shell.focusedCard?.toolbarHost as? PaneToolbarView {
+            let ending: DeveloperAddressEdit.Ending = commandBar.closing == .pick ? .commit : commandBar.closingByEscape ? .cancel : .blur
+            bar.developerPanelClosed(ending, text: commandBar.query)
+        }
         sidebarUI.newTabPlaceholderActive = false
         if homePage.searching {
             homePage.endSearch()
@@ -362,7 +370,7 @@ extension MainWindowController {
             if !sidebarVisible { toggleSidebar() }
             sidebarUI.keyboardFocusID = id
             let ui = sidebarUI, space = focusedSpaceID
-            DispatchQueue.main.async { SpaceListView.reveal(.folder(id), for: ui, space: space) }
+            DispatchQueue.main.async { SpaceListView.jumpToFolder(id, for: ui, space: space) }
         case .moveToFolder(let id):
             guard let tab = selectedTabID, let folder = store.item(id), folder.isFolder,
                   store.liveFolder(containing: id) == nil, !folder.isTabGroup, store.isInSpace(id, focusedSpaceID) else { return }
@@ -450,6 +458,17 @@ extension MainWindowController {
         if !toast.testClick() { CraLog.note("toast click: no toast to click") }
     }
 
+    /// cra://debug?stickyToast=<text>&toastAction=<title>: a toast that stays until its ✕, with one button that does
+    /// nothing, as Cra's toasts that wait for an answer are (toast-width-cap).
+    func showStickyToastForTest(_ text: String, action: String) {
+        guard let window else { return }
+        let page = shell.webContainer.convert(shell.webContainer.bounds, to: nil)
+        protectedVideoPromptUp = false
+        toast.show(text, action: ShinyToast.Action(title: action) {}, page: page, in: window, theme: focusedSpace.theme,
+                   onClose: {})
+        CraLog.note("sticky toast shown: \(text)")
+    }
+
     /// cra://debug?toastShown=<label>: whether a toast is up in this window.
     var toastIsShown: Bool { toast.isShown }
     var toastText: String { toast.text }
@@ -535,7 +554,6 @@ extension MainWindowController {
                 return
             }
             let page = self.shell.webContainer.convert(self.shell.webContainer.bounds, to: nil)
-            self.slowResponseToastTab = nil
             self.protectedVideoPromptUp = false
             self.toast.show("\(service) plays with Safari's engine",
                             action: ShinyToast.Action(title: "Why?") { [weak self] in self?.showSiteControlsFromTheirButton() },
@@ -548,7 +566,6 @@ extension MainWindowController {
                    accessory: ShinyToast.Action? = nil, onTap: (() -> Void)? = nil) {
         guard let window else { return }
         let page = shell.webContainer.convert(shell.webContainer.bounds, to: nil)
-        slowResponseToastTab = nil
         protectedVideoPromptUp = false
         announcedBackgroundTabs.removeAll()
         toast.show(text, subtitle: subtitle, keyCap: keyCap, action: action, accessory: accessory, page: page, in: window, theme: focusedSpace.theme, onTap: onTap)

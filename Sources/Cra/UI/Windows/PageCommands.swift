@@ -37,7 +37,7 @@ enum PageCommands {
     /// Add to Reading List, AirDrop, Mail, Notes, Copy, Edit Extensions…), hanging from the top
     /// centre of the page as Arc 1.172.1 shows it.
     static func share(_ host: PageCommandHost) {
-        guard let url = host.commandPage.flatMap({ URL(string: $0.url) }),
+        guard let url = host.commandPage.flatMap({ SerializedURL.parse($0.url) }),
               let window = host.commandWindow, let content = window.contentView else { return }
         let page = host.commandPageScreenRect.map { content.convert(window.convertFromScreen($0), from: nil) } ?? content.bounds
         let top = content.isFlipped ? page.minY : page.maxY
@@ -67,7 +67,7 @@ enum PageCommands {
     }
 
     /// Arc's File ▸ Save Page As (⇧⌘S): Chrome's two formats, a single-file web archive or the
-    /// page's HTML.
+    /// page's HTML. A PDF is saved as itself, downloaded from its address, as Arc does (GitHub #1699).
     static func savePageAs(_ host: PageCommandHost) {
         guard let b = host.commandBrowser, let window = host.commandWindow, let page = host.commandPage else { return }
         let panel = NSSavePanel()

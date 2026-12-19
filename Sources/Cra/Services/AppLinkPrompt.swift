@@ -11,6 +11,7 @@ enum AppLinkPrompt {
     /// The app macOS opens `target` with. Scenarios make Cra that app for a scheme (`debugSchemesOwnedByCra`).
     private static func application(toOpen target: URL) -> URL? {
         if let scheme = target.scheme?.lowercased(), debugSchemesOwnedByCra.contains(scheme) { return Bundle.main.bundleURL }
+        if let scheme = target.scheme?.lowercased(), debugSchemesOpenedByApp.contains(scheme) { return debugApp }
         return NSWorkspace.shared.urlForApplication(toOpen: target)
     }
 
@@ -26,8 +27,13 @@ enum AppLinkPrompt {
     static var debugSchemesOwnedByCra: Set<String> = []
     private static var debugHandedBack = 0
 
+    /// `cra://debug?appLinkOpenedByApp=<scheme>`: another app stands as the Mac's app for the scheme, so a scenario sees
+    /// the address handed over (and the tab it took there close) without a real app on the Mac. Nothing reaches macOS.
+    static var debugSchemesOpenedByApp: Set<String> = []
+    private static let debugApp = URL(fileURLWithPath: "/Applications/Scenario App.app")
+
     /// Gives `target` to the app macOS has for it.
-    private static func handOver(_ target: URL) {
+    private static func handOver(_ target: URL, original: String) {
         if let scheme = target.scheme?.lowercased(), debugSchemesOwnedByCra.contains(scheme) {
             debugHandedBack += 1
             CraLog.note("macOS hands \(scheme): back to Cra (\(debugHandedBack))")
@@ -35,6 +41,17 @@ enum AppLinkPrompt {
             DispatchQueue.main.async { (NSApp.delegate as? AppDelegate)?.openExternalURL(target.absoluteString) }
             return
         }
+        if let scheme = target.scheme?.lowercased(), debugSchemesOpenedByApp.contains(scheme) {
+            CraLog.note("macOS opens \(scheme): in Scenario App")
+            return
+        }
+        #if DEBUG
+        // cra.log is exported with diagnostics. Compare the handoff without recording paths or tokens.
+        let sent = target.absoluteString
+        let change = sent == original ? "unchanged" :
+            (sent == original.replacingOccurrences(of: "|", with: "%7C") ? "pipes escaped" : "other changes")
+        CraLog.note("app link to macOS: \(change)")
+        #endif
         NSWorkspace.shared.open(target)
     }
 
@@ -63,7 +80,7 @@ enum AppLinkPrompt {
         case .openApp:
             let name = app.map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") } ?? "?"
             CraLog.note("command bar opens \(name) for \(scheme)")
-            if let target { handOver(target) }
+            if let target { handOver(target, original: url) }
         case .search: CraLog.note("command bar: no app opens \(scheme)\(app.map(isCra) == true ? " but Cra" : ""), searched")
         case .refuse: CraLog.note("command bar can't open \(scheme) (refused)")
         }
@@ -138,21 +155,21 @@ enum AppLinkPrompt {
         }
         let page = browser.isIncognito ? "(incognito)" : CraLog.host(browser.currentURL)
         let scheme = url.prefix { $0 != ":" }.lowercased() + ":"
-        guard kind != .refused, userGesture, let target = URL(string: url) else {
+        guard kind != .refused, userGesture, let target = SerializedURL.parse(url) else {
             CraLog.note("page \(page) can't open \(scheme) \(kind == .refused ? "(refused)" : "(no click)")")
             return true
         }
         // No app for it: nothing happens, as in Chrome.
         guard let app = application(toOpen: target) else {
             CraLog.note("page \(page) wants \(scheme), no app opens it")
-            closeIfBlank(browser, scheme: scheme)
+            closeIfBlank(browser, scheme: scheme, appOpens: false)
             return true
         }
         // Cra is the Mac's app for it (made the mail app): macOS would hand it straight back, to a Little Window
         // that hands it over again, without end (#821). Nothing opens, as in Chrome.
         if isCra(app) {
             CraLog.note("page \(page) wants \(scheme), Cra is the app for it: not handed back to itself")
-            closeIfBlank(browser, scheme: scheme)
+            closeIfBlank(browser, scheme: scheme, appOpens: false)
             return true
         }
         let name = FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: "")
@@ -163,13 +180,13 @@ enum AppLinkPrompt {
         let rememberable = context && CraEngineRuntime.appLinkOriginIsRememberable()
         if kind == .asksFirst, context, CraEngineRuntime.appLinkAllowedWithoutAsking() {
             CraLog.note("page \(page) opens \(name) for \(scheme): always allowed")
-            handOver(target)
+            handOver(target, original: url)
             closeIfBlank(browser, scheme: scheme)
             return true
         }
         if kind == .opens {
             CraLog.note("page \(page) opens \(name) for \(scheme)")
-            handOver(target)
+            handOver(target, original: url)
             closeIfBlank(browser, scheme: scheme)
             return true
         }
@@ -200,7 +217,7 @@ enum AppLinkPrompt {
                 browser.allowAppLink(scheme: String(scheme.dropLast()), fromOrigin: origin)
                 CraLog.note("page \(page) always allows \(scheme) for its origin")
             }
-            handOver(target)
+            handOver(target, original: url)
             closeIfBlank(browser, scheme: scheme)
         }
         return true
@@ -209,10 +226,17 @@ enum AppLinkPrompt {
     /// A new tab or window that never showed a page and was only sent to the app's address goes, as Chrome
     /// closes it (AppLinks.closesRequester, #684), also one whose first web address was sent on to the app before
     /// it showed anything (#1221). It closes itself, as a finished sign-in pop-up does, so its tab or Little Window
-    /// goes the way window.close() takes it.
-    private static func closeIfBlank(_ browser: CraBrowser, scheme: String) {
-        guard AppLinks.closesRequester(currentURL: browser.currentURL, canGoBack: browser.canGoBack,
-                                       committedLoad: browser.hasCommittedLoad, navigationStarts: browser.navigationStarts) else { return }
+    /// goes the way window.close() takes it. When nothing opened the address (`appOpens` false), a tab opened on a web
+    /// address stays: Slack's "Open <workspace>" sent its new tab to slack:// and, with no Slack app, the tab vanished.
+    private static func closeIfBlank(_ browser: CraBrowser, scheme: String, appOpens: Bool = true) {
+        func closes(_ opened: Bool) -> Bool {
+            AppLinks.closesRequester(currentURL: browser.currentURL, canGoBack: browser.canGoBack, committedLoad: browser.hasCommittedLoad,
+                                     navigationStarts: browser.navigationStarts, appOpens: opened)
+        }
+        guard closes(appOpens) else {
+            if !appOpens, closes(true) { CraLog.note("new page stays: nothing opened \(scheme)") }
+            return
+        }
         CraLog.note("blank page closes: it only took \(scheme) to an app")
         browser.executeJavaScript("window.close()")
     }

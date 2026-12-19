@@ -107,6 +107,8 @@ final class CommandTextField {
             coord.suppressChange = false
             let selected = controller.fieldTextSelected
             let version = controller.fieldTextVersion
+            let caret = controller.fieldTextCaret
+            controller.fieldTextCaret = nil
             DispatchQueue.main.async {
                 guard controller.isOpen, controller.fieldTextVersion == version,
                       field.stringValue == controller.fieldText else { return }
@@ -118,7 +120,8 @@ final class CommandTextField {
                     container.lineFragmentPadding = controller.window == .browser && !controller.compact && controller.developer == nil ? 0 : 2
                 }
                 coord.undo?.adopt(editor)
-                if selected { editor.selectAllShowingStart() } else { editor.selectedRange = NSRange(location: (field.stringValue as NSString).length, length: 0) }
+                let end = (field.stringValue as NSString).length
+                if selected { editor.selectAllShowingStart() } else { editor.selectedRange = NSRange(location: min(caret ?? end, end), length: 0) }
             }
         }
         if coord.appliedPreview != controller.previewVersion {
@@ -289,7 +292,12 @@ final class CommandTextField {
                     controller.leaveScope()
                     return true
                 }
-                if hasSelectedCompletion(textView) {
+                // On the completion alone, Delete removes the suggestion and keeps what was typed; a selection with what
+                // was typed in it (⌘A, ⇧⌘←) is deleted as it is, as in Arc (#1846).
+                let selected = textView.selectedRange
+                if pendingCompletion != nil, InlineCompletionDelete.removesOnlyTheSuggestion(
+                    selectionStart: selected.location, selectionLength: selected.length,
+                    typedLength: (lastTyped as NSString).length, fieldLength: (textView.string as NSString).length) {
                     // Remove the suggestion, keep what was typed.
                     let typed = lastTyped
                     pendingCompletion = nil

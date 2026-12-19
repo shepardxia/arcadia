@@ -1,7 +1,7 @@
 # Release checklist
 
 Most closed issues are pinned by a locked test (rule 8 in [testing.md](testing.md),
-`Tests/promises.lock`). This page covers the rest: what only a person can check in a real
+`Tests/promises/`). This page covers the rest: what only a person can check in a real
 window (a real site, the GPU, full-screen Spaces, how something feels), and the issues still
 waiting for a hook or a move into CraCore before a test can pin them.
 
@@ -11,6 +11,12 @@ built release app with a test profile. Note anything that fails in the release's
 ## Manual checks
 
 ### Themes and window chrome
+
+- **Clear glass favorites (Ideas #290):** on macOS 26, Settings ▸ Design ▸ Sidebar ▸ Liquid Glass sidebar controls with
+  Glass style ▸ Clear, pin three tabs, drag a fourth over the tiles and away, drag one tile to another place, and narrow
+  and widen the sidebar: each tile's glass covers the whole tile every time, never part of it, and the open tile's ring
+  (a colourful icon's own colours, soft white otherwise) follows its edge. The `clear-glass-tile-sizes` scenario pins the
+  sizes the views take; how the glass draws needs the eye.
 
 - **#739:** with Settings ▸ Icon on Segments (check `defaults read dk.kildahl.cra appIcon`: a ready-made pick is
   drawn as it is, by design; a mark on another background follows the style as Segments does, #1399), System Settings ▸ Appearance ▸ Icon & widget style set to Dark, then Clear and Tinted,
@@ -85,6 +91,13 @@ built release app with a test profile. Note anything that fails in the release's
 - **#400 (macOS 27 only):** a white page with DevTools docked right and set to dark, toolbar shown,
   Edge to edge on and off: no white shows at any corner of the page or DevTools. This Mac runs
   macOS 26, where the test stands in for 27 with AppKit's own window radius; ask the reporter to confirm.
+- **#1819 (macOS 27, PROLED MacBook Pro only):** push a Cra window into the screen's bottom-right corner, then the
+  bottom-left, at Arc's margin, a 3 pt margin and Edge to edge (with and without Rounded corners): the page's corner
+  there rounds with the window's, concentric with it, and the other three keep their round; nothing shows past the
+  window's corner, also in a split and with the sidebar docked (its card corner beside the sidebar stays as it was).
+  `cra://debug?windowState` adds `pageCorners=` and `windowCorners=` (top-left, top-right, bottom-left, bottom-right)
+  there. `WindowCornersTests` pins the decision; no Mac here runs macOS 27 or has those screen corners, so ask the
+  reporter (cryptoAlgorithm) to check it.
 - **#533 (macOS 27 only):** Cra alone on a second display playing a YouTube video with sound; click
   another app on the first display: the video keeps playing in its tab. Cover Cra's window with
   another app, or minimise it: the video goes to Picture in Picture. macOS 26 never called the window
@@ -97,12 +110,22 @@ built release app with a test profile. Note anything that fails in the release's
   shadow is a soft dark fade, as under the other apps' windows, never a light box with hard edges. On 27 the window keeps
   the system's shadow (WindowShadow.drawsShadow); the `window-shadow-macos27` scenario checks which shadow it picks with
   the macOS 27 way forced, this is how it looks. Ask the reporter.
+- **#1693 (macOS 26 and 27):** a Cra window with a see-through theme and another app's window, then Mission Control: hovered,
+  the blue outline hugs the Cra window as it does the other one, and no separate shadow thumbnail shows. Then drag the
+  window (the shadow moves with it, no trail), swipe to another desktop and back (the shadow goes and comes with the
+  window), minimize and bring it back. The outline is the Dock's, so `window-outline-macos26` and `window-outline-macos27`
+  check what it is drawn round (no attached window reaches outside).
 - **#1238 (macOS 27 only):** with a window in macOS full screen, ⇧⌘N, then close the new window with the close
   button in the title bar macOS slides down (and once with ⇧⌘W): it leaves full screen, closes, and Mission Control
   shows no black "Fullscreen" Space left behind. macOS 26's own close takes the Space, so FullScreenWindowCloseTests
   and `close-fullscreen-window-space` (the macOS 27 way forced) stand in; ask the reporter.
 
 ### Boosts
+
+- **Library Boost switch:** hover a Boost and switch it off and on. The knob and track move and change
+  colour together over 150 ms. Reverse a click in mid-flight to check that the knob starts where it is.
+  With Reduce Motion on, both update immediately. `library-boost-switch` checks that the two states
+  save while the Library stays open; the recorded frames check the motion.
 
 - **#478:** open a Boost on a page of dark and light text, tint it, then drag the small wheel handle
   away from the big one: only the small handle moves, dark pixels change hue and light ones keep the
@@ -306,7 +329,7 @@ built release app with a test profile. Note anything that fails in the release's
   once and the video comes home. Needs YouTube: a plain video passes 12 fast returns, and the stuck state (the page
   keeps its video in Picture in Picture after the browser's session is gone) was never reached in a test copy. The fix is
   in the engine (`cra-pip-session-gone.patch`: a session the browser drops ends Picture in Picture in the page).
-- **#373:** with Settings ▸ Links ▸ "⌥⌘-click opens a Little Window" on (it is off by default), hold ⌥ and ⌘ and
+- **#373:** with Settings ▸ Links ▸ "⌥⌘-click opens a Little Window" on (on by default since #1771), hold ⌥ and ⌘ and
   click a link on a page with the pointer: the link opens in a Little Window and the page stays where it is, from
   a normal tab, a pinned tab, a target=_blank link and a WebKit tab (a DRM site, whose page gets no posted click). With the switch off, ⌥⌘-click opens Split View (#298);
   with ⇧ or ⌃ down as well, it is another click. (`option-command-click-little-window` posts the click through
@@ -483,8 +506,8 @@ built release app with a test profile. Note anything that fails in the release's
   the popover.
 - **#9:** for a pinned extension, Monochrome, Symbol, Choose Image… and Original Icon each work
   and survive a restart.
-- **#89:** in developer mode the ⌄ chevron lists Refresh ⌘R, Force Refresh ⇧⌘R, Clear Cookies
-  and Refresh, Clear Cache and Refresh, View Source ⌥⌘U and Developer Tools ⌥⌘I. Tab row
+- **#89, #1733:** in developer mode the ⌄ chevron lists Reload ⌘R, Refresh (Ignore Cache) ⇧⌘R, Clear
+  Cookies and Refresh (Arc's rows), then View Source ⌥⌘U and Developer Tools ⌥⌘I. Tab row
   context menus show their shortcuts.
   A right-click or ⌃-click on the toolbar's ↻ shows the same menu, outside developer mode too
   (#517); a plain click still reloads. In a split, a right-click on the other pane's ↻ focuses that
@@ -560,6 +583,11 @@ built release app with a test profile. Note anything that fails in the release's
     (any popup that calls navigator.credentials.get), the click shows macOS's passkey sheet on the popup, and the
     popup stays open behind it until the sheet is answered or cancelled, as in Arc. It closed with the sheet in
     0.1.69. Needs the signed build: the sheet comes only with the web-browser passkey entitlement.
+  - In a Chromium tab, focus an empty HTTPS sign-in field marked `autocomplete="one-time-code"`.
+    Click AutoFill in the toast, or choose Edit → AutoFill Verification Code. Check the site in the
+    sheet, choose a suggestion from Messages if macOS offers one, then click Fill. Check the code
+    reaches that field. Cancel leaves it empty. Repeat in a Little Window. The command bar and
+    sidebar renames should show no code suggestions. Use a test account and keep codes out of recordings.
   - #188: the iCloud Passwords extension (Chrome Web Store) connects to the Passwords app: it asks for the
     6-digit code, then fills a saved password. Needs the user's iCloud account.
   - #1435: a click in a sign-in field that offers passkeys (`autocomplete="username webauthn"` with a conditional
@@ -675,6 +703,11 @@ built release app with a test profile. Note anything that fails in the release's
   held upright, a swipe up and a little to the side scrolls a Wikipedia page without sliding it sideways, and the
   scroll indicator runs down the screen's edge. XCUIDevice can't turn the closed Duo's simulator, and the Duo layout
   readout `DuoLayoutTests` needs isn't on main (Discussion #1233).
+- **#1734, the open iPhone Duo's pages stay put:** on a TestFlight build on a real iPhone Duo, opened and held with its
+  status column standing down the side, open apple.com and swipe lightly to the left: the page doesn't slide over by the
+  column's width. The decision is locked by `MobilePageSideScrollTests` (a page beside the rail has no side scroll room,
+  #1682); in the Duo simulator an XCUITest drag left the page in place even with that room given back, so no UI test
+  can tell the two apart.
 - **#1242, the widget's mic button:** on a TestFlight build on a real iPhone with Cra's small and medium widgets on the
   home screen, tap the mic, with Cra running in the background and again after quitting it: Cra opens listening. The
   mic runs the app's Voice Search intent (`openAppWhenRun`, performed in the app), not a `cra://voice` link, which iOS

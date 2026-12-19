@@ -59,6 +59,12 @@ struct Suggestion: Identifiable, Equatable {
         if case .switchToTab(let id) = kind { return id }
         return nil
     }
+    var isPage: Bool {
+        switch kind {
+        case .switchToTab, .archived, .history, .navigate, .topDomain: return true
+        default: return false
+        }
+    }
 }
 
 struct SuggestionResult {
@@ -772,10 +778,15 @@ final class SuggestionEngine {
             }
         }
         for space in incognito ? [] : store.orderedSpaces {
-            let s = nameScore("Switch to \(space.title)", triggers: [space.title.lowercased()])
+            // Arc's "Focus on <space>", the space in a pill (CommandBarSpaceRow).
+            let title = CommandBarSpaceRow.title(space: space.title)
+            // Typed words that start the name's words ("lo s", LONG SPACE NEME) find the row as a word of its title does.
+            let s = max(nameScore(title, triggers: [space.title.lowercased()]), CommandBarRanking.namesSpace(q, name: space.title) ? 68 : 0)
             if canSwitchSpace && s > 0 && space.id != (spaceShown ?? searchSpace) {
-                out.append((Suggestion(id: "space:\(space.id)", kind: .switchSpace(space.id), title: "Switch to \(space.title)",
-                                       subtitle: "Space", url: nil, faviconKey: nil, symbol: nil, trailing: space.emoji, score: s), usage["space:\(space.id)"] ?? 0))
+                var row = Suggestion(id: "space:\(space.id)", kind: .switchSpace(space.id), title: title,
+                                     subtitle: "Space", url: nil, faviconKey: nil, symbol: nil, trailing: nil, score: s)
+                row.pillName = space.title
+                out.append((row, usage[row.id] ?? 0))
             }
             if (currentTabID != nil || canPromotePage), space.id != (spaceShown ?? searchSpace) {
                 let title = "\(movePrefix) \(space.title)"

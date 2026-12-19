@@ -50,9 +50,10 @@ final class LittleToolbarView: NSView {
     /// Told the strip's colours, for the window behind the page's rim and its traffic lights; at once when set.
     var onStrip: ((LittleChromeTones) -> Void)? { didSet { if let tones { onStrip?(tones) } } }
     private let urlLabel = NSTextField.sidebarLabel(size: 13)
+    var debugGlyphs: String { "puzzle=\(puzzle.weight.rawValue) link=\(link.weight.rawValue)" }
     var extensionsButton: NSView { puzzle }
-    private let puzzle = LittleIconView(image: SidebarSymbols.image("puzzlepiece.extension", size: 16, weight: .medium))
-    private let link = LittleIconView(image: IcoMoonSymbols.littleToolbarCopy)
+    private let puzzle = LittleIconView(symbol: "puzzlepiece.extension", size: 15, weight: ToolbarComposition.littleWindowGlyphWeight)
+    private let link = LittleIconView(symbol: "link", size: 14, weight: ToolbarComposition.littleWindowGlyphWeight)
     private let profileChip = LittleProfileChip()
     private let openRim = CALayer()
     private let openButton = NSView()
@@ -404,12 +405,15 @@ private final class LittleIconView: LittleToolbarActionView {
         layer?.backgroundColor = hovered ? NSColor(tones.iconHover).cgColor : nil
     }
 
-    init(image: NSImage?) {
+    let weight: ToolbarComposition.GlyphWeight
+
+    init(symbol: String, size: CGFloat, weight: ToolbarComposition.GlyphWeight) {
+        self.weight = weight
         super.init(frame: NSRect(x: 0, y: 0, width: 26, height: 26))
         wantsLayer = true
         layer?.cornerRadius = 6
         layer?.cornerCurve = .continuous
-        glyph.image = image
+        glyph.image = SidebarSymbols.image(symbol, size: size, weight: weight.nsWeight)
         glyph.imageScaling = .scaleNone
         glyph.frame = bounds
         glyph.autoresizingMask = [.width, .height]

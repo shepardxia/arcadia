@@ -82,7 +82,7 @@ final class LinkSummaryPreviewController {
         }
     }
 
-    /// Called from the origin's store/browser updates, even when CEF repeats no status string.
+    /// Called from the origin's store/browser updates, even when Chromium repeats no status string.
     func validate(windowID: UUID) {
         guard let current = shown ?? hover, current.context.windowID == windowID else { return }
         if !current.isCurrent() { stop() }
@@ -468,7 +468,7 @@ final class LinkSummaryCardView: NSView {
             result = card.result
             finished = card.finished
             if card.finished, let result {
-                link = URL(string: result.url)
+                link = SerializedURL.parse(result.url)
                 shown = (result, card.image)
             }
         case .link(let t, let a): small = (t, a)

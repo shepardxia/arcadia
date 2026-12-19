@@ -233,8 +233,9 @@ private struct SpaceProfileIcon: View {
         ZStack(alignment: .bottomTrailing) {
             ZStack {
                 RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(hex: "#4049DC"))
-                if let data = space.iconImage, let image = SpaceIconImage.image(data, points: 34) {
-                    Image(nsImage: image)
+                if let data = space.iconImage, let image = SpaceIconImage.image(data, points: 34, template: space.tintsIconImage) {
+                    // A tinted picture in the symbol's white (Space.iconImageTinted).
+                    Image(nsImage: image).foregroundStyle(.white)
                 } else if let symbol = space.symbol {
                     Image(nsImage: SpaceIconImage.symbol(symbol, points: 26) ?? NSImage()).foregroundStyle(.white)
                 } else {

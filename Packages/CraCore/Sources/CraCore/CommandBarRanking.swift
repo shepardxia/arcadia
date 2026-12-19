@@ -42,6 +42,75 @@ public enum CommandBarRanking {
         return top.map(\.item)
     }
 
+    /// Bounded top-K collector by descending score (ties in first-seen order), collapsing duplicate primary keys
+    /// in place so repeated archived URLs do not crowd out unique results.
+    public struct TopScored<Item> {
+        public let capacity: Int
+        private struct Entry {
+            let key: String
+            var item: Item
+            var score: Double
+            let order: Int
+        }
+        private var entries: [Entry] = []
+        private var keyIndex: [String: Int] = [:]
+        private var nextOrder = 0
+
+        public init(capacity: Int) {
+            self.capacity = max(1, capacity)
+            entries.reserveCapacity(self.capacity + 1)
+            keyIndex.reserveCapacity(self.capacity + 1)
+        }
+
+        public var minScore: Double? {
+            entries.count == capacity ? entries.last?.score : nil
+        }
+
+        public mutating func consider(key: String, score: Double, item: () -> Item) {
+            if let existing = keyIndex[key] {
+                guard score > entries[existing].score else { return }
+                let order = entries[existing].order
+                entries.remove(at: existing)
+                let entry = Entry(key: key, item: item(), score: score, order: order)
+                let at = insertionIndex(score: score, order: order)
+                entries.insert(entry, at: at)
+                rebuildKeyIndex(from: min(existing, at))
+                return
+            }
+            if entries.count == capacity, let last = entries.last, score <= last.score { return }
+            let order = nextOrder
+            nextOrder += 1
+            let entry = Entry(key: key, item: item(), score: score, order: order)
+            let at = insertionIndex(score: score, order: order)
+            entries.insert(entry, at: at)
+            if entries.count > capacity {
+                let removed = entries.removeLast()
+                keyIndex.removeValue(forKey: removed.key)
+            }
+            rebuildKeyIndex(from: at)
+        }
+
+        public var items: [Item] { entries.map(\.item) }
+
+        private func insertionIndex(score: Double, order: Int) -> Int {
+            var lo = 0, hi = entries.count
+            while lo < hi {
+                let mid = (lo + hi) >> 1
+                let e = entries[mid]
+                if e.score > score || (e.score == score && e.order < order) {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
+            }
+            return lo
+        }
+
+        private mutating func rebuildKeyIndex(from start: Int) {
+            for i in start..<entries.count { keyIndex[entries[i].key] = i }
+        }
+    }
+
     /// Which of the ranked `rows` goes above the typed search: the one whose space's name (`spaceTitle`, nil for a row
     /// that switches to no space) the typed text `q` names (`namesSpace`). Arc lists "Focus on FINANCE" first for
     /// "finan" and selects it, so Return goes to the space. With several, the exact name wins ("rndm": RNDM before
@@ -73,6 +142,33 @@ public enum CommandBarRanking {
         return typed.count <= words.count && zip(typed, words).allSatisfy { $1.hasPrefix($0) }
     }
 
+    /// Letters typed before a command whose name they start is lifted over the pages (`namedCommand`): two letters start
+    /// too many names ("re": Reload, Rename, Restore…) to pick one over the pages.
+    public static let liftsCommandFrom = 3
+
+    /// The command the bar lists among its first rows, as an index of the ranked `rows`, nil for none: the top row when
+    /// it's a command the text names (`named`: "sett", Settings), and otherwise, from `liftsCommandFrom` letters of `q`,
+    /// the best-ranked command whose name the text starts (`startsName`). Arc lists a command the text names near the top
+    /// in general ("new" → Add Split View, "clear" → Clear Cache and Refresh, above the typed row); Cra led with one only
+    /// when no page outranked it, so "dar" left "Extension: Dark Reader" under darkreader.org, two Chrome Web Store pages
+    /// and an archived help tab, out of the five rows in view (#1775, mareszhar).
+    public static func namedCommand<T>(_ q: String, in rows: [T], named: (T) -> Bool, startsName: (T) -> Bool) -> Int? {
+        if let first = rows.first, named(first) { return 0 }
+        guard q.trimmingCharacters(in: .whitespaces).count >= liftsCommandFrom else { return nil }
+        return rows.firstIndex(where: startsName)
+    }
+
+    /// Where `namedCommand`'s row goes once the first row is placed: first (`.command`), or right under the typed row
+    /// when the completing row leads, above the pages. A space's lead (its row, the completing row and the typed row)
+    /// leaves the command where it ranked, and `.typed` has none.
+    public static func namedCommandSlot(_ first: FirstRow) -> Int? {
+        switch first {
+        case .command: return 0
+        case .completion: return 2
+        case .space, .typed: return nil
+        }
+    }
+
     /// The row the command bar lists first and selects.
     public enum FirstRow: Equatable {
         /// The space's "Focus on" row at this index of the ranked rows. The row that completed the text, if any, comes
@@ -80,7 +176,7 @@ public enum CommandBarRanking {
         case space(Int)
         /// The row at this index, which supplies the inline completion; the typed row comes next.
         case completion(Int)
-        /// The command at the top of the ranked rows ("sett": Settings); the typed row comes next (Arc 1.171).
+        /// The command the text names (`namedCommand`: "sett", Settings); the typed row comes next (Arc 1.171).
         case command
         /// The typed row.
         case typed

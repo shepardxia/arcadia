@@ -197,6 +197,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     private var permissionCard: PermissionPopover?
     var favicon: NSImage?
     var promoted = false
+    /// The Peek goes because it expands into a tab: the page bounces in its card as it lands (#1827).
+    var expandsIntoTab = false
     /// The app the window was opened over (a link from it, the shortcut pressed in it), which gets
     /// the keyboard back as the window closes (#430). AppDelegate keeps it up to date.
     var focusReturn = LittleWindowReturn(app: nil)
@@ -290,6 +292,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     private var tooltip: LittleTooltipPanel?
     var tooltipTimer: Timer?
     let toast = ShinyToast()
+    /// Little Arc's download card over the page's bottom left corner (#1928).
+    private(set) lazy var downloadCard = LittleDownloadCardPanel(window: { [weak self] in self?.window }, page: { [weak self] in self?.findPage?.rect })
     /// Find in page over this window's page (⌘F, #577); in a Peek, Ask on Page's card as in its browser
     /// window, in that window's space's colour (#1097).
     private(set) lazy var finder = LittleFindBar(window: { [weak self] in self?.window }, browser: { [weak self] in self?.browser },
@@ -301,25 +305,27 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
                                                      return theme.accent ?? theme.colors.first ?? "#DDDDDD"
                                                  })
     /// The link under the pointer, over this window's page's bottom left as in a browser window, in the colour of the
-    /// space it opens into (a Peek: its window's), naming what a click does here (#1771).
-    private(set) lazy var linkPreview: LittleLinkPreview = {
+    /// space it opens into (a Peek: its window's), naming what a click does here (#1771). Made for the first link.
+    var linkPreview: LittleLinkPreview {
+        if let madeLinkPreview { return madeLinkPreview }
         let preview = LittleLinkPreview(window: { [weak self] in self?.window }, pageWindows: { [weak self] in self?.pageWindows ?? [] },
                                         page: { [weak self] in self?.findPage?.rect })
         let surface: LinkPreview.Surface = isPeek ? .peek : .littleWindow
         preview.view.surface = { surface }
-        preview.view.optionCommandOpensLittleWindow = { [weak self] in guard let self else { return false }; return self.store.settings.littleWindowOnOptionCommandClick && !self.isIncognito }
+        preview.view.optionCommandOpensLittleWindow = { [weak self] in self?.littleWindowSwitch == true }
         preview.view.themeColor = { [weak self] in
             guard let self else { return nil }
             return self.store.space(self.peekParent?.focusedSpaceID ?? self.state.targetSpaceID)?
                 .theme.resolved(systemDark: SystemAppearance.shared.isDark).paletteSource
         }
+        madeLinkPreview = preview
         return preview
-    }()
+    }
+    /// The link preview once a link made it: what hides, moves or closes one, which a window that never showed a link has
+    /// no need to make.
+    private(set) var madeLinkPreview: LittleLinkPreview?
     /// The page's wait for its first response (GitHub #256), whether the toast shows it, and the
     /// check when it falls due.
-    var slowResponse = SlowResponseNotice()
-    var slowResponseShown = false
-    var slowResponseCheck: ScheduledWork?
     var target: LittleWindowTarget
     /// The link the window opened, or the address typed into its empty card, before redirects: what a
     /// profile change loads again while the page is still on that entry (CraCore LittleProfileChange).
@@ -351,8 +357,9 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     var hasPage: Bool { !currentURL.isEmpty && currentURL != "about:blank" }
 
     /// `url` nil makes a popup host: the browser adopts the next window.open
-    /// CEF hands it (see `CraBrowserDelegate.browser:popupHostForURL:`).
-    /// `opener` is the page a link or popup came from; `fromTab` the tab a Peek came from.
+    /// Chromium hands it (see `CraBrowserDelegate.browser:popupHostForURL:`).
+    /// `opener` is the page a link or popup came from; `fromTab` the tab a Peek came from, or a container's tab whose
+    /// ⌥⌘-clicked link the window opens (#1751): it takes that tab's profile and container.
     /// `space` is the space a cra://open asked for (#168).
     init(app: AppDelegate, url: String?, peekOver parent: MainWindowController? = nil, opener: CraBrowser? = nil, fromTab: UUID? = nil,
          space: UUID? = nil, adopting adoptedBrowser: CraBrowser? = nil, handoff: AgentHandoffSession? = nil) {
@@ -406,11 +413,13 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         // Tab (with Full Keyboard Access) reaches a Peek's bar buttons as they are now (ToolbarKeyboard).
         window.autorecalculatesKeyViewLoop = true
         if parent != nil {
-            // Arc's Peek is a card: no title bar or traffic lights, 8 pt corners, a shadow.
+            // Arc's Peek is a card: no title bar or traffic lights, 8 pt corners, a soft shadow with no line round it.
+            // The window server's shadow drew a black line round the card (and a white one inside it over a dark
+            // page), so the dim panel behind the card casts Arc's instead (PeekDimPanel.castShadow, #2005).
             shell.isPeek = true
             window.isOpaque = false
             window.backgroundColor = .clear
-            window.hasShadow = true
+            window.hasShadow = false
             let bar = PeekBarView(state: state)
             bar.onBack = { [weak self] in self?.browser?.goBack() }
             bar.onForward = { [weak self] in self?.browser?.goForward() }
@@ -501,6 +510,12 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.commandBarCraLeft() }
         }
+        // Cra hidden (⌘H): the page stops drawing, as a browser window's do (AppHiddenPages, #1912).
+        for (name, hidden) in [(NSApplication.didHideNotification, true), (NSApplication.willUnhideNotification, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: NSApp, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated { self?.appHiddenChanged(hidden) }
+            }
+        }
         commandBar.onNoticeSettings = { [weak self] in self?.app.showSettingsWindow(on: SettingsPlace(.profiles)) }
         commandBar.onNoticeLearnMore = { [weak self] in self?.app.openInNormalWindow(MainWindowController.privacyPage) }
 
@@ -563,7 +578,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
 
     func attach(_ b: CraBrowser) {
         browser = b
-        // Embedded (Alloy) hosting: the Chromium view lives inside the page area.
+        // Embedded hosting: the page's view lives inside the page area.
         // Chrome-style hosting delivers a window later (-browser:didCreateHostWindow:).
         let v = b.containerView
         v.frame = shell.page.bounds
@@ -572,7 +587,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         shell.onPageFrame = { [weak self] rect in
             self?.positionHostWindow(rect)
             self?.finder.refit()
-            self?.linkPreview.refit()
+            self?.downloadCard.refit()
+            self?.madeLinkPreview?.refit()
         }
         finder.pageChanged()
         if let w = b.hostWindow { attachHostWindow(w) }
@@ -597,7 +613,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         w.backgroundColor = .clear
         ChromiumChildFullscreen.attach(w)
         w.contentView?.isHidden = false   // a background tab's page (MainWindowController hides it)
-        // CEF hands the page window over at its own small frame: shown during a Peek's open it
+        // CEF handed the page window over at its own small frame: shown during a Peek's open it
         // flashed as a black block in the corner.
         // A Peek waiting on its tab shows it when it is back (unparkPeek).
         if openingPeek || closingPeek || isParked || isCard { w.contentView?.isHidden = true }
@@ -715,6 +731,19 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
 
     /// Shows the window without making it key (a link opened in the background).
+    private weak var pageHiddenWithApp: NSView?
+    private func appHiddenChanged(_ hidden: Bool) {
+        if hidden {
+            guard let v = browser?.containerView, !v.isHidden,
+                  AppHiddenPages.viewHidden(appHidden: true, inOwnSpace: false) else { return }
+            v.isHidden = true
+            pageHiddenWithApp = v
+        } else if let v = pageHiddenWithApp {
+            pageHiddenWithApp = nil
+            if v === browser?.containerView { v.isHidden = false }
+        }
+    }
+
     func orderFrontInBackground(behind opener: NSWindow? = nil) {
         if let opener, opener.isVisible { window?.order(.below, relativeTo: opener.windowNumber) }
         else { window?.orderFront(nil) }
@@ -750,15 +779,11 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// off other little windows.
     private func placeWindow() {
         guard let window else { return }
-        let vf = placementScreen.visibleFrame
-        var frame = window.frame
-        frame.size.width = min(frame.width, vf.width - 40)
-        frame.size.height = min(frame.height, vf.height - 40)
-        let n = CGFloat(app.littleWindows.count)
-        frame.origin = NSPoint(x: vf.midX - frame.width / 2 + n * 24, y: vf.midY - frame.height / 2 - n * 24)
-        frame.origin.x = min(max(vf.minX, frame.origin.x), vf.maxX - frame.width)
-        frame.origin.y = min(max(vf.minY, frame.origin.y), vf.maxY - frame.height)
-        window.setFrame(frame, display: false)
+        // Peeks and windows out of sight don't push it off the middle (#1871).
+        let others = app.littleWindows.filter { $0 !== self }
+            .map { LittleWindowPlacement.Other(isPeek: $0.isPeek, isShown: $0.window?.isVisible == true) }
+        window.setFrame(LittleWindowPlacement.frame(size: window.frame.size, screen: placementScreen.visibleFrame,
+                                                    cascade: LittleWindowPlacement.cascade(others)), display: false)
     }
 
     /// The screen a new Little Window opens on: the one under the pointer (in a test instance, its display).
@@ -808,7 +833,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
 
     func capturePeekPage(_ browser: CraBrowser, completion: @escaping (CGImage?) -> Void) {
-        browser.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"png","optimizeForSpeed":true,"captureBeyondViewport":false}"#) { result, _ in
+        browser.captureScreenshot(params: #"{"format":"png","optimizeForSpeed":true,"captureBeyondViewport":false}"#) { result, _ in
             let image = PeekSource.image(fromScreenshot: result)
             DispatchQueue.main.async { completion(image) }
         }
@@ -843,6 +868,28 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
 
     /// The strip's page colour: the page's background as soon as it is reported, then its corner's reading.
     var stripColor = LittleStripColor()
+    /// What Cra puts on the page, as on a tab's (Arc styles and blocks Little Arc's page as a tab's); it goes with
+    /// the page into a tab.
+    let pageStyle = PageStyle()
+
+    /// What the page's settings say, for its PageStyle: a Peek's page takes the theme of the space its tab is in
+    /// (the window's if the tab is gone), a Little Window's the space "Open in" names.
+    var pageStyleSettings: PageStyle.Settings {
+        let store = app.store, incognito = isIncognito
+        let space = isPeek ? peekSourceTab.flatMap { store.spaceID(ofItem: $0) } ?? peekParent?.focusedSpaceID : state.targetSpaceID
+        return PageStyle.Settings(blockCookieBanners: store.settings.blockCookieBanners, removesAdblockWarnings: store.settings.removesAdblockWarnings,
+                                  keptLightCSS: { PageStyle.engineHandlesAdaptiveDark ? "" : store.settings.keptLightCSS(url: $0) },
+                                  cookieBannerCSS: { store.cookieBannerCSS },
+                                  themeCSS: {
+                                      incognito ? nil : store.themeDataCSS(space: space, systemDark: NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+                                  })
+    }
+
+    /// The lists, Dark websites' sites or a boost changed: the page as they now stand.
+    func refreshElementHiding() { if let browser { pageStyle.applyElementHiding(to: browser, settings: pageStyleSettings) } }
+    func refreshKeptLight() { if let browser { pageStyle.applyKeptLight(to: browser, settings: pageStyleSettings) } }
+    func reapplyBoost(host: String) { if let browser { pageStyle.reapplyBoost(to: browser, host: host) } }
+
     /// The page's own background as the engine last reported it ("" while a new page has none), for the bar's sample.
     var toolbarSampleRevision: UInt = 0
 
@@ -1043,6 +1090,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     func promote(to spaceID: UUID?) {
         guard !closingPeek, let b = browser, hasPage else { return }
         closeCapture()
+        downloadCard.close()
         (b as? EaselBrowser)?.usePageLook()
         closePopup()
         commandBar.close()
@@ -1085,7 +1133,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         if target.isIncognito == b.isIncognito && b.profilePath == store.profilePath(item: tabID) {
             if b.isAgent { b.handToUser() }
             browser = nil
-            target.browsers.adopt(b, for: tabID)
+            target.browsers.adopt(b, for: tabID, style: pageStyle)
             transferPermissions(for: b, to: target.browsers)
         } else {
             // A different profile opens the URL with its own cookies and permission state.
@@ -1248,6 +1296,9 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
 
     /// The page's area on screen, and how much of its top the floating bar covers while it is out:
     /// the find bar hangs under it then, as in a browser window (#405).
+    /// The page's area on screen, for scenarios (#1928).
+    var debugPageOnScreen: NSRect? { findPage?.rect }
+
     private var findPage: (rect: NSRect, cover: CGFloat)? {
         guard let window, !shell.page.frame.isEmpty else { return nil }
         let page = shell.page.frame
@@ -1286,12 +1337,62 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         showToast(toast.text)
     }
 
-    /// A Shift-clicked link opens in this window: Arc's Little Arc has no Peek of its own, so its
-    /// Shift-click is a plain click (1.171, 3 Nov 2026). So does a target=_blank link in a Little
-    /// Window, rather than one more Little Window each time (LittleWindowLinks, #599).
-    /// In a Peek, a target=_blank link leaves it for a tab (PeekTrigger.leavesPeek, #202).
+    /// A target=_blank link in a Little Window loads in it, rather than one more Little Window each time
+    /// (LittleWindowLinks, #599). In a Peek, it leaves the Peek for a tab (PeekTrigger.leavesPeek, #202). A Shift-clicked
+    /// link opens in a new window from either, as in Arc 1.178 (WindowLinkClick, #1771); it loaded in the window.
+    /// A click the engine may make a Little Window or a split view of (Chromium's split view click and ⌘-click, every link
+    /// click on WebKit, before its own way): where its keys ask in a Peek or a Little Window (WindowLinkClick, #1771).
+    func browser(_ browser: CraBrowser, opensLittleWindowForURL url: String, clickModifiers: UInt, clickAge: TimeInterval) -> Bool {
+        guard let outcome = WindowLinkClick.outcome(of: url, clickModifiers: clickModifiers, clickAge: clickAge, in: linkPlace,
+                                                    littleWindowSwitch: littleWindowSwitch)
+        else { return false }
+        follow(outcome, to: url, from: browser)
+        return true
+    }
+
+    /// An Option-clicked link, which Chromium downloads: where its keys ask in a Peek or a Little Window
+    /// (WindowLinkClick, #1771). A page's own download stays one (LinkSplitClick.opensSplit(downloadOf:)).
+    func browser(_ browser: CraBrowser, opensSplitForDownloadURL url: String, clickModifiers: UInt, clickAge: TimeInterval) -> Bool {
+        guard LinkSplitClick.opensSplit(downloadOf: url, clickModifiers: clickModifiers, clickAge: clickAge),
+              let outcome = WindowLinkClick.outcome(of: url, clickModifiers: clickModifiers, clickAge: clickAge, in: linkPlace,
+                                                    littleWindowSwitch: littleWindowSwitch)
+        else { return false }
+        follow(outcome, to: url, from: browser)
+        return true
+    }
+
+    /// Where this window's links are, for WindowLinkClick.
+    private var linkPlace: WindowLinkClick.Place { isPeek ? .peek : .littleWindow }
+
+    /// Settings ▸ Links ▸ "⌥⌘-click opens a Little Window" takes a ⌥⌘-click here: not in an incognito window, as from its
+    /// tabs (BrowserManager).
+    var littleWindowSwitch: Bool { store.settings.littleWindowOnOptionCommandClick && !isIncognito }
+
+    /// Opens a link where its click's keys asked (WindowLinkClick, #1771), after the engine's call returns: the new
+    /// window makes a page of its own, a Little Window in its opener's container (#1751). The click is used up.
+    private func follow(_ outcome: WindowLinkClick.Outcome, to url: String, from browser: CraBrowser) {
+        PageLastClick.taken()
+        CraLog.note("little window link: \(outcome) (\(isPeek ? "peek" : "little window"))")
+        let space = state.targetSpaceID
+        DispatchQueue.main.async { [weak self, weak browser] in
+            guard let self, let browser else { return }
+            switch outcome {
+            case .loadsHere: browser.loadURL(url)
+            case .newWindow: self.app.openLink(url, in: .new, space: space, opener: browser)
+            case .splitWithTab: self.closeIntoSplit(url)
+            case .littleWindow: _ = self.app.openLittleWindow(url: url, opener: browser, space: space)
+            }
+        }
+    }
+
     func browser(_ browser: CraBrowser, opensPeekForURL url: String, shiftClick: Bool, newTab: Bool) -> Bool {
         if url.lowercased().hasPrefix("cra:") { return false }
+        let click = PageLastClick.last(in: browser.containerView)
+        if let outcome = WindowLinkClick.newTabOrWindow(url, shiftClick: shiftClick, newTab: newTab, clickModifiers: click.modifiers,
+                                                        clickAge: click.age, in: linkPlace, littleWindowSwitch: littleWindowSwitch) {
+            follow(outcome, to: url, from: browser)
+            return true
+        }
         if isPeek, PeekTrigger.leavesPeek(url, shiftClick: shiftClick, newTab: newTab) {
             openTabFromPeek(url, inBackground: false)
             return true
@@ -1307,8 +1408,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         !isPeek && !LittleWindowLinks.loadsInWindow(url, shiftClick: false, newTab: true, keepsOpener: true)
     }
 
-    /// Links that want a new tab open another little window (Arc does the same); a Peek's open
-    /// as tabs in its window's space.
+    /// Links that want a new tab (the page menu's) open another little window; one a WebKit page opens loads in it first
+    /// (WindowLinkClick.tabBehind and tabInFront, #1771). A Peek's open as tabs in its window's space.
     func browser(_ browser: CraBrowser, requestsNewTabWithURL url: String, inBackground background: Bool) {
         // cra:// is Cra's scripting scheme; a page must not drive it.
         if url.lowercased().hasPrefix("cra:") { return }
@@ -1340,7 +1441,9 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
 
     /// A popup that needs its opener (a sign-in window) stays a Little Window, over a Peek too:
-    /// closing the Peek for a tab would close the page waiting on it.
+    /// closing the Peek for a tab would close the page waiting on it. A link a Little Window's page opens behind it (a
+    /// ⌘-click, a middle click) loads in it, as in Arc 1.178 (WindowLinkClick.tabBehind, #1771); the page Chromium made
+    /// for it goes.
     func browser(_ browser: CraBrowser, popupHostForURL url: String, inBackground background: Bool) -> CraBrowser? {
         if url.lowercased().hasPrefix("cra:") { return nil }
         if isPeek, background || browser.isIncognito {
@@ -1462,4 +1565,20 @@ class LittleToolbarActionView: NSView {
         press()
         return true
     }
+}
+
+/// What only a WebKit page asks: a link it opens in a tab, behind it or in front (⇧⌘, ⌥⇧⌘), loads in a Little Window,
+/// as Chromium's does (WindowLinkClick.tabBehind and tabInFront, #1771); any other tab goes where it went
+/// (requestsNewTabWithURL).
+extension LittleWindowController: WebKitPageDelegate {
+    func webKitPage(_ browser: CraBrowser, opensLinkTabWithURL url: String, inBackground background: Bool) {
+        if let outcome = background ? WindowLinkClick.tabBehind(url, in: linkPlace) : WindowLinkClick.tabInFront(url, in: linkPlace) {
+            follow(outcome, to: url, from: browser)
+            return
+        }
+        self.browser(browser, requestsNewTabWithURL: url, inBackground: background)
+    }
+
+    /// The system Picture in Picture window's back-to-tab button: a Little Window has no tab to go back to.
+    func webKitPageReturnsFromPictureInPicture(_ browser: CraBrowser) {}
 }

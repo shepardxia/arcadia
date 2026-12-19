@@ -1,0 +1,4 @@
+#190   Packages/CraCore/Tests/CraCoreTests/DownloadLocationTests.swift::aMissingFolderFallsBackToDownloads  f5a843595618
+#190   Packages/CraCore/Tests/CraCoreTests/DownloadLocationTests.swift::eachProfileKeepsItsOwn  142a770155f9
+#190   Packages/CraCore/Tests/CraCoreTests/DownloadLocationTests.swift::goingBackToTheDefaultDropsTheEntry  2a568be992d3
+#190   Packages/CraCore/Tests/CraCoreTests/DownloadLocationTests.swift::profilesWithoutAChoiceAskWhereToSave  4566d2e9dd2e

@@ -23,6 +23,7 @@ extension LittleWindowController {
                                onClick: { [weak self] in self?.attemptPeekClose(.background) },
                                onScroll: { [weak self] in self?.peekScrolled($0) })
         self.dim = dim
+        (window as? LittleWindow)?.onCardChange = { [weak self] in self?.syncPeekShadow() }
         pw.addChildWindow(dim, ordered: .above)
         dim.orderFront(nil)
         // Arc's Peek of an easel (Library ▸ Easels, 8 Nov 2026): no toolbar, the canvas on #0B0B0B,
@@ -85,6 +86,13 @@ extension LittleWindowController {
                 self.landPeek(t)
             }
         }
+    }
+
+    /// The card's shadow where the card is while it shows, none while it doesn't (#2005): its pictures carry their own
+    /// as it opens, closes or follows a swipe, while the card itself waits unseen.
+    func syncPeekShadow() {
+        guard let window, let dim else { return }
+        dim.castShadow(of: window.alphaValue > 0 ? window.frame : nil)
     }
 
     func landPeek(_ t: PeekTransition) {
@@ -209,6 +217,8 @@ extension LittleWindowController {
         guard let window, let parent = peekParent, let pw = parent.window else { finish(); return }
         let neverShown = openingPeek && transition == nil
         closingPeek = true
+        // The card's picture takes over and fades, and the preview's panel above it would stay.
+        madeLinkPreview?.show("")
         closeCapture()
         let swiped: PeekTransition?
         if case .following(let t) = swipeLook {
@@ -243,16 +253,17 @@ extension LittleWindowController {
             case .noAnswer: "into the link where it was (no answer)"
             case .gone: "out to the area (the link is gone)"
             }
-            CraLog.note("peek closes \(how)\(swiped == nil ? "" : " from the swipe")")
             let t = swiped ?? PeekTransition(over: pw, card: card,
                                             cardImage: PeekTransition.picture(of: self.shell, page: page, in: self.shell.page),
                                             column: self.controls.map { pw.convertFromScreen($0.frame) } ?? .zero,
                                             columnImage: self.controls?.contentView.flatMap { PeekTransition.picture(of: $0) },
                                             source: card)
             self.transition = t
-            t.close(to: back) {
+            let runs = t.close(to: back) {
                 finish()
             }
+            // How long the motion runs: Arc's 0.16 s, or eased on from where a swipe left the card (#1757).
+            CraLog.note("peek closes \(how)\(swiped == nil ? "" : " from the swipe") in \(String(format: "%.2f", runs)) s")
             if swiped != nil {
                 // The card is already on screen. Start returning the page on the same beat.
                 parent.hidePeekVeil(for: self.peekID)
@@ -351,6 +362,8 @@ extension LittleWindowController {
         let request = UUID()
         swipeLook = .picturing(request)
         swipeCloseAnswer = nil
+        // The card's picture follows the fingers, and the preview's panel would stay where the card was.
+        madeLinkPreview?.show("")
         if let source = peekSource, source.fromLink {
             parent.peekSourceAgain(source) { [weak self] answer in
                 guard let self, !self.closingPeek else { return }
@@ -495,6 +508,7 @@ extension LittleWindowController {
         }
         if let window, let p = window.parent { p.removeChildWindow(window) }
         peekParent?.endPeekVeil(for: peekID)
+        if expandsIntoTab { peekParent?.popExpandedPage() }
         // On its way out however it goes: Expand, Add to Split, the page's window.close() end it here, in
         // windowWillClose, with its window still visible. Unmarked, it stayed the Peek in front, and the
         // sidebar's address field kept its page for every tab after (#706). The flag syncs the field.
@@ -523,6 +537,16 @@ extension LittleWindowController {
         guard windowShouldClose(window) else { return }
         window.close()
         parent.loadPeekPage(url, inTab: tabID)
+    }
+
+    /// A link ⌥- or ⌥⇧⌘-clicked in the Peek: the Peek closes, and the tab under it and the link open in Split View, the
+    /// link focused, as in Arc 1.178 (WindowLinkClick, #1771). A split at its pane limit says so and opens the link in a
+    /// tab behind instead (SplitPaneLimit.link), as an Option-click in it does.
+    func closeIntoSplit(_ url: String) {
+        guard let parent = peekParent,
+              let source = peekSourceTab.flatMap({ store.item($0) != nil ? $0 : nil }) ?? parent.selectedTabID else { return }
+        closeWindow()
+        parent.browserManagerOpenLinkInSplit(url, fromTab: source)
     }
 
     /// Add To Split: the peeked page becomes a tab and joins the tab under the Peek as a split

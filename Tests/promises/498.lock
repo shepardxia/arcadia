@@ -1,0 +1,8 @@
+#498   Packages/CraCore/Tests/CraCoreTests/SplitPaneOptionsTests.swift::aDropOnFourPanesOpensAFifthOnlyWithMorePanes  15edebcd7b2b
+#498   Packages/CraCore/Tests/CraCoreTests/SplitPaneOptionsTests.swift::aMiddleClickInASplitAddsAPaneWhenTurnedOn  1fd0016fc182
+#498   Packages/CraCore/Tests/CraCoreTests/SplitPaneOptionsTests.swift::aSplitHoldsArcsFourUnlessMorePanesIsOn  4fba38e14912
+#498   Packages/CraCore/Tests/CraCoreTests/SplitPaneOptionsTests.swift::offByDefault  b19a78f103c5
+#498   Packages/CraCore/Tests/CraCoreTests/SplitPaneOptionsTests.swift::openInSplitViewTakesUpToTheLimit  42b1dd93bc20
+#498   Tests/Scenarios/split-middle-click-pane.scenario  b1fa8933a848
+#498   Tests/StoreTests.swift::fullSplitTakesNoMorePanes  b9146a5ad62e
+#498   Tests/StoreTests.swift::largeSplitSurvivesReload  3684737afdad

@@ -18,9 +18,12 @@ public enum MobileSideInsets {
 
     /// A page's side scroll insets. Its view spans the window, so a side inset is room to slide the
     /// page sideways: in a portrait-shaped window (the closed Duo's status column) there is none.
-    /// Landscape keeps the notch's sides.
+    /// Landscape keeps the notch's sides. A window with the Duo's column (`MobileSideRail.column`, the open Duo too)
+    /// has none, whichever Duo Layout is picked: the rail lays the page out clear of the column (#1682), and with the
+    /// bottom bar the column over the page's side would let a light swipe slide it over by its width (#1734).
     public static func pageScroll(size: CGSize, safeLeft: CGFloat, safeRight: CGFloat) -> (left: CGFloat, right: CGFloat) {
-        size.width > size.height ? (safeLeft, safeRight) : (0, 0)
+        guard MobileSideRail.column(size: size, safeLeft: safeLeft, safeRight: safeRight) == nil else { return (0, 0) }
+        return size.width > size.height ? (safeLeft, safeRight) : (0, 0)
     }
 }
 
@@ -54,6 +57,13 @@ public enum MobileSearchSheet {
     public static func openFieldFrame(width: CGFloat, sideInsets: (left: CGFloat, right: CGFloat)) -> CGRect {
         CGRect(x: sideInsets.left + fieldSideInset, y: topInset,
                width: width - sideInsets.left - sideInsets.right - 2 * fieldSideInset, height: fieldHeight)
+    }
+
+    /// The suggestion rows under the field, `top` down: across the sheet, less its side insets, so on the closed Duo
+    /// they keep to the left of the status column as the field does (#1926; they ran under the clock and a live activity).
+    public static func listFrame(width: CGFloat, top: CGFloat, rows: Int, sideInsets: (left: CGFloat, right: CGFloat)) -> CGRect {
+        CGRect(x: sideInsets.left, y: top, width: max(0, width - sideInsets.left - sideInsets.right),
+               height: CGFloat(rows) * rowHeight)
     }
 
     /// The sheet's height above the keyboard: 302 pt, whatever is typed.

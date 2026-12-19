@@ -4,6 +4,29 @@ import AppKit
 enum FloatingSidebarTests {
     private static var checks = 0
 
+    /// A video on Safari's engine coming back from the system's Picture in Picture window (utility level) comes back
+    /// under the floating sidebar: its panels go above that window meanwhile, then back (#1844).
+    // promise: #1844
+    @MainActor
+    private static func liftsOverPictureInPicture(window: NSWindow, sidebar: FloatingSidebarController, panel: NSWindow) {
+        let panels = window.childWindows ?? []
+        let normal = panel.level
+        sidebar.craInFront = { true }
+        sidebar.liftOverPictureInPicture(true)
+        expect(panels.allSatisfy { $0.level.rawValue > PictureInPictureReturn.systemWindowLevel },
+               "the sidebar and its shadow go over the system's Picture in Picture window while the video comes back")
+        sidebar.liftOverPictureInPicture(true)
+        sidebar.liftOverPictureInPicture(false)
+        expect(panels.allSatisfy { $0.level == normal }, "and back to their level once it is home, however often asked")
+        sidebar.liftOverPictureInPicture(true)
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+        expect(panel.level == normal, "another app coming forward ends it at once")
+        sidebar.craInFront = { false }
+        sidebar.liftOverPictureInPicture(true)
+        expect(panel.level == normal, "with another app in front the sidebar never goes over its windows")
+        sidebar.craInFront = { true }
+    }
+
     @MainActor
     static func main() {
         geometry()
@@ -30,6 +53,12 @@ enum FloatingSidebarTests {
         fullScreenTitleBarBacking()
         scenarioPointerStandsForAnActiveUser()
         ReduceTransparency.shared.force(nil)
+        // CRA_FLAGS=sidebar=window (scripts/test-floating-sidebar.sh's second run): the sidebar drawn in the browser window.
+        if FloatingSidebarController.inWindow {
+            drawnInTheWindow()
+            print("Floating sidebar in the window: \(checks) checks passed")
+            return
+        }
         let window = ButtonWindow(contentRect: NSRect(x: -10000, y: -10000, width: 1400, height: 880),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -52,6 +81,8 @@ enum FloatingSidebarTests {
         buttonsOutliveTheirWindow()
         arcsReveal(window: window, sidebar: sidebar, panel: panel)
         clicksFocusTheWindow(panel: panel, window: window)
+        clicksFocusTheWindowFromSettings(panel: panel, window: window)
+        liftsOverPictureInPicture(window: window, sidebar: sidebar, panel: panel)
 
         sidebar.hide(animated: true)
         expect(!sidebar.isShown && shell.sidebarDetached, "animated hide remains in flight before completion")
@@ -208,6 +239,7 @@ enum FloatingSidebarTests {
         sidebar.keyWindow = { nil }
         sidebar.install()
         expect(!sidebar.isPolling, "an inactive app installs no pointer timer")
+        aSheetSendsTheSidebarAway(window: window, sidebar: sidebar)
         anExposedEdgeRevealsWithoutFocus(sidebar: sidebar)
         theDocksBarDoesNotCoverTheEdge(window: window, sidebar: sidebar)
         sidebar.keyWindow = { window }
@@ -239,37 +271,6 @@ enum FloatingSidebarTests {
         NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
         window.close()
         print("Floating sidebar: \(checks) checks passed")
-    }
-
-
-    /// GitHub #82: like Arc, only the key window's hidden sidebar comes out on hover, so a window
-    /// behind another can't reveal over it. The key window may be one of its own children (the
-    /// page, DevTools, the floating panel); with Cra inactive, none reveals.
-    // promise: #82
-    @MainActor
-    private static func onlyTheKeyWindowReveals(window: NSWindow, sidebar: FloatingSidebarController, panel: NSWindow) {
-        let page = NSWindow(contentRect: NSRect(x: -9990, y: -9990, width: 1380, height: 860),
-                            styleMask: [.borderless], backing: .buffered, defer: false)
-        page.isReleasedWhenClosed = false
-        window.addChildWindow(page, ordered: .above)
-        let front = NSWindow(contentRect: window.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        front.isReleasedWhenClosed = false
-        var key: NSWindow? = window
-        sidebar.keyWindow = { key }
-        expect(sidebar.isKey, "the key window reveals")
-        key = page
-        expect(sidebar.isKey, "its page being key counts as the window")
-        sidebar.show()
-        key = panel
-        expect(sidebar.isKey, "its floating panel being key counts as the window")
-        sidebar.hide(animated: false)
-        key = front
-        expect(!sidebar.isKey, "a window behind the key window does not reveal")
-        key = nil
-        expect(!sidebar.isKey, "no key window (Cra inactive) does not reveal")
-        window.removeChildWindow(page)
-        page.close()
-        front.close()
     }
 
     // promise: #1765
@@ -436,6 +437,56 @@ enum FloatingSidebarTests {
         expect(sidebar.isShown, "once the capture is done the edge brings it out again")
         sidebar.hide(animated: false)
         sidebar.capturing = { false }
+        sidebar.now = { ProcessInfo.processInfo.systemUptime }
+    }
+
+    // promise: #1841
+    /// The reporter's steps: the floating sidebar out, then ⌘Q. Arc's slides away under Quit's sheet, the scrim covers
+    /// the window, and the edge brings nothing out until the sheet is answered. A question asked from the sidebar itself
+    /// (Delete Live Folder) keeps it out under the dim, as #1519 locked.
+    @MainActor
+    private static func aSheetSendsTheSidebarAway(window: NSWindow, sidebar: FloatingSidebarController) {
+        final class Sheet: NSPanel, SidebarAskedSheet { var askedFromSidebar = false }
+        func spin() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
+        func makeSheet(fromSidebar: Bool) -> Sheet {
+            let sheet = Sheet(contentRect: NSRect(x: 0, y: 0, width: 260, height: 180), styleMask: [.titled], backing: .buffered, defer: false)
+            sheet.isReleasedWhenClosed = false
+            sheet.askedFromSidebar = fromSidebar
+            return sheet
+        }
+        var clock: TimeInterval = 2900
+        sidebar.now = { clock }
+        sidebar.keyWindow = { window }
+        let edge = CGPoint(x: 3, y: sidebar.shell.bounds.midY)
+        func sample(_ p: CGPoint, at t: TimeInterval) {
+            clock = t
+            sidebar.pointerSample(at: p)
+        }
+        sidebar.show()
+        drainAnimations()
+        let quit = makeSheet(fromSidebar: false)
+        window.beginSheet(quit)
+        spin()
+        drainAnimations()
+        expect(sidebar.sheetUp && !sidebar.isShown, "Quit's sheet sends the floating sidebar away")
+        sample(CGPoint(x: 400, y: edge.y), at: 2900)
+        for (i, y) in [edge.y, edge.y + 5, edge.y + 10, edge.y + 15].enumerated() { sample(CGPoint(x: edge.x, y: y), at: 2901 + Double(i) * 0.3) }
+        sidebar.edgeHovered()
+        expect(!sidebar.isShown && !sidebar.staged, "the edge brings nothing out while the sheet is up")
+        window.endSheet(quit)
+        spin()
+        expect(!sidebar.sheetUp, "answered")
+        sample(CGPoint(x: edge.x, y: edge.y + 20), at: 2903)
+        sample(CGPoint(x: edge.x, y: edge.y + 20), at: 2903.3)
+        expect(sidebar.isShown, "once the sheet is answered the edge brings it out again")
+        let delete = makeSheet(fromSidebar: true)
+        window.beginSheet(delete)
+        spin()
+        expect(sidebar.sheetUp && sidebar.isShown, "a question asked from the sidebar keeps it out under the dim (#1519)")
+        window.endSheet(delete)
+        spin()
+        sidebar.hide(animated: false)
+        sidebar.keyWindow = { nil }
         sidebar.now = { ProcessInfo.processInfo.systemUptime }
     }
 
@@ -1067,6 +1118,78 @@ enum FloatingSidebarTests {
         expect(sidebar.isShown && shadow?.parent === window, "the shadow comes back with the sidebar")
     }
 
+    /// A browser window whose lights the in-window sidebar moves into its row (CraWindow's floatingLightsShift).
+    private final class LightsWindow: NSWindow, FloatingLightsWindow {
+        var floatingLightsShift: CGSize?
+    }
+
+    /// With CRA_FLAGS=sidebar=window (#1927) the sidebar's panels are never ordered in: each one's content is a view above
+    /// the page in the browser window, following the panel's frame, so no window of the sidebar's can join a Space. The
+    /// window's own lights stand in for the panel's copies in its top row, except in full screen.
+    @MainActor
+    private static func drawnInTheWindow() {
+        let window = LightsWindow(contentRect: NSRect(x: -10000, y: -10000, width: 1400, height: 880),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let shell = ShellView(frame: NSRect(origin: .zero, size: window.frame.size))
+        let page = NSView(frame: shell.bounds)
+        shell.addSubview(page)
+        window.contentView = shell
+        let sidebar = FloatingSidebarController(shell: shell, window: window, palette: { SpacePalette() }, makeBackground: { NSView() })
+        sidebar.pressedMouseButtons = { 0 }
+        sidebar.sidebarHidden = { true }
+        var full = false
+        sidebar.windowFullScreen = { full }
+        sidebar.show()
+        drainAnimations()
+        expect(sidebar.isShown && shell.sidebarDetached, "show brings the sidebar out")
+        guard let panel = sidebar.panelWindow, let host = (panel as? FloatingSidebarPanelBase)?.inWindowHost else {
+            expect(false, "the sidebar's panel hands its content to a host in the window")
+            return
+        }
+        expect(panel.parent == nil && !panel.isVisible && (window.childWindows ?? []).isEmpty,
+               "its panels are never ordered in or made child windows, so they can't join a Space")
+        expect(sidebar.attachedPanels.isEmpty, "and none counts as on the window")
+        expect(host.superview === shell && shell.subviews.last === host, "the sidebar's host is in the window, above the page")
+        expect(shell.subviews.filter { $0 is FloatingSidebarInWindowHost }.count == 2, "with its shadow's under it")
+        expect(sidebar.contentRoot === host.subviews.first && shell.sidebarHost.window === window,
+               "the sidebar's content is drawn in the browser window")
+        expect(shell.sidebarHost.floatingSidebarPanel === panel && shell.sidebarHost.sheetWindow === panel,
+               "a view in it still knows its floating panel, so its sheets are asked from the sidebar (#1519)")
+        let expected = shell.convert(window.convertFromScreen(panel.frame), from: nil)
+        expect(abs(host.frame.minX - expected.minX) < 0.5 && abs(host.frame.width - expected.width) < 0.5
+               && abs(host.frame.height - expected.height) < 0.5, "the host lies where its panel's frame is")
+        panel.ignoresMouseEvents = true
+        expect(host.hitTest(NSPoint(x: host.frame.midX, y: host.frame.midY)) == nil,
+               "while its panel takes no clicks, a click over the sidebar's room reaches the page")
+        panel.ignoresMouseEvents = false
+        let row = host.convert(NSPoint(x: host.bounds.midX, y: host.bounds.midY), to: shell)
+        expect(host.hitTest(row).map { $0 !== host && $0 !== host.subviews.first } == true,
+               "while it takes them, a click on the sidebar goes to the sidebar's own view, not the host")
+
+        expect(window.floatingLightsShift != nil && sidebar.windowLightsStandIn,
+               "the window's own lights move into the sidebar's top row while it is out")
+        full = true
+        sidebar.windowFullScreenChanged()
+        expect(window.floatingLightsShift == nil && !sidebar.windowLightsStandIn,
+               "in full screen they go back to the system's place: the sidebar out there has no buttons (#1318)")
+        full = false
+        sidebar.windowFullScreenChanged()
+        expect(window.floatingLightsShift != nil && sidebar.windowLightsStandIn, "and into its row again once out of full screen")
+
+        sidebar.hide(animated: false)
+        drainAnimations()
+        expect(!sidebar.isShown && host.superview == nil && window.floatingLightsShift == nil,
+               "hidden, its host leaves the window and the lights go back to the window's corner")
+        expect(!sidebar.windowLightsStandIn, "and no readout takes them for the sidebar's")
+        sidebar.show()
+        drainAnimations()
+        expect(sidebar.isShown && host.superview === shell && !panel.isVisible, "out again, it is back in the window, never in its panel")
+        sidebar.hide(animated: false)
+        drainAnimations()
+        window.close()
+    }
+
     private final class ButtonWindow: NSWindow {
         var pressed: NSWindow.ButtonType?
         override func performClose(_ sender: Any?) { pressed = .closeButton }
@@ -1363,7 +1486,9 @@ enum FloatingSidebarTests {
     /// The view that slides inside the sidebar panel.
     @MainActor
     private static func shell_slider(_ panel: NSWindow) -> NSView? {
-        panel.contentView?.subviews.first
+        // With the sidebar drawn in the browser window (FloatingSidebarController.inWindow), its content is in the host.
+        let content = (panel as? FloatingSidebarPanelBase)?.inWindowHost?.subviews.first ?? panel.contentView
+        return content?.subviews.first
     }
 
     /// Lets the slide and spring play out: 0.6 s, then on a loaded machine (CI's runner, where Core Animation ran late and a
@@ -1490,6 +1615,41 @@ enum FloatingSidebarTests {
         press(.leftMouseUp, at: middle)
         expect(focused.count == 2, "a click once Cra is in use leaves the windows as they are (#1491)")
         expect((panel as? FloatingSidebarPanel)?.craWasActiveAtPress == true, "and remembers Cra was in use")
+    }
+
+    /// GitHub #1978: with Cra in use and Settings holding the keyboard, a click in the floating sidebar's empty space
+    /// brings its browser window back into use, as in Arc; the window stayed grey and the sidebar opaque. A click while
+    /// the browser window, its sidebar or a window hanging from them has the keyboard leaves it.
+    // promise: #1978
+    @MainActor
+    private static func clicksFocusTheWindowFromSettings(panel: NSWindow, window: NSWindow) {
+        var focused: [NSWindow] = []
+        let settings = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled], backing: .buffered, defer: true)
+        var key: NSWindow? = settings
+        let savedFocus = FloatingSidebarPanel.focusBrowserWindow, savedActive = FloatingSidebarPanel.craIsActive
+        let savedKey = FloatingSidebarPanel.keyWindow
+        FloatingSidebarPanel.focusBrowserWindow = { focused.append($0) }
+        FloatingSidebarPanel.craIsActive = { true }
+        FloatingSidebarPanel.keyWindow = { key }
+        defer {
+            FloatingSidebarPanel.focusBrowserWindow = savedFocus; FloatingSidebarPanel.craIsActive = savedActive
+            FloatingSidebarPanel.keyWindow = savedKey
+        }
+        func click() {
+            let middle = NSPoint(x: panel.frame.width / 2, y: panel.frame.height / 2)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                panel.sendEvent(NSEvent.mouseEvent(with: type, location: middle, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+                                                   context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+            }
+        }
+        click()
+        expect(focused.count == 1 && focused.first === window, "a click in the sidebar while Settings has the keyboard focuses its browser window (#1978)")
+        key = panel
+        click()
+        expect(focused.count == 1, "the sidebar itself having the keyboard counts as the window in use (#1978)")
+        key = window
+        click()
+        expect(focused.count == 1, "and so does the browser window (#1978)")
     }
 
     private static func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
@@ -1931,7 +2091,7 @@ extension FloatingSidebarTests {
     }
 }
 
-// Lightweight dependencies for compiling the production controller without CEF.
+// Lightweight dependencies for compiling the production controller without Chromium.
 // They provide layout/theme data only; lifecycle and animation code is not copied.
 /// cra.log, kept for the checks.
 enum CraLog {

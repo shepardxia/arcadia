@@ -136,6 +136,8 @@ struct ImportedSettings {
     var defaultLinkDestination: ImportedLinkDestination?
     /// Arc's domainToProfilePreferences, by site, so two reads of one file are equal.
     var siteProfiles: [ImportedSiteProfile] = []
+    /// Arc's switches it stored a value for (ArcHabitsImport, #1726), in that table's order.
+    var habits: [ArcHabitsImport.Value] = []
 
     var isEmpty: Bool {
         autoArchive == nil && stayOnTop == nil && sidebarVisibleInNewWindows == nil && sidebarVisible == nil && sidebarWidth == nil && showToolbar == nil && toolbarShowsFullURL == nil && sharedQuotesEnabled == nil && linkRoutes == nil && defaultLinkDestination == nil
@@ -158,6 +160,9 @@ struct ImportPlan {
     var skipped: [ImportSkip] = []
     /// Archived tabs the importer left out, listed when the archive comes over.
     var archiveSkipped: [ImportSkip] = []
+    /// Arc's ⌘T memory, what was picked for each text typed in its bar (#1726). No tile: like the typed addresses
+    /// (#809), it comes with the import, and the log says how many.
+    var commandBarPicks: [ImportedCommandBarPicks.Pick] = []
 
     var tabCount: Int {
         func count(_ items: [ImportedItem]) -> Int { items.reduce(0) { $0 + ($1.isContainer ? count($1.children) : 1) } }
@@ -265,6 +270,17 @@ enum ArcImporter {
         return preference(key) as? [String: String] ?? [:]
     }
 
+    /// The preferences Arc's switches are read from (ArcHabitsImport.arcKeys, #1726). Under CRA_ARC_DIR they are the
+    /// fixture's company.thebrowser.Browser.plist, like siteProfileFolders, so a test never reads this Mac's Arc.
+    static var habitPreferences: [String: Any] {
+        if ProcessInfo.processInfo.environment["CRA_ARC_DIR"] != nil {
+            let plist = NSDictionary(contentsOf: supportDir.appendingPathComponent("company.thebrowser.Browser.plist"))
+            return ArcHabitsImport.arcKeys.reduce(into: [:]) { out, key in out[key] = plist?[key] }
+        }
+        let defaults = UserDefaults(suiteName: "company.thebrowser.Browser")
+        return ArcHabitsImport.arcKeys.reduce(into: [:]) { out, key in out[key] = defaults?.object(forKey: key) }
+    }
+
     /// The editor's pad for a space imported from Arc (#1330): the dots Arc's own editor shows, from its file; nil for
     /// a theme with its own pad, or when Arc isn't here or none of its spaces has these colours. Read when Edit Theme
     /// Color… opens, so a launch never reads Arc's file for it.
@@ -328,11 +344,14 @@ enum ArcImporter {
     /// The plan from a StorableSidebar.json's contents and a StorableArchiveItems.json's (favicons
     /// and profiles still come from `supportDir`).
     static func plan(sidebar data: Data,
-                     archive: Data? = try? Data(contentsOf: supportDir.appendingPathComponent("StorableArchiveItems.json"))) throws -> ImportPlan {
+                     archive: Data? = try? Data(contentsOf: supportDir.appendingPathComponent("StorableArchiveItems.json")),
+                     ranking: Data? = try? Data(contentsOf: supportDir.appendingPathComponent("StorableCommandBarAdditionalRanking.json"))) throws -> ImportPlan {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let sidebar = root["sidebar"] as? [String: Any],
               let containers = sidebar["containers"] as? [[String: Any]] else { throw ImportError.unreadable("Arc's sidebar") }
         var plan = ImportPlan(source: "Arc")
+        // ⌘T's picks (#1726), whatever the sidebar holds; a file that is missing or damaged brings none.
+        plan.commandBarPicks = ranking.map(ImportedCommandBarPicks.picks(fromArcRanking:)) ?? []
         // A file can hold an older spaces container ahead of the real one, one untitled space with an
         // empty Today (#749): take the one holding the most items, the first of equals.
         guard let main = containers.filter({ $0["spaces"] != nil })
@@ -491,11 +510,12 @@ enum ArcImporter {
                                                          faviconPath: (si["id"] as? String).flatMap { faviconFile(forItemID: $0, in: "ArchiveItemsFaviconCache") }))
             }
             plan.archive.sort { $0.archivedAt > $1.archivedAt }
-            if plan.archive.count > 1500 {
-                plan.archiveSkipped += plan.archive[1500...].map {
-                    ImportSkip(title: $0.customTitle ?? $0.pageTitle, url: $0.url, reason: .olderArchive(limit: 1500), kind: .archive)
+            // As many as Cra's archive keeps (#614), as the Crest import takes; the older ones are listed as left out.
+            if plan.archive.count > ArchiveLimit.kept {
+                plan.archiveSkipped += plan.archive[ArchiveLimit.kept...].map {
+                    ImportSkip(title: $0.customTitle ?? $0.pageTitle, url: $0.url, reason: .olderArchive(limit: ArchiveLimit.kept), kind: .archive)
                 }
-                plan.archive.removeLast(plan.archive.count - 1500)
+                plan.archive.removeLast(plan.archive.count - ArchiveLimit.kept)
             }
         }
 
@@ -536,6 +556,7 @@ enum ArcImporter {
         plan.settings.toolbarShowsFullURL = showsFullURL
         plan.settings.sharedQuotesEnabled = preference("shareQuoteLinkEnabledPreference") as? Bool
         plan.settings.siteProfiles = siteProfileFolders.sorted { $0.key < $1.key }.map { ImportedSiteProfile(site: $0.key, folder: $0.value) }
+        plan.settings.habits = ArcHabitsImport.values(in: habitPreferences)
         if let ldata = try? Data(contentsOf: supportDir.appendingPathComponent("StorableLinkRouting.json")),
            let lroot = try? JSONSerialization.jsonObject(with: ldata) as? [String: Any] {
             plan.settings.defaultLinkDestination = linkDestination(lroot["defaultDestination"], spaceTitles: spaceTitleByID)
@@ -757,6 +778,15 @@ enum DiaImporter {
 // MARK: - Applying
 
 extension SidebarStore {
+    private struct LegacyEvent: Hashable {
+        var url: String
+        var second: Double
+        init(_ url: String, _ date: Date) {
+            self.url = url
+            self.second = date.timeIntervalSinceReferenceDate.rounded(.down)
+        }
+    }
+
     struct ImportResult {
         var spaces = 0; var tabs = 0; var folders = 0; var archived = 0; var spaceIDs: [UUID] = []
         var preferredSpaceID: UUID?
@@ -766,6 +796,8 @@ extension SidebarStore {
         var historySources: [ImportHistorySource] = []
         /// How much of the plan is in Cra, and what was left out, a tile each.
         var report = ImportReports(tabs: 0, favorites: [], archive: 0, skipped: [])
+        /// How many of Cra's switches took Arc's value (#1726); none when they already had it.
+        var habits = 0
     }
 
     /// Add a plan to the sidebar. Like Dia, every imported space is a new one (importing
@@ -1050,14 +1082,6 @@ extension SidebarStore {
             var merged = archive
             var arcIDs: [String: Int] = [:]
             // Older imports only retained URL and timestamp. Disk persistence rounds to seconds.
-            struct LegacyEvent: Hashable {
-                var url: String
-                var second: Double
-                init(_ url: String, _ date: Date) {
-                    self.url = url
-                    self.second = date.timeIntervalSinceReferenceDate.rounded(.down)
-                }
-            }
             var legacyEvents: [LegacyEvent: [Int]] = [:]
             for (index, entry) in archive.enumerated() {
                 if let id = entry.importedArcItemID {
@@ -1122,6 +1146,13 @@ extension SidebarStore {
             }
             if let t = plan.settings.showToolbar { settings.showToolbar = t }
             if let f = plan.settings.toolbarShowsFullURL { settings.toolbarShowsFullURL = f }
+            // Arc's switches (#1726), on a copy: setting `settings` saves it and runs its hooks, so only when one changed.
+            var switches = settings
+            result.habits = ArcHabitsImport.apply(plan.settings.habits, to: &switches)
+            if result.habits > 0 {
+                settings = switches
+                CraLog.note("import: \(result.habits) of Arc's switches")
+            }
             if let enabled = plan.settings.sharedQuotesEnabled { settings.sharedQuotesEnabled = enabled }
             func routeSpace(_ source: ImportedRouteSpace) -> UUID? {
                 if let id = importedIDs[source.id] { return id }
@@ -1160,32 +1191,98 @@ extension SidebarStore {
             prefs.siteProfiles.adopt(Dictionary(plan.settings.siteProfiles.compactMap { pick in profile(folder: pick.folder).map { (pick.site, $0) } },
                                                 uniquingKeysWith: { a, _ in a }))
         }
+        // Arc's ⌘T memory (#1726) joins what Cra's bar learned; importing again adds nothing.
+        let picks = adoptCommandBarPicks(plan.commandBarPicks)
+        if picks > 0 { CraLog.note("import: \(picks) command bar picks") }
         touchAfterImport()
         return result
     }
 
     /// After an import (#809): what was typed in the source browser's profiles (Chromium History's typed
     /// counts, Firefox's and Zen's typed visits, #1341) goes into history.json on the Cra profiles their
-    /// spaces landed on, so ⌘T completes a site's name as it did there. The Histories are read off the main thread; `done` hears how many entries changed.
+    /// spaces landed on, so ⌘T completes a site's name as it did there; the pages visited there last go with them,
+    /// without a typed count, so ⌘T's history rows know them as the other browser's did (ImportedVisitHistory, #1761).
+    /// The Histories are read off the main thread; `done` hears how many entries changed.
     func importTypedHistory(userData: URL, sources: [ImportHistorySource], kind: ImportSource.Kind = .chromium,
                             done: (@MainActor (Int) -> Void)? = nil) {
         // A folder name read from the other browser's files is only ever one folder under `userData`.
         let sources = sources.filter { !$0.folder.isEmpty && !$0.folder.contains("/") && $0.folder != "." && $0.folder != ".." }
         guard !sources.isEmpty else { done?(0); return }
+        Self.wholeHistory.copying += 1
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let rows = sources.map { (source: $0, rows: kind.typedHistory(dataDir: userData, folder: $0.folder)) }
+            let rows = sources.map { (source: $0, rows: kind.history(dataDir: userData, folder: $0.folder)) }
+            defer {
+                // Then the whole history, for the profiles' Chromium history (#1726): after `done`, so nothing about the
+                // import waits for it, a file per source profile that the engine takes in on its history thread.
+                defer { DispatchQueue.main.async { Self.wholeHistory.copying -= 1 } }
+                let folder = AppPaths.file(WholeHistoryImport.folder)
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                var copied = 0
+                for source in sources {
+                    let job = WholeHistoryImport.Job(profile: source.profile)
+                    if kind.copyWholeHistory(dataDir: userData, folder: source.folder, to: folder.appendingPathComponent(job.fileName)) { copied += 1 }
+                }
+                if copied > 0 { DispatchQueue.main.async { [weak self] in self?.takeWholeHistory() } }
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                var changed = 0
+                var changed = 0, visited = 0
                 for (source, rows) in rows {
-                    let entries = ImportedTypedHistory.merging(rows, into: self.history, profile: source.profile)
+                    let entries = ImportedTypedHistory.merging(rows.typed, into: self.history, profile: source.profile)
                     self.adoptHistory(entries)
                     changed += entries.count
+                    // After the typed ones, so a page both typed and visited keeps its typed count.
+                    let pages = ImportedVisitHistory.merging(rows.visited, into: self.history, profile: source.profile)
+                    self.adoptHistory(pages)
+                    visited += pages.count
                 }
                 if changed > 0 { CraLog.note("import: \(changed) typed addresses into history") }
+                if visited > 0 { CraLog.note("import: \(visited) visited pages into history") }
+                changed += visited
                 done?(changed)
             }
         }
+    }
+
+    /// Hands the next whole-history file of the data folder to the engine (WholeHistoryImport, #1726), and the one after
+    /// once it's in, one at a time; a file stays until the engine has every row, so one left by a quit goes in at the
+    /// next launch (`atLaunch` also clears copies a quit cut short before it). Files for a profile that's gone are removed.
+    func takeWholeHistory(atLaunch: Bool = false) {
+        let handoff = Self.wholeHistory
+        guard !handoff.taking, let engine = handoff.engine else { return }
+        let fm = FileManager.default
+        let folder = AppPaths.file(WholeHistoryImport.folder)
+        let names = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
+        // An import begun at once (the first launch's) may still be writing its copy: a half-written one is a quit's only
+        // while nothing is copying.
+        if atLaunch && handoff.copying == 0 {
+            for name in names where name.hasSuffix(".part") { try? fm.removeItem(at: folder.appendingPathComponent(name)) }
+        }
+        let jobs = WholeHistoryImport.jobs(fileNames: names, knownProfiles: Set(profiles.map(\.id)))
+        for name in jobs.drop { try? fm.removeItem(at: folder.appendingPathComponent(name)) }
+        guard let job = jobs.run.first else { return }
+        handoff.taking = true
+        let file = folder.appendingPathComponent(job.fileName)
+        engine(file, WholeHistoryImport.engineQuery, profilePath(profile: job.profile)) { [weak self] added in
+            guard let self else { return }
+            handoff.taking = false
+            guard WholeHistoryImport.finished(engineAnswer: added) else {
+                CraLog.note("import: the whole history goes into the profile's Chromium history at the next launch")
+                return
+            }
+            try? fm.removeItem(at: file)
+            CraLog.note(added >= 0 ? "import: \(added) pages into the profile's Chromium history" : "import: a whole history the engine couldn't read")
+            self.takeWholeHistory()
+        }
+    }
+
+    /// What hands whole-history files to the engine, held here and not in the store's @Observable body.
+    static let wholeHistory = WholeHistoryHandoff()
+
+    /// The Cra profile a source profile becomes: one already there of the same name is reused, so
+    /// importing again (or rebuilding from Arc) doesn't add "Work" twice.
+    private func importedProfile(named name: String) -> BrowserProfile {
+        profiles.first { $0.name == name } ?? createProfile(name: name)
     }
 
     // MARK: Rebuild from Arc (GitHub #131)
@@ -1209,4 +1306,16 @@ extension SidebarStore {
         }
         return map
     }
+}
+
+/// The engine's side of WholeHistoryImport (#1726), for SidebarStore.takeWholeHistory.
+@MainActor
+final class WholeHistoryHandoff {
+    /// Imports a whole-history file into a profile's Chromium history (CraEngineRuntime.importHistory): the file, the
+    /// query to read it with, the profile's path, and what the engine answers. Set by the app; the store tests stand in.
+    var engine: ((_ file: URL, _ query: String, _ profilePath: String?, _ done: @escaping @MainActor (Int) -> Void) -> Void)?
+    /// A file is with the engine.
+    var taking = false
+    /// Imports still writing their copies.
+    var copying = 0
 }

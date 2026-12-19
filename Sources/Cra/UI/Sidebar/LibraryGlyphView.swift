@@ -11,7 +11,24 @@ final class LibraryGlyphView: NSView {
     /// The frame drawn last, and how many were drawn since the last hover change, for cra://debug.
     private(set) var drawn = LibraryGlyph.Frame(pose: LibraryGlyph.rest)
     private(set) var framesSinceChange = 0
-    var colors = SidebarColors() { didSet { if colors != oldValue { needsDisplay = true } } }
+    var dark = false { didSet { if dark != oldValue { needsDisplay = true } } }
+    /// Held, the ink turns nearly opaque, as Arc's does (#1750).
+    private(set) var pressed = false
+
+    func setPressed(_ on: Bool, animated: Bool) {
+        guard on != pressed else { return }
+        pressed = on
+        if animated, !ReduceMotion.isOn, let l = layer {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = SidebarButtonPress.duration
+            l.add(fade, forKey: "pressInk")
+        }
+        needsDisplay = true
+    }
+
+    /// The ink's opacity: Arc's resting tone, or nearly opaque while held (SidebarButtonPress).
+    var inkOpacity: CGFloat { SidebarButtonPress.glyphOpacity(resting: dark ? 0.55 : 0.26, pressed: pressed) }
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -59,20 +76,19 @@ final class LibraryGlyphView: NSView {
         let f = motion.frame(at: link?.targetTimestamp ?? CACurrentMediaTime())
         if f != drawn || framesSinceChange == 0 { framesSinceChange += 1 }
         drawn = f
-        let ink = colors.dockGlyph
+        let ink = (dark ? NSColor.white : NSColor.black).withAlphaComponent(inkOpacity)
         ctx.saveGState()
         ctx.translateBy(x: bounds.midX, y: bounds.midY)
         // One layer at the ink's alpha, so where the shapes meet is no darker than elsewhere.
         ctx.setAlpha(ink.alphaComponent)
         ctx.beginTransparencyLayer(auxiliaryInfo: nil)
         let solid = ink.withAlphaComponent(1).cgColor
-        ctx.setFillColor(colors.lightBlankDock ? ink.withAlphaComponent(0.90).cgColor : solid)
+        ctx.setFillColor(solid)
         ctx.addPath(LibraryGlyph.boxPath())
         ctx.fillPath(using: .evenOdd)
         ctx.saveGState()
         ctx.clip(to: CGRect(x: -bounds.width, y: -bounds.height, width: 2 * bounds.width,
                             height: bounds.height + LibraryGlyph.clipBottom))
-        ctx.setFillColor(solid)
         let star = LibraryGlyph.starPath(center: f.pose.star, angle: f.pose.starAngle)
         ctx.addPath(star)
         ctx.fillPath()
@@ -86,7 +102,6 @@ final class LibraryGlyphView: NSView {
         ctx.fillPath()
         ctx.restoreGState()
         if f.dotVisible {
-            ctx.setFillColor(solid)
             let r = LibraryGlyph.dotRadius
             ctx.fillEllipse(in: CGRect(x: f.pose.dot.x - r, y: f.pose.dot.y - r, width: 2 * r, height: 2 * r))
         }

@@ -2,8 +2,8 @@ import Foundation
 
 /// extension-profiles.json: the Chromium profile folders ("Default", "Profile <id>") each folder in
 /// Extensions/ loads in, by folder name. Chromium loads those folders with --load-extension, which
-/// installs them in every profile; Cra's CEF build skips a profile the list leaves out
-/// (--cra-load-extension-profiles), so such an extension is not installed there at all. A folder
+/// installs them in every profile; Cra's engine skips a profile the list leaves out
+/// (--cra-load-extension-profiles, patches/extension-profiles.patch), so such an extension is not installed there at all. A folder
 /// with no list loads in every profile, as every one did before GitHub #131. The import fills it
 /// from the browser profiles that had the extension, as Arc keeps extensions per profile.
 public struct ExtensionProfiles: Codable, Equatable, Sendable {
@@ -30,8 +30,10 @@ public struct ExtensionProfiles: Codable, Equatable, Sendable {
 
     /// --cra-load-extension-profiles for the --load-extension `folders` in that order: each one's
     /// profiles joined by "|", "*" for every profile. nil when every folder loads everywhere.
-    public func commandLineValue(forFolders names: [String]) -> String? {
-        let values = names.map { name in folders[name].map { $0.sorted().joined(separator: "|") } ?? "*" }
+    /// `containers`: tab containers' folders, which load a folder any profile loads (a container is one folder for every
+    /// space, whatever its profile).
+    public func commandLineValue(forFolders names: [String], containers: [String] = []) -> String? {
+        let values = names.map { name in folders[name].map { list in Array(Set(list.isEmpty ? [] : list + containers)).sorted().joined(separator: "|") } ?? "*" }
         return values.allSatisfy { $0 == "*" } ? nil : values.joined(separator: ",")
     }
 

@@ -23,12 +23,22 @@ final class ExtensionStore {
 
     /// Extension IDs asked of the store in a profile this session ("<profile>/<id>"), each once.
     @ObservationIgnored private var webStoreAsked: Set<String> = []
+    /// Profiles already checked by `installFromWebStore` since the last extension reload.
+    @ObservationIgnored private var webStoreCheckedProfiles: Set<String> = []
+    /// Shares state already reconciled per profile since the last shares/reload change.
+    @ObservationIgnored private var reconciledSharedProfiles: [String: SharedExtensions] = [:]
 
     /// The Web Store extensions shared with every profile (shared-extensions.json).
     private(set) var shares = ExtensionStore.loadShared()
 
     /// Shared extensions asked of the store in a profile this session ("<profile>/<id>"), each once.
-    @ObservationIgnored private var sharedAsked: Set<String> = []
+    @ObservationIgnored var sharedAsked: Set<String> = []
+
+    /// What Cra installed in each tab container's folder because its profile has it (container-extensions.json).
+    @ObservationIgnored var containerRecord = ExtensionStore.loadContainerRecord()
+
+    /// Set while a container folder is brought in line, so the settings change it makes doesn't start another.
+    @ObservationIgnored var reconcilingContainers = false
 
     private(set) var entries: [Entry] = []
 
@@ -85,9 +95,33 @@ extension ExtensionStore {
         /// The action's manifest icon at 16 pt, with the files for 1x and 2x screens: its
         /// default_icon, else the extension's icons, as Chrome's toolbar picks it.
         var icon: NSImage?
+        final class LazyLogo: Hashable {
+            let icons: [String: String]
+            let folder: URL
+            private var decoded = false
+            private var cached: NSImage?
+
+            init(icons: [String: String], folder: URL) {
+                self.icons = icons
+                self.folder = folder
+            }
+
+            func load() -> NSImage? {
+                if !decoded {
+                    decoded = true
+                    cached = icons.isEmpty ? nil : ExtensionImporter.icon(icons, folder: folder, points: ExtensionIcons.settingsPoints)
+                }
+                return cached
+            }
+
+            static func == (lhs: LazyLogo, rhs: LazyLogo) -> Bool { lhs.icons == rhs.icons && lhs.folder == rhs.folder }
+            func hash(into hasher: inout Hasher) { hasher.combine(icons); hasher.combine(folder) }
+        }
+
         /// The logo Settings ▸ Extensions shows before the name: the manifest's icons at 32 pt, as chrome://extensions
-        /// shows them, else the action's.
-        var logo: NSImage?
+        /// shows them, else the action's. Decoded lazily on first read so cold launch avoids 32 pt PNG decoding.
+        fileprivate let logoCache: LazyLogo
+        var logo: NSImage? { logoCache.load() }
         /// action / browser_action / page_action default_popup, relative to the folder.
         var popupPath: String?
         /// options_ui.page or options_page, relative to the folder.
@@ -136,7 +170,7 @@ extension ExtensionStore {
         // there again, or --load-extension would put the copy back over the store's install.
         let profiles = chromiumProfiles()
         if profileIsFree {
-            let settings = { (profile: String) in
+            let settings = ExtensionImporter.memoizedSettingsLookup { profile in
                 ExtensionImporter.settings(inProfile: AppPaths.chromiumCache.appendingPathComponent(profile, isDirectory: true))
             }
             dropWebStoreCopies(profiles: profiles, settings: settings)
@@ -145,7 +179,7 @@ extension ExtensionStore {
         let names = ((try? fm.contentsOfDirectory(atPath: directory.path)) ?? []).sorted()
             .filter { fm.fileExists(atPath: directory.appendingPathComponent($0).appendingPathComponent("manifest.json").path) }
         return (names.map { loadFolder(directory.appendingPathComponent($0, isDirectory: true)).path },
-                loadProfiles().commandLineValue(forFolders: names))
+                loadProfiles().commandLineValue(forFolders: names, containers: containerFoldersForLoadList()))
     }
 
     /// The folder Chromium loads for Extensions/<name>: an extension an app ships is a link to its folder in the app
@@ -396,10 +430,14 @@ extension ExtensionStore {
     /// are installed from the store there (Cra.installFromWebStore, the store's own install).
     /// The store's version may not ask for more permissions than the copy the person picked.
     func installFromWebStore(using browser: CraBrowser, profile: String) {
+        guard !webStoreCheckedProfiles.contains(profile) else { return }
+        webStoreCheckedProfiles.insert(profile)
+        let copies = Self.webStoreCopies()
+        guard !copies.isEmpty else { return }
         let scopes = Self.loadProfiles()
         let refused = Self.loadRefusals()
         let live = Self.extensionSettings(inProfile: profile)
-        for copy in Self.webStoreCopies() where !webStoreAsked.contains("\(profile)/\(copy.folder)") {
+        for copy in copies where !webStoreAsked.contains("\(profile)/\(copy.folder)") {
             if refused.isRefused(folder: copy.folder, inProfile: profile), scopes.loads(folder: copy.folder, inProfile: profile),
                !WebStoreInstalls.isStoreInstall(settings: live[copy.folder] as? [String: Any]) {
                 webStoreAsked.insert("\(profile)/\(copy.folder)")
@@ -444,7 +482,7 @@ extension ExtensionStore {
         folder == "Default" ? nil : AppPaths.chromiumCache.appendingPathComponent(folder, isDirectory: true).path
     }
 
-    /// Whether this engine can keep a shared extension installed (Chrome's management policy). CEF and engines from
+    /// Whether this engine can keep a shared extension installed (Chrome's management policy). Engines from
     /// before discussion #595 can't: Settings offers no sharing there.
     static var canShare: Bool { CraEngineRuntime.responds(to: #selector(CraEngineRuntime.setManagedExtensionIDs(_:))) }
 
@@ -456,6 +494,7 @@ extension ExtensionStore {
     private func saveShared(_ next: SharedExtensions) {
         guard next != shares else { return }
         shares = next
+        reconciledSharedProfiles.removeAll()
         do {
             if next.isEmpty {
                 if FileManager.default.fileExists(atPath: Self.sharedFile.path) { try FileManager.default.removeItem(at: Self.sharedFile) }
@@ -467,12 +506,16 @@ extension ExtensionStore {
     }
 
     /// Chrome keeps each profile's shared extensions installed, and chrome://extensions says Cra manages them.
+    /// A tab container's folder keeps the profiles' Web Store extensions too, and they use a profile's data there
+    /// (ContainerExtensions).
     func pushManagedExtensions() {
         guard Self.canShare else { return }
-        CraEngineRuntime.setManagedExtensionIDs(shares.managedIDs(allProfiles: Self.profileFolders))
+        let folders = Self.profileFolders
+        CraEngineRuntime.setManagedExtensionIDs(ContainerExtensions.managedIDs(base: shares.managedIDs(allProfiles: folders),
+                                                                            wanted: containerWanted.has, folders: folders))
         // Shares that use one profile's data (discussion #595's follow-up): the engine routes their chrome.storage.
         if Self.canShareData {
-            CraEngineRuntime.setSharedExtensionStorage(shares.storageHomes(allProfiles: Self.profileFolders)
+            CraEngineRuntime.setSharedExtensionStorage(containerStorageHomes(folders: folders)
                 .mapValues { ["home": $0.home, "profiles": $0.profiles] as [String: Any] })
         }
     }
@@ -484,7 +527,7 @@ extension ExtensionStore {
     }
 
     /// The extensions a profile's extensions.settings holds, of any install location.
-    nonisolated private static func installedIDs(_ settings: [String: Any]) -> Set<String> {
+    nonisolated static func installedIDs(_ settings: [String: Any]) -> Set<String> {
         Set(settings.compactMap { id, value in (value as? [String: Any])?["location"] != nil ? id : nil })
     }
 
@@ -499,7 +542,9 @@ extension ExtensionStore {
     /// A loaded profile gets the shared extensions it lacks, from the store, and loses the ones taken out of it.
     /// `browser`, a page in that profile, installs them on an engine from before discussion #595.
     func reconcileShared(profile: String, using browser: CraBrowser? = nil) {
-        guard !shares.isEmpty, let live = Self.liveExtensionSettings(inProfile: profile) else { return }
+        guard !shares.isEmpty, reconciledSharedProfiles[profile] != shares,
+              let live = Self.liveExtensionSettings(inProfile: profile) else { return }
+        reconciledSharedProfiles[profile] = shares
         // A profile made since the last push: Chrome keeps its shared extensions too.
         pushManagedExtensions()
         let installed = Self.installedIDs(live)
@@ -525,7 +570,7 @@ extension ExtensionStore {
     }
 
     @discardableResult
-    private func uninstallShared(_ id: String, profile: String, using browser: CraBrowser?) -> Bool {
+    func uninstallShared(_ id: String, profile: String, using browser: CraBrowser?) -> Bool {
         // The policy has let go of it there already (saveShared): Chrome would refuse otherwise.
         pushManagedExtensions()
         var removed = false
@@ -538,7 +583,7 @@ extension ExtensionStore {
         return removed
     }
 
-    private func installShared(_ id: String, profile: String, using browser: CraBrowser?) {
+    func installShared(_ id: String, profile: String, using browser: CraBrowser?) {
         // The manifest of an install another profile has: the store's version may not ask for more than it.
         guard let folder = entries.first(where: { $0.extensionID == id })?.url,
               let data = try? Data(contentsOf: folder.appendingPathComponent("manifest.json")),
@@ -706,6 +751,8 @@ extension ExtensionStore {
     }
 
     func reload() {
+        webStoreCheckedProfiles.removeAll()
+        reconciledSharedProfiles.removeAll()
         let fm = FileManager.default
         try? fm.createDirectory(at: ExtensionStore.directory, withIntermediateDirectories: true)
         let root = AppPaths.chromiumCache
@@ -787,6 +834,8 @@ extension ExtensionStore {
         pinned.removeAll { id in !entries.contains { $0.extensionID == id } }
         noteProxyControllers(settings: settings)
         settleShared(live: live)
+        // A change in a profile's extensions reaches the containers' folders that are open.
+        reconcileLoadedContainers()
         for (profile, settings) in live { applyImportedIncognitoAccess(in: profile, settings: settings) }
     }
 
@@ -897,7 +946,7 @@ extension ExtensionStore {
 
     /// A loaded profile's extensions.settings from Chromium's memory; nil before it loads or
     /// once it has shut down.
-    private static func liveExtensionSettings(inProfile name: String) -> [String: Any]? {
+    static func liveExtensionSettings(inProfile name: String) -> [String: Any]? {
         let dir = AppPaths.chromiumCache.appendingPathComponent(name, isDirectory: true)
         guard let json = CraEngineRuntime.extensionSettings(forProfile: name == "Default" ? nil : dir.path) else { return nil }
         return try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
@@ -926,12 +975,13 @@ extension ExtensionStore {
         let options = (m["options_ui"] as? [String: Any])?["page"] as? String ?? m["options_page"] as? String
         // A path or {size: path} (React DevTools' grey "disabled" icon until a page uses React).
         let actionIcons = ExtensionImporter.actionIcons(manifest: m)
+        let logoIcons = ExtensionIcons.logo(manifest: m["icons"] as? [String: String], action: actionIcons)
         let description = ExtensionImporter.localizedDescription(manifest: m, folder: dir)
         return Entry(id: id, name: title.isEmpty ? id : title, version: str("version"), description: description, url: dir,
                      extensionID: extensionID ?? chromiumID(key: m["key"] as? String, folder: dir),
                      icon: actionIcons.flatMap { ExtensionImporter.icon($0, folder: dir, points: 16) }
                         ?? ExtensionImporter.icon(manifest: m, folder: dir, points: 16),
-                     logo: ExtensionImporter.logo(manifest: m, folder: dir),
+                     logoCache: Entry.LazyLogo(icons: logoIcons, folder: dir),
                      popupPath: (action?["default_popup"] as? String).flatMap { $0.isEmpty ? nil : $0 }, optionsPath: options)
     }
 

@@ -39,8 +39,10 @@ final class ExtensionPopupWindow: NSWindow {
     private static var closingClick: TimeInterval?
 
     private weak var bubble: NSWindow?
-    /// The top-right point (screen) the popup hangs from: right edge of its button, under the bar.
+    /// The point (screen) the popup hangs from: its top right under its button, or its top left at the window's corner
+    /// when no button opened it (`edge`, ExtensionPopupCorner, #1703).
     private var anchor = NSPoint.zero
+    private var edge = ExtensionPopupCorner.Edge.topRight
     /// The extension whose popup this is, when Cra knows it (#1654).
     private var extensionID: String?
     /// The profile its action ran in, when Cra ran it: a shared extension has a popup per profile (#1430).
@@ -121,13 +123,15 @@ final class ExtensionPopupWindow: NSWindow {
         }
     }
 
-    /// Wraps Chrome's popup `bubble`; `anchor` is the top-right point (screen) it hangs from
-    /// (its right edge stays there as Chrome resizes the page), moved by the user's last drag.
-    static func present(_ bubble: NSWindow, anchor: NSPoint, extensionID: String? = nil, profile: String? = nil) {
+    /// Wraps Chrome's popup `bubble`; `anchor` is the point (screen) it hangs from, its top right (`edge`; that edge stays
+    /// there as Chrome resizes the page) or its top left at the window's corner, moved by the user's last drag.
+    static func present(_ bubble: NSWindow, anchor: NSPoint, edge: ExtensionPopupCorner.Edge = .topRight, extensionID: String? = nil,
+                        profile: String? = nil) {
         current?.dismiss(closingBubble: false)
         let w = ExtensionPopupWindow(style: style())
         w.bubble = bubble
         w.anchor = anchor
+        w.edge = edge
         w.extensionID = extensionID
         w.profile = profile
         let defaults = UserDefaults.standard
@@ -330,14 +334,15 @@ final class ExtensionPopupWindow: NSWindow {
         // macOS 26 (32 pt). With 28 Chrome's window, which takes clicks in its transparent
         // margin too, covered the bottom of the close button.
         let titleHeight = max(Self.titleBarHeight, frame.height - contentLayoutRect.maxY)
-        // Where the page is in Chrome's bubble, measured (the engine's margin isn't CEF's 7 pt all round),
+        // Where the page is in Chrome's bubble, measured (the engine's margin isn't 7 pt all round, as CEF's was),
         // and the frame around it: the page 1 pt inside the frame's sides and bottom, so the window's
         // border shows, and its bottom corners rounded as the frame's are (#701).
         let page = pageRectInBubble ?? NSRect(x: inset, y: inset, width: bubble.frame.width - 2 * inset, height: bubble.frame.height - 2 * inset)
         let border = ExtensionPopupFrame.border
         let size = NSSize(width: page.width + 2 * border, height: page.height + border + titleHeight)
-        // Right edge on the anchor whatever width the page reports (Bitwarden grows after it loads).
-        var topLeft = NSPoint(x: anchor.x - size.width + offset.x, y: anchor.y + offset.y)
+        // Right edge on a button's anchor whatever width the page reports (Bitwarden grows after it loads); left edge on
+        // the window's corner.
+        var topLeft = ExtensionPopupCorner.topLeft(anchor: anchor, edge: edge, width: size.width, offset: offset)
         if let screen = (Self.screen(at: anchor) ?? bubble.screen ?? NSScreen.main)?.visibleFrame {
             topLeft.x = min(max(topLeft.x, screen.minX + 4), screen.maxX - size.width - 4)
             topLeft.y = min(max(topLeft.y, screen.minY + size.height + 4), screen.maxY)
@@ -476,7 +481,7 @@ final class ExtensionPopupWindow: NSWindow {
         let moved = NSPoint(x: frame.minX, y: frame.maxY)
         // A click on the title bar that barely moved it is not a new place.
         guard hypot(moved.x - dragStart.x, moved.y - dragStart.y) > 4 else { return }
-        offset = NSPoint(x: moved.x - (anchor.x - frame.width), y: moved.y - anchor.y)
+        offset = ExtensionPopupCorner.offset(dropped: moved, anchor: anchor, edge: edge, width: frame.width)
         Self.savedOffset = offset
     }
 
@@ -532,13 +537,14 @@ final class ExtensionPopupWindow: NSWindow {
     }
 
     /// How `window` stands to this popup, for ExtensionPopupFocus: the popup (this frame or Chrome's bubble), a child
-    /// window of the bubble, a sheet on it (macOS's passkey sheet for the popup's page), or the app-modal dialog in
-    /// front (the page's alert, confirm or prompt).
+    /// window of the bubble, a sheet on it or on a sheet on it (macOS's passkey prompt for the popup's page), or the
+    /// app-modal dialog in front (the page's alert, confirm or prompt).
     private func focus(_ window: NSWindow) -> ExtensionPopupFocus.Window {
         let onPopup = { (other: NSWindow?) in other != nil && (other === self.bubble || other === self) }
+        let sheetChain = ExtensionPopupFocus.sheetChain(from: window, sheetParent: { $0.sheetParent })
         return .init(isPopup: onPopup(window), isChildOfPopup: onPopup(window.parent),
-                     isModalDialog: NSApp.modalWindow === window, isSheetOnPopup: onPopup(window.sheetParent),
-                     isSheetOnPopupsWindow: window.sheetParent != nil && window.sheetParent === parent,
+                     isModalDialog: NSApp.modalWindow === window, isSheetOnPopup: sheetChain.contains { onPopup($0) },
+                     isSheetOnPopupsWindow: parent != nil && sheetChain.contains { $0 === parent },
                      classBundle: Self.classBundle(window), title: window.title)
     }
 
@@ -563,6 +569,8 @@ final class ExtensionPopupWindow: NSWindow {
     static var shownTip: NSPoint? { current?.popoverTip }
     /// The point (screen) the popup on screen hangs from, nil while none is.
     static var shownAnchor: NSPoint? { current.map { $0.anchor } }
+    /// Which corner of the popup on screen holds its anchor (#1703).
+    static var shownEdge: ExtensionPopupCorner.Edge? { current.map { $0.edge } }
     /// The extension whose popup is on screen, nil while none is or Cra doesn't know whose it is (#1654).
     static var shownExtensionID: String? { current?.bubble != nil ? current?.extensionID : nil }
     /// The profile the popup on screen was run in, nil while none is or Cra didn't run it (its shortcut, openPopup) (#1430).
@@ -879,7 +887,14 @@ final class ExtensionPageWindow: NSWindow, NSWindowDelegate, @preconcurrency Cra
             backgroundColor = .clear
             hasShadow = true
             isMovable = false
-            contentView = popoverBackground
+            // The page lies beside the popover's material, not in it: inside the NSVisualEffectView it was blended with
+            // the material, which washed it out to a light grey (#1787: a popup on the blank home page, where this window
+            // shows a Chromium page; Chrome's own popup over a tab is a window of its own above the material).
+            let root = NSView(frame: .zero)
+            popoverBackground.autoresizingMask = [.width, .height]
+            root.addSubview(popoverBackground)
+            contentView = root
+            popoverBackground.frame = root.bounds
         } else {
             titlebarAppearsTransparent = true
             titleVisibility = .hidden
@@ -933,6 +948,13 @@ final class ExtensionPageWindow: NSWindow, NSWindowDelegate, @preconcurrency Cra
         let v = b.containerView
         v.frame = pageRect
         v.autoresizingMask = [.width, .height]
+        if style == .popover {
+            // Beside the material now, so its mask no longer rounds the page: the page rounds itself, as the body (#1787).
+            v.wantsLayer = true
+            v.layer?.cornerRadius = ExtensionPopover.cornerRadius
+            v.layer?.cornerCurve = .continuous
+            v.layer?.masksToBounds = true
+        }
         contentView?.addSubview(v)
         if let host = b.hostWindow { attach(host) }
         // Match the native popup's first-ready-frame behavior when a verified layout
@@ -943,6 +965,16 @@ final class ExtensionPageWindow: NSWindow, NSWindowDelegate, @preconcurrency Cra
         let timeout = DispatchWorkItem { [weak self] in self?.reveal() }
         revealTimeout = timeout
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: timeout)
+    }
+
+    /// Scenario readout (#1787): whether the popover's page lies in its material (blended with it, washed out) or beside
+    /// it, and the page's corner radius.
+    var debugPageLayering: String {
+        guard let v = browser?.containerView else { return "no page" }
+        var inMaterial = false
+        var up = v.superview
+        while let view = up { if view is NSVisualEffectView { inMaterial = true }; up = view.superview }
+        return "page \(inMaterial ? "in" : "beside") the material, corners=\(Int(v.layer?.cornerRadius ?? 0))"
     }
 
     /// A borderless popover still takes the keyboard, as the titled window does: its page has it.

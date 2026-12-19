@@ -46,7 +46,7 @@ public struct ChromiumSearchEngine: Equatable, Sendable {
         // Google's own template asks for an answer behind an XSSI guard (`xssi=t`) and a session
         // only the omnibox has; its plain endpoint is the one Cra always used.
         let template = suggestURL.hasPrefix("{google:baseSuggestURL}") ? Self.googleSuggest : suggestURL
-        return template.isEmpty ? nil : URL(string: Self.expand(template, query: query))
+        return template.isEmpty ? nil : SerializedURL.parse(Self.expand(template, query: query))
     }
 
     private static let googleSuggest = "https://www.google.com/complete/search?client=chrome&ie=utf-8&oe=utf-8&q={searchTerms}"
@@ -55,11 +55,30 @@ public struct ChromiumSearchEngine: Equatable, Sendable {
     /// whichever is the default.
     public var isBuiltIn: Bool { prepopulateID > 0 }
 
-    /// Tab on its keyword scopes the bar to it, as Chromium's keyword mode does: an engine the
-    /// user added, edited or activated, or a built-in one; not the sites Chromium adds by itself
-    /// as you browse (inactive until activated, Arc 1.170) or the starter pack.
-    public var takesTab: Bool {
+    /// Tab on its keyword scopes the bar to it, as Chromium's keyword mode does, for a keyword Chromium uses
+    /// (`isUsableKeyword`). One whose address takes no search terms is a shortcut to that address instead
+    /// (`shortcut`) and takes no Tab, as in Chromium (KeywordProvider::GetSubstitutingTemplateURLForInput, #1785).
+    public var takesTab: Bool { isUsableKeyword && supportsReplacement }
+
+    /// Chromium uses it as a keyword: an engine the user added, edited or activated, or a built-in one; not the sites
+    /// Chromium adds by itself as you browse (inactive until activated, Arc 1.170) or the starter pack.
+    var isUsableKeyword: Bool {
         starterPackID == 0 && isActive != 2 && (isActive == 1 || !safeForAutoreplace || prepopulateID > 0)
+    }
+
+    /// Its address takes the typed words (TemplateURLRef::SupportsReplacement): it has `{searchTerms}`.
+    public var supportsReplacement: Bool { url.contains("{searchTerms}") }
+
+    /// The keyword `query` types out in full when its address takes no search terms ("ghcra" for
+    /// https://github.com/VictorKildahl/cra): Chromium's omnibox puts it above the default search (relevance 1500) and
+    /// Return opens the address (KeywordProvider::FillInUrlAndContents, "a shorthand for a URL"). Words after the keyword
+    /// make it no shortcut, and the default engine searches them, as there. Case and a leading `www.` don't count
+    /// (AutocompleteInput::CleanUserInputKeyword). #1785, from XQ-Gang on #1777.
+    public static func shortcut(for query: String, among keywords: [ChromiumSearchEngine]) -> ChromiumSearchEngine? {
+        var t = query.trimmingCharacters(in: .whitespaces).lowercased()
+        if t.hasPrefix("www.") { t.removeFirst(4) }
+        guard !t.isEmpty, !t.contains(" ") else { return nil }
+        return keywords.first { $0.isUsableKeyword && !$0.supportsReplacement && $0.keyword.lowercased() == t }
     }
 
     // MARK: Templates
@@ -73,7 +92,7 @@ public struct ChromiumSearchEngine: Equatable, Sendable {
     ]
 
     /// Chromium's TemplateURLRef replacement for a typed query: `{searchTerms}` is the query
-    /// percent-encoded, `{language}` the first preferred language, the known Google ones their
+    /// percent-encoded (as a path where it lies in the path, #1777), `{language}` the first preferred language, the known Google ones their
     /// values, and every other placeholder, optional (`{startPage?}`) or not, nothing. A query
     /// parameter left without a value goes too.
     public static func expand(_ template: String, query: String, language: String = "en") -> String {
@@ -84,7 +103,7 @@ public struct ChromiumSearchEngine: Equatable, Sendable {
             guard let close = rest[open...].firstIndex(of: "}") else { out += rest[open...]; rest = ""; break }
             let name = String(rest[rest.index(after: open)..<close])
             switch name {
-            case "searchTerms": out += encode(query)
+            case "searchTerms": out += inPath(out) ? encodePath(query) : encode(query)
             case "language": out += language
             default: out += fixed[name] ?? ""
             }
@@ -92,6 +111,20 @@ public struct ChromiumSearchEngine: Equatable, Sendable {
         }
         out += rest
         return tidyQuery(out)
+    }
+
+    /// Whether a placeholder after `prefix` lies in the address's path: past the host, before any ? or #.
+    private static func inPath(_ prefix: String) -> Bool {
+        guard let scheme = prefix.range(of: "://"), !prefix.contains("?"), !prefix.contains("#") else { return false }
+        return prefix[scheme.upperBound...].contains("/")
+    }
+
+    /// Words in the path, as Chromium's TemplateURLRef escapes them there (base::EscapePath, #1777): printable ASCII stays
+    /// but for space and "#%:<>?[\]^`{|}, so a slash stays a slash ("github.com/%s" with "owner/repo").
+    private static func encodePath(_ s: String) -> String {
+        var allowed = CharacterSet(charactersIn: Unicode.Scalar(0x21)...Unicode.Scalar(0x7E))
+        allowed.remove(charactersIn: "\"#%:<>?[\\]^`{|}")
+        return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
     }
 
     /// Unreserved characters stay, everything else is %-encoded (a space as %20).
@@ -257,6 +290,16 @@ public struct SiteSearch: Equatable, Sendable {
     public var placeholder: String { self == ChatGPTCommandBar.site ? ChatGPTCommandBar.placeholder : "Search…" }
     /// The scoped row's caption: "Search YouTube"; ChatGPT's row has none.
     public var rowCaption: String? { self == ChatGPTCommandBar.site ? nil : "Search \(name)" }
+
+    /// Built-in sites can search on another host (Maps on www.google.com). A Chromium keyword
+    /// like "li" isn't necessarily a hostname, so take the origin of its expanded search URL.
+    public var homeURL: String? {
+        if Self.all.contains(self) { return "https://\(host)/" }
+        guard let page = URL(string: searchURL("")), let scheme = page.scheme?.lowercased(),
+              scheme == "https" || scheme == "http", page.host?.isEmpty == false,
+              page.user == nil, page.password == nil else { return nil }
+        return URL(string: "/", relativeTo: page)?.absoluteString
+    }
 
     public func searchURL(_ query: String) -> String {
         if url.contains("{") { return ChromiumSearchEngine.expand(url, query: query) }

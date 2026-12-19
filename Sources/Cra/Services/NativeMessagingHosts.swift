@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// Extensions that talk to a desktop app (1Password, ChatGPT, Claude, Notion…)
+/// Extensions that talk to a desktop app (1Password, Bitwarden, Claude, Notion…)
 /// find it through a native messaging host manifest. Apps install those into the
 /// browsers they know, never into Cra's profile, so Chromium logs "Can't find
 /// manifest for native messaging host" and the extension stays disconnected.
@@ -50,7 +50,7 @@ enum NativeMessagingHosts {
         let skipped = excluded.union(KnownNativeHosts.leftOut(localAgents: localAgents))
         let folders = OtherBrowserData.nativeMessagingFolders(browsers, imported: imported, system: systemFolders)
         for dir in folders.map({ URL(fileURLWithPath: $0, isDirectory: true) }) {
-            for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where name.hasSuffix(".json") {
+            for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where name.hasSuffix(".json") && !skipped.contains(name) {
                 let link = dest.appendingPathComponent(name)
                 if (try? link.checkResourceIsReachable()) == true { continue }
                 try? fm.createSymbolicLink(at: link, withDestinationURL: dir.appendingPathComponent(name))
@@ -168,6 +168,13 @@ enum NativeMessagingHosts {
         try? data.write(to: importedFile, options: .atomic)
     }
 
+    /// Hosts that let a desktop app drive "Chrome" through its extension. The app
+    /// cannot tell Cra from Chrome, so ChatGPT's computer use switched to Cra (and
+    /// its agent tabs took over Cra's window) instead of using the user's Chrome.
+    private static let excluded: Set<String> = [
+        "com.openai.codexextension.json",   // ChatGPT desktop app → ChatGPT extension
+    ]
+
     private static var browsers: [OtherBrowserData.Browser] {
         ImportSource.allCases.filter { [.chromium, .arc, .dia].contains($0.kind) }.map(\.otherBrowser)
     }
@@ -178,12 +185,5 @@ enum NativeMessagingHosts {
         "/Library/Application Support/Chromium/NativeMessagingHosts",
         "/Library/Microsoft/Edge/NativeMessagingHosts",
         "/Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts",
-    ]
-
-    /// Hosts that let a desktop app drive "Chrome" through its extension. The app
-    /// cannot tell Cra from Chrome, so ChatGPT's computer use switched to Cra (and
-    /// its agent tabs took over Cra's window) instead of using the user's Chrome.
-    private static let excluded: Set<String> = [
-        "com.openai.codexextension.json",   // ChatGPT desktop app → ChatGPT extension
     ]
 }

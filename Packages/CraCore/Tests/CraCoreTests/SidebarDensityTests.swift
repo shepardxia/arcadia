@@ -112,14 +112,30 @@ import Testing
     @Test func cornerAndTilesFollowTheHeight() {
         let at = { (h: Double) in TabSize(height: h) }
         #expect(at(40).rowCorner == 10 && at(32).rowCorner == 8 && at(28).rowCorner == 7)
+        #expect(at(40).tabFillCorner == 12 && at(32).tabFillCorner == 9 && at(28).tabFillCorner == 8,
+                "Arc 1.177's 12 pt on its 36 pt tab fill, a third of the fill at Cra's other heights (PR #1690)")
         #expect(at(40).tileHeight == 47 && at(32).tileHeight == 36 && at(28).tileHeight == 31)
         for h in stride(from: 28.0, through: TabSize.heightRange.upperBound, by: 1) {
             let s = at(h)
             #expect(s.tileHeight >= 16 + 2 * 6 && s.rowCorner * 2 < s.rowHeight)
+            #expect(s.tabFillCorner * 2 < s.rowHeight - 2 * TabSize.fillInset, "a tab's fill keeps a straight edge")
             #expect(h == 28 || s.tileHeight >= at(h - 1).tileHeight, "taller rows never make shorter tiles")
         }
         #expect(FavoritesLayout(count: 6, width: 312, size: at(28)).frame(at: 4).height == 31)
         #expect(FavoritesLayout(count: 6, width: 312, size: at(28)).columns == FavoritesLayout(count: 6, width: 312).columns)
+    }
+
+    /// Text size past Arc's 14 pt grows the favorite tiles, their icons and the space's name with the titles (#1919,
+    /// Victor on Discord); Arc's and smaller keep Arc's.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1919")) func favoritesAndSpaceNameGrowWithTheTextSize() {
+        let at = { (text: Double) in TabSize(text: text) }
+        for text in [11.0, 12, 13, 14] {
+            #expect(at(text).tileHeight == 47 && at(text).tileFavicon == 16 && at(text).spaceNameSize == 13, "\(text) pt keeps Arc's")
+        }
+        #expect(at(15).tileHeight == 50 && at(15).tileFavicon == 17 && at(15).spaceNameSize == 14)
+        #expect(at(16).tileHeight == 54 && at(16).tileFavicon == 18 && at(16).spaceNameSize == 15)
+        #expect(TabSize(height: 32, text: 16).tileHeight == 41, "a lower row's shorter tile grows the same way")
+        #expect(FavoritesLayout(count: 4, width: 312, size: at(16)).gridHeight == 54, "the grid takes the taller tiles")
     }
 
     /// On a high-resolution MacBook Arc's 40 pt row and 14 pt title, the sliders' ends, still looked small (#1152): both
@@ -135,9 +151,10 @@ import Testing
         #expect(fresh.tabSize == TabSize.arc && TabSize.arc.rowHeight == 40 && TabSize.arc.textSize == 14)
         let saved = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"tabHeight": 36, "tabTextSize": 13}"#.utf8))
         #expect(saved.tabSize.rowHeight == 36 && saved.tabSize.textSize == 13)
-        // The tallest row: Arc's 1 pt gap, the corner and tiles on the same lines as below it.
+        // The tallest row: Arc's 1 pt gap, the corner and tiles on the same lines as below it; the largest text grows
+        // the tiles by 8/7 (#1919), so 53 pt at Arc's text size and 60 at 16 pt.
         let tallest = TabSize(height: 44, text: 16)
-        #expect(tallest.rowCorner == 11 && tallest.tileHeight == 53 && tallest.height(rows: 2) == 89)
+        #expect(tallest.rowCorner == 11 && TabSize(height: 44).tileHeight == 53 && tallest.tileHeight == 60 && tallest.height(rows: 2) == 89)
     }
 
     /// Every pair fits: the largest title's line and the favicon both stand inside the lowest row.
@@ -183,5 +200,20 @@ import Testing
         #expect(!two.hidesHeader(standalone: false) && !two.hidesSpaceIcons(standalone: false))
         let both = SpaceHeaderVisibility(showSpaceHeader: false, showOnSingleSpace: false, spaceCount: 1)
         #expect(both.hidesHeader(standalone: false) && both.hidesSpaceIcons(standalone: false))
+    }
+
+    /// The header's chevron is the only toggle on screen for a space's pinned tabs and folders (#1715): with the header
+    /// hidden they show, and come back collapsed with it. A Blank Window keeps its header, so it keeps its collapse.
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1715")) func pinnedTabsShowWhileTheHeaderIsHidden() {
+        let shown = SpaceHeaderVisibility(AppSettings(), spaceCount: 3)
+        #expect(shown.pinnedCollapsed(stored: true, standalone: false))
+        #expect(!shown.pinnedCollapsed(stored: false, standalone: false))
+        for hidden in [SpaceHeaderVisibility(showSpaceHeader: false, showOnSingleSpace: true, spaceCount: 3),
+                       SpaceHeaderVisibility(showSpaceHeader: true, showOnSingleSpace: false, spaceCount: 1)] {
+            #expect(!hidden.pinnedCollapsed(stored: true, standalone: false), "no chevron, nothing hidden behind it")
+            #expect(hidden.pinnedCollapsed(stored: true, standalone: true), "a Blank Window shows its header")
+            #expect(!hidden.canCollapsePinned(standalone: false))
+        }
+        #expect(shown.canCollapsePinned(standalone: false))
     }
 }

@@ -21,6 +21,25 @@ public enum SidebarHeaderLayout {
 
     public static func isNarrow(width: Double) -> Bool { width < narrowBelow }
 
+    /// What the title row carries after the toggle (or in its place when narrow).
+    public enum TitleRowButtons: Equatable {
+        /// The toggle alone (28 pt when narrow).
+        case toggleOnly
+        /// ← → ↻, or ← → ••• when narrow.
+        case navigation
+        /// A Developer Mode page's ← → ↻⌄ (#1544).
+        case developer
+    }
+
+    /// ← → ↻ stand in the title row only while the page has no bar of its own: with the toolbar hidden, a split's panes
+    /// still carry a bar each with ← → (↻ on the focused one), so the row keeps only the toggle, as with the toolbar
+    /// shown. The address field stays (Arc 1.177, offline over AX, 16 Dec 2026, #1796). A Developer Mode page keeps
+    /// its row whatever the toolbar does (#1544); in a split that row was not measured, and it stays.
+    public static func titleRowButtons(toolbarShown: Bool, splitShown: Bool, developerMode: Bool) -> TitleRowButtons {
+        if developerMode { return .developer }
+        return toolbarShown || splitShown ? .toggleOnly : .navigation
+    }
+
     /// A narrow sidebar's ← → ••• sit this far in, docked or floating, 2 pt nearer the edge than Arc's docked 6 pt, so
     /// the row stays put when the sidebar floats (#1472). From Victor's 2x capture of Arc's floating sidebar beside
     /// Cra's (9 Dec 2026, #1400) Arc's ← starts 3 pt right of Cra's. By eye, 3 and 4.5 pt in read too far right, 5 and
@@ -34,6 +53,31 @@ public enum SidebarHeaderLayout {
         let inset = narrow ? narrowEdgeInset : edgeInset
         let first = width - inset - 3 * size - 2 * gap
         return (0..<3).map { (first + Double($0) * (size + gap), size) }
+    }
+
+    /// How far Arc's title-row hover boxes sit above the traffic lights' centre, in points, with the glyph dropped back by the
+    /// same amount so it stays on the lights (#876). From @giladgd's pixel-aligned captures (#942, 1 px = 1 pt): the
+    /// lights fill y 18..31, every box in Developer Mode's row (toggle, ← → ⌄) y 8..39, its glyph y 18..31 (#1730).
+    public static let titleRowBoxRaise: Double = 1
+
+    /// A title-row box's top (in a flipped header) for a box `height` tall on a row whose lights are centred at `centre`.
+    public static func titleRowBox(centre: Double, height: Double) -> (y: Double, glyphDrop: Double) {
+        (centre - titleRowBoxRaise - height / 2, titleRowBoxRaise)
+    }
+
+    /// A Developer Mode site's title row (← → ↻ ⌄), every box 32 pt tall.
+    public static let developerButtonHeight: Double = 32
+
+    /// A Developer Mode site's ← → ↻ ⌄ with the row not narrow: x and width, left to right. Arc's, from pixel-aligned
+    /// captures of Arc and Cra (#1730, from #942): ← and → are the toggle's 32 pt squares 2 pt apart, ← at width − 107;
+    /// ↻ and ⌄ are one split button 2 pt after →, ↻ 19 pt and ⌄ 14 pt, ending `edgeInset` from the edge.
+    public static func developerButtons(width: Double) -> [(x: Double, width: Double)] {
+        let chevron = 14.0, reload = 19.0, square = 32.0, gap = 2.0
+        let chevronX = width - edgeInset - chevron
+        let reloadX = chevronX - reload
+        let forwardX = reloadX - gap - square
+        let backX = forwardX - gap - square
+        return [(backX, square), (forwardX, square), (reloadX, reload), (chevronX, chevron)]
     }
 
     /// How far a header button takes clicks and hover past its drawn 32 pt box, left and right: half of the 2 pt

@@ -1,3 +1,4 @@
+import AppKit
 import CraEngine
 import Foundation
 
@@ -444,52 +445,121 @@ enum ExtensionStoreMigrationTests {
         }
     }
 
-    static func importedIncognitoAccess() async throws {
-        var store: ExtensionStore!
-        var attempts = 0
-        let id = ExtensionStore.chromiumID(key: key, folder: fixture)
-        defer { InstantLinksPage.reply = nil }
-        try run("imported-incognito") { install in
-            try install.liveSettings(install.settings(), profile: "Default")
-            let other = AppPaths.chromiumCache.appendingPathComponent("Profile 1")
-            try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
-            try install.liveSettings([id: ["location": 1, "incognito": true]], profile: "Profile 1")
-            store = ExtensionStore()
-            InstantLinksPage.reply = { script, url, profile in
-                attempts += 1
-                check(profile == nil && url == "chrome://extensions/" && script.contains(id),
-                      "only Default needs Chromium to apply its imported choice")
-                return attempts == 1 ? nil : "[\"\(id)\"]"
-            }
-            store.stageImportedIncognitoAccess(id: id, profiles: ["Default", "Profile 1"])
+    /// A tab container's folder (one for every space) has the profiles' Web Store extensions, switched as there and using
+    /// a profile's data, and loses one no profile has any more that Cra put there (Macstein23, Discord 15 Dec 2026:
+    /// 1Password in a container).
+    static func containerExtensions() throws {
+        let box = TabContainer.starters()[1].directoryName  // Work
+        let boxPath = { AppPaths.chromiumCache.appendingPathComponent(box, isDirectory: true).path }
+        func liveIDs(_ key: String) -> Set<String> {
+            let json = CraEngineRuntime.settingsByProfile[key] ?? "{}"
+            return Set(((try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]).keys)
+        }
+        try run("container-gets-its-profiles-extensions") { install in
+            try FileManager.default.removeItem(at: install.copy)
+            try install.installStoreCopy()
+            try install.liveSettings(install.settings())
+            // The container's folder has loaded (a Work tab in Default), with one extension added there by hand.
+            try FileManager.default.createDirectory(atPath: boxPath(), withIntermediateDirectories: true)
+            try install.liveSettings(["own": ["location": 1, "from_webstore": true, "path": "own/1.0_0"]], profile: box)
+            CraEngineRuntime.managed = [:]
+            CraEngineRuntime.installs = []
+            CraEngineRuntime.storage = [:]
+            CraEngineRuntime.switched = []
+            ExtensionStore.profileFoldersSource = { ["Default", box] }
+            let store = ExtensionStore()
             store.reload()
+            check(CraEngineRuntime.installs.map(\.id) == [install.id] && CraEngineRuntime.installs.map(\.profile) == [boxPath()],
+                  "the container's folder gets Default's store install")
+            check(CraEngineRuntime.managed[box] == [install.id], "Chrome keeps it in the container's folder")
+            check((CraEngineRuntime.storage[install.id]?["home"] as? String) == "Default"
+                  && (CraEngineRuntime.storage[install.id]?["profiles"] as? [String]) == [box, "Default"].sorted(),
+                  "the container's folder uses Default's data, so it is signed in there")
+
+            // The store installed it there; turned off in Default: off in the container.
+            var both = install.settings()
+            both["own"] = ["location": 1, "from_webstore": true, "path": "own/1.0_0"]
+            try install.liveSettings(both, profile: box)
+            var off = install.settings()
+            off[install.id] = ["location": 1, "from_webstore": true, "path": install.relativePath, "disable_reasons": [1]]
+            try install.liveSettings(off)
+            store.reload()
+            check(CraEngineRuntime.switched.contains { $0.id == install.id && !$0.on && $0.profile == boxPath() },
+                  "turned off in Default: off in its container")
+            check(ExtensionStore.loadContainerRecord().installed == [box: [install.id]], "Cra notes what it put in the container")
+
+            // Removed from Default: it leaves the container; the one added there stays.
+            try install.liveSettings([:])
+            store.reload()
+            check(!liveIDs(boxPath()).contains(install.id), "removed from Default: removed from its container")
+            check(liveIDs(boxPath()).contains("own"), "an extension added in the container stays")
+            check(CraEngineRuntime.managed[box] == nil, "Chrome lets go of it there")
+            check(ExtensionStore.loadContainerRecord().isEmpty, "nothing owed: no record")
         }
-        let file = AppPaths.file("pending-extension-incognito.json")
-        func pending() throws -> [String: Set<String>] {
-            try JSONDecoder().decode([String: Set<String>].self, from: Data(contentsOf: file))
+
+        // Another profile's extension: the container has it in every space, with that profile's data, until Default has it too.
+        try run("container-gets-another-profiles-extensions") { install in
+            try FileManager.default.removeItem(at: install.copy)
+            let hobbies = "Profile 1"
+            let hobbiesDir = AppPaths.chromiumCache.appendingPathComponent(hobbies, isDirectory: true)
+            let inHobbies = hobbiesDir.appendingPathComponent("Extensions/\(install.id)/1.0_0", isDirectory: true)
+            try FileManager.default.createDirectory(at: inHobbies.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: fixture, to: inHobbies)
+            try FileManager.default.createDirectory(atPath: boxPath(), withIntermediateDirectories: true)
+            try install.liveSettings([:])
+            try install.liveSettings(install.settings(), profile: hobbies)
+            try install.liveSettings([:], profile: box)
+            CraEngineRuntime.managed = [:]
+            CraEngineRuntime.installs = []
+            CraEngineRuntime.storage = [:]
+            ExtensionStore.profileFoldersSource = { ["Default", hobbies, box] }
+            let store = ExtensionStore()
+            store.reload()
+            check(CraEngineRuntime.installs.map(\.id) == [install.id] && CraEngineRuntime.installs.map(\.profile) == [boxPath()],
+                  "the container's folder gets Hobbies' store install, though Default lacks it")
+            check(CraEngineRuntime.managed[box] == [install.id], "Chrome keeps Hobbies' extension in the container")
+            check((CraEngineRuntime.storage[install.id]?["home"] as? String) == hobbies
+                  && (CraEngineRuntime.storage[install.id]?["profiles"] as? [String]) == [box, hobbies].sorted(),
+                  "the container uses Hobbies' data for it")
+            // Default installs it too, apart: Default's account in the container.
+            try install.installStoreCopy()
+            try install.liveSettings(install.settings())
+            try install.liveSettings(install.settings(), profile: box)
+            store.reload()
+            check((CraEngineRuntime.storage[install.id]?["home"] as? String) == "Default"
+                  && (CraEngineRuntime.storage[install.id]?["profiles"] as? [String]) == [box, "Default"].sorted(),
+                  "in both profiles: the container uses Default's data")
+            // Gone from Default, still in Hobbies: it stays in the container.
+            try install.liveSettings([:])
+            store.reload()
+            check(liveIDs(boxPath()).contains(install.id), "still in Hobbies: still in the container")
         }
-        // Each evaluation and its completion run on this actor. Wait for the observable
-        // result with a deadline so a missing attempt reports a failure instead of hanging.
-        func waitFor(_ condition: () -> Bool) async throws {
-            let deadline = ContinuousClock.now + .seconds(2)
-            while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(1)) }
-        }
-        try await waitFor { attempts > 0 }
-        let remaining = try pending()
-        check(attempts == 1 && remaining == ["Default": [id]],
-              "overlapping reloads issue one request and a temporary failure stays pending in its profile")
-        store.reload()
-        try await waitFor { !FileManager.default.fileExists(atPath: file.path) }
-        check(attempts == 2 && !FileManager.default.fileExists(atPath: file.path),
-              "the next reload retries the failed choice and clears it once Chromium accepts")
-        store.reload()
-        await Task.yield()
-        check(attempts == 2, "a completed import never reapplies a later-revoked choice")
     }
 
-    static func main() async throws {
-        try await importedIncognitoAccess()
+    /// Settings ▸ Extensions' logos decode when the list first shows them, not at launch, and only once.
+    static func logoDecodesWhenFirstRead() throws {
+        try run("lazy-logo") { install in
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 48, pixelsHigh: 48, bitsPerSample: 8,
+                                       samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                       bytesPerRow: 0, bitsPerPixel: 0)!
+            let file = install.copy.appendingPathComponent("logo48.png")
+            try rep.representation(using: .png, properties: [:])!.write(to: file)
+            let logo = ExtensionStore.Entry.LazyLogo(icons: ["48": "logo48.png"], folder: install.copy)
+            let first = logo.load()
+            check(first?.size == NSSize(width: 32, height: 32), "the logo decodes at 32 pt when first read")
+            try FileManager.default.removeItem(at: file)
+            check(first != nil && logo.load() === first, "a second read reuses it without decoding the file again")
+            check(ExtensionStore.Entry.LazyLogo(icons: [:], folder: install.copy).load() == nil, "no icons, no logo")
+            let store = ExtensionStore()
+            store.reload()
+            check(store.entries.count == 1 && store.entries.first?.logo == nil, "an entry whose manifest has no icons shows none")
+        }
+    }
+
+    static func main() throws {
+        try logoDecodesWhenFirstRead()
         try sharedExtensions()
+        try containerExtensions()
         try removedCopiesStayRemoved()
         try removedCopyWithEmptyEntry()
         try pinnedComeOnlyFromAnImportedBrowser()

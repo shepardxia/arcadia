@@ -30,6 +30,10 @@ final class PaneCardView: NSView {
     /// page window's corners are anti-aliased, so a fill reaching the card's edge showed through
     /// them as a light rim in every rounded corner.
     private let pageBackground = PagePlace()
+    /// The same fill between the rounded corners, edge to edge like the toolbar above it: the page's straight
+    /// edges have no anti-aliased pixels to show a rim through, and an inset there left a 1 pt strip of sidebar
+    /// down both sides until the page painted (PageFill).
+    private let pageSides = PagePlace()
     var showToolbar = true { didSet { needsLayout = true } }
     /// Settings ▸ Tabs ▸ "Hide the toolbar until the pointer reaches the top of the page"
     /// (ToolbarAutoHide): the bar takes no room above the page. It floats over the page's top
@@ -120,7 +124,18 @@ final class PaneCardView: NSView {
             ring.layer?.cornerRadius = cornerRadius
             needsLayout = true
             syncShadow()
+            applyCornerRadii()
         }
+    }
+    /// The card's corners one by one where the window's differ (macOS 27, a window by a rounded screen corner, #1819):
+    /// the corner there stays concentric with the window's. nil up to macOS 26, where `cornerRadius` is every corner.
+    var cornerRadii: WindowCorners? {
+        didSet { if cornerRadii != oldValue { applyCornerRadii() } }
+    }
+
+    private func applyCornerRadii() {
+        guard let layer, cornerRadii != nil || LayerCorners.hasMask(layer) else { return }
+        LayerCorners.apply(layer, radii: cornerRadii ?? WindowCorners(uniform: Double(cornerRadius)), flipped: isFlipped)
     }
     /// The page's fill as the window's blur sees it (#1402): its frame in this card, a corner radius at least the card's
     /// (the fill sits inside the card's round), and whether it hides what is behind it. A card without a page, a page of
@@ -148,7 +163,12 @@ final class PaneCardView: NSView {
     /// Whether a card with no page is drawn light: Arc's appearance (the space's Light or Dark, macOS on Auto), as
     /// the empty card's veil follows it (#669).
     var emptyCardIsLight: Bool {
-        SpaceTheme.isLight(ground.appearance, systemDark: SystemAppearance.shared.isDark, forcedDark: SystemAppearance.shared.forcedDark)
+        IncognitoLook.cardLight(ground.appearance, systemDark: SystemAppearance.shared.isDark,
+                                forcedDark: SystemAppearance.shared.forcedDark, incognito: incognito)
+    }
+    /// A card in an Incognito window: with no page it stays dark under View ▸ Appearance ▸ Light, as Arc's (#1702).
+    var incognito = false {
+        didSet { if incognito != oldValue { refreshBackground() } }
     }
     /// The dark veil the home page's card takes with New Tab ▸ Home Page on a dark appearance (CraCore
     /// HomePage.dimsCard): how much #121212 lies over the space's colour. Nil keeps Arc's empty card.
@@ -160,10 +180,11 @@ final class PaneCardView: NSView {
     private var swipedNoTabVeil: CGFloat?
     private static let veilSettleKey = "spaceVeilSettle"
 
-    static func noTabVeil(for ground: (appearance: String, lightness: Double)) -> CGFloat {
-        CGFloat(CardVeil.noTabCard(light: SpaceTheme.isLight(ground.appearance,
-                                                            systemDark: SystemAppearance.shared.isDark,
-                                                            forcedDark: SystemAppearance.shared.forcedDark),
+    static func noTabVeil(for ground: (appearance: String, lightness: Double), incognito: Bool) -> CGFloat {
+        CGFloat(CardVeil.noTabCard(light: IncognitoLook.cardLight(ground.appearance,
+                                                                 systemDark: SystemAppearance.shared.isDark,
+                                                                 forcedDark: SystemAppearance.shared.forcedDark,
+                                                                 incognito: incognito),
                                   groundLightness: ground.lightness))
     }
 
@@ -180,7 +201,7 @@ final class PaneCardView: NSView {
 
     func settleNoTabVeil(to ground: (appearance: String, lightness: Double), velocity: Double) {
         guard let last = swipedNoTabVeil else { return }
-        let target = Self.noTabVeil(for: ground)
+        let target = Self.noTabVeil(for: ground, incognito: incognito)
         // Update the ground while the swipe still owns the visible veil. The later window refresh
         // sees this same ground, so it cannot change the brightness a second time.
         CATransaction.begin()
@@ -202,7 +223,7 @@ final class PaneCardView: NSView {
             refreshBackground()
             return
         }
-        let target = Self.noTabVeil(for: ground)
+        let target = Self.noTabVeil(for: ground, incognito: incognito)
         let shown = layer.presentation()?.backgroundColor?.alpha ?? start
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -417,6 +438,7 @@ final class PaneCardView: NSView {
         webArea.autoresizesSubviews = false
         pageBackground.wantsLayer = true
         pageBackground.layer?.cornerCurve = .continuous
+        pageSides.wantsLayer = true
         toolbarBackground.wantsLayer = true
         hairline.wantsLayer = true
         hairline.isHidden = true
@@ -427,6 +449,7 @@ final class PaneCardView: NSView {
         elsewhereView.layer?.cornerCurve = .continuous
         elsewhereView.layer?.masksToBounds = true
         elsewhereView.isHidden = true
+        addSubview(pageSides)
         addSubview(pageBackground)
         addSubview(elsewhereView)
         addSubview(webArea)
@@ -476,6 +499,7 @@ final class PaneCardView: NSView {
         // "clear": a page of Cra's own that lets the window's backdrop through (an Easel, as in Arc).
         let page = pageColor == "clear" ? NSColor.clear : pageColor.map { NSColor(Color(hex: $0)) } ?? CraBrowser.pageCanvasColor
         pageBackground.layer?.backgroundColor = (hasPage ? page : NSColor.clear).cgColor
+        pageSides.layer?.backgroundColor = pageBackground.layer?.backgroundColor
         hairline.isHidden = hasPage || noTab || !showToolbar
         hairline.layer?.backgroundColor = NSColor(white: isDark ? 1 : 0, alpha: 0.08).cgColor
         floatingEdge.layer?.backgroundColor = NSColor(white: 0, alpha: 0.14).cgColor
@@ -502,6 +526,11 @@ final class PaneCardView: NSView {
         })
     }
 
+    /// `cra://debug?paneBars`: the bar's height and how far below the card's top edge the page starts (#1829).
+    var debugBarReadout: String {
+        String(format: "bar=%.0f page=%.0f", toolbarInSight ? toolbarHost.frame.height : 0, bounds.height - webArea.frame.maxY)
+    }
+
     /// Whether the bar can be seen: shown, and inside the card (not put away above it).
     var toolbarInSight: Bool { !toolbarHost.isHidden && bounds.intersects(toolbarHost.frame) }
 
@@ -516,6 +545,7 @@ final class PaneCardView: NSView {
     }
 
     override func layout() {
+        applyCornerRadii()
         super.layout()
         let b = bounds
         let floating = toolbarIsFloating
@@ -555,10 +585,13 @@ final class PaneCardView: NSView {
         // The page window rounds the card's corners itself. Its stand-in fill keeps 1 pt clear of
         // every rounded edge: the same radius on the inset rect stays at least 1 pt inside the
         // page's curve, so the page's edge pixels only ever blend with the gradient behind the card.
+        // Between the corners it meets the card's edges (PageFill).
         let rounded = cornerRadius > 0
         let fills = PageFill.frames(page: webArea.frame, cornerRadius: cornerRadius, toolbar: topInset > 0)
         let fill = fills.round
         pageBackground.frame = fill
+        pageSides.isHidden = fills.sides == nil
+        pageSides.frame = fills.sides ?? .zero
         pageBackground.layer?.cornerRadius = rounded ? cornerRadius : 0
         pageBackground.layer?.maskedCorners = topInset == 0 ? [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
                                                             : [.layerMinXMinYCorner, .layerMaxXMinYCorner]

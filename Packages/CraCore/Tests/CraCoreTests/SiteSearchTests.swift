@@ -5,6 +5,12 @@ import Testing
 /// Chromium's search engines in the command bar: its default searches what is typed, and its
 /// keywords take Tab next to Arc's sites (reported on X, 2 Nov 2026).
 struct SiteSearchTests {
+    @Test func suggestionTemplateKeepsEscapesInSearchTerms() {
+        let engine = ChromiumSearchEngine(name: "Shop", keyword: "shop", url: "https://example.org/?q={searchTerms}",
+                                          suggestURL: "https://example.org/suggest?type[]=item&q={searchTerms}")
+        #expect(engine.suggestURL("A & B%20")?.absoluteString == "https://example.org/suggest?type%5B%5D=item&q=A%20%26%20B%2520")
+    }
+
     /// Rows as Chromium 156 keeps them in Web Data (Cra's own profile, 3 Nov 2026).
     static let google = ChromiumSearchEngine(
         id: 9, name: "Google", keyword: "google.com",
@@ -38,6 +44,15 @@ struct SiteSearchTests {
         #expect(Self.autoYouTube.searchURL("lofi") == "https://www.youtube.com/results?search_query=lofi&utm_source=opensearch")
         #expect(ChromiumSearchEngine.expand("https://e.example/?q={searchTerms}&mkt={language}#top", query: "x", language: "da") == "https://e.example/?q=x&mkt=da#top")
         #expect(Self.wiki.suggestURL("x") == nil)
+    }
+
+    @Test func emptySiteSearchOpensTheHomePage() {
+        #expect(SiteSearch.match("you", completion: nil)?.homeURL == "https://youtube.com/")
+        #expect(SiteSearch.match("maps", completion: nil)?.homeURL == "https://maps.google.com/")
+        let linkedin = ChromiumSearchEngine(name: "LinkedIn", keyword: "li", url: "https://www.linkedin.com/search/results/all/?keywords={searchTerms}")
+        #expect(SiteSearch.match("li", completion: nil, keywords: [linkedin])?.homeURL == "https://www.linkedin.com/")
+        #expect(SiteSearch(Self.google).homeURL == "https://www.google.com/")
+        #expect(SiteSearch(Self.history).homeURL == nil)
     }
 
     @Test func whichKeywordsTakeTab() {
@@ -176,5 +191,64 @@ struct SiteSearchTests {
         let kagi = ChromiumSearchEngine.migrating(.kagi, among: rows)
         #expect(kagi.keyword == "kagi.com" && !kagi.isBuiltIn && kagi.searchURL("x") == "https://kagi.com/search?q=x")
         #expect(ChromiumSearchEngine(.google).searchURL("x") == "https://www.google.com/search?q=x&ie=UTF-8")
+    }
+}
+
+/// A site search whose address takes the words in its path (XQ-Gang, #1777): Chromium escapes the terms there as a path,
+/// so a slash stays a slash and "github.com/%s" with "VictorKildahl/cra" opens the repository, as in Arc. Cra escaped them
+/// as a query value everywhere, and GitHub answered VictorKildahl%2Fcra with a 404.
+struct SiteSearchPathTests {
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1777"))
+    func wordsInThePathKeepTheirSlashes() {
+        let github = ChromiumSearchEngine(name: "GitHub path", keyword: "ghp", url: "https://github.com/{searchTerms}")
+        #expect(github.searchURL("VictorKildahl/cra") == "https://github.com/VictorKildahl/cra")
+        // What Chromium's path escaping still escapes: spaces, ?, #, %, : and the rest of its set.
+        #expect(github.searchURL("a b?c#d%e:f") == "https://github.com/a%20b%3Fc%23d%25e%3Af")
+        #expect(github.searchURL("æ") == "https://github.com/%C3%A6")
+        // In the query, a slash is escaped as before.
+        let search = ChromiumSearchEngine(name: "GitHub", keyword: "gh", url: "https://github.com/search?q={searchTerms}")
+        #expect(search.searchURL("VictorKildahl/cra") == "https://github.com/search?q=VictorKildahl%2Fcra")
+        let fragment = ChromiumSearchEngine(name: "Docs", keyword: "d", url: "https://docs.example/#{searchTerms}")
+        #expect(fragment.searchURL("a/b") == "https://docs.example/#a%2Fb")
+    }
+}
+
+/// A site search whose address takes no search terms is a shortcut to that address, as in Chromium's omnibox
+/// (KeywordProvider) and so Arc: its keyword typed out in full opens the address on Return, it never scopes the bar
+/// on Tab, and with words after it, it's no shortcut and the words are searched. Cra scoped the bar to it, where Return
+/// on nothing typed did nothing (XQ-Gang, #1777).
+@Suite struct KeywordShortcutTests {
+    static let repo = ChromiumSearchEngine(id: 50, name: "Cra repo", keyword: "ghcra", url: "https://github.com/VictorKildahl/cra")
+    static let search = ChromiumSearchEngine(id: 51, name: "GitHub", keyword: "gh", url: "https://github.com/search?q={searchTerms}")
+
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1785"))
+    func aKeywordWithoutSearchTermsOpensItsAddress() {
+        let keywords = [SiteSearchTests.google, Self.repo, Self.search]
+        #expect(!Self.repo.supportsReplacement && Self.search.supportsReplacement)
+        #expect(ChromiumSearchEngine.shortcut(for: "ghcra", among: keywords) == Self.repo)
+        #expect(ChromiumSearchEngine.shortcut(for: "GHCRA", among: keywords) == Self.repo)
+        #expect(ChromiumSearchEngine.shortcut(for: "www.ghcra", among: keywords) == Self.repo)
+        // Started, with words after it, or a keyword that takes search terms: no shortcut.
+        #expect(ChromiumSearchEngine.shortcut(for: "ghcr", among: keywords) == nil)
+        #expect(ChromiumSearchEngine.shortcut(for: "ghcra issues", among: keywords) == nil)
+        #expect(ChromiumSearchEngine.shortcut(for: "gh", among: keywords) == nil)
+        // Deactivated on the settings page, or one Chromium added by itself and nobody activated: no shortcut.
+        var off = Self.repo
+        off.isActive = 2
+        #expect(ChromiumSearchEngine.shortcut(for: "ghcra", among: [off]) == nil)
+        var auto = Self.repo
+        auto.isActive = 0
+        auto.safeForAutoreplace = true
+        #expect(ChromiumSearchEngine.shortcut(for: "ghcra", among: [auto]) == nil)
+    }
+
+    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1785"))
+    func aKeywordWithoutSearchTermsTakesNoTab() {
+        let keywords = [SiteSearchTests.google, Self.repo, Self.search]
+        #expect(!Self.repo.takesTab)
+        #expect(SiteSearch.match("ghcra", completion: nil, keywords: keywords) == nil)
+        #expect(SiteSearch.spaceMatch(before: "ghcra", after: "ghcra ", typed: true, keywords: keywords, spaceTriggers: true) == nil)
+        // A keyword that takes search terms still does.
+        #expect(SiteSearch.match("gh", completion: nil, keywords: keywords)?.name == "GitHub")
     }
 }

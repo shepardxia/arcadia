@@ -256,8 +256,10 @@ struct DialogScrollContent<Content: View>: NSViewRepresentable {
     }
 }
 
-final class DialogPanel: NSPanel {
+final class DialogPanel: NSPanel, SidebarAskedSheet {
     var onDismiss: (() -> Void)?
+    /// Asked for over the floating sidebar's panel and hung on its browser window instead (#1519, #1841).
+    private(set) var askedFromSidebar = false
     var handleKey: ((NSEvent) -> Bool)?
     private weak var owner: NSWindow?
     private var parentObserver: NSObjectProtocol?
@@ -277,6 +279,8 @@ final class DialogPanel: NSPanel {
         let host = NSHostingView(rootView: content)
         contentView = host
         setContentSize(host.fittingSize)
+        // A child panel, the floating sidebar's, hands its sheets to the browser window (`host(for:)`).
+        askedFromSidebar = parent.map { Self.host(for: $0) !== $0 } ?? false
         let parent = parent.map(Self.host(for:))
         owner = parent
         if let parent {
@@ -290,13 +294,16 @@ final class DialogPanel: NSPanel {
 
     /// The window a sheet asked for over `window` hangs on: a child panel's browser window (the floating sidebar's, #1519).
     static func host(for window: NSWindow) -> NSWindow {
+        // A panel whose content is drawn in another window (the floating sidebar in the browser window) hangs its sheets there.
+        if let drawnIn = (window as? DialogHostingPanel)?.dialogHost { return drawnIn }
         guard DialogHost.hangsOnParent(isPanel: window is NSPanel, hasParent: window.parent != nil), let parent = window.parent else { return window }
         return parent
     }
 
     func show() {
         if let owner {
-            owner.beginSheet(self) { [weak self] _ in self?.finishClose() }
+            // The floating sidebar reads at willBeginSheet which sheet is coming (#1841).
+            SheetBeginning.hanging(self) { owner.beginSheet(self) { [weak self] _ in self?.finishClose() } }
         } else {
             makeKeyAndOrderFront(nil)
         }
@@ -340,4 +347,9 @@ final class DialogPanel: NSPanel {
         window.show()
         return true
     }
+}
+
+/// A panel whose content may be drawn in another window, which then holds its sheets (DialogPanel.host(for:)).
+protocol DialogHostingPanel: NSWindow {
+    var dialogHost: NSWindow? { get }
 }

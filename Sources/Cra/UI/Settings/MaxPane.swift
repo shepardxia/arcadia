@@ -32,6 +32,12 @@ struct MaxPane: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 5)
                             .padding(.top, 26)
+                        if !available {
+                            Text(service.status.explanation)
+                                .font(.system(size: 12)).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .maxReasonProbe(service.status.explanation)
+                        }
                         SettingsCard {
                             SettingsCardRow {
                                 HStack(spacing: 10) {
@@ -172,10 +178,12 @@ private struct MaxFooter: View {
 
     var body: some View {
         VStack(spacing: 3) {
-            Text(status.explanation)
-                .font(.system(size: 12)).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            if status == .available {
+                Text(status.explanation)
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if chatGPT {
                 Text("Messages you submit in the Command Bar open on chatgpt.com in this profile.")
                     .font(.system(size: 12)).foregroundStyle(.secondary)
@@ -543,4 +551,34 @@ private struct Flower: Shape {
         }
         return p
     }
+}
+
+/// Where the open Max page shows why its switches can't turn on, for `cra://debug?maxReason` (#1964): the reason sat under
+/// the card's eleven features, below the window's bottom edge, so the greyed switches looked broken.
+@MainActor
+enum MaxReasonProbe {
+    private(set) static var shown: (text: String, frame: CGRect)?
+    static func set(_ text: String, _ frame: CGRect) { shown = (text, frame) }
+    static func clear(_ text: String) { if shown?.text == text { shown = nil } }
+
+    /// "max reason <label>: in view|out of view|none, <text>", the reason's place in a page `height` points tall.
+    static func readout(_ label: String, height: CGFloat) -> String {
+        guard let shown else { return "max reason \(label): none" }
+        let place = shown.frame.minY >= 0 && shown.frame.maxY <= height ? "in view" : "out of view"
+        return "max reason \(label): \(place) at \(Int(shown.frame.minY))-\(Int(shown.frame.maxY)) of \(Int(height)), \(shown.text)"
+    }
+}
+
+private struct MaxReasonProbeModifier: ViewModifier {
+    let text: String
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { MaxReasonProbe.set(text, $0) }
+            .onDisappear { MaxReasonProbe.clear(text) }
+    }
+}
+
+extension View {
+    /// Records where this reason sits on the page for `MaxReasonProbe`.
+    func maxReasonProbe(_ text: String) -> some View { modifier(MaxReasonProbeModifier(text: text)) }
 }

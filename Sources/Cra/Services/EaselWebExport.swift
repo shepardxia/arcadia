@@ -76,13 +76,19 @@ enum EaselWebExport {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         process.arguments = ["-c", "-k", "--keepParent", "--norsrc", collection.path, zip.path]
-        try process.run()
-        do {
-            while process.isRunning { try await Task.sleep(for: .milliseconds(100)) }
-        } catch {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+                process.terminationHandler = { _ in done.resume() }
+                do {
+                    try process.run()
+                    if Task.isCancelled, process.isRunning { process.terminate() }
+                } catch {
+                    process.terminationHandler = nil
+                    done.resume(throwing: error)
+                }
+            }
+        } onCancel: {
             if process.isRunning { process.terminate() }
-            process.waitUntilExit()
-            throw error
         }
         try Task.checkCancellation()
         guard process.terminationStatus == 0 else { throw CocoaError(.fileWriteUnknown) }

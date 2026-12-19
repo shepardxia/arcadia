@@ -18,6 +18,8 @@ final class SettingsModel: ObservableObject {
     var showIconDock: () -> Void = {}
     var showSpaces: () -> Void = {}
     var shareCra: (CGRect) -> Void = { _ in }
+    /// The screen has the iPhone Duo's status column: App Settings offers Duo Layout (#1734).
+    var offersDuoLayout = false
     var done: () -> Void = {}
     /// Something changed: the browser lays out again.
     var changed: () -> Void = {}
@@ -313,6 +315,18 @@ struct AppSettingsList: View {
             }
             .settingsRow()
             Section {
+                // Reddit (u/VonkOne, 14 Dec 2026), not in Arc Search: open on the Mac's Spaces, with New Tab in each, and
+                // send the tabs left here to the Mac's Today.
+                ValueRow(label: SettingLabel(title: "Open To", symbol: "square.stack.fill", color: .teal,
+                                             subtitle: "Search, or your Mac's Spaces with New Tab in each"),
+                         selection: Binding(get: { model.settings.opensTo }, set: { choice in model.update { $0.pickOpenTo(choice) } }),
+                         options: MobileOpenTo.allCases, title: \.label)
+                    .accessibilityIdentifier("setting-open-to")
+                Toggle(isOn: model.binding(\.sendsTabsToMac)) {
+                    SettingLabel(title: "Send Tabs to Your Mac", symbol: "macbook.and.iphone", color: .indigo,
+                                 subtitle: "Tabs you leave go to Today on your Mac")
+                }
+                .accessibilityIdentifier("setting-send-tabs")
                 Toggle(isOn: model.binding(\.opensKeyboardOnLaunch)) {
                     SettingLabel(title: "Auto-Open Keyboard", symbol: "keyboard.fill", color: .yellow)
                 }
@@ -323,6 +337,14 @@ struct AppSettingsList: View {
                                  subtitle: "Light-only sites turn dark in Dark Mode")
                 }
                 .accessibilityIdentifier("setting-dark-websites")
+                // #1734, not in Arc Search: on the iPhone Duo, Cra's buttons in a column beside the camera (#1682), or
+                // the bar along the bottom with pages the full width. Only where the Duo's column is.
+                if model.offersDuoLayout {
+                    ValueRow(label: SettingLabel(title: "Duo Layout", symbol: "sidebar.right", color: .orange,
+                                                 subtitle: "Buttons beside the camera, or a bar at the bottom"),
+                             selection: model.binding(\.duoLayout), options: MobileDuoLayout.allCases, title: \.label)
+                        .accessibilityIdentifier("setting-duo-layout")
+                }
                 ValueRow(label: SettingLabel(title: "Archive Inactive Tabs", symbol: "archivebox.fill", color: .purple),
                          selection: model.binding(\.archiveAfter), options: MobileArchiveAfter.allCases, title: \.settingValue)
                     .accessibilityIdentifier("setting-archive-after")

@@ -13,6 +13,31 @@ extension LittleWindowController {
         return true
     }
 
+    /// The green button (and Window ▸ Zoom) zooms the Little Window, as Little Arc's does, unless the browser window
+    /// "Open in <space>" (⌘O) uses is in full screen: then it moves the page there, as Little Arc's does into a full-screen
+    /// Arc window (LittleWindowGreenButton, #1849).
+    func windowShouldZoom(_ sender: NSWindow, toFrame newFrame: NSRect) -> Bool {
+        guard sender === window else { return true }
+        let fullScreen = promoteTargetWindow()?.window?.styleMask.contains(.fullScreen) == true
+        guard LittleWindowGreenButton.movesPage(hasPage: hasPage, isPeek: isPeek, browserWindowInFullScreen: fullScreen) else { return true }
+        CraLog.note("little window: green button moves it into the full-screen browser window")
+        DispatchQueue.main.async { [weak self] in self?.promote(to: nil) }
+        return false
+    }
+
+    /// The browser window promote(to: nil) moves the page into, if there is one, found without making one or changing
+    /// the window in use.
+    private func promoteTargetWindow() -> MainWindowController? {
+        if let alternate = refreshTarget() { return alternate }
+        let space = state.targetSpaceID
+        var seen = Set<UUID>()
+        let normal = NSApp.orderedWindows.compactMap { w in app.mainWindows.first { $0.window === w } }
+            .filter { !$0.isStandalone && seen.insert($0.windowID).inserted }
+        let id = SpaceWindow.window(for: space, windows: normal.map { (id: $0.windowID, space: store.focusedSpaceID(window: $0.windowID)) },
+                                    lastUsed: store.lastNormalWindowID)
+        return normal.first { $0.windowID == id }
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
         clearPermissionRequests()
@@ -23,8 +48,18 @@ extension LittleWindowController {
         extensionsPopover?.performClose(nil)
         stopBarLook()
         NotificationCenter.default.removeObserver(self, name: BrowserHeadersService.didChangeNotification, object: nil)
-        linkPreview.close()
+        madeLinkPreview?.close()
         endPeek()
+        // Every window still hanging on it goes, as a browser window's do (tearDown). The engine's page window is one
+        // pageWindows misses (the page has no hostWindow there): a closed window kept it as a child, and when Chromium
+        // later showed or let go of that page window, AppKit put its parent back on screen, a blank Little Window behind
+        // the browser window that stayed for as long as Cra ran. One more for each Little Window or Peek closed that way.
+        if let window {
+            for child in window.childWindows ?? [] {
+                window.removeChildWindow(child)
+                child.orderOut(nil)
+            }
+        }
         if browser == nil { app.removeLittleWindow(self) }
     }
 
@@ -233,8 +268,14 @@ extension LittleWindowController {
     func browser(_ browser: CraBrowser, didChangeURL url: String) {
         if browser === self.browser { finder.addressChanged() }
         if url.hasPrefix("data:text/html;base64,") { return }
+        pageStyle.addressChanged(to: url, in: browser, settings: pageStyleSettings)
         state.url = url == "about:blank" ? "" : url
         peekParent?.syncPeekAddress()
+        // The badge on the tab it came from shows the page it's on now, as Arc's (#1767).
+        if browser === self.browser, let parent = peekParent, let tab = peekSourceTab, let badge = parent.sidebarUI.peekBadges[tab] {
+            let key = PeekBadgeIcon.key(afterGoingTo: url, current: badge.iconKey)
+            if key != badge.iconKey { parent.sidebarUI.peekBadges[tab] = .init(iconKey: key) }
+        }
         // The card's blank page went somewhere by itself: show it.
         if isCard, hasPage { expandCard() }
     }
@@ -262,68 +303,44 @@ extension LittleWindowController {
                 self.state.themeColor = self.stripColor.hex
             }
         }
-        syncSlowResponse(browser)
+        syncAwaitsFirstResponse(browser)
     }
 
     func browser(_ browser: CraBrowser, didChangeCommittedLoad committed: Bool) {
-        if committed, browser === self.browser {
-            stripColor.committed()
-            captureOpeningPage()
+        if committed, browser === self.browser { captureOpeningPage() }
+        if !committed {
+            browser.endCaptureFreeze()
+            browser.mainDocumentStarted()
+            pageStyle.loadStarted()
+            state.isLoading = browser.showsPageLoading
+            peekParent?.syncPeekAddress()
         }
         if committed {
             browser.mainDocumentCommitted()
             if browser === self.browser { stripColor.committed() }
+            pageStyle.committed(browser, settings: pageStyleSettings)
         }
         if committed { AppLinkPrompt.pageLoaded(browser) }
-        syncSlowResponse(browser)
+        syncAwaitsFirstResponse(browser)
     }
 
-    /// As in a browser window (MainWindowController.syncSlowResponse): ten seconds without the
-    /// page's first response puts it in the toast, with Stop Loading. `reporting`: the page whose
-    /// event this is; its first one comes while it is still being made, before `browser` is set.
-    private func syncSlowResponse(_ reporting: CraBrowser? = nil) {
+    /// Whether the page still waits for its first response (the address bar holds back its insecure mark until then).
+    /// `reporting`: the page whose event this is; its first one comes while it is still being made, before `browser`
+    /// is set.
+    private func syncAwaitsFirstResponse(_ reporting: CraBrowser? = nil) {
         let browser = reporting ?? self.browser
-        let clock = app.composition.clock
-        let now = clock.now
-        if let browser {
-            slowResponse.update(LoadingIndicator.Phase(isLoading: browser.isLoading, committed: browser.hasCommittedLoad),
-                                navigation: browser.navigationStarts, now: now)
-        } else {
-            slowResponse.update(.hidden, navigation: 0, now: now)
-        }
-        let waiting = slowResponse.waitingSince != nil
+        let waiting = browser.map { $0.isLoading && !$0.hasCommittedLoad } ?? false
         if state.awaitsFirstResponse != waiting { state.awaitsFirstResponse = waiting }
-        slowResponseCheck?.cancel()
-        slowResponseCheck = nil
-        if let due = slowResponse.showsAt, due > now {
-            slowResponseCheck = clock.after(due.timeIntervalSince(now)) { [weak self] in self?.syncSlowResponse() }
-        }
-        if slowResponse.isShown(at: now) {
-            guard !slowResponseShown, let window, let content = window.contentView, let browser else { return }
-            slowResponseShown = true
-            let host = browser.isIncognito ? "(incognito)" : CraLog.host(browser.navigatingURL ?? currentURL)
-            toast.show(SlowResponseNotice.message(for: browser.navigatingURL ?? currentURL),
-                       action: ShinyToast.Action(title: "Stop Loading") { [weak browser] in
-                           CraLog.note("Little Window: page \(host) stopped from the notice")
-                           browser?.stopLoading()
-                       },
-                       page: content.convert(content.bounds, to: nil), in: window, colors: LittlePalette.toast,
-                       onClose: { [weak self] in
-                           self?.slowResponse.close()
-                           self?.slowResponseShown = false
-                       })
-            CraLog.note("Little Window: page \(host) still waiting for a response: notice shown (navigation \(browser.navigationStarts))")
-        } else if slowResponseShown {
-            slowResponseShown = false
-            CraLog.note("Little Window: page no longer waiting: notice gone")
-            toast.dismiss()
-        }
     }
 
     func browser(_ browser: CraBrowser, didChangeProgress progress: Double) { state.progress = progress }
 
     func browser(_ browser: CraBrowser, didFinishLoadingURL url: String, title: String, statusCode: Int) {
-        guard !browser.isIncognito else { return }
+        browser.mainDocumentFinished()
+        app.watchVerificationFields(in: browser)
+        state.isLoading = browser.showsPageLoading
+        peekParent?.syncPeekAddress()
+        guard !isIncognito else { return }
         store.recordVisit(url: url, title: title, profile: state.profileID)
     }
 
@@ -355,6 +372,7 @@ extension LittleWindowController {
     /// of sight or closes.
     func browser(_ browser: CraBrowser, didChangeStatusMessage message: String) {
         guard browser === self.browser else { return }
-        linkPreview.show(isParked || closingPeek ? "" : message)
+        let link = isParked || closingPeek ? "" : message
+        if link.isEmpty { madeLinkPreview?.show("") } else { linkPreview.show(link) }
     }
 }

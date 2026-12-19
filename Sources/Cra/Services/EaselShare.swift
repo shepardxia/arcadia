@@ -124,10 +124,7 @@ enum EaselShare {
             default: return item
             }
         }
-        guard !easel.items.isEmpty, EaselFiles.store(easel.id).saveNow(easel) else {
-            try? FileManager.default.removeItem(at: folder)
-            return nil
-        }
+        guard EaselFolder.saveShared(easel, to: EaselFiles.store(easel.id), pictures: folder) else { return nil }
         EaselFiles.listChanged()
         return easel
     }

@@ -312,10 +312,14 @@ extension MainWindowController {
                                               revealedByKey: FloatingSidebarKeepOut.revealHolds(since: self?.floatingRevealedAt, now: Date(),
                                                                                                 pointer: f?.pointer ?? NSEvent.mouseLocation,
                                                                                                 panelFrame: f?.panelWindow?.frame),
-                                              // A popover from it (Change Space Icon…'s picker) lies partly beside it (#1487).
-                                              popoverOpen: f?.panelWindow?.childWindows?.contains {
-                                                  $0.isVisible && NSStringFromClass(type(of: $0)) == "_NSPopoverWindow"
-                                              } == true,
+                                              // A popover from it (Change Space Icon…'s picker) lies partly beside it (#1487), and so
+                                              // does the narrow header's ••• (#1939, Arc keeps the sidebar out until it closes).
+                                              // With the sidebar in the window (FloatingSidebarController.inWindow) the popover
+                                              // hangs from the window instead, over the sidebar's frame.
+                                              popoverOpen: FloatingSidebarKeepOut.popoverHangs(
+                                                  fromPanel: Self.popoverFrames(f?.panelWindow),
+                                                  fromWindow: FloatingSidebarController.inWindow ? Self.popoverFrames(self?.window) : [],
+                                                  panelFrame: f?.panelWindow?.frame),
                                               // A sheet on the window (Delete Live Folder's confirmation) keeps it under the dim (#1519).
                                               sheetOpen: f?.sheetUp == true)
             if keep.revealedByKey == false { self?.floatingRevealedAt = nil }
@@ -335,7 +339,8 @@ extension MainWindowController {
         }
         f.didHide = { [weak self, weak f] in
             // A folder's preview hanging from it goes with it, not back with the next reveal (#1527).
-            FolderPreviewController.shared.hostGoesAway(f?.panelWindow)
+            // It hangs from the window the sidebar is drawn in: its panel, or the browser window with the sidebar in it.
+            FolderPreviewController.shared.hostGoesAway(f?.contentRoot?.window ?? f?.panelWindow)
             self?.floatingOpenedByKey = false
             self?.floatingRevealedAt = nil
         }
@@ -683,7 +688,7 @@ extension MainWindowController {
         CraLog.note("library close settle started")
     }
 
-    private func prepareLibraryReveal(_ page: LibraryPage) {
+    private func prepareLibraryReveal(_ page: LibraryPage, fade: LibrarySwipe.ContentFade = .swipe) {
         let page = offeredLibraryPage(page)
         sidebarUI.libraryRevealPage = page
         sidebarUI.libraryRevealWidth = libraryWidth(page)
@@ -801,7 +806,7 @@ extension MainWindowController {
             let x = LibrarySwipe.libraryX(reveal: r, base: 0, library: h.width)
             h.view.frame = shell.sidebarSide.place(NSRect(x: x, y: 0, width: h.width, height: shell.bounds.height), in: shell.bounds)
             shell.libraryRevealFromHidden = (r, h.width)
-            floatingSidebar?.retreat(LibrarySwipe.floatingRetreat(reveal: r, library: h.width))
+            floatingSidebar?.retreatForLibrary(reveal: r, libraryWidth: h.width)
             positionLibraryWindowControls(reveal: r, base: 0, width: h.width, detached: true)
             return
         }
@@ -821,10 +826,11 @@ extension MainWindowController {
     private func positionLibraryWindowControls(reveal: CGFloat, base: CGFloat, width: CGFloat, detached: Bool = false) {
         guard let chrome = window as? CraWindow else { return }
         if !shell.contentFullscreen {
+            let fade = sidebarUI.libraryContentFade
             let controls = LibrarySwipe.dockedWindowControls(reveal: reveal, base: base, library: width,
                                                            side: shell.sidebarSide, windowWidth: shell.bounds.width,
-                                                           detached: detached)
-            let spaceRow = !detached && LibrarySwipe.spaceTitleOpacity(reveal: reveal, base: base) != nil
+                                                           detached: detached, fade: fade)
+            let spaceRow = !detached && LibrarySwipe.spaceTitleOpacity(reveal: reveal, base: base, fade: fade) != nil
             chrome.dockedLibraryControls = .init(offset: controls.offset, opacity: controls.opacity,
                                                 showsSpaceRow: spaceRow)
         } else {
@@ -897,7 +903,7 @@ extension MainWindowController {
         }
         let from: CGFloat = sidebarUI.libraryPage == nil ? 0 : 1
         guard from != target else { return }
-        prepareLibraryReveal(sidebarUI.libraryPage ?? sidebarUI.lastLibraryPage)
+        prepareLibraryReveal(sidebarUI.libraryPage ?? sidebarUI.lastLibraryPage, fade: .button)
         setLibraryReveal(from)
         settleLibrary(from: from, velocity: 0, to: target)
     }
@@ -970,7 +976,7 @@ extension MainWindowController {
                 landLibraryFromHidden(h.view, page: h.page, width: h.width)
             } else {
                 h.view.removeFromSuperview()
-                floatingSidebar?.retreat(0)
+                floatingSidebar?.retreatForLibrary(reveal: 0, libraryWidth: h.width)
                 CraLog.note("library swipe from the hidden sidebar: back to the space")
             }
             (window as? CraWindow)?.dockedLibraryControls = nil
@@ -1131,6 +1137,8 @@ extension MainWindowController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.008 * Double(steps + 1) + Double(hold) / 1000) { [weak self] in
             // The lift comes when the fingers leave, after any hold, as a trackpad's ended event does.
             self?.swipeLiftTime = ProcessInfo.processInfo.systemUptime
+            // How far out the strip stood as the fingers left, in pages: what the settle has left to slide (#1700).
+            if let pages = self?.sidebarUI.spaceSwipe { CraLog.note("space swipe lifted \(String(format: "%.2f", Double(abs(pages)))) pages out") }
             self?.endSpaceSwipe()
             if let dockRelease, let self {
                 // Before the store observer's queued dock sync: the frame the render server can see during a stall.
@@ -1192,8 +1200,8 @@ extension MainWindowController {
         if swipeSpent || trackLibrarySwipe() { return }
         let index = CGFloat(swipeSpaces.index)
         let first = -index, last = CGFloat(swipeSpaces.count - 1) - index
-        // Content follows the fingers (natural scrolling: fingers left = next space).
-        var pages = max(-1, min(1, -swipeTravel / width))
+        // Content follows the fingers at Arc's pace, half a point a point (SpaceSwipeLanding.tracking, #1700).
+        var pages = max(-1, min(1, SpaceSwipeLanding.pages(travel: swipeTravel, width: width)))
         // Rubber band past either end, with the resistance curve AppKit scroll views use.
         func band(_ x: CGFloat) -> CGFloat { 1 - 1 / (x * 0.55 + 1) }
         if pages < first { pages = first - band(first - pages) * 0.5 }
@@ -1384,6 +1392,8 @@ extension MainWindowController {
         case "type": sidebar?.debugTypeSpaceName(parts.count > 1 ? parts[1] : "")
         case "icon": sidebarUI.spaceCreation?.icon = parts.count > 1 ? .emoji(parts[1]) : .none
         case "symbol": sidebarUI.spaceCreation?.icon = parts.count > 1 ? .symbol(parts[1]) : .none
+        case "image": sidebarUI.spaceCreation?.icon = parts.count > 1
+            ? SpaceIconImage.normalized(from: URL(fileURLWithPath: parts[1])).map(SpaceIcon.image) ?? .none : .none
         case "theme":
             if sidebarUI.spaceCreation != nil {
                 let theme = SpaceColorPresets.newSpaceTheme(index: Int(parts.count > 1 ? parts[1] : "") ?? 0)
@@ -1444,13 +1454,15 @@ extension MainWindowController {
         librarySwipeFrom = nil
         let width = max(1, shell.sidebarWidth)
         let pages = sidebarUI.spaceSwipe
-        let velocity = -LibrarySwipe.velocity(samples: swipeSamples, width: width)
-        let index = store.spaceOrder.firstIndex(of: focusedSpaceID) ?? 0
-        var step = 0
-        if abs(velocity) > 0.8 { step = velocity > 0 ? 1 : -1 } else if abs(pages) > 0.5 { step = pages > 0 ? 1 : -1 }
-        if !(0..<store.spaceOrder.count).contains(index + step) { step = 0 }
-        // A flick lands on a page it never dragged past half of: the tick comes now (#260).
-        if swipeHaptics.land(on: step) { performSwipeHaptic() }
+        let span = (swipeSamples.last?.time ?? 0) - (swipeSamples.first?.time ?? 0)
+        let moved = swipeSamples.reduce(0) { $0 + $1.dx }
+        // Pages per second; a lone sample carries no timing, so treat it as a slow lift.
+        let velocity = SpaceSwipeLanding.velocity(moved: moved, span: span, width: width)
+        let index = swipeSpaces.index
+        let step = SpaceSwipeLanding.step(position: pages, velocity: velocity, pages: -index...max(-index, swipeSpaces.count - 1 - index))
+        // The swipe ticked as it set off (#1392), so this one comes only when the lift lands elsewhere (a swipe given
+        // up goes home), and a lifted finger may not feel it.
+        if swipeHaptics.land(on: step) { performSwipeHaptic(lifted: true) }
         let remaining = CGFloat(step) - pages
         sidebarUI.spaceSettleVelocity = abs(remaining) > 0.001 ? Double(max(-4, min(12, velocity / remaining))) : 0
         // The new space becomes the strip's page at once and the swipe returns to rest; the space
@@ -1474,4 +1486,20 @@ extension MainWindowController {
         // Clicks and shortcuts that switch spaces later start from rest.
         DispatchQueue.main.async { [weak self] in self?.sidebarUI.spaceSettleVelocity = 0 }
     }
+}
+
+extension MainWindowController {
+    /// The frames of the popovers shown from `window` (its `_NSPopoverWindow` children, the narrow header's •••, #1939, and
+    /// the + menu, #1981), for FloatingSidebarKeepOut.
+    static func popoverFrames(_ window: NSWindow?) -> [CGRect] {
+        (window?.childWindows ?? []).filter {
+            $0.isVisible && ($0 is SidebarMorePanel || $0 is SidebarCreationMenuWindow || NSStringFromClass(type(of: $0)) == "_NSPopoverWindow")
+        }.map(\.frame)
+    }
+}
+
+/// With the floating sidebar drawn in the browser window (FloatingSidebarController.inWindow), a sheet asked from its panel
+/// hangs on that window and still counts as asked from the sidebar, which stays out under the dim (#1519).
+extension FloatingSidebarPanelBase: DialogHostingPanel {
+    var dialogHost: NSWindow? { inWindowHost?.window }
 }

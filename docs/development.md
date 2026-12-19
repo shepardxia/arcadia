@@ -443,8 +443,11 @@ the one you are using: `left`, `right`, `main` (the menu bar's) or a display's n
 Settings ▸ Displays shows it (part of it is enough when only one display matches). Export it in
 `~/.zshenv` and every launcher that runs the binary directly passes it on (`scenario.sh`,
 `smoke-launch.sh`, `dev.sh`), so test copies started by agents stay on
-one screen. Saved window frames keep their place relative to their display; `clip.sh` ignores it.
-Unset, or naming no connected display, windows open as usual.
+one screen. Without a second display, `scripts/virtual-display.sh -- <command>` runs any test
+command (`scenario.sh`, `Tests/smoke-launch.sh`, `Tests/mcp_*.py`) on an on-demand 2x
+`"Cra Test Display"` and tears the display down when the command exits (`scripts/virtual-display.sh stop`
+ends a standalone one). Saved window frames keep their place relative to their display; `clip.sh`
+ignores it. Unset, or naming no connected display, windows open as usual.
 
 Tidy Tabs needs Apple Intelligence. `CRA_TIDY_FAKE_MODEL=1` stands in a model that groups by
 site (after a 1.6 s pause), so a test instance on any Mac shows the button, the squiggle and the
@@ -508,7 +511,8 @@ Esc doesn't). The first menu after a launch can close before AX sees it, so open
 it (`&window=incognito` for the newest incognito window's), and `cra://debug?listMenu=<label>` those of
 the menu a right-click under its rows opens (`&run=<row>` picks one). `cra://debug?dialogField=<label>`
 logs the open dialog's title, field text and selection; `answerDialog=<button>&input=<text>` types into
-its field before pressing the button.
+its field before pressing the button. `dialogMark=<text>` marks an input method's unconfirmed text in that field,
+and `dialogMark=commit&text=<text>` confirms it, as Japanese typing does.
 
 The sidebar's tab list and space pager are AppKit (`UI/Sidebar/List`): rows are plain
 layer-backed views rebuilt from the store when it changes, a swipe moves the pager's layers

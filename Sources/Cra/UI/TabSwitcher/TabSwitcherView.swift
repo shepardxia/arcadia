@@ -355,6 +355,10 @@ extension SpaceTheme {
         return Color(NSColor(c.rgb, alpha: c.alpha))
     }
 
+    var developerSecondaryColor: NSColor {
+        NSColor(ArcThemeData.color(.foregroundSecondary, theme: self, dark: isDark).rgb)
+    }
+
     /// The developer toolbar uses a faint accent on white in Light and focus over black in Dark.
     var developerBarColor: NSColor {
         if isDark {

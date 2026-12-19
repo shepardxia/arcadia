@@ -17,7 +17,9 @@ extension MainWindowController {
         // ⌘W with tabs picked in the sidebar takes all of them. As in Arc (SidebarClose.commandW),
         // a Today tab among them archives them all, pinned ones too; otherwise they all keep
         // their place and unload.
-        let ids = sidebarUI.multiSelection.isEmpty ? selectedTabID.map { [$0] } ?? [] : Array(sidebarUI.multiSelection)
+        // Picked folders stay (#1972): ⌘W closes tabs.
+        let picked = sidebarUI.multiSelection.filter { store.item($0)?.isTab == true }
+        let ids = picked.isEmpty ? selectedTabID.map { [$0] } ?? [] : Array(picked)
         guard !ids.isEmpty else { return }
         sidebarUI.clearPicks()
         let action = SidebarClose.commandW(anyToday: ids.contains { !store.isPinned($0) })
@@ -707,7 +709,7 @@ extension MainWindowController {
             }
         }
         let ui = sidebarUI, space = focusedSpaceID
-        DispatchQueue.main.async { SpaceListView.reveal(.tab(id), for: ui, space: space) }
+        DispatchQueue.main.async { SpaceListView.jumpToSelected(for: ui, space: space) }
     }
 
     /// A key slides the floating sidebar out (⌃Space, or ⌘S over a full-screen page): it holds about 3 s with the

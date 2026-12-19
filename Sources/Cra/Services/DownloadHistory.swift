@@ -29,6 +29,8 @@ final class DownloadHistory {
 
     /// Screenshots the system took lately, listed with the downloads in the hover list (ScreenshotWatcher).
     private(set) var screenshots: [Entry] = []
+    var folder: [Entry] = []
+    @ObservationIgnored private var hiddenThisRun: Set<String> = []
     private(set) var libraryFiles: [Entry] = []
     var showsDownloadsInTray = true
     private(set) var mediaBadge: Entry?
@@ -68,64 +70,10 @@ final class DownloadHistory {
 
     @ObservationIgnored private var whereFroms: [String: [String]] = [:]
 
-    /// The hover list: newest downloads, oldest first: files still on disk, and running, failed
-    /// or cancelled ones.
-    var recent: [Listed] {
-        DownloadList.tray(entries: showsDownloadsInTray ? entries : [], live: showsDownloadsInTray ? live : [], screenshots: screenshots + libraryFiles, limit: Self.listLimit) {
-            FileManager.default.fileExists(atPath: $0)
-        }
-    }
-
-    /// Chromium's report on a download: running ones update their row, a finished one leaves for
-    /// `add(path:)`, a failed or cancelled one stays listed for this session.
-    func report(id: UInt32, name: String, path: String, received: Int64, total: Int64, percent: Int,
-                complete: Bool, cancelled: Bool, failed: Bool, paused: Bool = false, sourceHost: String? = nil, profile: String? = nil, now: Date = Date()) {
-        if complete {
-            if live.contains(where: { $0.id == id }) { lastEnded = now }
-            live.removeAll { $0.id == id }
-            return
-        }
-        if (failed || cancelled), live.first(where: { $0.id == id })?.running ?? true { lastEnded = now }
-        var l = live.first { $0.id == id } ?? Live(id: id, name: name, path: path, started: now, received: received, total: total,
-                                                    percent: percent, updated: now)
-        if l.profile == nil { l.profile = profile }
-        if l.sampleAt == .distantPast {
-            (l.sampleBytes, l.sampleAt) = (received, now)
-        } else if let speed = DownloadRow.speed(fromBytes: l.sampleBytes, at: l.sampleAt, toBytes: received, at: now) {
-            l.bytesPerSecond = speed
-            (l.sampleBytes, l.sampleAt) = (received, now)
-        }
-        l.updated = now
-        // Paused or resumed: the wait for bytes starts again.
-        if received != l.received || (paused && !failed && !cancelled) != l.paused { l.moved = now }
-        if let sourceHost { l.sourceHost = sourceHost }
-        l.name = name
-        if !path.isEmpty { l.path = path }
-        l.received = received
-        l.total = total
-        l.percent = percent
-        l.failed = failed
-        l.cancelled = cancelled
-        l.paused = paused && !failed && !cancelled
-        // A paused download has no speed; it starts measuring again when it resumes.
-        if l.paused { (l.bytesPerSecond, l.sampleAt) = (nil, .distantPast) }
-        if let i = live.firstIndex(where: { $0.id == id }) { live[i] = l } else { live.append(l) }
-    }
-
     private func removeMedia(_ entry: Entry) {
         screenshots.removeAll { $0.id == entry.id }
         libraryFiles.removeAll { $0.id == entry.id }
         if mediaBadge?.id == entry.id { clearMediaBadge() }
-    }
-
-    @discardableResult
-    func add(path: String, profile: String? = nil, sourceHost: String? = nil) -> Entry {
-        let entry = Entry(id: UUID(), path: path, date: Date(), profile: profile, sourceHost: sourceHost)
-        discardThumbnail(for: path)
-        entries.append(entry)
-        if entries.count > 200 { entries.removeFirst(entries.count - 200) }
-        file.save(entries)
-        return entry
     }
 
     private func discardThumbnail(for path: String) {
@@ -149,7 +97,10 @@ extension DownloadHistory {
     /// The hover list: newest downloads, oldest first: files still on disk, and running, failed
     /// or cancelled ones. An incognito window's lists only its own, a normal window's none of them (#899).
     func recent(incognito: Bool = false) -> [Listed] {
-        DownloadList.tray(entries: entries, live: live, screenshots: screenshots, limit: Self.listLimit, incognito: incognito) {
+        let files = hiddenThisRun.isEmpty ? folder : folder.filter { !hiddenThisRun.contains($0.path) }
+        return DownloadList.tray(entries: showsDownloadsInTray ? entries : [], live: showsDownloadsInTray ? live : [],
+                                 screenshots: screenshots + libraryFiles, folder: showsDownloadsInTray ? files : [],
+                                 limit: Self.listLimit, incognito: incognito) {
             FileManager.default.fileExists(atPath: $0)
         }
     }
@@ -169,7 +120,7 @@ extension DownloadHistory {
     /// `add(path:)`, a failed or cancelled one stays listed for this session.
     func report(id: UInt32, name: String, path: String, received: Int64, total: Int64, percent: Int,
                 complete: Bool, cancelled: Bool, failed: Bool, paused: Bool = false, incognito: Bool = false, url: String = "",
-                now: Date = Date()) {
+                profile: String? = nil, now: Date = Date()) {
         if complete {
             if live.contains(where: { $0.id == id }) { lastEnded = now }
             live.removeAll { $0.id == id }
@@ -179,6 +130,8 @@ extension DownloadHistory {
         var l = live.first { $0.id == id } ?? Live(id: id, name: name, path: path, started: now, received: received, total: total,
                                                     percent: percent, updated: now)
         l.incognito = incognito
+        if l.profile == nil { l.profile = profile }
+        if !incognito, let source = DownloadList.sourceHost(for: url) { l.sourceHost = source }
         if let host = URL(string: url)?.host, !host.isEmpty { l.host = host }
         if l.sampleAt == .distantPast {
             (l.sampleBytes, l.sampleAt) = (received, now)
@@ -232,8 +185,13 @@ extension DownloadHistory {
             removeMedia(e)
             hideMedia(e.path)
         case .finished(let e):
-            entries.removeAll { $0.id == e.id }
-            file.save(DownloadList.saved(entries))
+            forget(e)
+            // Its file stays where it was: in Downloads, the folder's rows would list it again.
+            switch DownloadsFolderFeed.hiding(e, downloadsFolder: DownloadsFolder.current.path) {
+            case .rowOnly: break
+            case .path: hideMedia(e.path)
+            case .pathThisRun: hiddenThisRun.insert(e.path)
+            }
         case .live(let l):
             live.removeAll { $0.id == l.id }
         }
@@ -252,13 +210,22 @@ extension DownloadHistory {
         }
     }
 
+    private func forget(_ e: Entry) {
+        entries.removeAll { $0.id == e.id }
+        file.save(DownloadList.saved(entries))
+    }
+
     /// A row the screenshot feed put there, not a download.
     func isScreenshot(_ e: Entry) -> Bool { screenshots.contains { $0.id == e.id } }
 
+    /// A row the Downloads folder put there (DownloadsFolderWatcher), not one of Cra's downloads.
+    func isFolderFile(_ e: Entry) -> Bool { folder.contains { $0.id == e.id } }
+
     @discardableResult
     /// An incognito download is listed for this session only, in incognito windows, and never saved (#899).
-    func add(path: String, profile: String? = nil, incognito: Bool = false) -> Entry {
-        let entry = Entry(id: UUID(), path: path, date: Date(), profile: profile, incognito: incognito)
+    func add(path: String, profile: String? = nil, incognito: Bool = false, sourceHost: String? = nil) -> Entry {
+        let entry = Entry(id: UUID(), path: path, date: Date(), profile: profile, sourceHost: incognito ? nil : sourceHost, incognito: incognito)
+        discardThumbnail(for: path)
         entries.append(entry)
         if entries.count > 200 { entries.removeFirst(entries.count - 200) }
         whereFroms[path] = nil

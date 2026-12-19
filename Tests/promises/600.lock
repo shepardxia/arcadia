@@ -1,0 +1,8 @@
+#600   Packages/CraCore/Tests/CraCoreTests/SidebarModelTests.swift::splitIcon  05a9196e97d2
+#600   Tests/Scenarios/favorite-duplicate.scenario  f2dac153a049
+#600   Tests/Scenarios/pinned-url-rows.scenario  5e29511b889e
+#600   Tests/Scenarios/split-menu-arc.scenario  5c1eddd09303
+#600   Tests/Scenarios/tab-menu-arc.scenario  8df764cdc3c7
+#600   Tests/StoreTests.swift::archiveTabsAboveAndOthers  ba0f7add3191
+#600   Tests/StoreTests.swift::duplicateFavoritesAndSplits  b018fb989acc
+#600   Tests/StoreTests.swift::splitIconAndReset  e6b28707383e

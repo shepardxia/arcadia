@@ -1,0 +1,3 @@
+#1199  Packages/CraCore/Tests/CraCoreTests/SidebarMergeTests.swift::bundlesAnotherMacIsTiedToOutlastTheLimit  553c38ec1f6f
+#1199  Packages/CraCore/Tests/CraCoreTests/SidebarMergeTests.swift::withoutABaseNothingIsDeleted  5e081ef88828
+#1199  Tests/StoreTests.swift::syncKeepsChangesHereWhenTheOtherMacWroteFromAnOlderBundle  574a35fce80a

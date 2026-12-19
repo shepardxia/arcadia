@@ -133,7 +133,7 @@ final class CommandBarView: NSView {
     func deleteSelectedSuggestion() { controller.delete() }
     /// cra://debug?commandBarDelete (#779): the n-th row's ✕ in screen points.
     func debugDeletePoint(_ i: Int) -> NSPoint? { rows.indices.contains(i) ? rows[i].deletePoint : nil }
-    private var syncQueued = false
+    private let observation = ObservationGate()
     private var attached = false
     /// Arc's address panel from the sidebar (#663): a 45 pt input row, 13 pt type, titles only.
     private var compact = false
@@ -265,16 +265,11 @@ final class CommandBarView: NSView {
     }
 
     private func scheduleSync() {
-        guard !syncQueued else { return }
-        syncQueued = true
-        DispatchQueue.main.async { [weak self] in self?.sync() }
+        observation.schedule { [weak self] in self?.sync() }
     }
 
     private func sync() {
-        syncQueued = false
-        withObservationTracking { apply() } onChange: { [weak self] in
-            Task { @MainActor in self?.scheduleSync() }
-        }
+        observation.track({ apply() }) { [weak self] in self?.sync() }
     }
 
     /// Colours turned into CGColors resolve against the current drawing appearance, which is the
@@ -1017,7 +1012,11 @@ final class CommandBarRowView: NSView {
         destinationBox.layer?.cornerRadius = 5
         destinationBox.layer?.cornerCurve = .continuous
         destinationBox.addSubview(destination)
-        for v in [iconBox, icon, emoji, label, destinationBox, trailing, arrowBox, arrow, deleteTile] as [NSView] { addSubview(v) }
+        pill.wantsLayer = true
+        pill.layer?.cornerRadius = CommandBarSpaceRow.pillCorner
+        pill.layer?.cornerCurve = .continuous
+        pillName.lineBreakMode = .byTruncatingTail
+        for v in [iconBox, icon, emoji, label, destinationBox, trailing, arrowBox, arrow, deleteTile, pill, spaceIcon, pillName] as [NSView] { addSubview(v) }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -1118,8 +1117,18 @@ final class CommandBarRowView: NSView {
         let size = compact ? CGFloat(SidebarAddressPanel.fontSize) : CommandBarType.titleSize
         let rowFont = NSFont.systemFont(ofSize: size, weight: NSFont.Weight(CommandBarType.titleWeight))
         destination.font = rowFont
-        pillName.font = rowFont
-        let t = NSMutableAttributedString(string: title, attributes: [.font: rowFont, .foregroundColor: ink])
+        let spaceName = s.pillName
+        spaceIcon.image = (spaceName == nil ? nil : space).flatMap { SpaceMenuIcon.image(for: $0, size: 11) }
+        spaceIcon.contentTintColor = spaceIcon.image?.isTemplate == true ? ink : nil
+        if let spaceName {
+            // White at 13 % on the selected row (measured); unselected, the tiles' faint fill (not measured).
+            pill.layer?.backgroundColor = (selected ? NSColor.white.withAlphaComponent(CommandBarSpaceRow.selectedPillWhite)
+                                                    : NSColor.labelColor.withAlphaComponent(0.07)).cgColor
+            pillName.font = rowFont
+            pillName.textColor = ink
+            pillName.stringValue = spaceName
+        }
+        let t = NSMutableAttributedString(string: spaceName == nil ? title : CommandBarSpaceRow.lead, attributes: [.font: rowFont, .foregroundColor: ink])
         if !compact {
             t.append(NSAttributedString(string: Self.detail(s), attributes: [.font: NSFont.systemFont(ofSize: rowFont.pointSize), .foregroundColor: secondaryInk]))
         }
@@ -1143,7 +1152,7 @@ final class CommandBarRowView: NSView {
         // unselected look on a hovered row), so on the selected row it takes the arrow's selected look.
         deleteTile.contentTintColor = arrow.contentTintColor
         deleteTile.layer?.backgroundColor = arrowBox.layer?.backgroundColor
-        setAccessibilityLabel([s.destinationName == nil ? label.stringValue : s.title, trailing.stringValue].filter { !$0.isEmpty }.joined(separator: ", "))
+        setAccessibilityLabel([s.destinationName == nil && spaceName == nil ? label.stringValue : s.title, trailing.stringValue].filter { !$0.isEmpty }.joined(separator: ", "))
         setAccessibilitySelected(selected)
 
         needsLayout = true
@@ -1209,6 +1218,23 @@ final class CommandBarRowView: NSView {
             destination.frame = NSRect(x: 6 - SidebarText.inset, y: (22 - height) / 2,
                                        width: max(0, chipWidth - 12 + 2 * SidebarText.inset), height: height)
         }
+        // A space's pill, when the row is wide enough for its name's first point (layout runs again on a resize).
+        var frames: CommandBarSpaceRow.Frames?
+        if shown?.0.pillName != nil {
+            let lead = ceil(label.attributedStringValue.size().width)
+            // Drawn widths, as the trailing label is measured; the labels' own height.
+            let iconSize = spaceIcon.image?.size ?? .zero
+            let nameSize = CGSize(width: ceil(pillName.attributedStringValue.size().width), height: pillName.intrinsicContentSize.height)
+            frames = CommandBarSpaceRow.frames(titleEnd: x + lead, iconSize: iconSize, nameSize: nameSize, height: h, maxX: right - 8)
+            if let f = frames {
+                label.frame.size.width = lead + 2 * SidebarText.inset
+                pill.frame = f.pill
+                spaceIcon.frame = f.icon
+                pillName.frame = f.name.insetBy(dx: -SidebarText.inset, dy: 0)
+            }
+        }
+        spaceIcon.isHidden = spaceIcon.image == nil || (shown?.0.pillName != nil && frames == nil)
+        for v in [pill, pillName] as [NSView] { v.isHidden = frames == nil }
     }
 
     override func updateTrackingAreas() {

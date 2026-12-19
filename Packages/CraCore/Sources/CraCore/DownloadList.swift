@@ -180,21 +180,19 @@ public enum DownloadList {
     public static func saved(_ entries: [Entry]) -> [Entry] { entries.filter { !$0.incognito } }
 
     /// The tray: the newest `limit` downloads, oldest first: files still on disk, and running,
-    /// failed or cancelled ones. Screenshots taken lately (`ScreenshotFeed`) take their place among
-    /// them by date, as finished files, as Arc's Library button listed them.
-    /// An incognito window lists only incognito downloads, and a normal one none of them (#899).
-    public static func tray(entries: [Entry], live: [Live], screenshots: [Entry] = [], limit: Int, incognito: Bool = false,
-                            fileExists: (String) -> Bool) -> [Listed] {
-        guard limit > 0 else { return [] }
-        let files = newestPerPath(entries).filter { $0.incognito == incognito } + (incognito ? [] : screenshots)
-        let candidates = files.map(Listed.finished) + live.filter { $0.incognito == incognito }.map(Listed.live)
-        var recent: [Listed] = []
-        for row in candidates.sorted(by: { $0.date < $1.date }).reversed() {
-            if case .finished(let entry) = row, !fileExists(entry.path) { continue }
-            recent.append(row)
-            if recent.count == limit { break }
-        }
-        return recent.reversed()
+    /// failed or cancelled ones. Screenshots taken lately (`ScreenshotFeed`) and what else is in the
+    /// Downloads folder (`DownloadsFolderFeed`, `folder`) take their place among them by date, as
+    /// finished files, as Arc's Library button listed them. A file is one row: a folder file that is
+    /// also a download (an incognito one too), a running download's file or a screenshot isn't
+    /// listed again. An incognito window lists only incognito downloads, and a normal one none of them (#899).
+    public static func tray(entries: [Entry], live: [Live], screenshots: [Entry] = [], folder: [Entry] = [], limit: Int,
+                            incognito: Bool = false, fileExists: (String) -> Bool) -> [Listed] {
+        let taken = Set(entries.map(\.path) + live.map(\.path) + screenshots.map(\.path))
+        let others = incognito ? [] : screenshots + folder.filter { !taken.contains($0.path) }
+        let mine = newestPerPath(entries).filter { $0.incognito == incognito } + others
+        let finished = mine.filter { fileExists($0.path) }.map(Listed.finished)
+        let running = live.filter { $0.incognito == incognito }.map(Listed.live)
+        return Array((finished + running).sorted { $0.date < $1.date }.suffix(limit))
     }
 
     /// Library ▸ Downloads, newest first, narrowed to names containing `query`: the same rows as the

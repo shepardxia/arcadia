@@ -119,13 +119,14 @@ enum PageEngines {
     static func isInOwnFullscreen(_ browser: CraBrowser) -> Bool { (browser as? WebKitBrowser)?.isContentFullscreen == true }
 
     /// A page browser for `url` in the engine the rules pick. A popup host (`url` nil) takes its
-    /// opener's engine: WebKit can only hand a popup to a web view it made, CEF to a CraBrowser.
+    /// opener's engine: WebKit can only hand a popup to a web view it made, Chromium to a page of its own.
     /// `history`: the tab's saved back and forward list (PageHistory, #273); the page opens with
     /// it when it ends at `url` and that engine wrote it.
     /// `tab`: the tab the page is for, whose page may have been switched to WebKit for one video
     /// (`videoPages`); such a page seeks to where the video was once, when its address has no time.
     static func makeBrowser(frame: NSRect, url: String?, delegate: CraBrowserDelegate?, incognito: Bool,
-                            profilePath: String?, opener: CraBrowser? = nil, history: PageHistory? = nil, tab: UUID? = nil) -> CraBrowser {
+                            profilePath: String?, opener: CraBrowser? = nil, history: PageHistory? = nil, tab: UUID? = nil,
+                            duplicating source: CraBrowser? = nil) -> CraBrowser {
         // An easel's address (Arc's Easels): its canvas, not a page.
         if let url, let page = nativePage?(frame, url, delegate, incognito, profilePath) { return page }
         let engine = url.map { self.engine(for: $0, tab: tab) } ?? opener.map(engine(of:)) ?? .chromium
@@ -142,6 +143,10 @@ enum PageEngines {
                 ?? (opener as? WebKitBrowser)?.serviceName ?? ""
             return page
         case .chromium:
+            if let url, let source {
+                return CraBrowser(frame: frame, url: url, delegate: delegate, incognito: incognito,
+                                  profilePath: profilePath, duplicating: source)
+            }
             guard let url, let restored else {
                 return CraBrowser(frame: frame, url: url, delegate: delegate, incognito: incognito, profilePath: profilePath)
             }

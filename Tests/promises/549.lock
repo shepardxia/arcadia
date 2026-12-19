@@ -1,0 +1,4 @@
+#549   Packages/CraCore/Tests/CraCoreTests/LittleStripTonesTests.swift::anAutoThemesNameFollowsMacOSButItsStripDoesnt  075388b25409
+#549   Packages/CraCore/Tests/CraCoreTests/LittleStripTonesTests.swift::onlyTheSpaceNameTakesTheSpacesColour  760618d27523
+#549   Packages/CraCore/Tests/CraCoreTests/LittleStripTonesTests.swift::theStripIsArcsGradientWhateverTheSpaceTheme  15cee06a1074
+#549   Tests/Scenarios/little-window-strip-theme.scenario  4dd94cd448cc

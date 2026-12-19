@@ -47,6 +47,7 @@ open class CraBrowser {
     public var currentTitle = ""
     public var isCreated = true
     public var isClosed = false
+    public var isAgent = false
     public var isLoading = false
     public var hasCommittedLoad = true
     public var isInPictureInPicture = false
@@ -92,6 +93,13 @@ open class CraBrowser {
     /// for a popup, #1378).
     public static var extensionPageCreated: ((CraBrowser) -> Void)?
     public private(set) var isExtensionSidePanel = false
+    public private(set) weak var duplicatedFrom: CraBrowser?
+    public convenience init(frame: NSRect, url: String, delegate: CraBrowserDelegate?, incognito: Bool, profilePath: String?,
+                            duplicating source: CraBrowser) {
+        self.init(frame: frame, url: url, delegate: delegate, incognito: incognito, profilePath: profilePath)
+        duplicatedFrom = source
+    }
+
     public convenience init(frame: NSRect, extensionSidePanelURL url: String, delegate: CraBrowserDelegate?, profilePath: String?) {
         self.init(frame: frame, url: url, delegate: delegate, incognito: false, profilePath: profilePath)
         isExtensionSidePanel = true
@@ -121,7 +129,7 @@ open class CraBrowser {
     /// "show" / "close" / "apply <action>", in the order Cra asked.
     public var devToolsRequests: [String] = []
     public func showDevTools() { hasDevTools = true; devToolsRequests.append("show") }
-    /// The frontend work asked of the next show (a panel, "inspect"); CEF clears it once done.
+    /// The frontend work asked of the next show (a panel, "inspect"); the engine clears it once done.
     public var devToolsAction: String?
     public func applyDevToolsAction() { devToolsRequests.append("apply \(devToolsAction ?? "")"); devToolsAction = nil }
     public func closeDevTools() { hasDevTools = false; devToolsRequests.append("close") }
@@ -189,7 +197,7 @@ open class CraBrowser {
         guard let index = replies.firstIndex(where: { $0.method == method }) else { fatalError("No pending \(method)") }
         replies.remove(at: index).completion(result, nil)
     }
-    /// Answers with a protocol error, as CEF does for a method it doesn't have.
+    /// Answers with a protocol error, as Chromium does for a method it doesn't have.
     public func fail(_ method: String, with error: String) {
         guard let index = replies.firstIndex(where: { $0.method == method }) else { fatalError("No pending \(method)") }
         replies.remove(at: index).completion(nil, error)

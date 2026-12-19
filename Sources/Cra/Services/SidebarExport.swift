@@ -55,16 +55,16 @@ enum SidebarExport {
     @MainActor
     static func run(_ store: SidebarStore, in window: NSWindow?) {
         let panel = NSSavePanel()
-        panel.title = "Export Data"
-        panel.nameFieldStringValue = "Arc Data Export.md"
-        let format = SaveFormatPicker(panel: panel, options: [("Markdown", "md"), ("Bookmarks HTML", "html")])
-        panel.accessoryView = format.view
+        panel.title = "Export Spaces"
+        panel.message = "Spaces, favorites and pinned tabs, as a bookmarks file any browser can import."
+        panel.nameFieldStringValue = "Cra Spaces \(Date().formatted(.iso8601.year().month().day())).html"
+        panel.allowedContentTypes = [.html]
         panel.canCreateDirectories = true
+        let html = bookmarksHTML(store)
         let done: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let url = panel.url else { return }
             do {
-                let document = format.fileExtension == "html" ? bookmarksHTML(store) : store.document.markdownExport()
-                try document.write(to: url, atomically: true, encoding: .utf8)
+                try html.write(to: url, atomically: true, encoding: .utf8)
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             } catch {
                 DispatchQueue.main.async { AppDialog(error: error).runModal(over: window ?? AppDialog.parentWindow) }

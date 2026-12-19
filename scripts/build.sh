@@ -12,14 +12,12 @@
 #                               install directly into <dir>/Arcadia.app
 #   CRA_ARCH=x86_64 scripts/build.sh
 #                               builds for the other CPU (arm64 or x86_64) into
-#                               build/<arch>/Cra.app, with that CPU's engine in
+#                               build/<arch>/Arcadia.app, with that CPU's engine in
 #                               vendor/engine-<arch> and SwiftPM's files in build/swiftpm-<arch>
 # Cra runs on Chrome's own framework with Cra's layer (docs/chromium-engine.md), the engine
 # scripts/fetch-engine.sh downloads into vendor/engine (vendor/engine-<arch> for the other CPU).
 #   CRA_ENGINE_OUT=~/chromium.noindex/src/out/Cra_arm64 scripts/build.sh
 #                               takes the engine from a local scripts/build-chromium.sh build instead
-#   CRA_ENGINE=cef scripts/build.sh
-#                               builds on CEF (vendor/cef, scripts/fetch-cef.sh), as before the switch
 #   CRA_ENGINE_TEST=1           a test app of its own (dk.kildahl.cra.engine, executable CraEngine,
 #                               build/engine/Cra.app) that never meets an installed Cra
 # The native Arcadia build is the daily browser. Register its finished bundle
@@ -32,45 +30,34 @@ VERSION="${CRA_VERSION:-0.0.0-dev}"
 BUILD_NUMBER="${CRA_BUILD:-$(date +%Y%m%d%H%M)}"
 
 # The host CPU keeps the usual paths; the other one gets its own engine, SwiftPM folder and
-# app, so building it never replaces vendor/engine (worktrees share it) or build/Cra.app.
+# app, so building it never replaces vendor/engine (worktrees share it) or build/Arcadia.app.
 # scripts/release.sh finds the app with the same rule.
 ARCH="${CRA_ARCH:-$(uname -m)}"
 case "$ARCH" in
-  arm64)  CEF_PLATFORM=macosarm64 ;;
-  x86_64) CEF_PLATFORM=macosx64 ;;
+  arm64|x86_64) ;;
   *) echo "CRA_ARCH must be arm64 or x86_64, not $ARCH" >&2; exit 1 ;;
 esac
 if [ "$ARCH" = "$(uname -m)" ]; then
-  CEF_DIR=vendor/cef
   FINAL_APP="$ROOT/build/Arcadia.app"
-  SWIFT_ARGS=(-c "$CONFIG")
 else
-  CEF_DIR="vendor/cef-$ARCH"
   FINAL_APP="$ROOT/build/$ARCH/Arcadia.app"
-  SWIFT_ARGS=(-c "$CONFIG" --arch "$ARCH" --scratch-path "$ROOT/build/swiftpm-$ARCH")
-  export CRA_CEF_DIR="$ROOT/$CEF_DIR"  # read by Package.swift
 fi
-ENGINE="${CRA_ENGINE:-chromium}"
 EXE=Cra
-if [ "$ENGINE" = chromium ]; then
-  ENGINE_CPU=$([ "$ARCH" = x86_64 ] && echo x64 || echo arm64)
-  if [ -n "${CRA_ENGINE_OUT:-}" ]; then
-    FRAMEWORKS="$CRA_ENGINE_OUT/Cra.app/Contents/Frameworks"
-  else
-    ENGINE_DIR="vendor/engine$([ "$ARCH" = "$(uname -m)" ] || echo "-$ARCH")"
-    ENGINE_DIR="$ENGINE_DIR" ENGINE_CPU="$ENGINE_CPU" scripts/fetch-engine.sh
-    FRAMEWORKS="$ROOT/$ENGINE_DIR"
-  fi
-  export CRA_ENGINE=chromium CRA_ENGINE_FRAMEWORKS="$FRAMEWORKS"  # read by Package.swift
-  [ -d "$CRA_ENGINE_FRAMEWORKS/Cra Framework.framework" ] || { echo "No engine in $FRAMEWORKS" >&2; exit 1; }
-  # Its own SwiftPM folder: Package.swift differs between the engines.
-  SWIFT_ARGS=(-c "$CONFIG" --arch "$ARCH" --scratch-path "$ROOT/build/swiftpm-engine-$ARCH")
-  if [ "${CRA_ENGINE_TEST:-}" = 1 ]; then
-    FINAL_APP="$ROOT/build/engine$([ "$ARCH" = "$(uname -m)" ] || echo "-$ARCH")/Cra.app"
-    EXE=CraEngine
-  fi
+ENGINE_CPU=$([ "$ARCH" = x86_64 ] && echo x64 || echo arm64)
+if [ -n "${CRA_ENGINE_OUT:-}" ]; then
+  FRAMEWORKS="$CRA_ENGINE_OUT/Cra.app/Contents/Frameworks"
 else
-  CEF_DIR="$CEF_DIR" CEF_ARCH="$CEF_PLATFORM" scripts/fetch-cef.sh
+  ENGINE_DIR="vendor/engine$([ "$ARCH" = "$(uname -m)" ] || echo "-$ARCH")"
+  ENGINE_DIR="$ENGINE_DIR" ENGINE_CPU="$ENGINE_CPU" scripts/fetch-engine.sh
+  FRAMEWORKS="$ROOT/$ENGINE_DIR"
+fi
+export CRA_ENGINE_FRAMEWORKS="$FRAMEWORKS"  # read by Package.swift
+[ -d "$CRA_ENGINE_FRAMEWORKS/Cra Framework.framework" ] || { echo "No engine in $FRAMEWORKS" >&2; exit 1; }
+# Each CPU has its own SwiftPM folder.
+SWIFT_ARGS=(-c "$CONFIG" --arch "$ARCH" --scratch-path "$ROOT/build/swiftpm-engine-$ARCH")
+if [ "${CRA_ENGINE_TEST:-}" = 1 ]; then
+  FINAL_APP="$ROOT/build/engine$([ "$ARCH" = "$(uname -m)" ] || echo "-$ARCH")/Cra.app"
+  EXE=CraEngine
 fi
 scripts/fetch-sparkle.sh
 
@@ -200,24 +187,18 @@ ditto "$BIN/Lottie.framework" "$APP/Contents/Frameworks/Lottie.framework"
 cp -R resources/live-folder-plugins "$APP/Contents/Resources/live-folder-plugins"
 
 IDENTITY="${CRA_SIGN_IDENTITY:--}"
-REUSE_FW=0
 REUSE_SPARKLE=0
-if [ "$ENGINE" = chromium ]; then
-  FW_NAME="Cra Framework"
-  ditto "$CRA_ENGINE_FRAMEWORKS/$FW_NAME.framework" "$APP/Contents/Frameworks/$FW_NAME.framework"
-  # Chrome's helpers name Chromium's icon in an asset catalog, which macOS prefers to their app.icns (Cra's, from
-  # engine/chromium/apply.sh): without the catalog they show Cra's icon in notifications and their prompt.
-  for helper in "$APP/Contents/Frameworks/$FW_NAME.framework/Versions/"*/Helpers/*.app; do
-    if [ -f "$helper/Contents/Resources/app.icns" ]; then
-      cp "$APP/Contents/Resources/AppIcon.icns" "$helper/Contents/Resources/app.icns"
-    fi
-    rm -f "$helper/Contents/Resources/Assets.car"
-    /usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$helper/Contents/Info.plist" 2>/dev/null || true
-  done
-else
-  FW_NAME="Chromium Embedded Framework"
-  clone_tree "$ROOT/$CEF_DIR/Release/$FW_NAME.framework" "$APP/Contents/Frameworks/$FW_NAME.framework"
-fi
+FW_NAME="Cra Framework"
+ditto "$CRA_ENGINE_FRAMEWORKS/$FW_NAME.framework" "$APP/Contents/Frameworks/$FW_NAME.framework"
+# Chrome's helpers name Chromium's icon in an asset catalog, which macOS prefers to their app.icns (Cra's, from
+# engine/chromium/apply.sh): without the catalog they show Cra's icon in notifications and their prompt.
+for helper in "$APP/Contents/Frameworks/$FW_NAME.framework/Versions/"*/Helpers/*.app; do
+  if [ -f "$helper/Contents/Resources/app.icns" ]; then
+    cp "$APP/Contents/Resources/AppIcon.icns" "$helper/Contents/Resources/app.icns"
+  fi
+  rm -f "$helper/Contents/Resources/Assets.car"
+  /usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$helper/Contents/Info.plist" 2>/dev/null || true
+done
 # Sparkle's XPC services are only for sandboxed apps; Cra uses Autoupdate and Updater.app.
 if [ "$IDENTITY" = "-" ] && [ -f "$ROOT/vendor/sparkle/VERSION" ] && \
    [ -d "$FINAL_APP/Contents/Frameworks/Sparkle.framework" ] && \
@@ -242,29 +223,6 @@ else
   done
   if [ "$IDENTITY" = "-" ] && [ -f "$ROOT/vendor/sparkle/VERSION" ]; then cp "$ROOT/vendor/sparkle/VERSION" "$APP/Contents/Resources/.sparkle-version"; fi
 fi
-
-# CEF needs one helper app per process type (see cef_variables.cmake,
-# CEF_HELPER_APP_SUFFIXES). Format: "<name suffix>|<plist suffix>".
-# Chrome's framework has its own helpers inside it (Versions/<version>/Helpers).
-[ "$ENGINE" = chromium ] || for entry in "|" " (Alerts)|.alerts" " (GPU)|.gpu" " (Plugin)|.plugin" " (Renderer)|.renderer"; do
-  NAME_SUFFIX="${entry%%|*}"
-  PLIST_SUFFIX="${entry#*|}"
-  HELPER="$APP/Contents/Frameworks/Cra Helper${NAME_SUFFIX}.app"
-  mkdir -p "$HELPER/Contents/MacOS"
-  cp "$BIN/CraHelper" "$HELPER/Contents/MacOS/Cra Helper${NAME_SUFFIX}"
-  sed -e "s/__NAME_SUFFIX__/${NAME_SUFFIX}/g" -e "s/__PLIST_SUFFIX__/${PLIST_SUFFIX}/g" \
-      -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_NUMBER/" \
-      resources/Helper-Info.plist > "$HELPER/Contents/Info.plist"
-  echo -n "APPL????" > "$HELPER/Contents/PkgInfo"
-  # Chromium posts page notifications from the Alerts helper too, so macOS asks for it and lists
-  # it under System Settings ▸ Notifications: Cra's name and icon there, like Arc's helper.
-  if [ "$NAME_SUFFIX" = " (Alerts)" ]; then
-    mkdir -p "$HELPER/Contents/Resources"
-    cp "$APP/Contents/Resources/AppIcon.icns" "$HELPER/Contents/Resources/AppIcon.icns"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Cra" -c "Add :CFBundleIconFile string AppIcon" \
-      -c "Add :NSUserNotificationAlertStyle string alert" "$HELPER/Contents/Info.plist"
-  fi
-done
 
 # The Dock tile plug-in (Info.plist NSDockTilePlugIn), a SwiftPM dynamic library in a bundle.
 DOCK_TILE="$APP/Contents/PlugIns/CraDockTile.docktileplugin"
@@ -312,15 +270,6 @@ scripts/check-load-paths.sh --strip "$APP/Contents/MacOS/$EXE" "$APP/Contents/Ma
   "$APP"/Contents/Frameworks/*.app/Contents/MacOS/* "$DOCK_TILE/Contents/MacOS/CraDockTile"
 scripts/check-load-paths.sh "$APP"
 
-# Helpers link the framework at launch (Sources/CraHelper/main.cc says why: ~12 MB less in each
-# page, GPU and utility process). The path has to resolve inside the bundle or no page starts.
-if [ "$ENGINE" = cef ]; then
-HELPER_EXE="$APP/Contents/Frameworks/Cra Helper.app/Contents/MacOS/Cra Helper"
-FW_LINK="$(otool -L "$HELPER_EXE" | grep -o '@executable_path/.*Chromium Embedded Framework' || true)"
-[ -n "$FW_LINK" ] && [ -f "$(dirname "$HELPER_EXE")/${FW_LINK#@executable_path/}" ] ||
-  { echo "Cra Helper doesn't link the framework at launch (${FW_LINK:-no load command})" >&2; exit 1; }
-fi
-
 # Every app in the bundle shows Cra's icon. macOS takes a bundle's icon from its asset catalog (CFBundleIconName)
 # before its .icns, and Chrome's alerts helpers carry Chromium's: the "Cra" notification prompt and every page's
 # notification showed Chromium's icon (0.1.44, a user's screenshot). Cra.app's own catalog is Cra's icon (#739).
@@ -338,7 +287,7 @@ done
 
 # Code signing, innermost first. Ad-hoc by default; set CRA_SIGN_IDENTITY to a
 # "Developer ID Application: …" identity for a distributable build with the
-# hardened runtime, timestamps and the CEF entitlements. scripts/release.sh
+# hardened runtime, timestamps and Chrome's per-helper entitlements. scripts/release.sh
 # then notarizes the result.
 LOCAL_SIGNER=""
 if [ -z "${CRA_SIGN_IDENTITY:-}" ] && [ "${CRA_RELEASE:-}" != 1 ]; then
@@ -373,32 +322,26 @@ sign_wait() {
 }
 FW="$APP/Contents/Frameworks/$FW_NAME.framework"
 SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
-if [ "$REUSE_FW" = 0 ]; then
-  # The slash: Chrome's framework is versioned, Libraries is a symlink to Versions/<version>/Libraries, and find
-  # doesn't descend a symlinked start point (CEF's flat framework had a real folder).
-  while IFS= read -r -d '' lib; do sign_bg "$lib"; done < <(find "$FW/Libraries/" -name '*.dylib' -print0 2>/dev/null)
-  if [ "$ENGINE" = chromium ]; then
-    # Chrome's helpers and tools inside the framework, before the framework itself.
-    for h in "$FW"/Versions/Current/Helpers/*; do
-      case "$h" in
-        *.app) sign_bg "$h" "$ROOT/resources/CraHelper.entitlements" ;;  # pages, GPU, utilities: JIT and devices
-        *) sign_bg "$h" ;;                                               # crashpad handler, app-mode loader
-      esac
-    done
-  fi
-fi
-
+# The slash: Chrome's framework is versioned, Libraries is a symlink to Versions/<version>/Libraries, and find
+# doesn't descend a symlinked start point.
+while IFS= read -r -d '' lib; do sign_bg "$lib"; done < <(find "$FW/Libraries/" -name '*.dylib' -print0 2>/dev/null)
+# Chrome's helpers and tools inside the framework, before the framework itself.
+for h in "$FW"/Versions/Current/Helpers/*; do
+  case "$h" in
+    *.app) sign_bg "$h" "$("$ROOT/scripts/helper-entitlements.sh" "$h")" ;;  # Renderer, GPU: JIT; plain: Widevine (#1793)
+    *) sign_bg "$h" ;;                                               # crashpad handler, app-mode loader
+  esac
+done
 sign_wait
-if [ "$REUSE_FW" = 0 ]; then sign "$FW"; fi
+sign "$FW"
 sign "$SPARKLE/Versions/B/Autoupdate"
 sign "$SPARKLE/Versions/B/Updater.app"
 sign "$SPARKLE"
 sign "$APP/Contents/Frameworks/Lottie.framework"
 sign "$APP/Contents/MacOS/CraPluginHost"
-for h in "$APP"/Contents/Frameworks/*.app; do if [ -e "$h" ]; then sign "$h" "$ROOT/resources/CraHelper.entitlements"; fi; done
 sign "$DOCK_TILE"
 # Passkeys need entitlements only a provisioning profile can grant: the Touch ID
-# keychain group ("<app id>.webauthn", scripts/cef-patches) and, once Apple approves
+# keychain group ("<app id>.webauthn") and, once Apple approves
 # it, iCloud Keychain (web-browser.public-key-credential). With
 # CRA_PROVISIONING_PROFILE=<Developer ID profile> the app embeds it and claims what
 # it allows; macOS refuses to launch an app that claims more. See docs/release.md.
@@ -486,6 +429,7 @@ if [ -z "${CRA_SIGN_IDENTITY:-}" ] && [ -d "$FINAL_APP" ] &&
 fi
 if [ "$IDENTITY" != "-" ]; then
   codesign --verify --deep --strict --verbose=2 "$APP"
+  scripts/check-hardened-runtime.sh "$APP"
   # What notarization checks in every Mach-O: the identity's team and a secure timestamp. --deep passes a
   # binary that still carries its build's own signature (the engine's Libraries, 0.1.44's first Release run:
   # "not signed with a valid Developer ID certificate").

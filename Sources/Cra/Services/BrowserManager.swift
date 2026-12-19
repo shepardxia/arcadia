@@ -77,7 +77,7 @@ final class TabRuntime {
     /// that color can be a site the tab has left (GroupAutoColor.swatch). 0 before the first, as navigationStarts is,
     /// while the color is the one the tab saved with its page.
     var toolbarReadLoad = 0
-    /// Chrome's bars over the page (the Chromium engine's; CEF draws its own): Cra's card draws them.
+    /// Chrome's bars over the page: Cra's card draws them.
     var infoBars: [PageInfoBar] = []
     /// What the page paints behind its content ("#RRGGBB", "" until reported).
     var backgroundColor: String = ""
@@ -1300,8 +1300,8 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// voting for it in Chromium's freezing policy (its freeze token). The policy freezes it only
     /// while nothing it knows forbids that: sound now or lately, capture, a Web Lock or IndexedDB
     /// lock, a device, a WebRTC connection, notification permission. Showing the tab drops the
-    /// vote. Needs the CEF patch behind "Cra.setFreezingVote" (cef-patches/freezing-vote.patch);
-    /// an older CEF answers that the method doesn't exist and nothing freezes (GitHub #136).
+    /// vote. Needs "Cra.setFreezingVote" (engine/chromium/cra/page_protocol.mm); an engine without it
+    /// answers that the method doesn't exist and nothing freezes (GitHub #136).
     func freezeIdleTabs(hiddenLongerThan seconds: TimeInterval) {
         let cutoff = clock.now.addingTimeInterval(-seconds)
         let recent = recentlyShown
@@ -1454,7 +1454,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// area stayed under the toolbar through resizes and tab switches until Cra quit (GitHub #1037). Said in cra.log,
     /// with where it was, when it had to move.
     func fitPageView(_ rt: TabRuntime) {
-        guard rt.hostWindow == nil, EngineFramework.isChromiumEngine else { return }
+        guard rt.hostWindow == nil else { return }
         let container = rt.browser.containerView
         for page in container.subviews where NSStringFromClass(type(of: page)) == "WebContentsViewCocoa" {
             guard let misfit = PageViewFit.misfit(frame: page.frame, container: container.bounds) else { continue }
@@ -2607,7 +2607,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// which draws every colour but the page's images through them, as in Arc (#602); WebKit and CEF pages keep the
     /// stylesheet's filter.
     func applyBoost(to browser: CraBrowser, clearing: Bool = true) {
-        let engineTints = Boost.engineDrawsTint(chromiumEngine: EngineFramework.isChromiumEngine, webKitPage: browser is WebKitBrowser)
+        let engineTints = Boost.engineDrawsTint(webKitPage: browser is WebKitBrowser)
         let boost = Self.boostFor?(browser.currentURL, engineTints)
         // A new document has nothing adopted: no call unless there is a boost to put on it.
         guard boost != nil || clearing else { return }

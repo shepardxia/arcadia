@@ -16,7 +16,7 @@ enum PageHostWindows {
     private typealias AttachIMP = @convention(c) (NSWindow, Selector, NSWindow?, Int) -> Void
 
     static func install() {
-        guard EngineFramework.isChromiumEngine, observers.isEmpty else { return }
+        guard observers.isEmpty else { return }
         patchJoining()
         let center = NotificationCenter.default
         for name in [NSWindow.didResizeNotification, NSWindow.didMoveNotification] {

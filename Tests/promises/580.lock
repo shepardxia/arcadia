@@ -1,4 +1,7 @@
 #580   Packages/CraCore/Tests/CraCoreTests/EaselCanvasTests.swift::pageFitsContentWithoutMovingStoredItems  558d54ee5518
+#580   Packages/CraCore/Tests/CraCoreTests/EaselCanvasTests.swift::growsWhileScrollingAndShrinksAfter  368fb024d648
+#580   Packages/CraCore/Tests/CraCoreTests/EaselCanvasTests.swift::itemsAnywhereAreOnTheCanvas  206ad2dc6db3
+#580   Packages/CraCore/Tests/CraCoreTests/EaselCanvasTests.swift::thereIsAlwaysRoomDownAndToTheRight  e64380c06441
 #580   Packages/CraCore/Tests/CraCoreTests/EaselCanvasTests.swift::zoomStepsLikeAPage  5a221bde8c7b
 #580   Packages/CraCore/Tests/CraCoreTests/EaselSelectionTests.swift::commandOrShiftClickAddsAndRemoves  4ff0653e8f48
 #580   Packages/CraCore/Tests/CraCoreTests/EaselSelectionTests.swift::dragBoxPicksEveryItemItTouches  842a9c5c83cb
@@ -6,6 +9,9 @@
 #580   Packages/CraCore/Tests/CraCoreTests/EaselSelectionTests.swift::pickedItemsMoveTogetherAndSnapAsOne  8adbad7376b1
 #580   Packages/CraCore/Tests/CraCoreTests/EaselTextBoxTests.swift::longTextWidensThenWrapsAndReturnStartsALine  7499188a4995
 #580   Tests/EaselCanvasTests.swift::fittedCanvas  11edc6a0a62d
+#580   Tests/EaselCanvasTests.swift::endlessCanvas  d2336ba4c277
 #580   Tests/EaselCanvasTests.swift::longText  bb1d30ef94bc
 #580   Tests/EaselCanvasTests.swift::severalItems  2c1281092521
 #580   Tests/Scenarios/easel.scenario  72a549cd002e
+#580   Tests/EaselCanvasTests.swift::severalItems  a13b537a4e22
+#580   Tests/Scenarios/easel.scenario  56c161fa989f

@@ -66,9 +66,9 @@ final class ExtensionStore {
         return (try? JSONDecoder().decode([String: IconStyle].self, from: data)) ?? [:]
     }()
 
-    /// One image per extension, so the toolbar sees the same object until the style or the
-    /// image it was made from changes.
-    @ObservationIgnored private var toolbarIcons: [String: (base: NSImage?, image: NSImage?)] = [:]
+    /// One image per extension for its manifest's icon (false) and one for an icon it set while running (true), so the
+    /// toolbar and a tab group's card see the same object until the style or the image it was made from changes.
+    @ObservationIgnored private var toolbarIcons: [String: [Bool: (base: NSImage?, image: NSImage?)]] = [:]
 
     // MARK: Live actions (GitHub #106: chrome.action.setIcon, setTitle)
 
@@ -140,6 +140,11 @@ extension ExtensionStore {
         /// The Chrome Web Store's own install in some profile, which Settings can share with every profile
         /// (discussion #595).
         var fromWebStore = false
+        /// Where Cra gets it from for another profile; nil: Settings can't share it.
+        @MainActor var source: ExtensionSource? {
+            ExtensionSource.of(id: extensionID, fromWebStore: fromWebStore, uBlockOrigin: UBlockOriginInstall.currentID,
+                               installsPackages: ExtensionStore.canInstallPackages)
+        }
 
         func isInstalled(inProfile name: String) -> Bool { profiles?.contains(name) ?? true }
         func isEnabled(inProfile name: String) -> Bool { isInstalled(inProfile: name) && !disabledProfiles.contains(name) }
@@ -486,6 +491,11 @@ extension ExtensionStore {
     /// before discussion #595 can't: Settings offers no sharing there.
     static var canShare: Bool { CraEngineRuntime.responds(to: #selector(CraEngineRuntime.setManagedExtensionIDs(_:))) }
 
+    /// Whether this engine installs a signed package in a chosen profile (engine -17, #2521).
+    static var canInstallPackages: Bool {
+        CraEngineRuntime.responds(to: #selector(CraEngineRuntime.installPackage(_:extension:manifest:profilePath:completion:)))
+    }
+
     nonisolated static func loadShared() -> SharedExtensions {
         guard let data = try? Data(contentsOf: sharedFile) else { return SharedExtensions() }
         return (try? JSONDecoder().decode(SharedExtensions.self, from: data)) ?? SharedExtensions()
@@ -593,7 +603,7 @@ extension ExtensionStore {
         }
         let finish = { [weak self] (error: String?) in
             if let error {
-                CraLog.note("shared extension \(id): the Web Store install in \(profile) failed (\(error))")
+                CraLog.note("shared extension \(id): the install in \(profile) failed (\(error))")
                 // The store's no stands (#491); a quit cutting the install short is no answer.
                 if self?.isQuitting != true {
                     var refusals = Self.loadRefusals()
@@ -604,7 +614,9 @@ extension ExtensionStore {
             }
             self?.reload()
         }
-        if CraEngineRuntime.responds(to: #selector(CraEngineRuntime.installWebStoreExtension(_:manifest:profilePath:completion:))) {
+        if id == UBlockOriginInstall.currentID, Self.canInstallPackages {
+            installUBlockOrigin(id, manifest: String(decoding: data, as: UTF8.self), profile: profile, finish: finish)
+        } else if CraEngineRuntime.responds(to: #selector(CraEngineRuntime.installWebStoreExtension(_:manifest:profilePath:completion:))) {
             sharedAsked.insert("\(profile)/\(id)")
             CraLog.note("shared extension \(id): installing from the Web Store in \(profile)")
             CraEngineRuntime.installWebStoreExtension(id, manifest: String(decoding: data, as: UTF8.self),
@@ -614,6 +626,24 @@ extension ExtensionStore {
             CraLog.note("shared extension \(id): installing from the Web Store in \(profile)")
             browser.sendDevToolsMethod("Cra.installFromWebStore", params: String(decoding: params, as: UTF8.self)) { _, error in
                 DispatchQueue.main.async { finish(error) }
+            }
+        }
+    }
+
+    /// uBlock Origin in another profile (#2521): its current signed package, from its own releases. A download that fails
+    /// is no answer about the package, so the next launch, or a change in Settings, tries again.
+    private func installUBlockOrigin(_ id: String, manifest: String, profile: String, finish: @escaping (String?) -> Void) {
+        let key = "\(profile)/\(id)"
+        sharedAsked.insert(key)
+        CraLog.note("shared extension \(id): installing uBlock Origin's package in \(profile)")
+        Task { [weak self] in
+            do {
+                let file = try await UBlockOriginInstall.shared.package()
+                CraEngineRuntime.installPackage(file.path, extension: id, manifest: manifest,
+                                              profilePath: Self.profilePath(profile)) { error in finish(error) }
+            } catch {
+                CraLog.note("shared extension \(id): uBlock Origin's package didn't download for \(profile): \(error)")
+                self?.sharedAsked.remove(key)
             }
         }
     }
@@ -639,7 +669,7 @@ extension ExtensionStore {
     /// data (Settings asked first). Profiles made later don't get it.
     func share(_ e: Entry, from home: String, with profiles: [String]) {
         var next = shares
-        next.share(e.extensionID, from: home, with: profiles)
+        next.share(e.extensionID, from: home, with: profiles, off: e.disabledProfiles.contains(home))
         askStoreAgain(e.extensionID)
         saveShared(next)
         CraLog.note("shared extension \(e.extensionID): shared from \(home) with \(next.profiles(of: e.extensionID, allProfiles: Self.profileFolders).joined(separator: ", "))")
@@ -722,9 +752,11 @@ extension ExtensionStore {
 
     nonisolated private static var refusalsFile: URL { AppPaths.file("web-store-refused.json") }
 
+    /// This version's answers: a new Cra asks the store once more (GitHub #2402).
     nonisolated static func loadRefusals() -> WebStoreRefusals {
-        guard let data = try? Data(contentsOf: refusalsFile) else { return WebStoreRefusals() }
-        return (try? JSONDecoder().decode(WebStoreRefusals.self, from: data)) ?? WebStoreRefusals()
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+        let saved = (try? Data(contentsOf: refusalsFile)).flatMap { try? JSONDecoder().decode(WebStoreRefusals.self, from: $0) }
+        return (saved ?? WebStoreRefusals()).asked(by: version)
     }
 
     nonisolated private static func saveRefusals(_ refusals: WebStoreRefusals) {
@@ -934,6 +966,14 @@ extension ExtensionStore {
         entries.filter { $0.isEnabled(inProfile: name, incognito: incognito) }
     }
 
+    /// The icon of an extension in a profile, turned on or not, for a tab group it made (GroupIcon): its manifest's, in the
+    /// style picked for its toolbar button. An icon it sets while running (chrome.action.setIcon) is left out: that can be
+    /// one tab's, or change many times a second, and each change would rebuild the sidebar's list. nil once it is removed
+    /// there, or while its icon can't be read.
+    func groupIcon(_ extensionID: String, inProfile name: String) -> NSImage? {
+        entries.first { $0.extensionID == extensionID && $0.isInstalled(inProfile: name) }.flatMap { styledIcon(for: $0, live: $0.icon) }
+    }
+
     // MARK: Installed, turned on and off in chrome://extensions (GitHub #41, #43)
 
     /// A profile's extensions.settings. Chromium writes its prefs to disk ~10 s after an install
@@ -1086,7 +1126,7 @@ extension ExtensionStore {
     /// Copies `url` in as the extension's toolbar icon.
     func setCustomIcon(_ id: String, from url: URL) throws {
         guard NSImage(contentsOf: url) != nil else {
-            throw NSError(domain: "Cra", code: 1, userInfo: [NSLocalizedDescriptionKey: "That file is not an image."])
+            throw NSError(domain: "Cra", code: 1, userInfo: [NSLocalizedDescriptionKey: L10n.tr("That file is not an image.")])
         }
         let fm = FileManager.default
         try fm.createDirectory(at: Self.customIconsDir, withIntermediateDirectories: true)
@@ -1103,12 +1143,15 @@ extension ExtensionStore {
     /// replacement, or either as a template image (the button tints templates with the toolbar's
     /// ink). A monochrome icon follows the extension's own changes.
     func toolbarIcon(for e: Entry, profile: String, tab: UUID?) -> NSImage? {
-        // Read before the early return, so every caller's observation sees the extension's changes.
-        let live = liveIcon(for: e, profile: profile, tab: tab)
+        styledIcon(for: e, live: liveIcon(for: e, profile: profile, tab: tab))
+    }
+
+    /// `live`, the manifest's icon or one the extension set, in the style picked for its button.
+    private func styledIcon(for e: Entry, live: NSImage?) -> NSImage? {
         let style = iconStyle(e.extensionID)
         if style == IconStyle() { return live }
         let set = live === e.icon ? nil : live
-        if let cached = toolbarIcons[e.extensionID], cached.base === set { return cached.image }
+        if let cached = toolbarIcons[e.extensionID]?[set != nil], cached.base === set { return cached.image }
         var image: NSImage?
         if let symbol = style.symbol {
             image = NSImage(systemSymbolName: symbol, accessibilityDescription: e.name)?
@@ -1127,7 +1170,7 @@ extension ExtensionStore {
             }
             if style.monochrome { image = image.flatMap(Self.monochrome) }
         }
-        toolbarIcons[e.extensionID] = (set, image)
+        toolbarIcons[e.extensionID, default: [:]][set != nil] = (set, image)
         return image
     }
 
@@ -1175,17 +1218,26 @@ extension ExtensionStore {
         return ExtensionBadge.RGBA(hex: dark ? "#282828" : "#EFEDED")!
     }
 
+    /// cra://debug?topBarCost= (#2260): the badge fonts built since launch.
+    static var debugBadgeFontBuilds = 0
+
     /// The badge's bold system font at SF's optical size 24, between its text and display designs:
     /// with it "7", "42" and "1234" take Arc's widths exactly (CoreText's own choice at 9 pt is wider,
     /// the display design narrower; measured 2 Nov 2026).
     static func badgeFont(size: Double) -> NSFont {
+        // Built once a size: the top bar measures every pinned extension's badge on each pass (#2260).
+        if let font = badgeFonts[size] { return font }
+        debugBadgeFontBuilds += 1
         let opticalSize = 0x6F70737A // 'opsz'
         let base = NSFont.systemFont(ofSize: size, weight: .bold)
         let descriptor = base.fontDescriptor.addingAttributes([
             NSFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): [opticalSize: 24],
         ])
-        return NSFont(descriptor: descriptor, size: size) ?? base
+        let font = NSFont(descriptor: descriptor, size: size) ?? base
+        badgeFonts[size] = font
+        return font
     }
+    private static var badgeFonts: [Double: NSFont] = [:]
 
     /// `icon` with `badge` drawn into it the way Chromium does (IconWithBadgeImageSource): a ring
     /// cut out of the icon, then the badge. The buttons draw the result as is, so a template icon
@@ -1287,7 +1339,7 @@ extension ExtensionStore {
     func add(folder: URL) throws {
         let fm = FileManager.default
         guard fm.fileExists(atPath: folder.appendingPathComponent("manifest.json").path) else {
-            throw NSError(domain: "Cra", code: 1, userInfo: [NSLocalizedDescriptionKey: "That folder has no manifest.json."])
+            throw NSError(domain: "Cra", code: 1, userInfo: [NSLocalizedDescriptionKey: L10n.tr("That folder has no manifest.json.")])
         }
         if UnpackedCopies.linksInPlace(path: folder.path) {
             try fm.createDirectory(at: ExtensionStore.directory, withIntermediateDirectories: true)

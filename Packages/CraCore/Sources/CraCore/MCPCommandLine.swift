@@ -11,7 +11,8 @@ public enum MCPCommandLine {
     public enum Command: Equatable {
         case help
         /// Every tool the running Cra offers (tools/list, so tools turned off in Settings are left out).
-        case tools
+        /// When `schema` is true (`cra tools --schema`), full tool objects including `inputSchema` and `annotations` are printed.
+        case tools(schema: Bool = false)
         /// One tool's arguments, from the local schema.
         case usage(String)
         case call(String, arguments: String)
@@ -31,6 +32,8 @@ public enum MCPCommandLine {
         case close(session: String?)
         /// `keepalive [session] <seconds>`: set or extend keepalive TTL for a caller-owned session.
         case keepalive(session: String?, seconds: TimeInterval)
+        /// Open one or more local files or URLs directly in Cra via macOS (`cra <file-or-url> [...]` or `cra open ...`).
+        case open([URL])
     }
 
     /// How long a command waits for Cra's answer by default: longer than the longest call Cra allows (page_batch, 600 s).
@@ -43,6 +46,8 @@ public enum MCPCommandLine {
         public var command: Command
         /// One JSON object out instead of the tool's text (`--json`).
         public var json = false
+        /// Token-efficient plain-text formatting for read/snapshot/tab listing (`--compact` or `CRA_COMPACT=1`; ignored with `--json`).
+        public var compact = false
         /// The session it shares with earlier commands (`--session`, else CRA_SESSION, else the agent's own: "").
         public var session = ""
         /// Optional keep-alive seconds after disconnect (`--keep` or CRA_SESSION_KEEP; server caps at 1800s).
@@ -89,10 +94,12 @@ public enum MCPCommandLine {
     }
 
     public static let help = """
-        Usage: cra [options] <tool> [name=value ...]
+        Usage: cra <file-or-url> [...]
+               cra open <file-or-url> [...]
+               cra [options] <tool> [name=value ...]
                cra <tool> '{"name": "value"}'
                cra <tool> -               the arguments as one JSON object on stdin
-               cra tools          every tool the running Cra offers
+               cra tools          every tool the running Cra offers (add --schema for full JSON schemas and annotations)
                cra help <tool>    one tool's arguments
                cra schema <tool>  one tool's full JSON schema: each argument's description, choices and limits
                cra doctor --mcp   passive local MCP preflight without connecting or opening Cra
@@ -105,11 +112,14 @@ public enum MCPCommandLine {
         cra is Cra --cli (/Applications/Cra.app/Contents/MacOS/Cra --cli) until Settings ▸ AI ▸ Agents ▸ Command line installs it.
         It uses the running Cra, with Settings ▸ AI ▸ Agents ▸ Allow local agents to control Cra on.
         Numbers, true/false, JSON arrays (or comma-separated lists) and JSON objects are read by the tool's argument types.
-        Example: cra tab_open url=https://example.com
+        Example: cra ./report.html
+                 cra https://example.com
+                 cra tab_open url=https://example.com
                  cra page_read tabId=<id from tab_open>
         Commands one after another share a session for 30 seconds: the windowless pages, split panes and console logs
         they started stay. --session NAME (or CRA_SESSION) keeps independent work apart.
         Options: --json          one JSON object: {"ok": true, "result", "images"} or {"ok": false, "code", "error"}
+                 --compact       token-efficient plain text for tabs_list, page_read and page_snapshot (or CRA_COMPACT=1)
                  --session NAME  a session of its own (or CRA_SESSION)
                  --keep S        keep session alive S seconds after command exits (default 30, max 1800; or CRA_SESSION_KEEP)
                  --timeout S     seconds to wait for Cra's answer (default 630)
@@ -132,9 +142,12 @@ public enum MCPCommandLine {
         Subcommand(name: "help", aliases: ["-h", "--help"],
                    usage: "Usage: cra help [tool]",
                    description: "Show general help, a subcommand's usage, or one tool's arguments."),
+        Subcommand(name: "open", aliases: [],
+                   usage: "Usage: cra open <file-or-url> [...]",
+                   description: "Open one or more local files or URLs directly in Cra."),
         Subcommand(name: "tools", aliases: [],
-                   usage: "Usage: cra tools",
-                   description: "List every tool the running Cra offers."),
+                   usage: "Usage: cra tools [--schema]",
+                   description: "List every tool the running Cra offers (add --schema for full JSON schemas and annotations)."),
         Subcommand(name: "schema", aliases: [],
                    usage: "Usage: cra [--json] schema <tool>",
                    description: "Print one tool's full JSON schema (descriptions, choices and limits)."),
@@ -176,9 +189,12 @@ public enum MCPCommandLine {
 
     /// The options before the tool, then the command. CRA_SESSION names the session when `--session` doesn't.
     public static func invocation(_ words: [String], environment: [String: String],
-                                  stdin: () -> String? = { nil }) -> Result<Invocation, Failure> {
+                                  stdin: () -> String? = { nil },
+                                  currentDirectory: String = FileManager.default.currentDirectoryPath,
+                                  homeDirectory: String = NSHomeDirectory(),
+                                  fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Result<Invocation, Failure> {
         var rest = words[...]
-        var json = false, waits = true, timeout = defaultTimeout
+        var json = false, compact = MCPCommandLineCompact.isEnabled(environment: environment), waits = true, timeout = defaultTimeout
         var version = false, nonVersionOption = false
         var session = environment["CRA_SESSION"] ?? ""
         var keep: TimeInterval?
@@ -193,6 +209,7 @@ public enum MCPCommandLine {
         while let word = rest.first, word.hasPrefix("--"), !["--help"].contains(word) {
             rest = rest.dropFirst()
             if word == "--json" { json = true; continue }
+            if word == "--compact" { compact = true; nonVersionOption = true; continue }
             if word == "--version" { version = true; continue }
             if word == "--no-wait" { waits = false; nonVersionOption = true; continue }
             if word == "--timeout" || word.hasPrefix("--timeout=") {
@@ -228,7 +245,7 @@ public enum MCPCommandLine {
                 nonVersionOption = true
                 continue
             }
-            return .failure(Failure(message: "cra has no option \(word). Options go before the tool: --json, --session NAME, --keep S, --timeout S, --no-wait, --version.",
+            return .failure(Failure(message: "cra has no option \(word). Options go before the tool: --json, --compact, --session NAME, --keep S, --timeout S, --no-wait, --version.",
                                     json: json || hasJSONOption(rest)))
         }
         if version {
@@ -237,6 +254,19 @@ public enum MCPCommandLine {
             }
             return .success(Invocation(command: .version, json: json))
         }
+        let restWords = Array(rest)
+        let isOpenRequest = isDirectOpenInvocation(restWords, currentDirectory: currentDirectory,
+                                                   homeDirectory: homeDirectory, fileExists: fileExists)
+        if isOpenRequest {
+            guard !nonVersionOption else {
+                return .failure(Failure(message: "Options --compact, --session, --keep, --timeout and --no-wait apply to MCP commands, not opening files or URLs.",
+                                        json: json))
+            }
+            return parse(restWords, stdin: stdin, currentDirectory: currentDirectory,
+                         homeDirectory: homeDirectory, fileExists: fileExists)
+                .map { Invocation(command: $0, json: json) }
+                .mapError { Failure(message: $0.message, json: json) }
+        }
         if keep == nil, let envKeepError {
             return .failure(Failure(message: envKeepError, json: json))
         }
@@ -244,13 +274,17 @@ public enum MCPCommandLine {
             return .failure(Failure(message: "A session name is letters, digits, '.', '_' and '-', up to 64, starting with a letter or digit: \(session)",
                                     json: json))
         }
-        return parse(Array(rest), stdin: stdin)
-            .map { Invocation(command: $0, json: json, session: session, keep: keep, timeout: timeout, waitsForApproval: waits) }
+        return parse(restWords, stdin: stdin, currentDirectory: currentDirectory,
+                     homeDirectory: homeDirectory, fileExists: fileExists)
+            .map { Invocation(command: $0, json: json, compact: compact && !json, session: session, keep: keep, timeout: timeout, waitsForApproval: waits) }
             .mapError { Failure(message: $0.message, json: json) }
     }
 
     /// What the words after `--cli` ask for.
-    public static func parse(_ words: [String], stdin: () -> String? = { nil }) -> Result<Command, Failure> {
+    public static func parse(_ words: [String], stdin: () -> String? = { nil },
+                             currentDirectory: String = FileManager.default.currentDirectoryPath,
+                             homeDirectory: String = NSHomeDirectory(),
+                             fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Result<Command, Failure> {
         guard let first = words.first else { return .success(.help) }
         if let sub = subcommand(first) {
             switch sub.name {
@@ -260,9 +294,17 @@ public enum MCPCommandLine {
                 let target = words[1]
                 if let targetSub = subcommand(target) { return .success(.usage(targetSub.name)) }
                 return schema(target) == nil ? .failure(unknown(target)) : .success(.usage(target))
+            case "open":
+                if words == ["open", "-h"] || words == ["open", "--help"] { return .success(.usage("open")) }
+                var targets = Array(words.dropFirst())
+                if targets.first == "--" { targets.removeFirst() }
+                guard !targets.isEmpty else { return .failure(Failure(message: sub.usage)) }
+                return resolveOpenTargets(targets, currentDirectory: currentDirectory,
+                                          homeDirectory: homeDirectory, fileExists: fileExists)
             case "tools":
-                guard words.count == 1 else { return .failure(Failure(message: sub.usage)) }
-                return .success(.tools)
+                if words.count == 1 { return .success(.tools()) }
+                if words == ["tools", "--schema"] { return .success(.tools(schema: true)) }
+                return .failure(Failure(message: sub.usage))
             case "skill":
                 guard words.count == 1 else { return .failure(Failure(message: sub.usage)) }
                 return .success(.skill)
@@ -311,7 +353,14 @@ public enum MCPCommandLine {
                 break
             }
         }
-        guard let schema = schema(first) else { return .failure(unknown(first)) }
+        guard let schema = schema(first) else {
+            if looksLikeOpenTarget(first, currentDirectory: currentDirectory,
+                                   homeDirectory: homeDirectory, fileExists: fileExists) {
+                return resolveOpenTargets(words, currentDirectory: currentDirectory,
+                                          homeDirectory: homeDirectory, fileExists: fileExists)
+            }
+            return .failure(unknown(first))
+        }
         var rest = Array(words.dropFirst())
         let properties = schema["properties"] as? [String: [String: Any]] ?? [:]
         var arguments: [String: Any] = [:]
@@ -381,7 +430,7 @@ public enum MCPCommandLine {
         let ready: [String: Any] = ["jsonrpc": "2.0", "method": "notifications/initialized"]
         let ask: [String: Any]
         switch command {
-        case .help, .usage, .skill, .schema, .install, .version, .doctorMCP: return []
+        case .help, .usage, .skill, .schema, .install, .version, .doctorMCP, .open: return []
         case .tools: ask = ["jsonrpc": "2.0", "id": 2, "method": "tools/list"]
         case .call(let name, let json):
             let arguments = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) ?? [:]
@@ -415,7 +464,7 @@ public enum MCPCommandLine {
     }
 
     /// What to print for the reply, whether the command failed (exit status 1), and any canonical JSON `structuredContent`.
-    public static func output(for line: Data, command: Command, json: Bool = false) -> (outputs: [Output], failed: Bool, structuredContent: String?) {
+    public static func output(for line: Data, command: Command, json: Bool = false, compact: Bool = false) -> (outputs: [Output], failed: Bool, structuredContent: String?) {
         guard let reply = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
             return ([.text("Cra sent an answer that isn't JSON.")], true, nil)
         }
@@ -423,8 +472,16 @@ public enum MCPCommandLine {
             return ([.text(error["message"] as? String ?? "Cra refused the request.")], true, nil)
         }
         let result = reply["result"] as? [String: Any] ?? [:]
-        if command == .tools {
+        if case .tools(let includeSchema) = command {
             let tools = result["tools"] as? [[String: Any]] ?? []
+            if includeSchema {
+                let list = tools.filter { $0["name"] is String }
+                let options: JSONSerialization.WritingOptions = json
+                    ? [.sortedKeys, .withoutEscapingSlashes]
+                    : [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+                let data = (try? JSONSerialization.data(withJSONObject: list, options: options)) ?? Data("[]".utf8)
+                return ([.text(String(decoding: data, as: UTF8.self))], false, nil)
+            }
             if json {
                 let list = tools.compactMap { tool -> [String: String]? in
                     guard let name = tool["name"] as? String else { return nil }
@@ -461,6 +518,12 @@ public enum MCPCommandLine {
         if !json, failed, let structuredObject {
             for line in structuredDiagnostics(from: structuredObject, includeInput: outputs.isEmpty) {
                 outputs.append(.text(line))
+            }
+        }
+        if !json, compact, !failed, case .call(let toolName, let argsJSON) = command {
+            outputs = outputs.map { piece in
+                guard case .text(let text) = piece else { return piece }
+                return .text(MCPCommandLineCompact.format(tool: toolName, text: text, argumentsJSON: argsJSON))
             }
         }
         return (outputs, failed, structuredContent)
@@ -548,6 +611,160 @@ public enum MCPCommandLine {
         return Failure(message: "Cra has no tool \(name).\(guess) `cra tools` lists them.")
     }
 
+    // MARK: Opening local files and URLs directly (`cra <file-or-url> [...]`, `cra open <file-or-url> [...]`)
+
+    private static let hierarchicalOpenableSchemes: Set<String> = [
+        "http", "https", "file", "cra",
+    ]
+    /// Schemes Cra generates as `scheme:<payload>` (and also accepts with optional leading slashes).
+    private static let opaqueOpenableSchemes: Set<String> = [
+        "ext+container", "cra-boost", "cra-easel",
+    ]
+    private static let rejectedOpaqueSchemes: Set<String> = [
+        "javascript", "data", "mailto", "about", "blob", "vbscript",
+    ]
+
+    /// JSON result payload for `cra --json <file-or-url>` and `cra --json open <file-or-url>`.
+    public static func openResultJSON(for urls: [URL]) -> String {
+        let object: [String: Any] = ["opened": urls.map(\.absoluteString)]
+        let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]))
+            ?? Data("{\"opened\":[]}".utf8)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func isDirectOpenInvocation(_ words: [String], currentDirectory: String,
+                                               homeDirectory: String, fileExists: (String) -> Bool) -> Bool {
+        guard let first = words.first else { return false }
+        if first == "open" {
+            return words != ["open", "-h"] && words != ["open", "--help"]
+        }
+        if subcommand(first) != nil || schema(first) != nil { return false }
+        return looksLikeOpenTarget(first, currentDirectory: currentDirectory,
+                                   homeDirectory: homeDirectory, fileExists: fileExists)
+    }
+
+    private static func explicitURLScheme(_ word: String) -> (scheme: String, hasAuthorityPrefix: Bool)? {
+        guard let colon = word.firstIndex(of: ":"), colon != word.startIndex else { return nil }
+        let rawScheme = word[..<colon]
+        guard let first = rawScheme.unicodeScalars.first,
+              (65...90).contains(first.value) || (97...122).contains(first.value) else { return nil }
+        for scalar in rawScheme.unicodeScalars.dropFirst() {
+            let v = scalar.value
+            let valid = (65...90).contains(v) || (97...122).contains(v) || (48...57).contains(v)
+                || v == 43 || v == 45 || v == 46
+            if !valid { return nil }
+        }
+        let afterColon = word[word.index(after: colon)...]
+        return (rawScheme.lowercased(), afterColon.hasPrefix("//"))
+    }
+
+    private static func isOpenableScheme(_ scheme: String, hasAuthorityPrefix: Bool) -> Bool {
+        opaqueOpenableSchemes.contains(scheme) || (hasAuthorityPrefix && hierarchicalOpenableSchemes.contains(scheme))
+    }
+
+    private static func isRejectedScheme(_ scheme: String, hasAuthorityPrefix: Bool) -> Bool {
+        hasAuthorityPrefix || rejectedOpaqueSchemes.contains(scheme)
+    }
+
+    private static func looksLikePath(_ word: String) -> Bool {
+        word == "." || word == ".." || word == "~"
+            || word.hasPrefix("/") || word.hasPrefix("./") || word.hasPrefix("../") || word.hasPrefix("~/")
+            || word.contains("/")
+    }
+
+    private static func localFileURL(for raw: String, currentDirectory: String, homeDirectory: String) -> URL {
+        let expanded: String
+        if raw == "~" {
+            expanded = homeDirectory
+        } else if raw.hasPrefix("~/") {
+            expanded = homeDirectory + String(raw.dropFirst())
+        } else {
+            expanded = raw
+        }
+        if expanded.hasPrefix("/") {
+            return URL(fileURLWithPath: expanded, isDirectory: false).standardizedFileURL.absoluteURL
+        }
+        let base = URL(fileURLWithPath: currentDirectory, isDirectory: true)
+        return URL(fileURLWithPath: expanded, isDirectory: false, relativeTo: base).standardizedFileURL.absoluteURL
+    }
+
+    private static func looksLikeOpenTarget(_ word: String, currentDirectory: String,
+                                            homeDirectory: String, fileExists: (String) -> Bool) -> Bool {
+        guard !word.isEmpty else { return false }
+        if let parsed = explicitURLScheme(word) {
+            if isOpenableScheme(parsed.scheme, hasAuthorityPrefix: parsed.hasAuthorityPrefix)
+                || isRejectedScheme(parsed.scheme, hasAuthorityPrefix: parsed.hasAuthorityPrefix) {
+                return true
+            }
+        }
+        if looksLikePath(word) { return true }
+        return fileExists(localFileURL(for: word, currentDirectory: currentDirectory, homeDirectory: homeDirectory).path)
+    }
+
+    private static func resolveOpenTargets(_ targets: [String], currentDirectory: String,
+                                           homeDirectory: String, fileExists: (String) -> Bool) -> Result<Command, Failure> {
+        var resolved: [URL] = []
+        resolved.reserveCapacity(targets.count)
+        for target in targets {
+            switch resolveOpenTarget(target, currentDirectory: currentDirectory,
+                                     homeDirectory: homeDirectory, fileExists: fileExists) {
+            case .success(let url): resolved.append(url)
+            case .failure(let failure): return .failure(failure)
+            }
+        }
+        return .success(.open(resolved))
+    }
+
+    private static func resolveOpenTarget(_ raw: String, currentDirectory: String,
+                                          homeDirectory: String, fileExists: (String) -> Bool) -> Result<URL, Failure> {
+        guard !raw.isEmpty else {
+            return .failure(Failure(message: "Can't open an empty path or URL."))
+        }
+        if let parsed = explicitURLScheme(raw),
+           isOpenableScheme(parsed.scheme, hasAuthorityPrefix: parsed.hasAuthorityPrefix) {
+            guard let url = URL(string: raw) else {
+                return .failure(Failure(message: "Invalid URL: \(raw)"))
+            }
+            switch parsed.scheme {
+            case "http", "https":
+                guard let host = url.host, !host.isEmpty else {
+                    return .failure(Failure(message: "Invalid URL: \(raw)"))
+                }
+                return .success(url)
+            case "file":
+                guard url.isFileURL,
+                      (url.host ?? "").isEmpty || url.host?.lowercased() == "localhost" else {
+                    return .failure(Failure(message: "Invalid URL: \(raw)"))
+                }
+                guard !url.path.isEmpty, fileExists(url.path) else {
+                    return .failure(Failure(message: "File not found: \(raw)"))
+                }
+                return .success(url)
+            case "ext+container", "cra-boost", "cra-easel":
+                let payload = raw.dropFirst(parsed.scheme.count + 1).drop(while: { $0 == "/" })
+                guard !payload.isEmpty else {
+                    return .failure(Failure(message: "Invalid URL: \(raw)"))
+                }
+                return .success(url)
+            default:
+                let body = raw.dropFirst(parsed.scheme.count + 3)
+                guard !body.isEmpty else {
+                    return .failure(Failure(message: "Invalid URL: \(raw)"))
+                }
+                return .success(url)
+            }
+        }
+        let candidate = localFileURL(for: raw, currentDirectory: currentDirectory, homeDirectory: homeDirectory)
+        if fileExists(candidate.path) {
+            return .success(candidate)
+        }
+        if let parsed = explicitURLScheme(raw),
+           isRejectedScheme(parsed.scheme, hasAuthorityPrefix: parsed.hasAuthorityPrefix) {
+            return .failure(Failure(message: "Cra can't open URLs with the \(parsed.scheme): scheme."))
+        }
+        return .failure(Failure(message: "File not found: \(raw)"))
+    }
+
     /// The closest name to a mistyped one, when it is close: at most a third of its letters apart, or two.
     static func nearest(_ word: String, among names: [String]) -> String? {
         let typed = Array(word.lowercased())
@@ -629,7 +846,7 @@ public enum MCPCommandLine {
 
     /// The answer as one JSON object: `{"ok": true, "result", "images", "structuredContent"}` (result parsed when the
     /// tool's text is JSON) or `{"ok": false, "code", "error", "structuredContent"}`, code one of failed, usage, unreachable.
-    public static func json(printed: [Printed], exit: Exit, structuredContent: String? = nil) -> String {
+    public static func json(printed: [Printed], exit: Exit, structuredContent: String? = nil, command: Command? = nil) -> String {
         var texts: [String] = [], files: [String] = []
         for piece in printed {
             switch piece {
@@ -640,7 +857,11 @@ public enum MCPCommandLine {
         var object: [String: Any] = ["ok": exit == .ok]
         let text = texts.joined(separator: "\n")
         if exit == .ok {
-            object["result"] = texts.count == 1 ? ((try? JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed])) ?? text) : text
+            if case .call("page_batch", _) = command, let steps = parsedBatchSteps(texts) {
+                object["result"] = steps
+            } else {
+                object["result"] = texts.count == 1 ? ((try? JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed])) ?? text) : text
+            }
         } else {
             object["code"] = ["failed", "failed", "usage", "unreachable"][Int(exit.rawValue)]
             object["error"] = text
@@ -657,6 +878,24 @@ public enum MCPCommandLine {
             if (0x7F...0x9F).contains(scalar.value) { safe += String(format: "\\u%04x", scalar.value) } else { safe.unicodeScalars.append(scalar) }
         }
         return safe
+    }
+
+    private static func parsedBatchSteps(_ texts: [String]) -> [[String: Any]]? {
+        guard !texts.isEmpty else { return nil }
+        var steps: [[String: Any]] = []
+        for entry in texts {
+            guard let dot = entry.range(of: ". "), let step = Int(entry[..<dot.lowerBound]), step >= 1 else { return nil }
+            let rest = entry[dot.upperBound...]
+            guard let colon = rest.range(of: ": ") else { return nil }
+            let header = String(rest[..<colon.lowerBound])
+            let failed = header.hasSuffix(" failed")
+            let tool = failed ? String(header.dropLast(" failed".count)) : header
+            guard tool.hasPrefix("page_") else { return nil }
+            let payloadText = String(rest[colon.upperBound...])
+            let payload = (try? JSONSerialization.jsonObject(with: Data(payloadText.utf8), options: [.fragmentsAllowed])) ?? payloadText
+            steps.append(["step": step, "tool": tool, "ok": !failed, "result": payload])
+        }
+        return steps
     }
 
     /// Text as the terminal may show it: C0 controls but line breaks and tabs, DEL and C1 shown as \u00NN, so a page's
@@ -830,10 +1069,9 @@ public enum MCPCommandLine {
 
         # Cra from the shell
 
-        `\(c)` runs one of Cra's agent tools against the user's running Cra and prints the answer: JSON text, or the path
-        of a saved image. `\(c) tools` lists the tools, `\(c) help <tool>` shows a tool's arguments and
-        `\(c) schema <tool>` its full JSON schema. Arguments are `name=value` words (numbers, true/false, JSON/comma arrays,
-        JSON objects) or one JSON object.
+        `\(c)` runs Cra's agent tools against the running Cra and prints JSON text or saved image paths. `\(c) tools` lists
+        tools (`--schema`: live schemas), `\(c) help <tool>` arguments, `\(c) schema <tool>` one JSON schema.
+        Arguments are `name=value` words (numbers, true/false, JSON/comma arrays, JSON objects) or one JSON object.
 
         ## A task
 
@@ -851,8 +1089,7 @@ public enum MCPCommandLine {
         \(c) tab_close tabId=<id>
         ```
 
-        - `tab_open` prints the `tabId` every page tool takes. `tabs_list` lists the user's tabs; the one they're looking
-          at is `active`. `tabs_search query=mail` finds one.
+        - `tab_open` prints `tabId`. `tabs_list` lists tabs (`active`: the user sees it). `tabs_search query=mail` finds one.
         - `page_snapshot` gives refs (`e12`) to click, type and fill; narrow big pages with `viewport=true`, `compact=true`,
           `maxElements`, or `rootRef`. Each action prints what changed, so another snapshot is rarely needed.
         - Several steps in one command:
@@ -861,10 +1098,15 @@ public enum MCPCommandLine {
         \(c) page_batch '{"tabId": "<id>", "steps": [{"tool": "page_fill", "arguments": {"ref": "e7", "text": "ana@example.com"}}, {"tool": "page_press", "arguments": {"key": "Enter"}}]}'
         ```
 
-        - A page's JavaScript dialog (alert, confirm, prompt) stops page tools on that tab until answered:
-          `\(c) page_dialog tabId=<id> action=accept` (or `action=dismiss`, `promptText=...`). Native prompts (`permission`,
-          `bubble`, `external_app`) report read-only as `blocker` in `tabs_list` and action replies; `page_dialog` doesn't
-          handle them.
+        - `browser_repl` runs async JS (`cra.<tool>()`): returning `cra.page_screenshot()` handles returns images (or `saveToFile: true`):
+
+        ```sh
+        \(c) browser_repl code='return await cra.page_screenshot({tabId: "<id>"});'
+        ```
+
+        - JS dialogs (alert, confirm, prompt) block tools on that tab until answered: `\(c) page_dialog tabId=<id> action=accept`
+          (`dismiss`, `promptText=...`). Native prompts (`permission`, `bubble`, `external_app`) report read-only as `blocker` in
+          `tabs_list` and action replies; `page_dialog` doesn't handle them.
         - Long text or JSON the shell would mangle goes on stdin: `\(c) page_fill -` reads one JSON object.
         - `tab_open windowless=true` makes a hidden page outside the sidebar (needed for `page_download`).
         - `page_console` and `page_network` show logs and requests; `page_mock` stubs or fails loopback HTTP(S) (`localhost`,
@@ -888,10 +1130,11 @@ public enum MCPCommandLine {
         - Exit 0: done (stdout). 1: tool failed or Cra refused (stderr). 2: bad command. 3: Cra unreachable (`\(c) doctor --mcp`
           runs passive preflight without opening Cra) - ask the user to open Cra and turn on Settings ▸ AI ▸ Agents ▸ Allow
           local agents to control Cra.
-        - The first command asks the user to allow it in Cra and waits up to 90 seconds for their answer. If it then
-          fails with "Cra is asking the user to allow", tell the user and run it again once they have.
+        - First command asks the user to allow it and waits up to 90 s. If it fails with "Cra is asking the user to allow", tell
+          the user and retry once allowed.
         - `\(c) --json <tool> ...` prints one JSON object: `{"ok": true, "result": ..., "images": [...]}` or
           `{"ok": false, "code": ..., "error": ...}`.
+        - `\(c) --compact <tool> ...` (or `CRA_COMPACT=1`) prints compact text for `tabs_list`, `page_read` and `page_snapshot`.
 
         ## Rules
 
@@ -991,25 +1234,38 @@ public enum MCPCommandLine {
         return words
     }
 
-    // MARK: Bridge launch (`Cra --mcp <socket-path>`)
+    // MARK: Bridge launch (`Cra --mcp [--repl-only] <socket-path>`)
 
     /// How `main.swift` handles `--mcp` launch arguments (`CommandLine.arguments`).
     public enum BridgeLaunch: Equatable, Sendable {
         /// Not a `--mcp` invocation; continue normal startup.
         case notBridge
-        /// Valid `Cra --mcp <socket-path>`; connect the stdio bridge to that socket.
-        case connect(socketPath: String)
-        /// Malformed `--mcp` invocation (missing, empty, or extra arguments); print usage and exit 2.
+        /// Valid `Cra --mcp [--repl-only] <socket-path>`; connect the stdio bridge to that socket.
+        case connect(socketPath: String, replOnly: Bool = false)
+        /// Malformed `--mcp` invocation (missing, empty, duplicate, unknown flag, or extra arguments); print usage and exit 2.
         case usage(String)
     }
 
-    public static let bridgeUsage = "Usage: Cra --mcp <socket-path>"
+    public static let bridgeUsage = "Usage: Cra --mcp [--repl-only] <socket-path>"
 
-    /// Inspects `CommandLine.arguments` for `Cra --mcp`: rejects missing, empty, or extra arguments
-    /// instead of falling through to launch the desktop GUI.
+    /// Inspects `CommandLine.arguments` for `Cra --mcp`: accepts optional `--repl-only` before or after the socket path,
+    /// and rejects missing, empty, duplicate, unknown flag, or extra arguments instead of launching the desktop GUI.
     public static func bridgeLaunch(arguments: [String]) -> BridgeLaunch {
         guard arguments.count >= 2, arguments[1] == "--mcp" else { return .notBridge }
-        guard arguments.count == 3, !arguments[2].isEmpty else { return .usage(bridgeUsage) }
-        return .connect(socketPath: arguments[2])
+        var replOnly = false
+        var socketPath: String?
+        for arg in arguments.dropFirst(2) {
+            if arg == "--repl-only" {
+                guard !replOnly else { return .usage(bridgeUsage) }
+                replOnly = true
+            } else if arg.hasPrefix("-") {
+                return .usage(bridgeUsage)
+            } else {
+                guard socketPath == nil, !arg.isEmpty else { return .usage(bridgeUsage) }
+                socketPath = arg
+            }
+        }
+        guard let socketPath else { return .usage(bridgeUsage) }
+        return .connect(socketPath: socketPath, replOnly: replOnly)
     }
 }

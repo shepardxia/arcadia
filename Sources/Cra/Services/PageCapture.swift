@@ -139,6 +139,58 @@ extension CraBrowser {
         if Thread.isMainThread { enqueue() } else { DispatchQueue.main.async(execute: enqueue) }
     }
 
+    /// The size in points of the page's picture on screen; zero when there is none to copy, and on engines before
+    /// 159.0.8154.113-14, which can't (GitHub #2230).
+    @MainActor
+    var copyablePictureSize: CGSize {
+        responds(to: #selector(getter: CraBrowser.pictureSize)) ? pictureSize : .zero
+    }
+
+    /// Part of the page's picture as it is on screen now, without a screenshot (#2230): the page draws nothing for it and
+    /// nothing is encoded. It waits for the page's captures all the same, since a clipped one has the live page at
+    /// another size while it runs. Nil when there was nothing to copy: the caller takes a screenshot then.
+    @MainActor
+    func copyPicture(_ copy: PagePicture.Copy, completion: @escaping @MainActor (CGImage?) -> Void) {
+        PageCaptures.queue.run(PageCaptures.page(of: self)) { [weak self] done in
+            guard let self, self.copyablePictureSize != .zero else { done(); completion(nil); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + PageCaptures.limit) { done() }
+            self.copyPicture(in: copy.rect, pixels: copy.pixels) { image in
+                MainActor.assumeIsolated {
+                    done()
+                    completion(image)
+                }
+            }
+        }
+    }
+
+    /// Whether the engine can read the toolbar's colour itself (engine 159.0.8154.113-23 and later).
+    @MainActor
+    var canSampleToolbarDirectly: Bool {
+        responds(to: #selector(CraBrowser.sampleToolbar(in:overview:overviewPixels:canvasHex:completion:)))
+    }
+
+    /// Reads the toolbar colour in the bridge, so no image crosses to the app, serialized with the page's other captures
+    /// (#1180). Nil when there was nothing to read.
+    @MainActor
+    func sampleToolbar(corner: PagePicture.Copy, overview: PagePicture.Copy?, canvasHex: String,
+                       completion: @escaping @MainActor ((hex: String, painted: Bool)?) -> Void) {
+        PageCaptures.queue.run(PageCaptures.page(of: self)) { [weak self] done in
+            guard let self, self.copyablePictureSize != .zero, self.canSampleToolbarDirectly else {
+                done()
+                completion(nil)
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + PageCaptures.limit) { done() }
+            self.sampleToolbar(in: corner.rect, overview: overview?.rect ?? .zero,
+                               overviewPixels: overview?.pixels ?? .zero, canvasHex: canvasHex) { hex, painted in
+                MainActor.assumeIsolated {
+                    done()
+                    completion(hex.map { ($0, painted) })
+                }
+            }
+        }
+    }
+
     @MainActor
     private func timedScreenshot(
         params: String,

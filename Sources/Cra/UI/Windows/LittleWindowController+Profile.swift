@@ -184,9 +184,9 @@ extension LittleWindowController {
     func changeProfile(to id: UUID?) {
         guard id != state.profileID, let window else { return }
         if UserDefaults.standard.bool(forKey: Self.bypassProfileDialogKey) { reload(inProfile: id); return }
-        let alert = AppDialog(title: "Open this page in \(store.profileName(id))?",
-                              message: "Each Profile has different browser data, so this webpage might look a little different.",
-                              actions: [DialogAction("Change Profile"), .cancel], suppressionTitle: "Don’t ask again")
+        let alert = AppDialog(title: L10n.tr("Open this page in \(store.profileName(id))?"),
+                              message: L10n.tr("Each Profile has different browser data, so this webpage might look a little different."),
+                              actions: [DialogAction(L10n.tr("Change Profile")), .cancel], suppressionTitle: L10n.tr("Don’t ask again"))
         alert.present(over: window) { [weak self, weak alert] resp in
             guard let self, resp == .alertFirstButtonReturn else { return }
             if alert?.isSuppressed == true { UserDefaults.standard.set(true, forKey: Self.bypassProfileDialogKey) }
@@ -222,8 +222,9 @@ extension LittleWindowController {
         guard let old = browser else { return }
         closeCapture()
         endDevTools(of: old)
+        dropPermissionRequests(.tabGone)
         old.delegate = nil
-        if let w = old.hostWindow, w.parent === window { window?.removeChildWindow(w); w.orderOut(nil) }
+        if let w = old.hostWindow, w.hangs(on: window) { window?.removeChildWindow(w); w.orderOut(nil) }
         old.containerView.removeFromSuperview()
         let b = PageEngines.makeBrowser(frame: shell.page.bounds, url: url, delegate: self, incognito: false,
                                         profilePath: store.container(state.containerID).map(store.containerPath)
@@ -286,10 +287,18 @@ extension LittleWindowController {
         case "zoomIn": if let label = browser?.zoomStep(in: true) { showToast(label) }
         case "zoomOut": if let label = browser?.zoomStep(in: false) { showToast(label) }
         case "resetZoom": if let label = browser?.resetZoomShowing() { showToast(label) }
+        // ⌘Y: an empty Little Window grows into History, as in Arc (#2320). A Peek's is the browser window's.
+        case HistoryPage.action:
+            guard !isPeek else { return false }
+            switch HistoryPage.inLittleWindow(showing: currentURL) {
+            case .opens: navigate(HistoryPage.url)
+            case .stays: break
+            case .browserWindow: return false
+            }
         case "copyURL": copyURL()
         case "copyURLMarkdown":
             copy("[\(browser?.currentTitle ?? state.title)](\(currentURL))")
-            showToast("Copied URL as Markdown")
+            showToast(L10n.tr("Copied URL as Markdown"))
         case "viewSource": browser?.viewSource()
         case "devTools": runDevTools(.toggle)
         case "jsConsole": runDevTools(.console)
@@ -307,8 +316,8 @@ extension LittleWindowController {
             PageCommands.capturePortrait(self)
         case "jumpToSelection": PageCommands.jumpToSelection(browser)
         case "pictureInPicture": browser?.requestPictureInPicture(automatic: false)
-        case "cast": if browser?.runChromeCommand("IDC_ROUTE_MEDIA") != true { showToast("Nothing to Cast") }
-        case "taskManager": if browser?.runChromeCommand("IDC_TASK_MANAGER") != true { showToast("Open a Page First") }
+        case "cast": if browser?.runChromeCommand("IDC_ROUTE_MEDIA") != true { showToast(L10n.tr("Nothing to Cast")) }
+        case "taskManager": if browser?.runChromeCommand("IDC_TASK_MANAGER") != true { showToast(L10n.tr("Open a Page First")) }
         case "toggleDeveloperMode": if hasPage { store.settings.toggleDeveloperMode(url: currentURL) }
         case "stayOnTop": toggleStayOnTop()
         case "promoteLittleWindow":
@@ -329,7 +338,7 @@ extension LittleWindowController {
         case "notifyMe": break
         // No sidebar or split in little windows; keep them off the main window.
         case "pinTab", "favoriteTab", "renameTab",
-             "duplicateTab", "resetTab", "muteTab", "unloadTab", "clearToday", "nextTab", "previousTab", "recentTab", "recentTabBackward",
+             "duplicateTab", OpenTabInLittleWindow.action, "resetTab", "muteTab", "unloadTab", "closeGroup", "clearToday", "nextTab", "previousTab", "recentTab", "recentTabBackward",
              "recentTabAllSpaces", "recentTabAllSpacesBackward",
              "revealTab", "collapsePinned", "collapseAllFolders", "expandAllFolders", "resetSpaceTabs",
              "addSplitView", "addRightSplit", "addBottomSplit", "closeSplitPane", "separateFromSplit", "expandSplitPane", "flipSplitOrientation", "nextSplitPane", "previousSplitPane",
@@ -362,9 +371,9 @@ extension LittleWindowController {
     }
 
     /// The toast sits 8 pt under the window's top, over the toolbar (Arc's Little Arc).
-    func showToast(_ text: String, subtitle: String? = nil, keyCap: (keys: String, after: String)? = nil, action: ShinyToast.Action? = nil) {
+    func showToast(_ text: String, subtitle: String? = nil, keyCap: (keys: String, after: String)? = nil, action: ShinyToast.Action? = nil, accessory: ShinyToast.Action? = nil) {
         guard let window, let content = window.contentView else { return }
-        toast.show(text, subtitle: subtitle, keyCap: keyCap, action: action, page: content.convert(content.bounds, to: nil), in: window,
+        toast.show(text, subtitle: subtitle, keyCap: keyCap, action: action, accessory: accessory, page: content.convert(content.bounds, to: nil), in: window,
                    colors: LittlePalette.toast)
     }
 
@@ -397,10 +406,16 @@ extension LittleWindowController {
         return "open=\(closingPeek ? 0 : 1) capturing=\(capturing) hold=\(hold) close=\(controls?.closeReadout() ?? "-")"
     }
 
-    /// Back (⌘[, the menu): the page's own history, else the window closes, as in Arc (#495).
-    func goBack() {
+    /// Back (⌘[, the menu): the page's own history only, as the strip's arrow; it never closes the window.
+    func goBack() { back(by: .command) }
+
+    /// A two-finger swipe back over the address bar: the page's own history, else the window closes, as in Arc (#495).
+    func swipeBack() { back(by: .swipe) }
+
+    private func back(by input: LittleWindowBack.Input) {
         guard let b = browser else { return }
-        switch LittleWindowBack.step(pageCanGoBack: b.canGoBack, hasPage: hasPage, peek: isPeek) {
+        switch LittleWindowBack.step(pageCanGoBack: b.canGoBack, hasPage: hasPage, peek: isPeek,
+                                     peekClosesOnBack: store.settings.peekClosesOnBack, by: input) {
         case .history: b.goBack()
         case .close: closeWindow()
         case .none: break
@@ -411,7 +426,8 @@ extension LittleWindowController {
     /// has nothing behind it (#495); nil otherwise (ChromiumHistorySwipe).
     func swipeBackClose(pageView view: NSView) -> (() -> Void)? {
         guard let b = browser, owns(pageView: view, of: b),
-              LittleWindowBack.step(pageCanGoBack: false, hasPage: hasPage, peek: isPeek) == .close else { return nil }
+              LittleWindowBack.step(pageCanGoBack: false, hasPage: hasPage, peek: isPeek,
+                                    peekClosesOnBack: store.settings.peekClosesOnBack) == .close else { return nil }
         return { [weak self] in self?.closeWindow() }
     }
 
@@ -507,9 +523,9 @@ extension LittleWindowController {
         let pointer = pw.convertFromScreen(NSRect(origin: NSEvent.mouseLocation, size: .zero)).origin
         let source = PeekCloseQuestion.returnSource(pointer: pointer, area: pw.convertFromScreen(parent.peekArea()))
         let t = PeekTransition(over: pw, card: pw.convertFromScreen(window.frame),
-                               cardImage: PeekTransition.picture(of: shell, page: closingPicture, in: shell.page),
+                               cardImage: PeekTransition.picture(of: shell, page: closingPicture, pageRect: shell.page.frame),
                                column: controls.map { pw.convertFromScreen($0.frame) } ?? .zero,
-                               columnImage: controls?.contentView.flatMap { PeekTransition.picture(of: $0) },
+                               columnImage: controls?.content.flatMap { PeekTransition.picture(of: $0) },
                                source: source)
         closingPicture = nil
         transition = t

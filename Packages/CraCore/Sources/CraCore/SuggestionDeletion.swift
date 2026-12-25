@@ -8,7 +8,7 @@ public enum SuggestionDeletion {
     private static let historyPrefix = "hist:"
 
     /// What Arc's ✕ shows in its tooltip, its shortcut as key caps.
-    public static let tooltip = "Delete Suggestion (⌥⌘⌫)"
+    public static let tooltip = L10n.tr("Delete Suggestion (⌥⌘⌫)")
 
     /// The page a row deletes: a visited page's row ("hist:<address>"). An archived tab's row goes by `archivedTab`;
     /// nothing else in the bar is deleted: tabs, the typed text, the search engine's suggestions, popular sites and commands.
@@ -49,10 +49,16 @@ public enum SuggestionDeletion {
     /// and goes. The picks learned for the page (a query that opened it) go, so it isn't boosted if visited again.
     public static func deleting(_ url: String, profile: UUID?, history: [String: HistoryEntry],
                                 ranking: RankingData) -> (history: [String: HistoryEntry], ranking: RankingData) {
+        deleting([url], profile: profile, history: history, ranking: ranking)
+    }
+
+    /// Several pages at once (DeletedHistoryPages), with one copy of the history and one look through the picks.
+    public static func deleting(_ urls: Set<String>, profile: UUID?, history: [String: HistoryEntry],
+                                ranking: RankingData) -> (history: [String: HistoryEntry], ranking: RankingData) {
         var h = history
-        h[url] = h[url]?.removingVisits(in: profile)
+        for url in urls { h[url] = h[url]?.removingVisits(in: profile) }
         var r = ranking
-        r.queriesToSelected = r.queriesToSelected.filter { $0.value != url }
+        r.queriesToSelected = r.queriesToSelected.filter { !urls.contains($0.value) }
         r.querySelectedAt = r.querySelectedAt?.filter { r.queriesToSelected[$0.key] != nil }
         return (h, r)
     }

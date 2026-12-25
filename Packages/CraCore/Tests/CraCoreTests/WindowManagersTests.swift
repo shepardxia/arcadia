@@ -20,7 +20,7 @@ struct WindowManagersTests {
     /// yabai with `window_opacity on` set the opacity of Chrome's DevTools window, which Cra keeps at alpha 0 once it
     /// has the frontend, through the window server: it answered AXDialog, and the empty Chrome window with its
     /// "about:blank" tab showed at 90 % behind Cra's (#1008). Kept out of sight, it answers AXUnknown, which yabai drops.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1008"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1008"))
     func aWindowKeptOutOfSightIsNoWindowForYabai() {
         #expect(WindowManagers.yabaiSetsOpacity(role: "AXWindow", subrole: "AXDialog"), "the DevTools window as AppKit answers it")
         #expect(WindowManagers.yabaiSetsOpacity(role: "AXWindow", subrole: "AXStandardWindow"), "Cra's own window is dimmed as any")
@@ -34,10 +34,19 @@ struct WindowManagersTests {
         #expect(!WindowManagers.keepsOutOfSight(alpha: 0, ignoresMouse: true, docked: true))
     }
 
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2576"))
+    func theBrowserWindowInTheDockIsStillAStandardWindow() {
+        let minimized = WindowManagers.browserWindowSubrole(appKit: "AXDialog", minimized: true)
+        #expect(minimized == "AXStandardWindow", "AppKit's answer for any minimized window is AXDialog")
+        #expect(WindowManagers.handles(.init(subrole: minimized, canMove: true, canResize: true)))
+        #expect(WindowManagers.browserWindowSubrole(appKit: "AXStandardWindow", minimized: false) == "AXStandardWindow")
+        #expect(WindowManagers.browserWindowSubrole(appKit: "AXDialog", minimized: false) == "AXDialog", "on screen AppKit's answer stands")
+    }
+
     /// Settings is fixed-size and larger than yabai's 500×500 undersized threshold, so AppKit's default
     /// AXStandardWindow caused yabai to tile it into a BSP slot (#1956). Answering AXDialog lets yabai
     /// auto-float it while keeping it a real window and keeping AeroSpace's workspace placement.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1956"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1956"))
     func settingsWindowIsFloatedByYabaiAsADialog() {
         #expect(WindowManagers.yabaiTiles(role: "AXWindow", subrole: "AXStandardWindow"), "AppKit's default subrole gets tiled")
         #expect(!WindowManagers.yabaiTiles(role: "AXWindow", subrole: WindowManagers.settingsSubrole), "yabai floats AXDialog automatically")

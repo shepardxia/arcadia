@@ -5,7 +5,7 @@ import Testing
 struct AskOnPagePromptTests {
     private let page = AskOnPagePrompt.Page(url: "https://example.com/article", title: "An article", text: "A supported sentence on this page.")
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/417")) func theModelIsNotToldToWriteADialogue() async throws {
+    @Test(.bug("https://github.com/crabrowser/cra/issues/417")) func theModelIsNotToldToWriteADialogue() async throws {
         var history = AskOnPage.History()
         history.append(.init(question: "When does it open?", answer: "It opens at 09:30."))
         let fitted = try #require(await AskOnPagePrompt.fit(page: page, question: "When does it close?", history: history,
@@ -18,7 +18,7 @@ struct AskOnPagePromptTests {
         #expect(fitted.prompt.hasSuffix("CURRENT QUESTION:\n\"When does it close?\""))
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/417")) func aFollowUpIsItsOwnTurnAfterThePage() async throws {
+    @Test(.bug("https://github.com/crabrowser/cra/issues/417")) func aFollowUpIsItsOwnTurnAfterThePage() async throws {
         // The reporter's conversation: the first answer stays a turn of its own, and the follow-up's
         // prompt holds the page and the new question only. Written into the prompt, earlier turns made
         // the on-device model quote what the page doesn't say in 8 of 24 follow-ups, as turns 3 of 24.
@@ -35,7 +35,7 @@ struct AskOnPagePromptTests {
         for framing in ["BEGIN DIALOGUE", "Human:", "Assistant:", "Previous question", "Previous answer"] { #expect(!fitted.prompt.contains(framing)) }
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/417")) func aSummaryIsAskedForAListWithoutQuotes() async throws {
+    @Test(.bug("https://github.com/crabrowser/cra/issues/417")) func aSummaryIsAskedForAListWithoutQuotes() async throws {
         // Asked to list a release's features, the on-device model copied one paragraph as the quote and
         // again as the answer, and did the same for the follow-up. Arc's own example answers "summary"
         // with a brief summary and no quote.
@@ -55,14 +55,14 @@ struct AskOnPagePromptTests {
         #expect(question.form == .quoted && question.instructions == AskOnPagePrompt.instructions(language: "English"))
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/417")) func arcsExamplesAreLeftOut() {
+    @Test(.bug("https://github.com/crabrowser/cra/issues/417")) func arcsExamplesAreLeftOut() {
         // On a question the page can't answer, the on-device model quoted Arc's solar example as the
         // page's: 9 of 20 answers with Arc's examples, 0 of 20 without.
         let instructions = AskOnPagePrompt.instructions(language: "English")
         for example in ["EXAMPLES", "Solar", "solar", "Brooklyn", "Privacy policy"] { #expect(!instructions.contains(example)) }
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/393")) func promptRetainsArcsQuoteGuessLanguageAndTransformationContract() async throws {
+    @Test(.bug("https://github.com/crabrowser/cra/issues/393")) func promptRetainsArcsQuoteGuessLanguageAndTransformationContract() async throws {
         let fitted = try #require(await AskOnPagePrompt.fit(page: page, question: "What does it say?", language: "French", currentDate: "12 November 2026",
                                                           countTokens: { ($0.utf8.count + $1.utf8.count + 3) / 4 }))
         #expect(fitted.instructions.contains("Respond in French."))
@@ -104,6 +104,35 @@ struct AskOnPagePromptTests {
         #expect(fitted.isPartialPage)
         #expect(fitted.fractionRead == Double(fitted.source.count) / Double(original.count))
         #expect(AskOnPage.completeAnswer(.init(excerpts: ["A sentence outside this prefix."], answer: "Outside", keyAnswer: "Outside"), source: fitted.source)?.hasVerifiedQuote == false)
+    }
+
+    @Test func inputLimitFollowsTheModelsContext() {
+        #expect(AskOnPagePrompt.inputLimit(contextSize: 4096) == 3072)
+        #expect(AskOnPagePrompt.inputLimit(contextSize: 4096, afterOverflow: true) == 2048)
+        #expect(AskOnPagePrompt.inputLimit(contextSize: 8192) == 7168)
+        #expect(AskOnPagePrompt.inputLimit(contextSize: 8192, afterOverflow: true) == 4778)
+        #expect(AskOnPagePrompt.inputLimit(contextSize: 2048) == 1024, "a smaller model never gets more than it holds")
+        #expect(AskOnPagePrompt.inputLimit(contextSize: 1025, afterOverflow: true) == 1)
+        for unknown in [Int.min, -1, 0, 1024] {
+            #expect(AskOnPagePrompt.inputLimit(contextSize: unknown) == 3072)
+            #expect(AskOnPagePrompt.inputLimit(contextSize: unknown, afterOverflow: true) == 2048)
+        }
+        #expect(AskOnPagePrompt.inputLimit(contextSize: .max, afterOverflow: true) > 0)
+    }
+
+    @Test func aLargerContextReadsMoreOfThePageInAsManyTokenizerCalls() async throws {
+        let long = AskOnPagePrompt.Page(url: page.url, title: page.title, text: String(repeating: "A sentence of the page. ", count: 2700))
+        var read: [Int] = []
+        for size in [4096, 8192] {
+            let limit = AskOnPagePrompt.inputLimit(contextSize: size)
+            var calls = 0
+            let fitted = try #require(await AskOnPagePrompt.fit(page: long, question: "Summary?", language: "English", currentDate: "Today", inputLimit: limit,
+                                                              countTokens: { calls += 1; return ($0.utf8.count + $1.utf8.count + 3) / 4 }))
+            #expect(fitted.inputTokens == limit && fitted.isPartialPage)
+            #expect(calls <= 20, "each call runs the model's tokenizer")
+            read.append(fitted.source.count)
+        }
+        #expect(read[1] > read[0] * 2)
     }
 
     @Test func oversizedQuestionIsRejectedWithoutTruncationOrSilentReplacement() async throws {

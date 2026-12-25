@@ -1,4 +1,4 @@
-import CraCore
+@testable import CraCore
 import Foundation
 import Testing
 
@@ -59,7 +59,7 @@ struct PerfStateTests {
                              storage: .init(profileBytes: 500 << 20, cacheBytes: 200 << 20))
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/91"), .bug("https://github.com/VictorKildahl/cra/issues/135")) func stallsAreCountedByKindAndHeldMenusAreNotFreezes() {
+    @Test(.bug("https://github.com/crabrowser/cra/issues/91"), .bug("https://github.com/crabrowser/cra/issues/135")) func stallsAreCountedByKindAndHeldMenusAreNotFreezes() {
         let r = Self.sampleReport()
         let m = r.mainThread
         #expect(m.freezes == 2)
@@ -162,7 +162,7 @@ struct PerfStateTests {
 
     /// The schema as it ships: a change that moves or renames a field shows up here. Re-record with
     /// CRA_RECORD_GOLDEN=1 swift test --package-path Packages/CraCore, then say why in the PR.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/91"), .bug("https://github.com/VictorKildahl/cra/issues/135")) func reportMatchesTheGoldenFile() throws {
+    @Test(.bug("https://github.com/crabrowser/cra/issues/91"), .bug("https://github.com/crabrowser/cra/issues/135")) func reportMatchesTheGoldenFile() throws {
         let json = String(decoding: try PerfReport.encoder().encode(Self.sampleReport()), as: UTF8.self) + "\n"
         if ProcessInfo.processInfo.environment["CRA_RECORD_GOLDEN"] == "1" {
             let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/Perf/perf-golden.json")
@@ -221,6 +221,18 @@ struct PerfInsightTests {
         #expect(r.insights[12].detail.contains("Settings ▸ System ▸ Environment"))
     }
 
+    @Test func reportSizesUseTheAppLanguage() {
+        let fr = L10nCatalog(language: "fr", strings: ["%@ MB": "%@ Mo", "%@ GB": "%@ Go"])
+        L10n.using(fr) {
+            #expect(PerfInsights.displayBytes(100 << 20) == "100 Mo")
+            #expect(PerfInsights.displayBytes(3 << 29) == "1,5 Go")
+            #expect(PerfInsights.displayMemorySize("2.5 GB") == "2,5 Go")
+            #expect(PerfInsights.displayMemorySize("0.5 TB") == "0.5 TB")
+            #expect(PerfInsights.displayMemorySize("no measurement") == "no measurement")
+            #expect(PerfInsights.bytes(3 << 29) == "1.5 GB")
+        }
+    }
+
     @Test func aFewStallsInALongSessionAreNotFrequent() {
         #expect(report { $0.mainThread.freezes = 5; $0.session.uptimeSeconds = 3600 }.insights.isEmpty)
         #expect(report { $0.mainThread.freezes = 5; $0.session.uptimeSeconds = 300 }.insights.map(\.id) == ["stalls"])
@@ -229,7 +241,7 @@ struct PerfInsightTests {
             .insights.map(\.id) == ["stalls"])
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/135")) func aShortIdleOrACheapRecorderSaysNothing() {
+    @Test(.bug("https://github.com/crabrowser/cra/issues/135")) func aShortIdleOrACheapRecorderSaysNothing() {
         #expect(report { $0.idle = PerfReport.Idle(samples: 11, cpuPct: 80); $0.selfCost.cpuPct = 0.1 }.insights.isEmpty)
         #expect(report { $0.idle = PerfReport.Idle(samples: 100, cpuPct: 9) }.insights.isEmpty)
     }

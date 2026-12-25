@@ -35,6 +35,12 @@ struct ZapShelfView: View {
     var body: some View {
         let zapped = model.boost.zapped
         let hint = BoostZap.hint(zapped: zapped, hovered: model.hoveredZap)
+        let doneTitle = L10n.tr("Done")
+        let doneFont = NSFont.systemFont(ofSize: 14, weight: .semibold)
+        let attributes: [NSAttributedString.Key: Any] = [.font: doneFont]
+        let extraWidth = (doneTitle as NSString).size(withAttributes: attributes).width
+            - ("Done" as NSString).size(withAttributes: attributes).width
+        let doneWidth = BoostZap.doneSize.width + max(0, ceil(extraWidth))
         ZStack(alignment: .topLeading) {
             colors.bar
             colors.separator.frame(height: 1)
@@ -45,17 +51,17 @@ struct ZapShelfView: View {
                             if on { model.hoveredZap = i } else if model.hoveredZap == i { model.hoveredZap = nil }
                         }
                         .help(selector)
-                        .accessibilityLabel("Restore \(selector)")
+                        .accessibilityLabel(L10n.tr("Restore \(selector)"))
                 }
             }
             .padding(.leading, CGFloat(BoostZap.inset))
             .frame(height: CGFloat(BoostZap.shelfHeight))
-            hintView(hint, cells: zapped.count)
+            hintView(hint, cells: zapped.count, doneWidth: doneWidth)
             HStack {
                 Spacer()
                 Button { model.toggleZap() } label: {
-                    Text("Done").font(.system(size: 14, weight: .semibold)).foregroundStyle(colors.ink)
-                        .frame(width: CGFloat(BoostZap.doneSize.width), height: CGFloat(BoostZap.doneSize.height))
+                    Text(doneTitle).font(Font(doneFont)).foregroundStyle(colors.ink)
+                        .frame(width: doneWidth, height: CGFloat(BoostZap.doneSize.height))
                         .background(RoundedRectangle(cornerRadius: CGFloat(BoostZap.cellCornerRadius), style: .continuous).fill(colors.cream))
                 }
                 .buttonStyle(.plain)
@@ -66,29 +72,29 @@ struct ZapShelfView: View {
         .frame(height: CGFloat(BoostZap.shelfHeight))
     }
 
-    @ViewBuilder private func hintView(_ hint: BoostZap.Hint, cells: Int) -> some View {
+    @ViewBuilder private func hintView(_ hint: BoostZap.Hint, cells: Int, doneWidth: CGFloat) -> some View {
         switch hint {
         case .instructions:
             // Centred between the shelf's left inset and Done.
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
-                (Text("Click elements on the page to ") + Text("Zap").fontWeight(.bold).foregroundColor(colors.cream) + Text(" them"))
+                Text(L10n.tr("Click elements on the page to \(L10nSlots.at(0)) them"), slots: [Text(L10n.tr("Zap")).fontWeight(.bold).foregroundColor(colors.cream)])
                     .font(.system(size: 13, weight: .medium)).foregroundStyle(colors.text)
                 Spacer(minLength: 0)
             }
             .padding(.leading, CGFloat(BoostZap.inset))
-            .padding(.trailing, CGFloat(BoostZap.inset + BoostZap.doneSize.width))
+            .padding(.trailing, CGFloat(BoostZap.inset) + doneWidth)
             .frame(height: CGFloat(BoostZap.shelfHeight))
         case .clickToUnzap:
             HStack(spacing: 4) {
                 Image(systemName: "arrow.left").font(.system(size: 11, weight: .semibold))
-                Text("Click to unzap").font(.system(size: 13, weight: .semibold))
+                Text(L10n.tr("Click to unzap")).font(.system(size: 13, weight: .semibold))
             }
             .foregroundStyle(colors.text)
             .padding(.leading, CGFloat(BoostZap.hintX(cells: cells, pill: false) - BoostZap.inset))
             .frame(height: CGFloat(BoostZap.shelfHeight))
         case .restore(let selector):
-            (Text("Restore ").fontWeight(.bold) + Text(selector))
+            Text(L10n.tr("Restore \(L10nSlots.at(0))"), slots: [Text(verbatim: selector).fontWeight(.medium)]).fontWeight(.bold)
                 .font(.system(size: 13, weight: .medium)).foregroundStyle(colors.text).lineLimit(1)
                 .padding(.horizontal, 10)
                 .frame(height: CGFloat(BoostZap.restorePillHeight))

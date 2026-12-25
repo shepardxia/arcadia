@@ -172,12 +172,16 @@ extension ChromiumFilterLists {
         bridgeQueue.sync { clients[clientID] != nil }
     }
 
+    static var hasConnectedClient: Bool {
+        bridgeQueue.sync { !clients.isEmpty }
+    }
+
     /// Streams per-profile rules strictly in memory to each connected filter worker (`updateSessionRules`).
     /// Profiles with no rules in `byClient` receive `headerRules: []` (zero agent rule data ever crosses profiles).
     static func pushHeaderRules(
         byClient: [Int: [BrowserHeaders.DNRModifyHeadersRule]],
         keepSentinel: Bool,
-        timeout: TimeInterval = 5.0
+        timeout: TimeInterval = BrowserHeaders.dnrApplyTimeout
     ) async -> HeaderApplyOutcome {
         let revision = UUID().uuidString
         let encoder = JSONEncoder()

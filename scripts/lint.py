@@ -70,6 +70,11 @@ gains a finding fails, one that loses one is reported so the baseline can come d
       since #1242 it only opened the search sheet. It runs the app's Voice Search intent instead:
       the widget declares VoiceSearchIntent again, with openAppWhenRun as the app's has, and
       links nowhere with `cra://voice`.
+  widget-without-cracore
+      The iPhone widget extension (iOS/CraWidgets) importing or linking CraCore. #1949 linked it for one enum and made
+      the extension 20 MB of CraCore, and a widget extension has a small memory budget (about 30 MB). The widget target
+      compiles the CraCore files it needs (Foundation only) itself. Found while looking into #2063's grey placeholders,
+      whose cause was the mark's picture (MobileWidgetLookTests.theWidgetsPicturesFitTheRoundWidget).
   swiftpm-bin-guess
       A shell script spelling SwiftPM's bin folder (<scratch>/<arch>-apple-macosx/<config>) instead of
       asking `swift build … --show-bin-path`. With --arch, as build.sh builds, Xcode 27's SwiftPM puts
@@ -90,10 +95,47 @@ gains a finding fails, one that loses one is reported so the baseline can come d
       An AppDelegate+DebugURL<n>.swift part that AppDelegate.handleInternalURL's cra://debug case doesn't call, or
       calls out of order. The case was split into parts so that an edit compiles one of them, not 4,000 lines; a part
       it forgets would compile, and its commands would never run.
+  behind-window-blur
+      A blur of what is behind the window (`blendingMode = .behindWindow`, ShellView.makeBehindWindowCapture()). In a
+      panel that is the browser window; in a view drawn in the browser window it is the desktop, and the view takes the
+      wallpaper's colour: the command bar (#2286) and the floating sidebar (#2276) did once they moved into the window
+      (#1927). Take the mode from CraCore's OverlayGround.material(drawnInWindow:), which knows both.
   perf-boundary
       The performance recorder stays removable (#91, docs/performance.md): outside its two folders
       only the files in PERF_CALLERS reach it, and inside Sources/Cra/Perf only PerfEngine.swift sees
       Chromium (CraEngine), so the facade and recorder compile in the test harnesses.
+  design-circular-corner
+      A rounded shape drawn with circular corners: NSBezierPath(roundedRect:) or CGPath(roundedRect:), or a layer given a
+      cornerRadius (not a circle or capsule, `… / 2`) with no cornerCurve in its file. SwiftUI's RoundedRectangle,
+      Path(roundedRect:) and .rect(cornerRadius:) are continuous by default (SDK 27), as Arc's and macOS' corners are,
+      so a circular one beside them reads as a different shape (docs/design-system.md).
+  design-raw-radius / design-raw-duration / design-raw-font-size / design-raw-ink
+      A corner radius, animation duration, font size or ink alpha written as a number in a view under Sources/Cra/UI.
+      The same role then drifts between screens (hover fills at 0.07, 0.08, 0.09, 0.1 and 0.11 in Dec 2026). Take it
+      from CraCore's Design tokens, or from the surface's own measured enum in CraCore (…Tones, …Metrics), where the
+      Arc measurement is written down once. Miniature drawings under UI/Settings/Pictures are drawn to scale and
+      exempt. Existing code is in the baseline, which only comes down.
+  reduce-motion-direct-read
+      macOS' Reduce motion read straight from NSWorkspace or SwiftUI's accessibilityReduceMotion instead of
+      ReduceMotion.isOn. Those miss cra://debug?reduceMotion and CRA_TEST_REDUCE, so no scenario can see what the view
+      does with the switch on or off (GitHub's virtual Mac has it on).
+  wait-before-readout
+      A scenario's fixed `wait` right before one of READOUTS and its expect-log. It is too short on a busy Mac, which
+      reads the state before it settled, and too long on any other: 223 minutes of waits in a full run, 22 Dec 2026. Write
+      `until-log <readout> <regex>` (Discussion #1641). Where the passing time is the test (nothing may change, a tab
+      sleeps), or the line would match before the step too, keep the wait and say why in a comment on it.
+  lazy-view-is-hidden
+      Setting `isHidden` on a `lazy var` view or layer to `true` or a boolean expression (`soundButton.isHidden = !sound`).
+      Touching the property forces Swift to run the lazy initializer and build the view just to hide it (#2409). Store an
+      optional view (`soundButton?.isHidden = true`), or only touch the lazy view when showing it (`isHidden = false`).
+  mouse-moved-monitor
+      `NSEvent.addLocalMonitorForEvents` or `addGlobalMonitorForEvents` with `.mouseMoved` in its matching mask.
+      macOS delivers pointer moves at 120 to 240 Hz while the cursor moves, so every new monitor must be reviewed for
+      visibility gating and throttling (#2550). Existing sites are baselined in Tests/lint-baseline.txt.
+  cdp-page-enable
+      `"Page.enable"` or `"Page.addScriptToEvaluateOnNewDocument"` in Sources/Cra or engine/chromium/cra. Enabling the
+      Page domain attaches a DevTools session to the page or out-of-process iframe and keeps its bookkeeping alive across
+      navigations. Existing sites are baselined in Tests/lint-baseline.txt.
 """
 import collections
 import os
@@ -128,6 +170,38 @@ OBSERVABLE_TYPE = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:private|filep
 LOCAL_FUNC = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:private|fileprivate|internal|public|override|static|final|class|"
                         r"nonisolated|convenience|required|mutating)\s+)*(?:func\s|init[(?!<]|deinit\b)")
 LOCAL_TYPE = re.compile(r"^\s*(?:(?:private|fileprivate|final|indirect)\s+)*(?:struct|class|enum|actor|typealias|protocol)\s+\w")
+
+
+DESIGN_EXEMPT = ("UI/Settings/Pictures/",)
+_NUM = r"-?\d+(?:\.\d+)?\b(?!\s*[*/+-]\s*[A-Za-z_(])"
+DESIGN_RAW = {
+    "design-raw-radius": re.compile(r"(?:\bcornerRadius:\s*|\.cornerRadius\s*=\s*|\.cornerRadius\(\s*|\b[xy]Radius:\s*)(?!0+(?:\.0+)?(?![\d.]))" + _NUM),
+    "design-raw-duration": re.compile(r"(?:\(duration:\s*|withDuration:\s*|\.duration\s*=\s*|\banimationDuration\s*=\s*)(?!0+(?:\.0+)?(?![\d.]))" + _NUM),
+    "design-raw-font-size": re.compile(r"(?:\.system\(size:\s*|[sS]ystemFont\(ofSize:\s*|monospaced(?:Digit)?SystemFont\(ofSize:\s*|\.custom\([^,]+,\s*size:\s*)" + _NUM),
+    "design-raw-ink": re.compile(r"(?:\.(?:primary|secondary|white|black|gray|accentColor|labelColor|textColor)\.opacity\(\s*" + _NUM
+                                 + r"|withAlphaComponent\(\s*" + _NUM + r"|\b(?:NS)?Color\(white:\s*" + _NUM + r",\s*(?:alpha|opacity):\s*" + _NUM + r")"),
+}
+CIRCULAR_SHAPE = re.compile(r"\bNSBezierPath\(roundedRect:|\bCGPath\(roundedRect:|\bCGMutablePath\(\)\.addRoundedRect|\.addRoundedRect\(in:")
+REDUCE_MOTION_DIRECT = re.compile(r"accessibilityDisplayShouldReduceMotion|\\\.accessibilityReduceMotion\b")
+LAYER_RADIUS = re.compile(r"\b(\w+(?:\.layer)?\??)\.cornerRadius\s*=\s*([^\n;]+)")
+
+
+def design_findings(rel, line, text=""):
+    """The design rules that a code line of Sources/Cra/<rel> breaks (scripts/lint.py's header has them). `text` is the
+    whole file, where a layer's cornerCurve may be set apart from its radius."""
+    if not rel.startswith("UI/") or rel.startswith(DESIGN_EXEMPT):
+        return []
+    rules = [rule for rule, pattern in DESIGN_RAW.items() if pattern.search(line)]
+    if rel != "UI/ReduceMotion.swift" and REDUCE_MOTION_DIRECT.search(line):
+        rules.append("reduce-motion-direct-read")
+    if CIRCULAR_SHAPE.search(line):
+        rules.append("design-circular-corner")
+    for receiver, value in LAYER_RADIUS.findall(line):
+        value = value.strip()
+        round_end = re.search(r"/\s*2(?:\.0)?\s*$", value) or re.fullmatch(r"0(?:\.0)?", value) or ": 0" in value
+        if not round_end and f"{receiver}.cornerCurve" not in text and ".cornerCurve" not in line:
+            rules.append("design-circular-corner")
+    return rules
 
 
 def brace_delta(line, state):
@@ -209,6 +283,23 @@ def debug_url_parts_not_called(parts, app):
     return [] if called == want else [name for name in want if name not in called] or want
 
 
+# cra://debug commands that only read, so until-log can send them again (checked in AppDelegate+DebugURL*.swift).
+READOUTS = {"browserWindows", "commandBarRows", "currentSpace", "libraryShown", "littleFocus", "littleOrder", "peeks",
+            "peekShown", "selectedTab", "sidebarShown", "themeShown", "todayOrder", "windowState"}
+READOUT_LINE = re.compile(r"cra://debug\?(\w+)=[^&\s]*(?:&(?:icons|section|settled)=[^&\s]*)*(?:\s+#\s.*)?$")
+
+
+def waits_before_readouts(lines):
+    """Line numbers of the scenario's bare waits that a readout and its expect-log follow."""
+    steps = [(i, line.strip()) for i, line in enumerate(lines, 1) if line.strip() and not line.lstrip().startswith("#")]
+    found = []
+    for (i, wait), (_, ask), (_, expect) in zip(steps, steps[1:], steps[2:]):
+        readout = READOUT_LINE.match(ask)
+        if re.fullmatch(r"wait\s+[\d.]+", wait) and readout and readout.group(1) in READOUTS and expect.startswith("expect-log "):
+            found.append(i)
+    return found
+
+
 def waits_until_exit(line):
     """Process.waitUntilExit() called on this line, outside a comment (wait-until-exit)."""
     return ".waitUntilExit()" in code(line)
@@ -222,6 +313,194 @@ def noescape_block_in_c_type(line):
     return bool(NOESCAPE_BLOCK.search(code(line)))
 
 
+TYPE_DECL = re.compile(
+    r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*"
+    r"(?:(?:private|fileprivate|internal|public|open|final|indirect|nonisolated)\s+)*"
+    r"(class|struct|actor|extension)\s+(?!func\b|var\b|let\b|subscript\b)(\w+)\b"
+)
+LAZY_VAR = re.compile(
+    r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*"
+    r"(?:(?:private|fileprivate|internal|public|override|final|nonisolated)\s+)*"
+    r"lazy\s+(?:(?:private|fileprivate|internal|public|override|final|nonisolated)\s+)*"
+    r"var\s+(\w+)\b"
+)
+
+
+def lazy_view_is_hidden(lines):
+    """Line numbers where a type sets `isHidden` on one of its `lazy var` properties to anything other than `false`."""
+    lazy_by_type = collections.defaultdict(set)
+    init_lines = set()
+    state, depth, stack, pending = {"multi": False}, 0, [], None
+    lazy_init_depth = None
+    for i, raw in enumerate(lines, 1):
+        line = code(raw)
+        if lazy_init_depth is not None:
+            init_lines.add(i)
+        else:
+            m = TYPE_DECL.match(line)
+            if m:
+                pending = (m.group(1), m.group(2), depth, i)
+            elif stack and depth == stack[-1][2] and stack[-1][0] != "extension":
+                lm = LAZY_VAR.match(line)
+                if lm:
+                    lazy_by_type[stack[-1][1]].add(lm.group(1))
+                    init_lines.add(i)
+                    if brace_delta(raw, dict(state)) > 0:
+                        lazy_init_depth = depth
+        depth += brace_delta(raw, state)
+        if pending:
+            if depth > pending[2]:
+                stack.append((pending[0], pending[1], pending[2] + 1))
+                pending = None
+            elif i - pending[3] > 5:
+                pending = None
+        if lazy_init_depth is not None and depth <= lazy_init_depth:
+            lazy_init_depth = None
+        while stack and depth < stack[-1][2]:
+            stack.pop()
+    if not lazy_by_type:
+        return []
+    out = []
+    state, depth, stack, pending = {"multi": False}, 0, [], None
+    for i, raw in enumerate(lines, 1):
+        line = code(raw)
+        m = TYPE_DECL.match(line)
+        if m:
+            pending = (m.group(1), m.group(2), depth, i)
+        if i not in init_lines and stack:
+            names = lazy_by_type.get(stack[-1][1])
+            if names:
+                for name in sorted(names):
+                    for m_hit in re.finditer(rf"(?<![.\w])(?:self\.)?{re.escape(name)}\.isHidden\s*=\s*([^;}}\n]+)", line):
+                        if m_hit.group(1).strip() != "false":
+                            out.append(i)
+        depth += brace_delta(raw, state)
+        if pending:
+            if depth > pending[2]:
+                stack.append((pending[0], pending[1], pending[2] + 1))
+                pending = None
+            elif i - pending[3] > 5:
+                pending = None
+        while stack and depth < stack[-1][2]:
+            stack.pop()
+    return out
+
+
+MONITOR_CALL = re.compile(r"\badd(?:Local|Global)MonitorForEvents\s*\(")
+MASK_BIND = re.compile(r"^\s*(?:let|var)\s+(\w+)\b[^=]*=(?!=)(.*)")
+MASK_MUTATE = re.compile(r"\b(\w+)\.(?:insert|formUnion)\s*\((.*)")
+
+
+def _balanced_expr(lines, start_idx, first_part):
+    parts = [first_part]
+    bal = first_part.count("(") + first_part.count("[") - first_part.count(")") - first_part.count("]")
+    j = start_idx + 1
+    while bal > 0 and j < len(lines) and j < start_idx + 12:
+        c = code(lines[j])
+        parts.append(c)
+        bal += c.count("(") + c.count("[") - c.count(")") - c.count("]")
+        j += 1
+    return " ".join(parts)
+
+
+def _matching_arg(lines, start_idx, after_open):
+    text = _balanced_expr(lines, start_idx, "(" + after_open)[1:]
+    m = re.search(r"\bmatching\s*:\s*", text)
+    if not m:
+        return ""
+    s = text[m.end():]
+    depth = 0
+    for idx, ch in enumerate(s):
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            if depth == 0:
+                return s[:idx]
+            depth -= 1
+        elif ch == "," and depth == 0:
+            return s[:idx]
+    return s
+
+
+def mouse_moved_monitors(lines):
+    """Line numbers of addLocalMonitorForEvents or addGlobalMonitorForEvents calls whose mask includes .mouseMoved."""
+    out = []
+    state = {"multi": False}
+    scopes = [{}]
+
+    def has_moved(expr):
+        if re.search(r"\.mouseMoved\b", expr):
+            return True
+        seen = set()
+        for scope in reversed(scopes):
+            for name, val in scope.items():
+                if name in seen:
+                    continue
+                seen.add(name)
+                if val and re.search(rf"\b{re.escape(name)}\b", expr):
+                    return True
+        return False
+
+    for idx, raw in enumerate(lines):
+        line = code(raw)
+        bm = MASK_BIND.match(line)
+        if bm:
+            scopes[-1][bm.group(1)] = has_moved(_balanced_expr(lines, idx, bm.group(2)))
+        for mm in MASK_MUTATE.finditer(line):
+            if has_moved(_balanced_expr(lines, idx, mm.group(2))):
+                scopes[-1][mm.group(1)] = True
+        for cm in MONITOR_CALL.finditer(line):
+            if has_moved(_matching_arg(lines, idx, line[cm.end():])):
+                out.append(idx + 1)
+        delta = brace_delta(raw, state)
+        if delta > 0:
+            scopes.extend({} for _ in range(delta))
+        elif delta < 0:
+            for _ in range(min(-delta, len(scopes) - 1)):
+                scopes.pop()
+    return out
+
+
+CDP_PAGE_ENABLE = re.compile(r'"Page\.(?:enable|addScriptToEvaluateOnNewDocument)"')
+
+
+def cdp_page_enable(line):
+    """A Page.enable or Page.addScriptToEvaluateOnNewDocument literal on this line (cdp-page-enable)."""
+    return bool(CDP_PAGE_ENABLE.search(code(line)))
+
+
+WIDGET_IMPORTS_CORE = re.compile(r"^\s*(@\w+\s+)*import\s+CraCore\b")
+WIDGET_TARGET = re.compile(r"/\* CraWidgets \*/ = \{\s*isa = PBXNativeTarget;.*?\n\t\t\};", re.S)
+
+
+def widget_cracore_links(sources, pbxproj):
+    """(file, line) of each place the widget extension takes in CraCore (widget-without-cracore): an import in one of
+    its `sources` ({path: text}) or CraCore among the CraWidgets target's package products in `pbxproj`."""
+    out = []
+    for rel, text in sources.items():
+        for i, line in enumerate(text.splitlines(), 1):
+            if WIDGET_IMPORTS_CORE.match(code(line)):
+                out.append((rel, i))
+    target = WIDGET_TARGET.search(pbxproj)
+    if target:
+        deps = re.search(r"packageProductDependencies = \((.*?)\);", target.group(0), re.S)
+        if deps and "CraCore" in deps.group(1):
+            out.append((os.path.join("iOS", "Cra.xcodeproj", "project.pbxproj"), pbxproj[:target.start()].count("\n") + 1))
+    return out
+
+
+def widget_sources():
+    folder = os.path.join(ROOT, "iOS", "CraWidgets")
+    out = {}
+    for dirpath, _, names in os.walk(folder):
+        for n in sorted(names):
+            if n.endswith(".swift"):
+                full = os.path.join(dirpath, n)
+                with open(full, encoding="utf-8") as f:
+                    out[os.path.relpath(full, ROOT)] = f.read()
+    return out
+
+
 def swift_files():
     for dirpath, _, names in os.walk(SOURCES):
         for n in sorted(names):
@@ -233,6 +512,9 @@ def swift_files():
 def code(line):
     """The line without a trailing // comment (good enough: no rule matches inside strings)."""
     return line.split("//", 1)[0]
+
+
+BEHIND_WINDOW = re.compile(r"\bblendingMode\s*=\s*\.behindWindow\b|(?<!func )\bmakeBehindWindowCapture\(\)")
 
 
 def findings():
@@ -255,8 +537,15 @@ def findings():
             hit("local-type-in-long-function", rel, start)
         for start, _ in observable_long_bodies(lines):
             hit("observable-long-body", rel, start)
+        for lineno in lazy_view_is_hidden(lines):
+            hit("lazy-view-is-hidden", rel, lineno)
+        for lineno in mouse_moved_monitors(lines):
+            hit("mouse-moved-monitor", rel, lineno)
+        text = "".join(lines)
         for i, raw in enumerate(lines, 1):
             line = code(raw)
+            for rule in design_findings(rel, line, text):
+                hit(rule, rel, i)
             m = FUNC_START.match(line)
             if m:
                 depth, in_init = 0, m.group(1).startswith("init")
@@ -274,10 +563,14 @@ def findings():
                 hit("wait-until-exit", rel, i)
             if noescape_block_in_c_type(raw):
                 hit("noescape-block-in-c-type", rel, i)
+            if BEHIND_WINDOW.search(line):
+                hit("behind-window-blur", rel, i)
             if LEGACY_NOTIFICATIONS.search(line):
                 hit("legacy-notifications-in-app", rel, i)
             if 'sendDevToolsMethod("Page.captureScreenshot"' in line and rel != "Services/PageCapture.swift":
                 hit("page-capture-one-at-a-time", rel, i)
+            if cdp_page_enable(raw):
+                hit("cdp-page-enable", rel, i)
             if rel.startswith(PERF_DIRS):
                 if NETWORK.search(line):
                     hit("perf-no-network", rel, i)
@@ -354,6 +647,27 @@ def findings():
         for i, line in enumerate(texts[widget].splitlines(), 1):
             if "cra://voice" in line and not line.lstrip().startswith("///"):
                 hit("widget-voice-intent", widget, i)
+    project = os.path.join(ROOT, "iOS", "Cra.xcodeproj", "project.pbxproj")
+    if os.path.isfile(project):
+        with open(project, encoding="utf-8") as f:
+            for rel, i in widget_cracore_links(widget_sources(), f.read()):
+                hit("widget-without-cracore", rel, i)
+    scenarios = os.path.join("Tests", "Scenarios")
+    for n in sorted(os.listdir(os.path.join(ROOT, scenarios))):
+        if n.endswith(".scenario"):
+            with open(os.path.join(ROOT, scenarios, n), encoding="utf-8") as f:
+                for i in waits_before_readouts(f):
+                    hit("wait-before-readout", os.path.join(scenarios, n), i)
+    engine_cra = os.path.join(ROOT, "engine", "chromium", "cra")
+    for dirpath, _, names in os.walk(engine_cra) if os.path.isdir(engine_cra) else []:
+        for n in sorted(names):
+            if n.endswith((".mm", ".m", ".cc", ".cpp", ".h")):
+                full = os.path.join(dirpath, n)
+                rel = os.path.relpath(full, ROOT)
+                with open(full, encoding="utf-8") as f:
+                    for i, raw in enumerate(f, 1):
+                        if cdp_page_enable(raw):
+                            hit("cdp-page-enable", rel, i)
     return out, where
 
 
@@ -385,7 +699,7 @@ def main():
             rule, rel = key
             lines = ", ".join(map(str, where[key]))
             path = rel.split(":")[0]
-            print(f"{path if path.startswith(('Packages/', 'resources/', 'iOS/', 'scripts/', 'Tests/')) else 'Sources/Cra/' + path}: {rule}: {n} (baseline {base.get(key, 0)}), lines {lines}")
+            print(f"{path if path.startswith(('Packages/', 'resources/', 'iOS/', 'scripts/', 'Tests/', 'engine/')) else 'Sources/Cra/' + path}: {rule}: {n} (baseline {base.get(key, 0)}), lines {lines}")
     lower = [(k, base[k], found.get(k, 0)) for k in sorted(base) if found.get(k, 0) < base[k]]
     for (rule, rel), was, now in lower:
         print(f"note: {rel}: {rule} down from {was} to {now}; run scripts/lint.py --update-baseline")

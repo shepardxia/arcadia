@@ -4,7 +4,7 @@ import Testing
 /// The File menu has Arc's sections and rows: Share… at the head of the last one, New Profile
 /// with New Easel, Close Tab only while a tab is selected (GitHub #279, Arc 1.172.1).
 struct FileMenuTests {
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/279"), arguments: [true, false])
+    @Test(.bug("https://github.com/crabrowser/cra/issues/279"), arguments: [true, false])
     func arcSections(tabSelected: Bool) {
         #expect(FileMenu.shown(tabSelected: tabSelected) == [
             ["newTab", "newWindow", "newBlankWindow", "newIncognitoWindow", "newLittleWindow", "reopenClosedTab"],
@@ -15,10 +15,18 @@ struct FileMenuTests {
         ])
     }
 
+    /// Close Group sits after Close Tab while Open folders on cards is on; `arcSections` has the menu with cards off.
+    @Test(arguments: [true, false])
+    func closeGroupShowsOnCards(tabSelected: Bool) {
+        let off = FileMenu.shown(tabSelected: tabSelected), on = FileMenu.shown(tabSelected: tabSelected, cards: true)
+        #expect(on[3] == (tabSelected ? ["closeWindow", "closeTab", "closeGroup"] : ["closeWindow", "closeGroup"]))
+        #expect(on.map { $0.filter { $0 != "closeGroup" } } == off)
+    }
+
     /// ⌘W (Close Tab) closes what is in front. With a tab, the command bar first (#497), then the tab.
     /// A window with no tab, the bar over it or not, closes as a whole, as a new incognito window does
     /// in Arc at once (#644): Close Tab is hidden there, so ⌘W is the window's.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/644"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/644"))
     func closeTabClosesWhatIsInFront() {
         #expect(FileMenu.closeTab(commandBarOpen: true, tabSelected: true) == .commandBar)
         #expect(FileMenu.closeTab(commandBarOpen: false, tabSelected: true) == .tab)

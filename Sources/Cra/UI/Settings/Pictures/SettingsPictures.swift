@@ -144,16 +144,36 @@ extension SettingsArt {
         let t = ArtTint.mint
         let rows: [(Color, CGFloat)] = [(blue, 0.7), (red, 0.5), (yellow, 0.8), (green, 0.45), (purple, 0.65), (blue, 0.55), (red, 0.6)]
         let h = size.rowHeight * 9 / 40, text = size.textSize / 14
-        return ArtCanvas(tint: t) {
-            ArtSidebar(tint: t) {
-                ArtTabRow(favicon: green, title: 0.6, selected: true, height: h, text: text,
-                          corner: min(2.5 * size.roundness.factor, h / 2))
-                ForEach(rows.indices, id: \.self) { i in
-                    ArtTabRow(favicon: rows[i].0, title: rows[i].1, height: h, text: text)
+        return ArtKeyed(key: [size.rowHeight, size.textSize, size.roundness.factor]) {
+            ArtCanvas(tint: t) {
+                ArtSidebar(tint: t) {
+                    ArtTabRow(favicon: green, title: 0.6, selected: true, height: h, text: text,
+                              corner: min(2.5 * size.roundness.factor, h / 2))
+                    ForEach(rows.indices, id: \.self) { i in
+                        ArtTabRow(favicon: rows[i].0, title: rows[i].1, height: h, text: text)
+                    }
                 }
+                .clipped()
+                .at(18, 3)
             }
-            .clipped()
-            .at(18, 3)
+        }
+    }
+
+    /// Tab colors (#2178, not in Arc): rows tinted with the colour picked under Tab Color; off, the same rows plain.
+    static func tabColors(_ on: Bool) -> some View {
+        let t = ArtTint.mint
+        let rows: [(Color, CGFloat, Color?)] = [(red, 0.5, red), (yellow, 0.8, nil), (green, 0.45, purple), (purple, 0.65, nil), (blue, 0.55, yellow)]
+        return ArtKeyed(key: on) {
+            ArtCanvas(tint: t) {
+                ArtSidebar(tint: t) {
+                    ArtTabRow(favicon: green, title: 0.6, selected: true)
+                    ForEach(rows.indices, id: \.self) { i in
+                        ArtTabRow(favicon: rows[i].0, title: rows[i].1, fill: on ? rows[i].2?.opacity(0.3) : nil)
+                    }
+                }
+                .clipped()
+                .at(18, 3)
+            }
         }
     }
 
@@ -195,28 +215,30 @@ extension SettingsArt {
         let t = ArtTint.mint
         let logos = [blue, red, yellow, green, purple, blue, red, green, yellow, purple]
         let gap: CGFloat = 1.6, tileWidth = (34 - 3 * gap) / 4
-        return ArtCanvas(tint: t) {
-            ArtSidebar(tint: t, width: 40) {
-                VStack(spacing: gap) {
-                    ForEach(0..<2, id: \.self) { r in
+        return ArtKeyed(key: "stretchLastFavoritesRow") {
+            ArtCanvas(tint: t) {
+                ArtSidebar(tint: t, width: 40) {
+                    VStack(spacing: gap) {
+                        ForEach(0..<2, id: \.self) { r in
+                            HStack(spacing: gap) {
+                                ForEach(0..<4, id: \.self) { c in
+                                    ArtFavorite(logo: logos[r * 4 + c], width: tileWidth, height: 7.5, selected: r == 0 && c == 0)
+                                }
+                            }
+                        }
                         HStack(spacing: gap) {
-                            ForEach(0..<4, id: \.self) { c in
-                                ArtFavorite(logo: logos[r * 4 + c], width: tileWidth, height: 7.5, selected: r == 0 && c == 0)
+                            ForEach(8..<10, id: \.self) { i in
+                                ArtFavorite(logo: logos[i], width: (34 - gap) / 2, height: 7.5)
                             }
                         }
                     }
-                    HStack(spacing: gap) {
-                        ForEach(8..<10, id: \.self) { i in
-                            ArtFavorite(logo: logos[i], width: (34 - gap) / 2, height: 7.5)
-                        }
-                    }
+                    .frame(width: 34)
+                    .padding(.bottom, 1)
+                    ArtTabRow(favicon: green, width: 34, title: 0.6, selected: true, height: 6)
+                    ArtTabRow(favicon: blue, width: 34, title: 0.45, height: 6)
                 }
-                .frame(width: 34)
-                .padding(.bottom, 1)
-                ArtTabRow(favicon: green, width: 34, title: 0.6, selected: true, height: 6)
-                ArtTabRow(favicon: blue, width: 34, title: 0.45, height: 6)
+                .at(24, 3)
             }
-            .at(24, 3)
         }
     }
 
@@ -226,37 +248,39 @@ extension SettingsArt {
         let t = ArtTint.peach
         let logos = [blue, red, yellow, green, purple, blue, red, green]
         let spaces = ["house.fill", "briefcase.fill", "star.fill", "book.fill", "music.note", "leaf.fill"]
-        return ArtCanvas(tint: t) {
-            ArtSidebar(tint: t, width: 40) {
-                HStack(spacing: 1) {
-                    ForEach(0..<7, id: \.self) { i in
-                        RoundedRectangle(cornerRadius: 0.8, style: .continuous).fill(Color.white.opacity(0.55)).frame(width: 3.86, height: 4)
-                            .overlay(Circle().fill(logos[i]).frame(width: 2, height: 2))
+        return ArtKeyed(key: "narrowSidebar") {
+            ArtCanvas(tint: t) {
+                ArtSidebar(tint: t, width: 40) {
+                    HStack(spacing: 1) {
+                        ForEach(0..<7, id: \.self) { i in
+                            RoundedRectangle(cornerRadius: 0.8, style: .continuous).fill(Color.white.opacity(0.55)).frame(width: 3.86, height: 4)
+                                .overlay(Circle().fill(logos[i]).frame(width: 2, height: 2))
+                        }
                     }
-                }
-                .padding(.bottom, 1)
-                VStack(spacing: 1.3) {
-                    ForEach(0..<2, id: \.self) { r in
-                        HStack(spacing: 1.3) {
-                            ForEach(0..<4, id: \.self) { c in
-                                ArtFavorite(logo: logos[r * 4 + c], width: 7.5, height: 7.5, selected: r == 0 && c == 0)
+                    .padding(.bottom, 1)
+                    VStack(spacing: 1.3) {
+                        ForEach(0..<2, id: \.self) { r in
+                            HStack(spacing: 1.3) {
+                                ForEach(0..<4, id: \.self) { c in
+                                    ArtFavorite(logo: logos[r * 4 + c], width: 7.5, height: 7.5, selected: r == 0 && c == 0)
+                                }
                             }
                         }
                     }
-                }
-                .padding(.bottom, 1)
-                ArtTabRow(favicon: green, width: 34, title: 0.6, selected: true, height: 6)
-                ArtTabRow(favicon: blue, width: 34, title: 0.45, height: 6)
-                Spacer(minLength: 0)
-                HStack(spacing: 1.6) {
-                    ForEach(spaces.indices, id: \.self) { i in
-                        ArtSymbol(name: spaces[i], size: 3.6, color: i == 0 ? t.ink : Color.black.opacity(0.35), weight: .bold)
-                            .frame(width: 4, height: 4)
+                    .padding(.bottom, 1)
+                    ArtTabRow(favicon: green, width: 34, title: 0.6, selected: true, height: 6)
+                    ArtTabRow(favicon: blue, width: 34, title: 0.45, height: 6)
+                    Spacer(minLength: 0)
+                    HStack(spacing: 1.6) {
+                        ForEach(spaces.indices, id: \.self) { i in
+                            ArtSymbol(name: spaces[i], size: 3.6, color: i == 0 ? t.ink : Color.black.opacity(0.35), weight: .bold)
+                                .frame(width: 4, height: 4)
+                        }
                     }
+                    .frame(width: 34)
                 }
-                .frame(width: 34)
+                .at(24, 3)
             }
-            .at(24, 3)
         }
     }
 
@@ -512,6 +536,31 @@ extension SettingsArt {
         }
     }
 
+    /// The album cover and the expanded card share the same colours.
+    static var nowPlayingGradient: some View {
+        let t = ArtTint.mauve
+        let wash = LinearGradient(colors: [ArtTint.peach.theme, ArtTint.rose.theme, ArtTint.lavender.theme, ArtTint.sky.theme],
+                                  startPoint: .topLeading, endPoint: .bottomTrailing)
+        return ArtCanvas(tint: t) {
+            ArtWindow(tint: t, rows: 2) {
+                ArtLines(count: 5, width: 36).padding(.leading, 4).padding(.top, 4)
+            }
+            .at(9, 5)
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 3, style: .continuous).fill(wash)
+                    .overlay(Color.white.opacity(0.28).clipShape(RoundedRectangle(cornerRadius: 3)))
+                RoundedRectangle(cornerRadius: 1.4).fill(wash).frame(width: 8, height: 8).at(3, 3)
+                Capsule().fill(t.ink).frame(width: 14, height: 1.6).at(13, 4)
+                Capsule().fill(t.ink.opacity(0.5)).frame(width: 9, height: 1.2).at(13, 8)
+                Capsule().fill(t.ink.opacity(0.4)).frame(width: 25, height: 1).at(3, 13)
+                Image(systemName: "play.fill").font(.system(size: 5)).foregroundStyle(t.ink).at(13, 16)
+            }
+            .frame(width: 31, height: 23)
+            .shadow(color: .black.opacity(0.18), radius: 1.5, y: 1)
+            .at(10, 26)
+        }
+    }
+
     /// The island player at the bottom of the sidebar: a bar with a tab row's corners in the player's own white, its
     /// artwork, a line of title and level bars (Discussion #761).
     static var nowPlayingIsland: some View {
@@ -631,6 +680,32 @@ extension SettingsArt {
 
 extension SettingsArt {
     /// The command bar after Tab on a site: filled with the site's colour, its pill before the field (#457).
+    /// The bar over a page, the page's colours showing through its glass, a bright rim round it (Discussion #2011).
+    static var liquidGlassCommandBar: some View {
+        let t = ArtTint.sky
+        return ArtCanvas(tint: t) {
+            LinearGradient(colors: [Color(hex: "#FF8A65"), Color(hex: "#7E57C2"), Color(hex: "#29B6F6")],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                .frame(width: 70, height: 46).clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous)).at(9, 5)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 2) {
+                    ArtSymbol(name: "magnifyingglass", size: 3.4, color: .white, weight: .bold)
+                    Capsule().fill(Color.white.opacity(0.85)).frame(width: 18, height: 2)
+                }
+                Rectangle().fill(Color.white.opacity(0.25)).frame(width: 42, height: 0.5)
+                ForEach(0..<3, id: \.self) { i in
+                    Capsule().fill(Color.white.opacity(i == 0 ? 0.8 : 0.55)).frame(width: CGFloat(30 - i * 5), height: 1.8)
+                }
+            }
+            .padding(4)
+            .frame(width: 50, height: 30, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.white.opacity(0.16)))
+            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.white.opacity(0.7), lineWidth: 0.6))
+            .artLift(2)
+            .at(19, 13)
+        }
+    }
+
     static var commandBarSiteColor: some View {
         let t = ArtTint.rose
         let site = Color(hex: "#FF0000")
@@ -651,6 +726,47 @@ extension SettingsArt {
                     ArtLines(count: 2, width: 40, color: Color.white.opacity(0.35)).padding(.leading, 4)
                 }
                 .at(5, 19)
+            }
+            .frame(width: 70, height: 42, alignment: .topLeading)
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .shadow(color: .black.opacity(0.25), radius: 2.5, y: 1)
+            .at(9, 7)
+        }
+    }
+
+    /// A site search completed to an earlier search on the site, which is the first row, with another one and then what is typed under it (#2478).
+    static var siteSearchHistory: some View {
+        let t = ArtTint.rose
+        let site = Color(hex: "#FF0000")
+        return ArtCanvas(tint: t) {
+            ZStack(alignment: .topLeading) {
+                Color(red: 42 / 255, green: 40 / 255, blue: 42 / 255)
+                HStack(spacing: 3) {
+                    Capsule().fill(site).frame(width: 15, height: 6)
+                    HStack(spacing: 0.5) {
+                        Capsule().fill(Color.white.opacity(0.75)).frame(width: 9, height: 2.4)
+                        RoundedRectangle(cornerRadius: 1, style: .continuous).fill(Color.white.opacity(0.3)).frame(width: 19, height: 5)
+                    }
+                }
+                .at(5, 4)
+                RoundedRectangle(cornerRadius: 2, style: .continuous).fill(site).frame(width: 60, height: 7)
+                    .overlay(alignment: .leading) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "magnifyingglass").font(.system(size: 5, weight: .semibold)).foregroundStyle(Color.white)
+                            Capsule().fill(Color.white.opacity(0.9)).frame(width: 28, height: 2.2)
+                        }
+                        .padding(.leading, 3)
+                    }
+                    .at(5, 13)
+                VStack(alignment: .leading, spacing: 2.5) {
+                    ForEach([22, 9], id: \.self) { width in
+                        HStack(spacing: 3) {
+                            Image(systemName: "magnifyingglass").font(.system(size: 5, weight: .semibold)).foregroundStyle(Color.white.opacity(0.7))
+                            Capsule().fill(Color.white.opacity(0.5)).frame(width: CGFloat(width), height: 2.2)
+                        }
+                    }
+                }
+                .at(8, 23)
             }
             .frame(width: 70, height: 42, alignment: .topLeading)
             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
@@ -692,6 +808,27 @@ extension SettingsArt {
                 Circle().fill(t.ink).frame(width: 3, height: 3)
             }
             .at(22, 47)
+        }
+    }
+}
+
+extension SettingsArt {
+    /// Behavior ▸ "Tuck Picture in Picture away at the screen’s edge": the browser window whole, the video past the
+    /// screen's right edge but for a strip with the chevron that brings it back (PictureInPictureStripView).
+    static var pictureInPictureTucksAway: some View {
+        let t = ArtTint.sky
+        return ArtCanvas(tint: t) {
+            ArtWindow(tint: t, width: 60, height: 40, rows: 4) {
+                ArtLines(count: 5, width: 28).padding(.leading, 4).padding(.top, 4)
+            }
+            .at(8, 9)
+            RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Color.black)
+                .frame(width: 40, height: 24)
+                .overlay(alignment: .leading) {
+                    ArtSymbol(name: "chevron.compact.left", size: 9, color: .white, weight: .semibold).frame(width: 11)
+                }
+                .artLift()
+                .at(77, 17)
         }
     }
 }
@@ -829,6 +966,26 @@ extension SettingsArt {
                 .background(t.theme.opacity(0.12))
             }
             .at(9, 5)
+        }
+    }
+
+    /// Web Page (#2008): the new tab is a page of its own, an extension's grid of sites, a puzzle piece by it.
+    static var newTabWebPage: some View {
+        let t = ArtTint.sky
+        let tiles: [Color] = [Color(hex: "#F4B400"), Color(hex: "#4285F4"), Color(hex: "#DB4437"), Color(hex: "#0F9D58"),
+                              Color(hex: "#AB47BC"), Color(hex: "#FF7043")]
+        return ArtCanvas(tint: t) {
+            ArtWindow(tint: t, selected: 0) {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(9), spacing: 3), count: 3), spacing: 3) {
+                    ForEach(tiles.indices, id: \.self) { i in
+                        RoundedRectangle(cornerRadius: 1.6, style: .continuous).fill(tiles[i].opacity(0.85)).frame(width: 9, height: 7)
+                    }
+                }
+                .frame(width: 50, height: 42)
+                .background(Color(hex: "#1F2A44").opacity(0.9))
+            }
+            .at(9, 5)
+            ArtSymbol(name: "puzzlepiece.extension.fill", size: 7, color: t.ink, weight: .bold).at(72, 40)
         }
     }
 }

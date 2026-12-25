@@ -109,7 +109,7 @@ sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_NUMBER/" resources/Info.
 # Only release builds (scripts/release.sh) check the update feed; a dev build would
 # otherwise replace itself with the latest release. Intel copies have their own feed,
 # since each update archive holds one CPU's app (scripts/appcast.sh).
-[ "$ARCH" = x86_64 ] && /usr/libexec/PlistBuddy -c "Set :SUFeedURL https://github.com/VictorKildahl/cra/releases/latest/download/appcast-intel.xml" "$APP/Contents/Info.plist"
+[ "$ARCH" = x86_64 ] && /usr/libexec/PlistBuddy -c "Set :SUFeedURL https://github.com/crabrowser/cra/releases/latest/download/appcast-intel.xml" "$APP/Contents/Info.plist"
 [ "${CRA_RELEASE:-}" = 1 ] || /usr/libexec/PlistBuddy -c "Delete :SUFeedURL" "$APP/Contents/Info.plist"
 # Google API key for Safe Browsing (docs/release.md); CraEngine hands it to Chromium.
 [ -n "${CRA_GOOGLE_API_KEY:-}" ] && /usr/libexec/PlistBuddy -c "Add :CraGoogleAPIKey string $CRA_GOOGLE_API_KEY" "$APP/Contents/Info.plist"
@@ -183,6 +183,10 @@ cp -R resources/easel-export "$APP/Contents/Resources/easel-export"
 cp -R resources/LibraryArtwork.bundle resources/CaptureArtwork.bundle resources/BoostArtwork.bundle "$APP/Contents/Resources/"
 cp -R resources/library-animations "$APP/Contents/Resources/library-animations"
 ditto "$BIN/Lottie.framework" "$APP/Contents/Frameworks/Lottie.framework"
+# Cra's own text in other languages (#240): every language's file, shipped or not (shipped.txt says which).
+cp -R resources/l10n "$APP/Contents/Resources/l10n"
+# macOS asks for a permission in the words of <language>.lproj/InfoPlist.strings, which it reads itself.
+python3 -I scripts/l10n.py infoplist resources/Info.plist "$APP/Contents/Resources"
 [ -d resources/fonts ] && cp -R resources/fonts "$APP/Contents/Resources/fonts"
 cp -R resources/live-folder-plugins "$APP/Contents/Resources/live-folder-plugins"
 
@@ -230,22 +234,33 @@ mkdir -p "$DOCK_TILE/Contents/MacOS"
 cp "$BIN/libCraDockTile.dylib" "$DOCK_TILE/Contents/MacOS/CraDockTile"
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_NUMBER/" resources/DockTile-Info.plist > "$DOCK_TILE/Contents/Info.plist"
 
+# The app that takes pinches over Picture in Picture while another app is in front (#2400).
+PINCH_HELPER="$APP/Contents/Helpers/CraPinchHelper.app"
+scripts/pinch-helper.sh "$BIN/CraPinchHelper" "$APP" "$VERSION" "$BUILD_NUMBER"
+
 # Every executable must run on the CPU this build is for (Sparkle was thinned above).
 for exe in "$APP/Contents/MacOS/$EXE" "$APP/Contents/MacOS/CraPluginHost" "$APP"/Contents/Frameworks/*.app/Contents/MacOS/* \
-           "$DOCK_TILE/Contents/MacOS/CraDockTile" \
+           "$DOCK_TILE/Contents/MacOS/CraDockTile" "$PINCH_HELPER/Contents/MacOS/CraPinchHelper" \
            "$APP/Contents/Frameworks/$FW_NAME.framework/$FW_NAME" \
            "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle"; do
   [ -e "$exe" ] || continue
   lipo "$exe" -verify_arch "$ARCH" || { echo "$exe has no $ARCH code: $(lipo -archs "$exe")" >&2; exit 1; }
 done
+if [ "$CONFIG" = release ]; then
+  scripts/strip-release-binaries.sh "$STAGE/dSYMs" \
+    --exec "$APP/Contents/MacOS/$EXE" \
+    --exec "$APP/Contents/MacOS/CraPluginHost" \
+    --exec "$PINCH_HELPER/Contents/MacOS/CraPinchHelper" \
+    --dylib "$DOCK_TILE/Contents/MacOS/CraDockTile"
+fi
 # Three checks that only read Cra's own binaries, at once; the build fails after all three if any failed.
 CHECK_PIDS=()
 # Cra's own binaries carry the SDK they were built with, so AppKit gives them this macOS's windows (#876).
 scripts/check-sdk-version.sh "$APP/Contents/MacOS/$EXE" "$APP/Contents/MacOS/CraPluginHost" \
-  "$DOCK_TILE/Contents/MacOS/CraDockTile" & CHECK_PIDS+=($!)
+  "$DOCK_TILE/Contents/MacOS/CraDockTile" "$PINCH_HELPER/Contents/MacOS/CraPinchHelper" & CHECK_PIDS+=($!)
 # No call to a symbol a beta of the newest macOS can lack: 0.1.59's Date <= crashed on a macOS 27.2 beta.
 scripts/check-weak-imports.sh "$APP/Contents/MacOS/$EXE" "$APP/Contents/MacOS/CraPluginHost" \
-  "$DOCK_TILE/Contents/MacOS/CraDockTile" & CHECK_PIDS+=($!)
+  "$DOCK_TILE/Contents/MacOS/CraDockTile" "$PINCH_HELPER/Contents/MacOS/CraPinchHelper" & CHECK_PIDS+=($!)
 # Agents run `Cra --mcp` in their own sandbox, where nothing from Cra.app may be mapped (crash-mcp-bridge-sandboxed-launch).
 # A binary that already passed isn't launched again (about 2 s of a build with nothing changed); a release always launches it.
 MCP_STAMP=()
@@ -267,7 +282,7 @@ for pid in "${CHECK_PIDS[@]}"; do wait "$pid" || CHECKS_FAILED=1; done
 # macOS's malware check could fail on a Mac without that Xcode (GitHub #720, 0.1.54 for Intel). It goes before
 # signing; nothing in the bundle may point outside it and the system after that.
 scripts/check-load-paths.sh --strip "$APP/Contents/MacOS/$EXE" "$APP/Contents/MacOS/CraPluginHost" \
-  "$APP"/Contents/Frameworks/*.app/Contents/MacOS/* "$DOCK_TILE/Contents/MacOS/CraDockTile"
+  "$APP"/Contents/Frameworks/*.app/Contents/MacOS/* "$DOCK_TILE/Contents/MacOS/CraDockTile" "$PINCH_HELPER/Contents/MacOS/CraPinchHelper"
 scripts/check-load-paths.sh "$APP"
 
 # Every app in the bundle shows Cra's icon. macOS takes a bundle's icon from its asset catalog (CFBundleIconName)
@@ -340,6 +355,7 @@ sign "$SPARKLE"
 sign "$APP/Contents/Frameworks/Lottie.framework"
 sign "$APP/Contents/MacOS/CraPluginHost"
 sign "$DOCK_TILE"
+sign "$PINCH_HELPER"
 # Passkeys need entitlements only a provisioning profile can grant: the Touch ID
 # keychain group ("<app id>.webauthn") and, once Apple approves
 # it, iCloud Keychain (web-browser.public-key-credential). With
@@ -468,6 +484,11 @@ elif [ -d "$FINAL_APP" ]; then
   rsync -a --checksum --delete "$APP/" "$FINAL_APP/"
 else
   mv "$APP" "$FINAL_APP"
+fi
+if [ "$CONFIG" = release ]; then
+  FINAL_DSYMS="$(dirname "$FINAL_APP")/dSYMs"
+  [ ! -d "$FINAL_DSYMS" ] || mv "$FINAL_DSYMS" "$STAGE/old-dSYMs"
+  mv "$STAGE/dSYMs" "$FINAL_DSYMS"
 fi
 if [ -n "${CRA_INSTALL_DIR:-}" ]; then
   codesign --verify --deep --strict "$FINAL_APP"

@@ -79,6 +79,7 @@ final class CaptureOverlay {
     }
 
     var isOpen: Bool { !closed }
+    var sheetHost: NSWindow { panel }
     var parentWindow: NSWindow? { parent }
 
     func close() { finish(nil, nil) }

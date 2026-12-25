@@ -319,6 +319,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     /// Arc's black pill beside a picked text box: +, Aa, − (text size).
     private let sizePill = EaselSizePill()
     /// Arc's colour picker over a picked shape.
+    var avoidedRect: NSRect? { didSet { if avoidedRect != oldValue, !colorPicker.isHidden { placeColorPicker() } } }
     let colorPicker = EaselColorPicker()
     private var dragStart: Easel.Point?
     private var dragLast: Easel.Point?
@@ -383,6 +384,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         titlePicked = selectTitle
         colorPicker.isHidden = true
         colorPicker.onPick = { [weak self] shade in self?.setShade(shade) }
+        colorPicker.onOutline = { [weak self] outline in self?.setOutlined(outline) }
         addSubview(colorPicker)
         // Boxes saved by Cra before #580 are one 240 pt line whatever their text: fit them to it.
         for i in self.document.items.indices {
@@ -787,12 +789,7 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
                 }
             }
         case .text:
-            let item = Easel.Item(kind: .text("", size: 18), frame: .init(x: p.x, y: p.y - 12, width: 240, height: 26))
-            commit("Add Text") { $0.items.append(item) }
-            addTextField(for: item)
-            selected = item.id
-            window?.makeFirstResponder(texts[item.id])
-            onToolDone()
+            startText(at: p)
         case .freehand:
             stroke = [p]
         default:
@@ -1547,7 +1544,12 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
         let shades = Set(items.map { $0.shade ?? ($0.color == nil ? Easel.defaultShade($0.kind) : nil) })
         colorPicker.palette = document.palette
         colorPicker.current = shades.count == 1 ? shades.first! : nil
-        colorPicker.frame = EaselColorPicker.frame(over: rect(box))
+        let outlines = Set(items.map { $0.outlined == true })
+        colorPicker.offersFill = Easel.offersFill(to: items.map(\.kind), editsImage: editsImage)
+        colorPicker.outlined = outlines.count == 1 ? outlines.first : nil
+        let container: Easel.Rect? = bounds.isEmpty ? nil : .init(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height)
+        let blocked = avoidedRect.map { Easel.Rect(x: $0.minX, y: $0.minY, width: $0.width, height: $0.height) }
+        colorPicker.apply(Easel.ColorPicker.placement(for: box, in: container, offersFill: colorPicker.offersFill, avoiding: blocked))
         colorPicker.isHidden = false
     }
 
@@ -1568,6 +1570,57 @@ final class EaselSheetView: NSView, NSTextFieldDelegate, NSMenuItemValidation {
     }
 
     /// cra://debug?easelLook: the title's colour.
+    private func startText(at p: Easel.Point) {
+        let item = Easel.Item(kind: .text("", size: 18), frame: .init(x: p.x, y: p.y - 12, width: 240, height: 26))
+        commit("Add Text") { $0.items.append(item) }
+        addTextField(for: item)
+        selected = item.id
+        window?.makeFirstResponder(texts[item.id])
+        onToolDone()
+    }
+
+    func setOutlined(_ outlined: Bool) {
+        let ids = picked
+        guard !ids.isEmpty else { return }
+        commit(L10n.tr("Change Fill")) {
+            for i in $0.items.indices where ids.contains($0.items[i].id) { $0.items[i].outlined = outlined ? true : nil }
+        }
+        placeColorPicker()
+    }
+
+    func debugTitle(_ text: String) -> String {
+        window?.makeFirstResponder(title)
+        guard let editor = title.currentEditor() as? NSTextView else { return "no editor" }
+        editor.selectAll(nil)
+        if text == "-" { editor.deleteBackward(nil) } else { editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        let typed = editor.string
+        let shown = typed.isEmpty ? title.placeholderString ?? "" : typed
+        var ink: NSColor?
+        title.effectiveAppearance.performAsCurrentDrawingAppearance {
+            ink = (typed.isEmpty ? NSColor.placeholderTextColor : title.textColor)?.usingColorSpace(.sRGB)
+        }
+        let hex = ink.map { String(format: "#%02X%02X%02X@%.2f", Int(($0.redComponent * 255).rounded()), Int(($0.greenComponent * 255).rounded()),
+                                   Int(($0.blueComponent * 255).rounded()), $0.alphaComponent) } ?? "-"
+        let caret = window.map { w in
+            convert(w.convertFromScreen(editor.firstRect(forCharacterRange: editor.selectedRange(), actualRange: nil)), from: nil).minX
+        } ?? 0
+        let titleBox = home ?? bounds
+        let start = titleBox.midX - (shown as NSString).size(withAttributes: [.font: title.font ?? NSFont.systemFont(ofSize: 18)]).width / 2
+        let centred = abs(title.frame.midX - titleBox.midX) < 1
+        return "typed=\(typed.isEmpty ? "-" : typed) words=\(hex) caret=\(Int((caret - start).rounded())) centred=\(centred ? 1 : 0) dark=\(Self.dark ? 1 : 0)"
+    }
+
+    func debugType(_ text: String) {
+        startText(at: .init(Double(bounds.midX) - 140, Double(bounds.midY)))
+        (window?.firstResponder as? NSTextView)?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    var debugText: String {
+        guard let item = document.items.last(where: { if case .text = $0.kind { return true } else { return false } }), let field = texts[item.id] else { return "text=none" }
+        func words(_ r: NSRect) -> String { "\(Int(r.minX.rounded())),\(Int(r.minY.rounded())) \(Int(r.width.rounded()))x\(Int(r.height.rounded()))" }
+        return "text=\(words(field.frame)) size=\(Int(field.font?.pointSize ?? 0))"
+    }
+
     var debugTitleColor: NSColor? { title.textColor }
 
     /// The app's appearance changed (#1042): the title, the texts and the shapes take the other palette.

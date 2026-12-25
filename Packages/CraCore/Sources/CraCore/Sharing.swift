@@ -180,20 +180,20 @@ public struct UsageStats: Codable, Equatable, Sendable {
 
     /// On/off, choice and number settings: the ones a report may name when they differ from the default.
     public static let reportedSettings: Set<String> = [
-        "askOnPage", "autoArchive", "autoArchiveEnabled", "autoArchiveToast", "autoPictureInPicture", "backgroundTabsBelowCurrent", "adAwayEnabled", "anudeepEnabled", "personalFiltersEnabled", "blockCookieBanners",
+        "askOnPage", "autoArchive", "autoArchiveEnabled", "autoArchiveToast", "autoPictureInPicture", "backgroundTabsBelowCurrent", "adAwayEnabled", "adBlocker", "anudeepEnabled", "personalFiltersEnabled", "blockCookieBanners",
         "boostsEnabled", "calendarHoverPreview", "commandBarCurrentSpaceOnly", "calendarMeetingLink", "calendarTimeToNextMeeting", "chatGPTInCommandBar", "chromeEngine",
         "crashReports", "defaultLinkDestination", "edgeToEdgeContent", "editAddressInPlace", "favoriteLogoOutline", "favoritePreviews", "fingerprintingProtection", "fiveSecondPreviews",
-        "folderPreviews", "followSidebarOrderOnClose", "fullscreenVideosOwnSpace", "hapticFeedbackOnReorder", "hapticFeedbackOnSpaceSwipe", "httpsOnly", "instantLinks", "keepInMenuBar", "littleWindowArchiveAfter",
-        "littleWindowOnOptionCommandClick", "notifyMe", "notionCalendarPreviews", "outlookCalendarPreviews", "outlookMailPreviews", "littleWindowShortcutEverywhere", "liveCalendar", "mediaLibraryEnabled", "newTabButtonAtTop", "newTabsAtTop",
-        "openLinksInForeground", "pageTopWindowDrag", "peekExpandInSourceTab", "peekInEveryTab", "peekLinksToOtherSites", "peekOnShiftClick",
+        "folderPreviews", "followSidebarOrderOnClose", "sidebarCloseDirection", "fullscreenVideosOwnSpace", "hapticFeedbackOnReorder", "hapticFeedbackOnSpaceSwipe", "httpsOnly", "instantLinks", "keepInMenuBar", "littleWindowArchiveAfter",
+        "littleWindowOnOptionCommandClick", "notifyMe", "notionCalendarPreviews", "outlookCalendarPreviews", "outlookMailPreviews", "littleWindowShortcutEverywhere", "liveCalendar", "manualTabHeaders", "mediaLibraryEnabled", "newTabButtonAtTop", "newTabsAtTop",
+        "openLinksInForeground", "pageTopWindowDrag", "disableSidebarEmptyWindowDrag", "peekExpandInSourceTab", "peekInEveryTab", "peekLinksToOtherSites", "peekOnShiftClick",
         "perfRecording", "powerSavingMode", "powerSavingOnBatteryOnly", "powerSavingLowBatteryOnly", "pullRequestPreviews", "recentPagesPreviews", "reopenClosedTabCurrentSpaceOnly", "reopenClosedTabKeepsSelection", "restoreWindows", "searchEngine", "searchSuggestions", "shareThemeWithWebsites",
-        "sharedFavorites", "showSpaceHeaderOnSingleSpace", "showStatusBar", "showToolbar", "soundEffects", "splitMiddleClickAddsPane", "splitMorePanes", "splitGrid", "splitStacks",
-        "startOnNewTab", "tabSleepAfter", "tabSleepOnMemoryPressure", "tabSleepTimerEnabled", "translateWithGoogle", "tidyDownloads",
-        "tidyGroupNames", "groupAutoColor", "groupEmoji", "tidyTabTitles", "tidyTabs", "toolbarShowsFullURL", "warnBeforeQuitting", "websiteAppearance",
-        "allowAppleEventsJavaScript", "perfHidesSiteNames",
-        "revealToolbarAtOnce", "darkenWebsites", "sidebarFollowsPage", "liquidGlassSidebarControls", "glassStyle", "selectedTabGlow", "sidebarGlassActiveOnly", "sidebarGlassMonochromeTint", "sidebarGlassOpacity", "floatingSidebarOutline", "nowPlayingStyle", "sidebarPlayer", "commandBarRecentRows", "commandBarRows",
-        "sidebarDensity", "tabHeight", "tabTextSize", "cornerRoundness", "showSpaceHeader", "folderCards", "siteIconsOnFolders", "moreFolderIcons", "groupCommandClickedLinks", "switchTabsFromBehind", "recentTabsInCurrentSpace", "tabSwitcherRingsAcrossSpaces", "fadeUnloadedPinnedTabs", "fadeUnloadedTodayTabs", "fadeUnloadedFavorites", "resetPinnedTabsOnLaunch", "loadPinnedTabsOnLaunch", "renamedPinnedTabsShowPage", "newFoldersAtTop", "suggestionsUnderToolbarAddress", "showReaderButton", "showLoadedTabsInClosedFolders", "swipeBetweenSpaces", "autoPictureInPictureOnSpaceSwitch", "narrowSidebar", "favoritesPerRow", "stretchLastFavoritesRow", "revealHiddenSidebarAtOnce", "tabHoverCard",
-        "sidePanelHeaderAbove", "extensionPopupsAttachedToIcon", "appLinks", "libraryClickBesideCloses", "optionShiftClickOpensTabInGroup", "newTabOpens",
+        "reuseExistingTabs", "sharedFavorites", "favoritesInDraggedOutWindows", "showLaunchAnimation", "showSpaceHeaderOnSingleSpace", "showStatusBar", "showToolbar", "soundEffects", "splitMiddleClickAddsPane", "splitMorePanes", "splitGrid", "splitStacks",
+        "startOnNewTab", "tabContainersEnabled", "tabSleepAfter", "tabSleepAtCriticalMemory", "tabSleepOnMemoryPressure", "tabSleepTimerEnabled", "translateWithGoogle", "tidyDownloads",
+        "tidyGroupNames", "groupAutoColor", "groupEmoji", "tidyTabTitles", "responsiveTabTitles", "tidyTabs", "toolbarShowsFullURL", "warnBeforeQuitting", "websiteAppearance",
+        "allowAppleEventsJavaScript", "perfHidesSiteNames", "tabColors",
+        "revealToolbarAtOnce", "peekClosesOnBack", "siteSearchHistory", "liquidGlassCommandBar", "darkenWebsites", "sidebarFollowsPage", "liquidGlassSidebarControls", "glassStyle", "selectedTabGlow", "sidebarGlassActiveOnly", "sidebarGlassMonochromeTint", "sidebarGlassOpacity", "floatingSidebarOutline", "nowPlayingStyle", "nowPlayingArtworkGradient", "sidebarPlayer", "commandBarRecentRows", "commandBarRows",
+        "sidebarDensity", "tabHeight", "tabTextSize", "cornerRoundness", "showSpaceHeader", "folderCards", "siteIconsOnFolders", "moreFolderIcons", "groupCommandClickedLinks", "switchTabsFromBehind", "recentTabsInCurrentSpace", "tabSwitcherRingsAcrossSpaces", "fadeUnloadedPinnedTabs", "fadeUnloadedTodayTabs", "fadeUnloadedFavorites", "resetPinnedTabsOnLaunch", "loadPinnedTabsOnLaunch", "renamedPinnedTabsShowPage", "newFoldersAtTop", "suggestionsUnderToolbarAddress", "showReaderButton", "showLoadedTabsInClosedFolders", "swipeBetweenSpaces", "autoPictureInPictureOnSpaceSwitch", "pictureInPictureTucksAway", "narrowSidebar", "favoritesPerRow", "stretchLastFavoritesRow", "revealHiddenSidebarAtOnce", "tabHoverCard",
+        "sidePanelHeaderAbove", "extensionPopupsAttachedToIcon", "appLinks", "libraryClickBesideCloses", "optionShiftClickOpensTabInGroup", "linksStayInPinnedFolders", "openPinnedTabsInToday", "newTabOpens",
         "readerFont", "readerTextSize", "readerWidth", "readerTheme",
     ]
 
@@ -201,8 +201,12 @@ public struct UsageStats: Codable, Equatable, Sendable {
     /// when a report goes out. A feature Arc never had is reported like any other switch (Victor, 1 Dec 2026), so
     /// its use shows and an unused one can be cleaned up.
     public static let unreportedSettings: Set<String> = [
-        "backgroundTabsBelowCurrentDefaultMigrated", "captureShortcutLastSeen", "littleWindowOnOptionCommandClickDefaultMigrated", "pendingSuggestionOptOuts",
-        "homeHiddenSites", "homePage", "memberName",
+        "captureShortcutLastSeen", "pendingSuggestionOptOuts",
+        "language", "developerHosts", "disabledDefaultDeveloperHosts", "ignoreCacheHosts", "autoPictureInPictureSites", "keepActiveSites", "linkRoutes", "mediaFolders", "mediaHidden",
+        "downloadLocations", "newDocumentApps", "newTabPageAddress", "profileAutoArchive", "askToCleanUpTabs", "oldTabsCardAnswers", "hasSeenImportPrompt", "introPlayed", "toolbarDefaultMigrated", "newTabButtonDefaultMigrated", "commandBarScopeMigrated", "splitStacksDefaultMigrated", "backgroundTabsBelowCurrentDefaultMigrated",
+        "littleWindowOnOptionCommandClickDefaultMigrated", "warnBeforeQuittingDefaultMigrated", "siteSearchHistoryDefaultMigrated",
+        "autoArchiveDays", "sendAnonymousData", "shareUsageStats", "askedToShare", "askedToStar", "customBlocklists", "disabledCustomBlocklists", "strictListsVersion",
+        "recentGroupColors", "homeHiddenSites", "homePage", "memberName", "customSearchEngines", "siteSearchAddresses",
         "adaptiveDarkSites", "favoriteBadgeOffHosts", "lightWebsites", "pausedFilterHosts", "personalBlockFilters",
         "askedToShare", "askedToStar", "autoArchiveDays", "autoHideLittleWindowToolbar", "autoHidePeekToolbar", "autoHideToolbar",
         "autoPictureInPictureSites", "chatGPTSearches", "commandBarScopeMigrated", "commandBarSiteColor", "customBlocklists", "developerHosts",

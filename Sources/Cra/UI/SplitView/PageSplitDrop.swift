@@ -138,11 +138,17 @@ final class PageSplitDrop: PageDropTarget {
         current = nil
         owner.shell.setDropPreview(nil)
         owner.shell.dropReplaceID = nil
-        guard Self.drop(payload, at: target, panes: layout.ids, splitOrientation: orientation, store: owner.store, window: owner.windowID) != nil else {
-            clear(info)
-            return false
+        // A tab of another space, on another profile, loads its page anew here: asked first, as a move to a space is.
+        let space = owner.store.focusedSpaceID(window: owner.windowID)
+        if case .tab(let id) = payload, owner.store.profileMove([id], toSpace: space) != nil {
+            ProfileMoveDialog.ask([id], toSpace: space, in: owner.store, over: owner.window) { [weak owner] in
+                guard let owner else { return }
+                _ = Self.drop(payload, at: target, panes: layout.ids, splitOrientation: orientation, store: owner.store, window: owner.windowID)
+                owner.refresh()
+            }
+            return true
         }
-        swapped = nil
+        guard Self.drop(payload, at: target, panes: layout.ids, splitOrientation: orientation, store: owner.store, window: owner.windowID) != nil else { return false }
         owner.refresh()
         return true
     }

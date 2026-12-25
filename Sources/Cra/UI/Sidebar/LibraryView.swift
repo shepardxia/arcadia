@@ -37,6 +37,9 @@ enum LibraryArtwork {
 /// - Opening takes 2–3 frames (the Library slides in from a little to the left); closing slides
 ///   it left over ~0.1 s while the tab list fades back in.
 enum LibraryMetrics {
+    static let searchTop: CGFloat = 10
+    static let searchHeight: CGFloat = 36
+    static let searchCenterY = searchTop + searchHeight / 2
     static let rail = CGFloat(LibraryWidth.rail)
 }
 
@@ -95,6 +98,18 @@ final class LibraryView: NSView {
     func debugGift() -> String { rail.pressGift() }
 
     /// Scenarios (#649): see LibraryListView.debugDownloadMore.
+    var debugMediaFiles: [MediaLibrary.File] { list.debugMediaFiles }
+    func debugMediaIntroduction(close: Bool) -> String { list.debugMediaIntroduction(close: close) }
+    func debugMediaMenu(_ name: String) -> NSMenu? { list.debugMediaMenu(name) }
+    func debugDownloadClick(_ name: String) -> Bool { list.debugDownloadClick(name) }
+    func debugMediaPreview(_ name: String) -> Bool { list.debugMediaPreview(name) }
+
+    /// Scenarios (#2320): see LibraryListView.debugFilterChip.
+    func debugFilterChip(_ id: String) -> String { list.debugFilterChip(id) }
+
+    /// Scenarios (#2320): the menu of that page's button on the rail.
+    func debugPageMenu(_ page: LibraryPage) -> NSMenu? { rail.pageMenu(page) }
+
     func debugDownloadMore() -> String { list.debugDownloadMore() }
 
     /// Scenarios: see LibraryListView.debugTipStays.
@@ -310,7 +325,7 @@ private final class LibraryRailView: NSView {
         placeWash()
         // Spacer(minLength: title area), the buttons 20 apart, Spacer, the back arrow and the gift 8 pt in.
         // The tiles between the title area and the back arrow; a short window shrinks them and drops their labels.
-        let column = LibraryRailTile.column(count: buttons.count, height: h, topInset: CraMetrics.titleAreaHeight, bottomInset: 40)
+        let column = LibraryRailTile.column(count: buttons.count, height: h)
         let width = LibraryRailTile.size.width
         for (i, b) in buttons.enumerated() {
             b.showsLabel = column.showsLabel
@@ -568,6 +583,53 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         return "pressed"
     }
     private let empty = LibraryEmptyView()
+    func debugFilterChip(_ id: String) -> String {
+        guard page == .archive else { return "not archived tabs" }
+        toggleChip(id)
+        let closed = [(ArchiveFilter.Closed.auto, "auto"), (.manual, "manual")].filter { archiveFilter.closed.contains($0.0) }.map(\.1)
+        let places = archiveFilter.places.map { place -> String in
+            switch place {
+            case .littleWindow: "little"
+            case .space(let id): store.space(id)?.title ?? id.uuidString
+            }
+        }.sorted()
+        let shown = rows.filter { if case .archived = $0 { return true } else { return false } }.count
+        return "closed=\(closed.joined(separator: ",")) places=\(places.joined(separator: ",")) rows=\(shown)"
+    }
+
+    var debugMediaFiles: [MediaLibrary.File] {
+        rows.flatMap { row -> [MediaLibrary.File] in if case .media(let files) = row { files } else { [] } }
+    }
+
+    func debugMediaMenu(_ name: String) -> NSMenu? {
+        debugMediaFiles.first { $0.name == name }.map { MediaMenu.make(for: $0, store: store) }
+    }
+
+    func debugMediaPreview(_ name: String) -> Bool {
+        let files = debugMediaFiles
+        guard let window, let index = files.firstIndex(where: { $0.name == name }) else { return false }
+        MediaPreviewController.shared.show(files, at: index, from: nil, over: window)
+        return true
+    }
+
+    func debugMediaIntroduction(close: Bool) -> String {
+        guard page == .media else { return "not media" }
+        if close && mediaCard?.isHidden == false { return "no close button" }
+        return "card=\(mediaCard?.isHidden == false ? 1 : 0) empty=\(!empty.isHidden) search=\(searchBox.alphaValue)"
+    }
+
+    func debugDownloadClick(_ name: String) -> Bool {
+        for (i, row) in rows.enumerated() {
+            guard case .download(let file) = row, file.name == name,
+                  let cell = table.view(atColumn: 0, row: i, makeIfNecessary: false) as? LibraryItemCell else { continue }
+            return cell.pressDownload { url in
+                CraLog.note("library download opens \(url.lastPathComponent) in its app")
+                return true
+            }
+        }
+        return false
+    }
+
     private var mediaCard: NSHostingView<MediaOptInCard>?
 
     init(page: LibraryPage, store: SidebarStore, windowID: UUID, actions: SidebarActions, favicons: FaviconCache) {
@@ -839,7 +901,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         menuButton.isHidden = !hasFilter || filtering
         searchBox.isHidden = filtering
         let fw: CGFloat = 73
-        searchBox.frame = NSRect(x: 7, y: 10, width: max(0, w - 7 - 8 - (hasFilter ? 4 + fw : 0)), height: 36)
+        searchBox.frame = NSRect(x: 7, y: LibraryMetrics.searchTop, width: max(0, w - 7 - 8 - (hasFilter ? 4 + fw : 0)), height: LibraryMetrics.searchHeight)
         menuButton.frame = NSRect(x: w - 8 - fw, y: 10, width: fw, height: 36)
         filterLabel.frame = NSRect(x: 27, y: 8, width: fw - 33, height: 18)
         let gw = searchGlyph.image?.size.width ?? 14
@@ -1529,8 +1591,13 @@ private final class LibraryItemCell: NSView, NSDraggingSource {
         detail.frame = NSRect(x: tx - SidebarText.inset, y: top + 18, width: tw + 2 * SidebarText.inset, height: 15)
     }
 
+    func pressDownload(open: (URL) -> Bool) -> Bool {
+        guard let download else { return false }
+        return open(URL(fileURLWithPath: download.path))
+    }
+
     override func accessibilityPerformPress() -> Bool {
-        if let download { return NSWorkspace.shared.open(URL(fileURLWithPath: download.path)) }
+        if download != nil { return pressDownload { NSWorkspace.shared.open($0) } }
         guard let restore else { return false }
         restore()
         return true

@@ -360,3 +360,72 @@ struct OutroStep: View {
         }
     }
 }
+
+struct PrivacyStep: View {
+    @Bindable var model: ImportFlowModel
+    let c: ImportColors
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            TwoLineHeader(title: L10n.tr("Privacy in Cra,\nyou're in control"),
+                          subtitle: L10n.tr("Cra works fully signed out. Your spaces, tabs and archive are plain files on your Mac."), c: c)
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Self.rows) { view(of: $0) }
+                Link(destination: URL(string: SiteLinks.tagged("https://crabrowser.app/privacy", from: .privacy))!) {
+                    Text(L10n.tr("\(L10nSlots.at(0)) about what Cra shares and what it never does."), slots: [Text(L10n.tr("Learn more")).underline()])
+                        .font(.system(size: 12))
+                        .foregroundStyle(c.body)
+                }
+                .padding(.top, 4)
+                .padding(.leading, 2)
+            }
+            .frame(width: ImportMetrics.columnWidth, alignment: .leading)
+            .offset(y: ImportMetrics.listTop)
+            PrimaryButton(title: L10n.tr("Continue"), c: c, enabled: true) { model.continueFromPrivacy() }
+                .offset(x: -1, y: ImportMetrics.buttonTop)
+        }
+    }
+}
+
+extension PrivacyStep {
+    struct Row: Identifiable {
+        let id: String
+        let symbol: String
+        let title: String
+        let caption: String
+        let isOn: ReferenceWritableKeyPath<ImportFlowModel, Bool>
+    }
+
+    static var rows: [Row] {
+        [Row(id: "standard", symbol: "hand.raised.fill", title: L10n.tr("Standard ad blocking"),
+             caption: L10n.tr("Well-known ads and trackers. Rarely breaks a page."), isOn: \.blocksAdsStandard),
+         Row(id: "strict", symbol: "hand.raised.fingers.spread.fill", title: L10n.tr("Strict ad blocking"),
+             caption: L10n.tr("Catches more. A page may break now and then."), isOn: \.blocksAdsStrict),
+         Row(id: "sharing", symbol: "chart.bar.fill", title: L10n.tr("Help improve Cra by sharing usage stats"),
+             caption: L10n.tr("And crash reports. Never the sites you visit."), isOn: \.sharesToImproveCra)]
+    }
+
+    private func view(of row: Row) -> some View {
+        SelectableRow(c: c, checked: model[keyPath: row.isOn], toggle: { toggle(row) }) {
+            RowSymbol(name: row.symbol, c: c)
+            RowTitle(title: row.title, caption: row.caption, c: c, captionLines: 2)
+        }
+    }
+
+    private func toggle(_ row: Row) { model[keyPath: row.isOn].toggle() }
+
+    /// For scenarios: a click on the row named `id` (any other name clicks none), then the rows with a tick (#2694).
+    func debugTick(_ id: String) -> String {
+        if let row = Self.rows.first(where: { $0.id == id }) { toggle(row) }
+        let ticked = Self.rows.filter { model[keyPath: $0.isOn] }.map(\.id)
+        return "ticked=\(ticked.isEmpty ? "none" : ticked.joined(separator: ","))"
+    }
+
+    /// For scenarios: the width each row wants with its texts on one line, and the rows wider than the column, whose
+    /// caption takes a second line.
+    var debugRows: String {
+        let wants = Self.rows.map { (id: $0.id, width: NSHostingView(rootView: view(of: $0).fixedSize()).fittingSize.width.rounded(.up)) }
+        let wraps = wants.filter { $0.width > ImportMetrics.columnWidth }.map(\.id)
+        return "column=\(Int(ImportMetrics.columnWidth)) wants=\(wants.map { String(Int($0.width)) }.joined(separator: ","))"
+            + " wraps=\(wraps.isEmpty ? "none" : wraps.joined(separator: ","))"
+    }
+}

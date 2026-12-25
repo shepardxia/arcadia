@@ -75,6 +75,7 @@ struct SuggestionResult {
     /// row is listed (CraCore CommandBarRelist.completion).
     var completionRowID: String?
     /// What Tab scopes the bar to ("Search YouTube  Tab", "Search Tabs  Tab").
+    var scopeAcceptsSpace = false
     var scope: CommandBarScope?
     var query: String = ""
 }
@@ -240,6 +241,7 @@ final class SuggestionEngine {
         result.items = items.prefix(CommandBarRowWindow.rows(store.settings)).map(finished)
         result.inlineCompletion = completion?.text
         result.completionRowID = completion?.candidateID
+        result.scopeAcceptsSpace = store.quickActions.invocation(for: rawQuery, currentURL: nil) == nil
         result.scope = TabSearchScope.isOffered(by: query) ? .tabs
             : SiteSearch.match(q, completion: completion?.text, keywords: engines.keywords,
                                sites: ChatGPTCommandBar.sites(enabled: store.settings.chatGPTInCommandBar)).map(CommandBarScope.site)
@@ -247,15 +249,33 @@ final class SuggestionEngine {
     }
 
     /// The bar scoped to a site (after Tab): one row, the typed text searched there.
-    func suggestions(for rawQuery: String, in site: SiteSearch) -> SuggestionResult {
+    func suggestions(for rawQuery: String, in site: SiteSearch, completing: Bool = false, spaceShown: UUID? = nil) -> SuggestionResult {
+        barProfile = profile(spaceShown: spaceShown)
         let query = rawQuery.trimmingCharacters(in: .whitespaces)
         var result = SuggestionResult(query: query)
         guard !query.isEmpty else { return result }
         result.items = [Suggestion(id: "typed", kind: .search, title: query, subtitle: site.rowCaption ?? "", url: site.searchURL(query),
-                                   faviconKey: nil, symbol: "magnifyingglass", trailing: nil, score: 1000,
-                                   keepsSearchProfile: site.url == ChatGPTCommandSearch.template)]
+                                   faviconKey: nil, symbol: "magnifyingglass", trailing: nil, score: 1000)]
+        guard listsPastSearches, let history = SiteSearchHistory(site) else { return result }
+        let pages = searchIndex.history.map { (url: $0.0.url, lastVisit: $0.0.lastVisit) }
+            + chromium.rows(for: query, profile: barProfile).map { (url: $0.entry.url, lastVisit: $0.entry.lastVisit) }
+        let past = history.rows(typed: rawQuery, completing: completing, pages: pages, limit: CommandBarRowWindow.rows(store.settings) - 1)
+        func row(_ words: String) -> Suggestion {
+            Suggestion(id: "past:\(words)", kind: .search, title: words, subtitle: "", url: site.searchURL(words), faviconKey: nil,
+                       symbol: "magnifyingglass", trailing: nil, score: 0)
+        }
+        if let first = past.above.first {
+            result.items.insert(contentsOf: past.above.map(row), at: 0)
+            result.inlineCompletion = first
+            result.completionRowID = result.items[0].id
+        }
+        result.items += past.below.map(row)
         return result
     }
+
+    /// Whether a site search lists the searches made there before (#2478). An incognito window suggests nothing from
+    /// the normal profile.
+    var listsPastSearches: Bool { store.settings.siteSearchHistory && !incognito }
 
     /// The bar scoped to a space's open tabs ("%" Tab): its favorites, pinned and today tabs but
     /// the one in front, and nothing from history, the archive or the network.
@@ -433,6 +453,7 @@ final class SuggestionEngine {
     }
 
     /// Which opening of the bar an index is for: one built for an earlier opening is dropped.
+    func evictCachedIndex() { indexGeneration &+= 1; index = nil }
     private var indexGeneration = 0
 
     /// The bar opened: its rows are read now and their keys built off the main thread (on every core), so the
@@ -582,12 +603,14 @@ final class SuggestionEngine {
 
     // MARK: Typed text
 
+    func isAddress(_ typed: String) -> Bool { store.isAddress(typed, profile: barProfile) }
+
     static func looksLikeURL(_ s: String) -> Bool { TypedURL.looksLikeURL(s) }
 
     static func urlFromInput(_ s: String) -> String { TypedURL.fromInput(s) }
 
     private func typedRows(query: String) -> (primary: Suggestion, alternate: Suggestion?) {
-        let address = Self.looksLikeURL(query)
+        let address = isAddress(query)
         let searchFirst = !address || TypedURL.prefersSearch(forAddress: query, registrySuffixes: PopularDomains.registrySuffixes)
         let engine = searchEngine
         let search = Suggestion(id: searchFirst ? "typed" : "typedSearch", kind: .search, title: query, subtitle: "Search \(engine.name)",

@@ -24,8 +24,8 @@ public struct MobileShareInbox: Codable, Equatable {
         /// Mac (#829).
         public var label: String {
             switch self {
-            case .tabs: return "iPhone Tabs"
-            case .favorites: return "iPhone Favorites"
+            case .tabs: return L10n.tr("iPhone Tabs")
+            case .favorites: return L10n.tr("iPhone Favorites")
             }
         }
 
@@ -146,6 +146,13 @@ public struct MobileShareInbox: Codable, Equatable {
         let taken = items.filter(taking)
         items.removeAll(where: taking)
         return taken
+    }
+
+    /// Whether links wait in `folder`'s inbox, read without coordination (every write replaces the file whole): `update`
+    /// waits for as long as another process holds the file, so it is only for when there is something to take (#2479).
+    public static func hasLinks(in folder: URL) -> Bool {
+        (try? Data(contentsOf: folder.appendingPathComponent(fileName)))
+            .flatMap { try? JSONDecoder.inbox.decode(MobileShareInbox.self, from: $0) }?.items.isEmpty == false
     }
 
     /// Reads, changes and writes the inbox in `folder` as one coordinated step, so the extension

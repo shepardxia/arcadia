@@ -3,7 +3,7 @@ import Foundation
 import Testing
 
 struct EaselCanvasExtentTests {
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/580"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/580"))
     func pageFitsContentWithoutMovingStoredItems() {
         #expect(Easel.pageBounds(items: []) == .init(x: 0, y: 0, width: 1000, height: 2436))
         let low = Easel.Item(kind: .rectangle, frame: .init(x: 20, y: 3000, width: 80, height: 130))
@@ -16,7 +16,7 @@ struct EaselCanvasExtentTests {
 
     /// GitHub #580: View ▸ Zoom In and Out step the canvas as they step a page (1.2× a step, ⌘0 back to
     /// actual size), between a tenth and four times.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/580"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/580"))
     func zoomStepsLikeAPage() {
         #expect(Easel.magnification(zoomLevel: 0) == 1)
         #expect(abs(Easel.magnification(zoomLevel: 1) - 1.2) < 1e-9)

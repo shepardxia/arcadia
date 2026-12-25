@@ -23,6 +23,7 @@ from urllib.parse import quote
 parser = argparse.ArgumentParser()
 parser.add_argument("--app", default="build/CraDev.app")
 options = parser.parse_args()
+# open and osascript get this path, not the bundle ID: macOS finds no copy in a temporary folder by its ID.
 app = Path(options.app).resolve()
 with (app / "Contents/Info.plist").open("rb") as file:
     info = plistlib.load(file)
@@ -177,6 +178,17 @@ def png_size(data):
 def clean_folders():
     chromium = profile / "Chromium"
     return sorted(p.name for p in chromium.iterdir() if p.name.startswith("Agent Clean ")) if chromium.exists() else []
+
+CLEAN_BASE = "Agent Clean 00000000-0000-0000-0000-000000000000"
+
+def clean_profiles(label, count):
+    """Waits until the engine holds `count` clean sessions' profiles (cra://debug?agentCleanProfiles)."""
+    def now():
+        command("cra://debug?agentCleanProfiles=" + label)
+        time.sleep(0.5)
+        lines = [l for l in (folder / "browser.log").read_text(errors="replace").splitlines() if "agent clean profiles " + label + ": " in l]
+        return bool(lines) and lines[-1].endswith(": " + str(count))
+    return eventually(now, 75)
 
 def cra_pids():
     found = subprocess.run(["pgrep", "-f", str(executable)], capture_output=True, text=True).stdout.split()
@@ -420,7 +432,9 @@ try:
     ready(other, stranger)
     check("another connection's clean profile is its own", cookies_seen["/fresh-other"][-1] == "" and js(other, stranger, "localStorage.getItem('k')") is None)
     check("the user's tabs don't get the clean page's cookie", js(client, sidebar, "document.cookie").find("visit=agent") < 0)
-    check("each connection has a clean profile folder", len(clean_folders()) == 2, clean_folders())
+    # On the user's profile there would be no folder at all, and a clean page could read its saved passwords.
+    check("clean pages are made on an empty profile of Cra's own", clean_folders() == [CLEAN_BASE], clean_folders())
+    check("each connection has a clean profile", clean_profiles("two", 2))
     check("clean needs windowless", failure(client.tool("tab_open", {"url": url + "/x", "clean": True})) == "clean=true needs windowless=true.")
     check("clean takes no space", "space doesn't apply" in (failure(client.tool("tab_open", {"url": url + "/x", "windowless": True, "clean": True, "space": "Space"})) or ""))
     # Windowless agent pages block external app links without handing them to macOS.
@@ -466,11 +480,14 @@ try:
     check("main-frame navigation clears external link blocker", True)
     value(client.tool("tab_close", {"tabId": ext_tab}))
     other.close()
+    # #2273: five ended sessions still held 2.4 GB.
+    check("a clean profile goes with its connection", clean_profiles("one", 1))
     client.close()
+    check("none stays when the last agent is gone", clean_profiles("none", 0))
     quit_browser()
-    check("clean profiles stay until Chromium quits", len(clean_folders()) == 2)
+    check("the empty profile's folder stays until Chromium quits", clean_folders() == [CLEAN_BASE])
     launch()
-    check("the next launch removes clean profiles", clean_folders() == [])
+    check("the next launch removes it", clean_folders() == [])
     check("and keeps the user's profile", (profile / "Chromium" / "Default").exists())
     quit_browser()
 
@@ -491,6 +508,35 @@ try:
     time.sleep(1)
     check("and opens no Cra", not cra_pids(), cra_pids())
     defaults("write", bundle_id, "mcpEnabled", "-bool", "YES")
+    # #2567 (locked by MCPWindowlessOptionsTests): Cra restarts under a connected agent, as into an update. The bridge
+    # stays, and a call made while Cra is gone waits for the Cra that comes back instead of opening a second one.
+    launch()
+    lasting = Client(timeout=60)
+    check("an agent works before the restart", lasting.tool("tabs_list").get("result") is not None)
+    quit_browser()
+    check("its bridge stays when Cra quits", lasting.proc.poll() is None)
+    check("and still lists the tools", len(lasting.call("tools/list")["result"]["tools"]) > 30)
+    during = {}
+    waiting = threading.Thread(target=lambda: during.update(lasting.tool("tabs_list")))
+    waiting.start()
+    time.sleep(3)
+    check("a call made meanwhile opens no Cra", waiting.is_alive() and not cra_pids(), [during, cra_pids()])
+    launch()
+    waiting.join(timeout=30)
+    check("the call reaches the Cra that came back", during.get("result", {}).get("isError") is not True and "result" in during, during)
+    check("which is the only one", cra_pids() == [str(process.pid)], cra_pids())
+    again = value(lasting.tool("tab_open", {"url": url + "/after", "windowless": True, "width": 390}))["tabId"]
+    ready(lasting, again)
+    check("and the agent works in it", js(lasting, again, "innerWidth") == 390)
+    process.kill()
+    process.wait()
+    launch()
+    check("the same after a crash", value(lasting.tool("tabs_list")) is not None and lasting.proc.poll() is None)
+    # Take Over (the pill's Stop) is the user ending this agent in a Cra that goes on: the bridge ends with it.
+    value(lasting.tool("tab_open", {"url": url + "/stopped", "select": True}))
+    command("cra://debug?mcpStop=1")
+    check("Take Over still ends the agent for good", eventually(lambda: lasting.proc.poll() is not None, 15))
+    quit_browser()
     # Two agents starting together: initialize answers without launching Cra (#1570), then the first tools/call opens
     # Cra and both wait for that one instead of giving up or opening two.
     both = [Client(timeout=60), Client(timeout=60)]
@@ -523,7 +569,7 @@ try:
     front = subprocess.run(["lsappinfo", "info", "-only", "bundleid", subprocess.run(["lsappinfo", "front"], capture_output=True, text=True).stdout.strip()],
                            capture_output=True, text=True).stdout
     before = next((m.group(1) for m in [re.search(r'bundleID="([^"]+)"', front)] if m), None)
-    subprocess.run(["osascript", "-e", f'tell application id "{bundle_id}" to activate'], capture_output=True)
+    subprocess.run(["osascript", "-e", f'tell application "{app}" to activate'], capture_output=True)
     time.sleep(1)
     check("coming to the front alone doesn't make it the user's", "now the user's" not in log_text(), log_text()[-1000:])
     # Back to the app that was in front, so a keypress meant for it doesn't land in this Cra and make it the user's.
@@ -547,13 +593,13 @@ try:
     ours.update(cra_pids())
     ready(taker, taken)
     eventually(lambda: "mcp pill shows:" in log_text(), 15)
-    subprocess.run(["open", "-g", "-b", bundle_id, "cra://debug?mcpStop=1"], capture_output=True)
+    subprocess.run(["open", "-g", "-a", str(app), "cra://debug?mcpStop=1"], capture_output=True)
     check("taking over ends the agent's session", eventually(lambda: taker.proc.poll() is not None, 15), log_text()[-1500:])
     check("taking over makes it the user's", "now the user's" in log_text(), log_text()[-1500:])
     taker.close()
     time.sleep(20)
     check("so it stays once no agent is connected", bool(cra_pids()) and "no agent is connected, quitting" not in log_text(), log_text()[-1500:])
-    subprocess.run(["osascript", "-e", f'tell application id "{bundle_id}" to quit'], capture_output=True)
+    subprocess.run(["osascript", "-e", f'tell application "{app}" to quit'], capture_output=True)
     eventually(lambda: not cra_pids(), 30)
     # A copy on another data folder running (a test copy, another session's build) never answers this folder's socket:
     # the bridge opens its own copy beside it at once, rather than waiting 45 s for that one.

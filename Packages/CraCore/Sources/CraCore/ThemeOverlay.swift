@@ -5,8 +5,8 @@ import Foundation
 public typealias ThemeOverlay = SpaceThemeTexture
 
 extension SpaceThemeTexture {
-    /// What the dial's centre offers, in its order.
-    public static let dial: [ThemeOverlay] = [.grain, .sand, .denim]
+    /// What the dial's centre offers, in its order. Cra 1.0.3 and before left tweed off (#2206).
+    public static let dial: [ThemeOverlay] = [.grain, .sand, .denim, .tweed]
 
     /// The one a click on the dial's centre goes to.
     public var next: ThemeOverlay {

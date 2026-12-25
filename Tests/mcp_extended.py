@@ -148,7 +148,7 @@ class Fixture(BaseHTTPRequestHandler):
                 else: self.wfile.write(delayed_body or b'Cra authenticated sample\n')
             except (BrokenPipeError, ConnectionResetError): pass
             return
-        page = {'/comment-upload': 'comment-upload.html', '/clearing-upload': 'clearing-upload.html', '/shadow-upload': 'shadow-upload.html', '/upload-frame': 'upload-frame.html', '/upload-components.js': 'upload-components.js', '/drag-target-ref': 'drag-target-ref.html', '/drag-target-frame': 'drag-target-frame.html'}.get(self.path.split('?', 1)[0], 'transfers.html')
+        page = {'/comment-upload': 'comment-upload.html', '/clearing-upload': 'clearing-upload.html', '/shadow-upload': 'shadow-upload.html', '/closed-shadow': 'closed-shadow.html', '/upload-frame': 'upload-frame.html', '/upload-components.js': 'upload-components.js', '/drag-target-ref': 'drag-target-ref.html', '/drag-target-frame': 'drag-target-frame.html'}.get(self.path.split('?', 1)[0], 'transfers.html')
         self.send_response(200)
         self.send_header('Content-Type', 'text/javascript' if page.endswith('.js') else 'text/html; charset=utf-8')
         if self.path == '/normal': self.send_header('Set-Cookie', 'mcp_fixture=session; Path=/; HttpOnly; SameSite=Strict')
@@ -334,7 +334,7 @@ try:
     normal=eventually(lambda: next((t['id'] for t in tabs(client) if t['url']==url+'/normal'),None))
     ready(client,normal)
     baseline=live_count()
-    check('38 tools advertised (history off)',len(client.call('tools/list')['result']['tools'])==38)
+    check('40 tools advertised (history off)',len(client.call('tools/list')['result']['tools'])==40)
     agent=value(client.tool('tab_open',{'url':url+'/agent','windowless':True}))['tabId']
     ready(client,agent)
     eventually(lambda:live_count()==baseline+1)
@@ -464,8 +464,13 @@ try:
     eventually(lambda:len(uploaded)==2)
     check('uploaded bytes reach HTTP server exactly',uploaded['/upload/sample.txt']==files[0].read_bytes() and uploaded['/upload/other.txt']==files[1].read_bytes())
     # Wait for actual off-main staging, then cancel before Chromium selection.
+    # A clone is instant, so the copies are written out here, as for a file on another disk (#2660).
+    # Commands run in order, so an answer to the next one says this one took effect: a first upload that is still
+    # cloned would be in the page before its cancellation, and Cra keeps the files a page holds.
+    command('cra://debug?mcpUploadsWrite=1');live_count()
     large=folder/'staging-cancel.bin'
-    with large.open('wb') as output_file: output_file.truncate(16*1024*1024)
+    with large.open('wb') as output_file: output_file.truncate(512*1024*1024)
+    most_staged=0
     for attempt in range(17):
         staged_before=set((profile/'mcp-transfers').glob('upload-*'))
         client.next_id+=1;request_id=client.next_id
@@ -481,9 +486,29 @@ try:
         response=json.loads(client.stdout.readline())
         assert response['id']==request_id and response['result'].get('isError'),response
         def staging_restored(expected: set[Path] = staged_before) -> bool:
-            return set((profile/'mcp-transfers').glob('upload-*')) == expected
-        eventually(staging_restored)
+            global most_staged
+            staged=set((profile/'mcp-transfers').glob('upload-*'))
+            written=0
+            for copy in (f for folder_ in staged-expected for f in folder_.rglob('*.bin')):
+                try: written+=copy.stat().st_size
+                except FileNotFoundError: pass
+            most_staged=max(most_staged,written)
+            return staged == expected
+        try: eventually(staging_restored)
+        except AssertionError:
+            left=set((profile/'mcp-transfers').glob('upload-*'))
+            raise AssertionError(f'cancelled upload {attempt+1}: left {[str(f.relative_to(profile)) for d in left-staged_before for f in d.rglob("*")]}, lost {len(staged_before-left)}, answer {response["result"]}') from None
     check('17 cancellations during real staging release files and quota',True)
+    # The copy itself stops: it doesn't write all 2 GiB nobody waits for (#2660).
+    check('a cancelled upload stops copying',most_staged<1024*1024*1024)
+    command('cra://debug?mcpUploadsWrite=0');live_count()
+    # A file far over the old 16 MiB reaches the page whole: its size, and its last bytes as the page reads them (#2660).
+    video=folder/'video.mov'
+    with video.open('wb') as output_file:
+        output_file.seek(2*1024*1024*1024-4);output_file.write(b'last')
+    result=value(client.tool('page_upload',{'tabId':agent,'selector':'#upload','paths':[str(video)]}))
+    check('2 GiB upload accepted',len(result['files'])==1 and result['files'][0].get('size')==2*1024*1024*1024)
+    check('page reads the end of a 2 GiB upload',js(client,agent,'(async()=>{const f=document.querySelector("#upload").files[0];return await f.slice(f.size-4).text()})()')=='last')
     value(client.tool('page_upload',{'tabId':agent,'selector':'#hidden-upload','paths':[str(files[0])]}))
     check('hidden file input uses native selection',js(client,agent,'document.querySelector("#hidden-upload").files[0].name')=='sample.txt')
     fail('single input refuses multiple files',client.tool('page_upload',{'tabId':agent,'selector':'#hidden-upload','paths':[str(f) for f in files]}))
@@ -583,6 +608,60 @@ try:
           and fg>150 and fg-max(fr,fb)>100,
           detail={'meta':frame_meta,'dims':(fw,fh),'rect':frame_btn_rect,'rgb':(fr,fg,fb)})
     value(client.tool('tab_close',{'tabId':shadow}))
+    closed_shadow=value(client.tool('tab_open',{'url':url+'/closed-shadow','windowless':True}))['tabId'];ready(client,closed_shadow)
+    closed_elements=value(client.tool('page_snapshot',{'tabId':closed_shadow}))['elements']
+    def closed_ref(name):
+        found=[r['ref'] for r in closed_elements if r.get('name')==name and r.get('ref')]
+        assert len(found)==1,(name,[r for r in closed_elements if r.get('name')==name])
+        return found[0]
+    single_click=value(client.tool('page_click',{'tabId':closed_shadow,'ref':closed_ref('Closed Action')}))
+    check('closed shadow root ref click delivers trusted click',
+          single_click['status']=='completed' and single_click['trustedEvents'].get('click',0)>0
+          and js(client,closed_shadow,'window.closedShadowState.clicks.single')==1)
+    value(client.tool('page_hover',{'tabId':closed_shadow,'ref':closed_ref('Closed Hover')}))
+    check('closed shadow root ref hover delivers trusted pointer move',
+          js(client,closed_shadow,'window.closedShadowState.hovers.single')>0)
+    value(client.tool('page_fill',{'tabId':closed_shadow,'ref':closed_ref('Closed Field'),'text':'hello closed'}))
+    check('closed shadow root ref fill clears and replaces value',
+          js(client,closed_shadow,'window.closedShadowState.values().single')=='hello closed')
+    value(client.tool('page_type',{'tabId':closed_shadow,'ref':closed_ref('Closed Field'),'text':' world'}))
+    check('closed shadow root ref type appends while already focused',
+          js(client,closed_shadow,'window.closedShadowState.values().single')=='hello closed world')
+    value(client.tool('page_click',{'tabId':closed_shadow,'ref':closed_ref('Nested Closed Action')}))
+    check('nested closed shadow root ref click delivers trusted click',
+          js(client,closed_shadow,'window.closedShadowState.clicks.nested')==1)
+    value(client.tool('page_fill',{'tabId':closed_shadow,'ref':closed_ref('Nested Closed Field'),'text':'deep value'}))
+    check('nested closed shadow root ref fill updates value',
+          js(client,closed_shadow,'window.closedShadowState.values().nested')=='deep value')
+    value(client.tool('page_click',{'tabId':closed_shadow,'ref':closed_ref('Slotted Closed Action')}))
+    check('closed shadow root button with slotted element receives click',
+          js(client,closed_shadow,'window.closedShadowState.clicks.slotElement')==1)
+    value(client.tool('page_click',{'tabId':closed_shadow,'ref':closed_ref('Text Slotted Action')}))
+    check('closed shadow root button with slotted text receives click',
+          js(client,closed_shadow,'window.closedShadowState.clicks.slotText')==1)
+    outer_covered=client.tool('page_click',{'tabId':closed_shadow,'ref':closed_ref('Externally Covered Action')})
+    fail('closed shadow root button covered by external modal is refused',outer_covered)
+    outer_text=outer_covered['result']['content'][0]['text']
+    check('external modal occlusion reports covered and sends no click',
+          'Target is covered by another element.' in outer_text
+          and outer_covered['result'].get('structuredContent',{}).get('input',{}).get('reason')=='covered'
+          and js(client,closed_shadow,'window.closedShadowState.clicks.coveredOuter')==0,
+          detail=outer_covered)
+    inner_covered=client.tool('page_click',{'tabId':closed_shadow,'ref':closed_ref('Internally Covered Action')})
+    fail('closed shadow root button covered by internal overlay is refused',inner_covered)
+    inner_text=inner_covered['result']['content'][0]['text']
+    check('internal shadow overlay occlusion reports covered and sends no click',
+          'Target is covered by another element.' in inner_text
+          and inner_covered['result'].get('structuredContent',{}).get('input',{}).get('reason')=='covered'
+          and js(client,closed_shadow,'window.closedShadowState.clicks.coveredInner')==0,
+          detail=inner_covered)
+    stolen=client.tool('page_type',{'tabId':closed_shadow,'ref':closed_ref('Closed Steal Source'),'text':'ab'})
+    fail('typing stops when focus moves to a sibling inside the same closed shadow root',stolen)
+    check('intra-closed-shadow focus move aborts before typing into sibling',
+          'Focus moved while typing' in stolen['result']['content'][0]['text']
+          and js(client,closed_shadow,'window.closedShadowState.values().stealTarget')=='',
+          detail=stolen)
+    value(client.tool('tab_close',{'tabId':closed_shadow}))
     clearing=value(client.tool('tab_open',{'url':url+'/clearing-upload','windowless':True}))['tabId'];ready(client,clearing)
     result=value(client.tool('page_upload',{'tabId':clearing,'selector':'#clearing-upload','paths':[str(f) for f in files]}))
     check('upload into an input the page clears after reading it reports success',result['status']=='completed'
@@ -727,7 +806,7 @@ try:
     fail('upload directory refused',client.tool('page_upload',{'tabId':agent,'selector':'#upload','paths':[str(folder)]}))
     fail('upload relative path refused',client.tool('page_upload',{'tabId':agent,'selector':'#upload','paths':['sample.txt']}))
     huge=folder/'huge.bin'
-    with huge.open('wb') as oversized_file: oversized_file.truncate(16*1024*1024+1)
+    with huge.open('wb') as oversized_file: oversized_file.truncate(2*1024*1024*1024+1)
     fail('oversize upload refused',client.tool('page_upload',{'tabId':agent,'selector':'#upload','paths':[str(huge)]}))
     fail('downloads cannot redirect user tab downloads',client.tool('page_download',{'tabId':normal,'url':url+'/download/auth.txt'}))
     started=value(client.tool('page_download',{'tabId':agent,'url':url+'/download/redirect'}))

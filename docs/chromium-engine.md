@@ -563,3 +563,250 @@ on 17 Dec 2026 (#1793); the history below names them as they were.
   `apply-patches.py` rebuilds them from Chrome's copies either way). Every patch applied unchanged, with -9's history
   import, -10's and -11's changes; `blink-xr-camera-update-uaf.patch` still isn't on the branch and stays.
   `scripts/check-engine-update.sh --check` passes.
+- 19 Dec 2026: **engine-159.0.8154.113-2**, the first engine built with the CraCEF → CraEngine rename (0308b8463; the
+  class keeps its CraCEFRuntime runtime name). The page menu's Chrome commands Cra doesn't take over make the page
+  right-clicked Chrome's active tab first, so Reload in a Little Window that isn't key reloads its own page, not the
+  browser window's (#1979, scenario `page-menu-reload-little-window`; the test hook runs IDC_RELOAD, IDC_BACK and
+  IDC_FORWARD). An extension's `chrome.downloads.download` path below Downloads reaches the app whole, folders and
+  all (#1982, `extension-download-folders`). arm64 passed `web-features` (109 scenarios).
+- 19 Dec 2026: **engine-159.0.8154.113-3**: a page a click opens in a Peek starts with that click, as the tab Chrome
+  would have opened does, so its video may start with sound (YouTube's watch page; #2103, scenario `peek-autoplay`).
+  The Peek loads the link itself, as if typed, and Chrome's autoplay rule (document-user-activation-required) never
+  saw the click. The bridge notes a click that carries over by Chrome's own rule (ShouldPropagateUserActivation:
+  same host or site, http(s)) when the app is asked whether a link peeks, and the Peek's first load of that address
+  takes it as `was_activated`. Bridge only, no patch. arm64 passed `web-features` (92 run, the 19 that take the screen
+  skipped; the only misses were the recorder's 0.1 % budget under peer load).
+- 19 Dec 2026: **engine-159.0.8154.113-4**: the sidebar's spaces, folders and pinned tabs are in each profile's Chrome
+  bookmarks, so chrome://bookmarks lists them and its Export writes them to a bookmarks file (@rei_notion on X;
+  `cra/sidebar_bookmarks.mm`, CraCore `SidebarBookmarks`, scenario `sidebar-bookmarks`). The bridge class is exported
+  as CraEngineRuntime now: the CraCEFRuntime runtime name it kept since the rename is gone from CraEngine.h and
+  apply-patches.py's CLASSES, so an app from this pin needs this engine or a later one. Bridge only, no patch.
+  arm64 passed `web-features`' functional checks (79 passed and 19 that take the screen skipped in the run; the 13
+  misses passed every expect one at a time, and their recorder-cost misses (0.1 % budget) came out the same on -3 and -4
+  in alternating runs, about 0.085 % each, under peer load).
+- 19 Dec 2026: **engine-159.0.8154.113-5**: -4 crashed Cra at launch on GitHub's macOS runners (CHECK in
+  PermanentFolderOrderingTracker::GetIndexOf from BookmarkMergedSurfaceService::BookmarkNodeAdded). The sidebar
+  bookmarks mirror, waiting for a profile's bookmarks to load, added its folders from inside the model's load notice,
+  so an observer told after it (the merged bookmarks service, started late on a slow Mac) saw nodes in a model it
+  hadn't seen load. It now adds them in a task posted after the notice (crash-sidebar-bookmarks-before-load, scenario
+  `sidebar-bookmarks-before-load`: a second profile loading after its tree came; the engine logs whether that apply ran
+  inside the notice). Bridge only, no patch.
+- 19 Dec 2026: **engine-159.0.8154.113-6**: two Blink patches and a bridge change.
+  - Links between sites (#2070): `cra-paint-holding.patch` keeps the page left on screen until the next one draws
+    content, for up to 4 s (`kCommitDelayDefaultInMs`, Chrome's 500 ms), and a contentful document's first empty
+    paint doesn't end that wait. The bridge's `CraBrowser.handoverColor` paints the gap in the colour of the page
+    left. Arc 1.178 holds the page left the same way. Scenario `cross-site-link-no-white`.
+  - Dark websites (#2109): `cra-dark-site-own-theme.patch` leaves force dark off while a page's own background is
+    dark, as for `color-scheme: dark` (YouTube declares `normal`). Scenario `dark-websites-undeclared-dark`.
+- 20 Dec 2026: **engine-159.0.8154.113-7**: a Blink patch and a bridge change, both from pull requests.
+  - Dark websites (#1921, Yegor Korobeynikov): `cra-dark-websites-background-threshold.patch` inverts a background
+    from brightness 150, the threshold text uses, instead of Chrome's 205, so a mid-bright background (NS.nl's
+    yellow, 196) is darkened with the dark text on it instead of staying bright under text made light. Scenario
+    `dark-websites-mid-bright`.
+  - Copy Image (#2058, PR #2129 by DuroCodes): the bridge adds `ImageCopiedToast` to `--disable-features`, so Copy
+    Image shows no "Image copied" pill, as in Arc. Scenario `silent-copy-image` (the switch); the toast itself is a
+    release-checklist line.
+- 20 Dec 2026: **engine-159.0.8154.113-8**: test hooks for Copy Image (#2058) and a patch that keeps scenarios off the
+  Mac's clipboard.
+  - `cra-test-pasteboard.patch`: with `CRA_TEST_PASTEBOARD` set (a scenario's test copy), Chromium copies to and
+    pastes from that named pasteboard, the one `cra://debug?pasteboard` reads, instead of the Mac's.
+  - The bridge's page menu hook runs `IDC_CONTENT_CONTEXT_COPYIMAGE`, and `CraEngineRuntime.chromeToastState` reports
+    Chrome's own toast over a page (`cra://debug?chromeToast=`). Scenario `copy-image-no-toast`: the image is on the
+    pasteboard and no toast shows. Copy Link Address still shows Chrome's "Link copied" toast (`showing 0`), which is
+    how the readout was checked.
+- 21 Dec 2026: **engine-159.0.8154.113-9**: extension tab groups (#2096, PR #2122 by Toni Biocic).
+  - The bridge watches each Browser's TabStripModel for group changes an extension makes (chrome.tabs.group,
+    chrome.tabGroups.update, chrome.tabs.ungroup) and tells the app each changed group once the change is done, with
+    its title, colour and pages (`+[CraEngineRuntime setExtensionTabGroupHandler:]`). BUILD.gn depends on
+    `//chrome/browser/ui/tabs:tab_group`. Scenario `tab-group-from-extension`.
+- 21 Dec 2026: **engine-159.0.8154.113-10**: Dark websites darkens a light page over a dark body again (#2326).
+  - #2109's check (engine -8) took a dark body for a dark page, so a light app covering one stayed white; Gmail has
+    themes that paint the body rgb(17,17,17). `cra-dark-site-own-theme.patch` still takes a dark body at once (no
+    flash on YouTube's dark theme), then hit-tests five points of the window, at most every 250 ms and only on such
+    pages, and leaves force dark off only when most of what shows there is dark. Scenario `dark-websites-light-app`.
+  - Built before #2321's bridge change (Save Image As… asks where to save) landed: that needs -11.
+- 21 Dec 2026: **engine-159.0.8154.113-11**: no blank frame between two pages of a site (#2332).
+  - `cra-page-picture.patch`: the page a link leaves stays on screen until the next page's own compositor has drawn.
+    Chromium shows it by hosting the old compositor's CAContext in the new page's view, and `cra-page-compositor.patch`
+    had the old compositor draw an empty one-pixel frame as it was hidden, so about one link in five showed the
+    page's bare background for a frame. The old compositor now stops as it is and is emptied a second later, one of a
+    closed page lives that second too, and a page back from the back/forward cache borrows the picture as well.
+  - The bridge turns off Core Animation's own cross-fade of the page area as Chromium adds and removes page views: it
+    ran for a quarter of a second whenever a page left the back/forward cache.
+  - Scenario `same-site-link-no-flash`; `cross-site-link-no-white` no longer allows the bare colour for a frame.
+  - The first engine with #2321's bridge change (Save Image As… asks where to save, scenario `save-image-as-asks`) and
+    with `cra-extension-tab-group-maker.patch` (which extension made a tab group, #2096).
+- 22 Dec 2026: **engine-159.0.8154.113-12**: a web app's window comes forward when its page asks (#1914).
+  - `page-activate.patch` answered for every window, web apps' own too, so a web app's `window.focus()` (from its
+    picture in picture window) changed the menu bar but left its window behind Cra's. The page activation hook now
+    says whether the page is Cra's; for a page in a web app's own window Chrome brings the window forward itself.
+    Scenario `web-app-pip-focuses-window`.
+  - `CraEngine setPageEndedHandler:` tells the app which page's process ended, how, and with what code, and when that
+    page has a process again (#2360). An app that asks for it checks `respondsToSelector:` first.
+- 22 Dec 2026: **engine-159.0.8154.113-13**: an extension Cra loads from its folder is loaded again at a launch, not
+  installed again (#2402).
+  - `extension-loaded-again.patch`: Chromium installs a `--load-extension` extension at every launch. That cleared its
+    registered scripts, alarms, listeners and block lists, and sent `runtime.onInstalled` each time instead of
+    `onStartup`: Tampermonkey's scripts were off and Chrono opened its welcome page. In the same version, from the
+    same folder, it is now only loaded. A new version, a reload and a first load are still an install.
+  - Its install checks end after Chromium has told the other extensions that the browser started, so
+    `ProcessManager::CraOnExtensionLoadedAgain` tells it then. Scenario `extension-state-kept`.
+- 22 Dec 2026: **engine-159.0.8154.113-14**: dead keys in password fields, a page's picture without a screenshot,
+  remote debugging, Translate on selected text.
+  - `cra-password-dead-keys.patch`: with a plain keyboard layout a password field takes dead keys (#2310). macOS still
+    can't read its text, input methods stay off, and Show Password doesn't bring macOS' text changes in. Scenario
+    `password-dead-keys`.
+  - `-[CraBrowser copyPictureInRect:pixels:completion:]` copies part of the frame on screen at the size asked for;
+    the toolbar's colour and the switcher's thumbnail took two full-size screenshots a load (#2230). Scenario
+    `page-picture-copy`.
+  - `copy-session-storage.patch`: a sign-in link's Peek starts with the tab's session storage (#2322). Scenario
+    `peek-tab-session`.
+  - `cra-remote-debugging.patch`: "Allow remote debugging" at chrome://inspect works beside Cra's own debugging pipe, and
+    Cra asks before each connection (#2427). Scenario `remote-debugging-asks`.
+- 22 Dec 2026: **engine-159.0.8154.113-15**: three crash fixes.
+  - `cra-launch-without-descriptors.patch`: with no file descriptor left, starting a page's process quit the whole
+    browser. Now that page fails to start and the others stay (crash-no-descriptors-left). Scenario `no-descriptors-left`.
+  - `cra-shared-worker-attach-ended.patch`: a debugging tool that attached again to a shared worker that had ended quit
+    Cra. It is refused now (crash-shared-worker-attach). Scenario `debug-ended-shared-worker`.
+  - The debugging pipe goes straight over the /dev/null Cra holds on descriptors 3 and 4, so a file another thread
+    opens at launch can't take one (crash-launch-pipe-race). Scenario `launch-opens-files`.
+  - Translate "…" on selected text (#2131, notdanna), its popover placed right in another site's frame too. Scenario
+    `translate-selection`. An agent's clean session gets an empty off-the-record profile (#2273, Zingzy).
+- 23 Dec 2026: **engine-159.0.8154.113-16**: one crash fix, and a live folder can post.
+  - `cra-crash-dump-rosetta.patch`: "Exit page" in "Page Unresponsive" quit the Intel Cra on an Apple silicon Mac.
+    Chrome writes a crash report of the page first, and Crashpad expected the main program last in macOS's list of what
+    a process has loaded; under Rosetta it is third (crash-hung-page-dump-rosetta). Scenario `hung-page-dump`, which
+    fails without the patch on the Intel app only.
+  - `+postPluginURL:json:headers:profilePath:completion:` sends a live folder's session request as a POST of JSON
+    (`fetch.mm`), which is the only way Notion lists the pages you opened lately (#1918). `fetchPluginURL` still sends
+    the same GET. Scenario `live-folder-post`.
+- 23 Dec 2026: **engine-159.0.8154.113-17**: uBlock Origin can be shared across profiles (#2521).
+  - `+installPackage:extension:manifest:profilePath:completion:` installs a signed .crx in a loaded profile without
+    asking again (`cra::InstallPackage`, Chrome's own CrxInstaller). Chrome checks the signature, that the package is
+    that extension's, and that it asks for no more than the copy the person has. Cra calls it for uBlock Origin only,
+    whose releases are its one source since the Web Store took it down. Scenarios `ublock-origin-shared`,
+    `ublock-origin-shared-refused`.
+- 23 Dec 2026: **engine-159.0.8154.113-18**: an extension's side panel sends its requests without a tab (#2534), and
+  see-through frames on a dark page stay see-through (#2541).
+  - `extension-side-panels.patch` also covers `ChromeExtensionsBrowserClient::GetTabAndWindowIdForWebContents`, which
+    names the tab of a request. A network rule for requests without a tab (`tabIds: [TAB_ID_NONE]`) skipped the panel,
+    because Cra hosts it in a tab of its own, so Claude's dictation was refused. Scenario `extension-side-panel-rules`.
+  - `cra-dark-page-frames.patch`: with Dark websites on, a page that is dark without declaring it (#2109) tells its frames
+    it is dark. They were told it is light, so a see-through one painted a solid dark box over the page (#2541). A frame
+    that paints its own dark background gets no canvas under it. Scenario `dark-websites-frames`.
+- 23 Dec 2026: **engine-159.0.8154.113-19**: Picture in Picture takes a video whose page opted out, in a frame too (#2320).
+  - `PictureInPictureScript` in the bridge, which View ▸ Picture in Picture and a player in an iframe go through, skipped a
+    video made with `disablePictureInPicture`. The flag now comes off for the request and goes back on when the video is
+    home or the page refuses, as Cra's own request already does for a video in the page. Scenarios `pip-opted-out-frame`,
+    `pip-opted-out-menu`.
+- 24 Dec 2026: **engine-159.0.8154.113-20**: a link Cra opens itself turns the visited colour on its page (#2609).
+  - Chromium keeps visited links apart by link, page and frame, and learns the page and the frame from a LINK load with an
+    opener and an initiator. A Peek, a Little Window, a split pane and the page menu's "Open Link in New Tab" load the
+    address afresh, as if typed, so their links stayed unvisited. The bridge now keeps the link a click or the menu asked
+    the app to open (`OpenedLink`, which was #2103's `PeekClick`), and that address's next load within five seconds goes as
+    the link's own new tab would: LINK, the frame's origin, the referrer the page allows, and the page as its opener in
+    `HistoryTabHelper`. A load in another profile (Open Link in Incognito Window) gets none of it. Such a visit no longer
+    counts as a typed address, either.
+  - `cra-links.patch`: `g_link_open` also gets the frame's origin and the referrer, and an Option-clicked link's download
+    says which frame asked (`DownloadManagerImpl::InterceptDownload`). Scenario `peek-link-visited`.
+- 24 Dec 2026: **engine-159.0.8154.113-21**: Arc's site searches go into the profile's keywords (#2563), Cra's own words
+  in Chromium's menus follow the app's language (#2608), and the app can change an extension's tab group (#2622).
+  - `site_search.mm`: `+[CraEngineRuntime seedSiteSearches:profilePath:completion:]` puts Arc's sites into a profile's
+    TemplateURLService as active rows Chromium doesn't replace, so the search engines page lists them and removing one
+    there ends its Tab. Which rows, and once per profile, is CraCore's `SiteSearchSeed`. Scenario
+    `site-search-removed-stays-removed`.
+  - `setSplitViewTitle:littleWindowTitle:captureImageTitle:` and `setManagedExtensionTitle:removalHint:` take the texts
+    from the app. `extension-managed-by-cra.patch` sends the removal hint to chrome://extensions as
+    `ControlledInfo.craRemovalHint`, in the WebIDL and in `tools/typescript/definitions/developer_private.d.ts`, which is
+    kept by hand. Scenarios `l10n-page-menu`, `l10n-managed-extension`.
+  - `+[CraEngineRuntime editTabGroup:title:color:addingPages:removingPages:]` changes a group's title and colour and
+    takes pages in and out through the Browser's own TabStripModel, so an extension hears of it as of a change in
+    Chrome's tab strip (chrome.tabGroups.onUpdated and onRemoved, chrome.tabs.onUpdated with `groupId`). No patch. The
+    app (`EngineTabGroups`) checks `respondsToSelector:` first. Scenario `tab-group-edits-reach-extension`.
+- 24 Dec 2026: **engine-159.0.8154.113-22**: Zingzy's three speed changes (#2231, #2635, #2636), and the app hears when
+  graphics fall back to the CPU (#2637).
+  - `cra-hidden-compositor-cap.patch`: at most two hidden pages keep a compositor, the ones hidden last. The others give
+    their GPU buffers back at once rather than after the 30 s in `cra-page-compositor.patch`. A page that still lends its
+    picture to the next one (`cra-page-picture.patch`) is left alone. Scenarios `tab-switch-first-frame`,
+    `hidden-tabs-give-gpu-back`, `same-site-link-no-flash`.
+  - `cra-prune-component-updater.patch` and `cra-no-persistent-histograms.patch`: no downloads for parts Cra doesn't use,
+    and no mapped histogram file. The security lists stay, and so does ZxcvbnData, which the password Checkup needs. The
+    stack profiler and the hang watcher are off, and so is background mode, at run time.
+  - `cra-native-scripts.patch`: Cra's document-start scripts reach a page with its renderer's configuration, frames of
+    other sites included, and a script in Cra's isolated world is one Mojo call. Before, every tab had a DevTools session
+    with `Page.enable` for it. The scripts skip `chrome-extension:` pages, so the bridge runs the isolated one on an
+    extension's page as it commits in a tab: tab sleeping asks it for typed text. Scenario
+    `extension-page-typed-stays-awake`.
+  - After three crashes of the GPU process close together (one is forgiven per five minutes), Chromium draws on the CPU
+    until the app restarts. `+[CraEngineRuntime setGraphicsFallbackHandler:]` tells the app, once, from
+    `GpuDataManagerObserver`. No patch. The app then offers to relaunch (`AppDelegate+GraphicsFallback.swift`). Scenario
+    `graphics-fallback-relaunch`.
+- 24 Dec 2026: **engine-159.0.8154.113-23**: Zingzy's faster paths for work done on every request and
+  page load (#2639), and memory given back when Cra hides (#2638).
+  - The content blocker (`CraContentBlocker.h`) looks hosts up in one flat table, without a lock or an allocation. A new
+    list or a paused site swaps in a whole new table, and the old one goes once no lookup is running.
+    `scripts/test-content-blocker.sh` runs it under the thread and address sanitizers too.
+  - `fingerprinting-protection.patch`: the key for a page's noise is worked out once per page and seed, and WebGL's
+    readback takes the pack settings Blink already holds instead of asking the GPU process. The same drawing still reads
+    the same twice. Scenario `fingerprinting-protection`.
+  - `-[CraBrowser sampleToolbarInRect:…]` reads the toolbar's colour off the copied pixels in the bridge, with no image
+    made for the app. macOS converts them to sRGB: Skia's own conversion read #0D1117 as #0D1116 on a P3 screen. The app
+    checks `respondsToSelector:` first and copies as before on an older engine. Scenarios `page-picture-copy`,
+    `toolbar-colour-dark-canvas`.
+  - `cra::TrimMemory` (`+[CraEngineRuntime trimMemoryWithAppHidden:immediate:]`, `Cra.reclaimMemory`): hiding Cra drops
+    Chromium's spare renderer, asks background pages without sound to give memory back, and lets their frames go after
+    15 s unless Cra comes back first. The back/forward cache stays. Real memory pressure also flushes that cache and
+    trims the GPU's. The hidden DevTools and `windows.create` windows stop drawing, and a closed DevTools' window goes.
+    Scenarios `app-hidden-trim-and-bfcache`, `devtools-host-window-closes`.
+- 24 Dec 2026: **engine-159.0.8154.113-25**: a page Chromium has frozen answers Cra again (#2674). -24 was never
+  published.
+  - `cra-native-scripts.patch`: Blink keeps a script asked for with `RequestExecuteScript` back while its page is frozen,
+    so since -22 hidden tabs went to sleep one at a time, each when Chromium thawed it, and kept their memory until then.
+    `blink::WebScopedRunWhileFrozen` lets Cra's own scripts run at once, as DevTools' `Runtime.evaluate` does. A paused
+    page (a dialog, the debugger) and one in the back/forward cache still wait. Scenarios
+    `frozen-tabs-sleep-together`, `sleep-tabs`.
+- 25 Dec 2026: **engine-159.0.8154.113-26**: Dark websites judges a page by its own layout, not by what scrolls in it
+  (#2326).
+  - Since -10 the five points of the window were read from whatever painted there. In a Gmail theme with a dark body that
+    was the open mail, so a newsletter with black margins and dark boxes turned all of Gmail dark and white as it
+    scrolled or the window was resized. `cra-dark-site-own-theme.patch` now starts at the outermost element that scrolls
+    under each point and takes the background around it (Gmail's panel). Where only the body is painted around it, the
+    nearest background counts as before.
+  - A page that has been darkened goes back to its own look only when at least four of the five points are dark. Scenario
+    `dark-websites-mail-scroll`.
+- 25 Dec 2026: **engine-159.0.8154.113-27**: every tab index an extension hears or gives leaves out the pages it never
+  sees (#2678).
+  - The blank page that holds the hidden window open is first in Chrome's tab strip. `cra-tabs-shown-index.patch` (#1854)
+    took it out of `tab.index` and `tabs.query` only: `onMoved` still sent the strip's numbers, one too high, and an index
+    given to `tabs.move`, `tabs.create`, `tabs.highlight` or `tabGroups.move` landed one place too early.
+  - `cra-tab-indexes-extensions.patch` counts them all the same way (`ExtensionTabUtil::CraShownIndex`, and
+    `CraStripIndex` for the way back), `onAttached` and `onDetached` as well, and `chrome.windows` no longer lists the
+    blank page among a window's tabs. Scenario `extension-tab-moves-index`.
+- 25 Dec 2026: **engine-159.0.8154.113-28**: Zingzy's cheaper checks for dark websites, Boost colours and extension
+  buttons (#2665).
+  - `cra-dark-site-own-theme.patch`: whether a dark page is dark of its own is checked after restyles as before, at first
+    every 250 ms, then slower, 1500 ms at most, while nothing changes. A new background, size or element at the five
+    points starts over. The page's size comes from its view, so a style update no longer lays the page out.
+    `cra-dark-page-frames.patch` tells the frames only when the answer changed. Scenario
+    `dark-websites-delayed-light-app`.
+  - `cra-dark-site-own-theme.patch`, a flash without end (X DM, LinkedIn): force dark makes the used color scheme dark, so
+    `light-dark()` and system colours compute dark with it. LinkedIn's body, `light-dark(#f4f2ee, #000)`, was taken for a
+    dark look of its own, force dark went off, the body turned light, force dark came back on. `TryOwnDarkLook` now turns
+    force dark off and looks at the page again in one task, before anything paints, and turns it back on when the dark
+    went with it. Scenario `dark-websites-light-dark`: the body changed colour 551 times in 3 s on -27.
+  - `cra-boost-tint.patch`: the tint is parsed once per page and change. Plain shapes get their colour worked out on the
+    CPU, with the same result as the filter; text keeps the filter, as colour emoji ignore a colour. Scenario
+    `boost-tint-emoji`.
+  - `extensions-action-updates.patch`: an extension's icon is encoded once, and setting the same icon again sends nothing.
+    Scenario `extension-action-same-icon`.
+  - `+[CraEngineRuntime setArguments:]`: Cra hands Chromium its command line without the `--remote-debugging-port` and
+    `--remote-debugging-pipe` someone started the everyday profile with (`ChromiumArguments`, #2658). What follows a
+    `--` now goes after Cra's own switches, which Chromium otherwise took as addresses. Scenario
+    `remote-debugging-everyday-profile`.
+- 25 Dec 2026: **engine-159.0.8154.113-29**: an agent's hidden tab no longer brings Cra in front of the app in use (#2714,
+  gwsbhqt's #2713). `bridge.mm` only, no patch.
+  - Chromium shows a new tab's window with `activateIgnoringOtherApps:`, and Cra's window for it is one nobody sees. That
+    window now has activation independence, as a panel that doesn't activate, until DevTools take it over.
+  - A pop-up from an agent's page that has no tab is dropped in `LinkOpen`: nothing in Cra could take it.
+  - A tab a user's page or an extension opens in front still brings Cra forward, asked for by the app
+    (`TabActivationRaise.newTabBringsCraForward`). Scenarios `agent-tabs-behind` and `new-tab-brings-cra-forward`.

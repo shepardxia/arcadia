@@ -25,6 +25,15 @@ public enum CommandBarRanking {
         return min(switches.lazy.filter { $0 > since }.count, 10)
     }
 
+    /// Drop switches that can no longer affect ranking, once when loading commandbar.json.
+    public static func pruneExpiredSwitches(in ranking: inout RankingData, now: Date) {
+        let since = now.addingTimeInterval(-switchWindow)
+        ranking.recentlySwitchedToTabs = ranking.recentlySwitchedToTabs.compactMapValues { dates in
+            let recent = dates.filter { $0 > since }
+            return recent.isEmpty ? nil : recent
+        }
+    }
+
     /// The `count` items with the latest `date`, latest first, ties in their given order: what sorting all
     /// of them and taking the first `count` gave, in one pass with no full sort.
     public static func mostRecent<T>(_ items: some Sequence<T>, count: Int, date: (T) -> Date) -> [T] {
@@ -67,20 +76,25 @@ public enum CommandBarRanking {
         }
 
         public mutating func consider(key: String, score: Double, item: () -> Item) {
-            if let existing = keyIndex[key] {
+            consider(score: score, key: { key }, item: item)
+        }
+
+        public mutating func consider(score: Double, key: () -> String, item: () -> Item) {
+            if entries.count == capacity, let last = entries.last, score <= last.score { return }
+            let k = key()
+            if let existing = keyIndex[k] {
                 guard score > entries[existing].score else { return }
                 let order = entries[existing].order
                 entries.remove(at: existing)
-                let entry = Entry(key: key, item: item(), score: score, order: order)
+                let entry = Entry(key: k, item: item(), score: score, order: order)
                 let at = insertionIndex(score: score, order: order)
                 entries.insert(entry, at: at)
                 rebuildKeyIndex(from: min(existing, at))
                 return
             }
-            if entries.count == capacity, let last = entries.last, score <= last.score { return }
             let order = nextOrder
             nextOrder += 1
-            let entry = Entry(key: key, item: item(), score: score, order: order)
+            let entry = Entry(key: k, item: item(), score: score, order: order)
             let at = insertionIndex(score: score, order: order)
             entries.insert(entry, at: at)
             if entries.count > capacity {

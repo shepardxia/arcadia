@@ -54,7 +54,8 @@ struct MCPCommandLineTests {
     @Test func helpAndTools() {
         #expect(MCPCommandLine.parse([]) == .success(.help))
         #expect(MCPCommandLine.parse(["--help"]) == .success(.help))
-        #expect(MCPCommandLine.parse(["tools"]) == .success(.tools))
+        #expect(MCPCommandLine.parse(["tools"]) == .success(.tools()))
+        #expect(MCPCommandLine.parse(["tools", "--schema"]) == .success(.tools(schema: true)))
         #expect(MCPCommandLine.parse(["help", "page_read"]) == .success(.usage("page_read")))
         let usage = MCPCommandLine.usage("page_read")
         #expect(usage.hasPrefix("cra page_read\n"))
@@ -77,7 +78,7 @@ struct MCPCommandLineTests {
         #expect(params?["name"] as? String == "page_read")
         #expect((params?["arguments"] as? [String: Any])?["tabId"] as? String == "ABC")
         #expect(lines.allSatisfy { !$0.contains(10) })
-        let list = try #require(JSONSerialization.jsonObject(with: MCPCommandLine.requests(for: .tools)[2]) as? [String: Any])
+        let list = try #require(JSONSerialization.jsonObject(with: MCPCommandLine.requests(for: .tools())[2]) as? [String: Any])
         #expect(list["method"] as? String == "tools/list")
     }
 
@@ -109,7 +110,7 @@ struct MCPCommandLineTests {
         #expect(error.outputs == [.text("tabId must be a UUID.")] && error.failed)
 
         let tools = Data(#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"tabs_list","description":"List tabs. More detail."}]}}"#.utf8)
-        #expect(MCPCommandLine.output(for: tools, command: .tools).outputs == [.text("tabs_list\n    List tabs.")])
+        #expect(MCPCommandLine.output(for: tools, command: .tools()).outputs == [.text("tabs_list\n    List tabs.")])
     }
 
     @Test func approvalsSkipTheShellToTheAgent() {
@@ -153,7 +154,7 @@ struct MCPCommandLineTests {
         let meta = (initialize["params"] as? [String: Any])?["_meta"] as? [String: Any]
         #expect(meta?["craSession"] as? String == "research")
         // The default session is the agent's own: an empty name, which the server keys on who runs the command.
-        let plain = try #require(JSONSerialization.jsonObject(with: MCPCommandLine.requests(for: .tools)[0]) as? [String: Any])
+        let plain = try #require(JSONSerialization.jsonObject(with: MCPCommandLine.requests(for: .tools())[0]) as? [String: Any])
         #expect(((plain["params"] as? [String: Any])?["_meta"] as? [String: Any])?["craSession"] as? String == "")
         #expect(MCPCommandLine.requests(for: .skill).isEmpty && MCPCommandLine.requests(for: .install).isEmpty)
     }
@@ -195,6 +196,7 @@ struct MCPCommandLineTests {
         #expect(skill.contains("`cra-dev doctor --mcp`") == false && MCPCommandLine.skill(command: "cra-dev").contains("`cra-dev doctor --mcp`"))
         #expect(skill.contains("`page_mock`") && skill.contains("Let agents run JavaScript in pages"))
         #expect(skill.contains("viewport=true") && skill.contains("compact=true") && skill.contains("maxElements") && skill.contains("rootRef"))
+        #expect(skill.contains("`browser_repl`") && skill.contains("cra.page_screenshot") && !skill.contains("cra.display"))
         // Help stays in sync with supported argument types, -h/--help and full setting names.
         #expect(MCPCommandLine.help.contains("comma-separated lists") && MCPCommandLine.help.contains("JSON objects"))
         #expect(MCPCommandLine.help.contains("-h, --help"))
@@ -327,11 +329,67 @@ struct MCPCommandLineTests {
     }
 
     @Test func toolsAsJSON() throws {
-        let line = Data(#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"tabs_list","description":"List tabs. More detail."}]}}"#.utf8)
-        let printed = MCPCommandLine.output(for: line, command: .tools, json: true).outputs
+        let line = Data(#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"tabs_list","description":"List tabs. More detail.","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}}]}}"#.utf8)
+        let printed = MCPCommandLine.output(for: line, command: .tools(), json: true).outputs
         guard case .text(let text) = printed.first else { Issue.record("no text"); return }
         let tools = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[String: String]])
         #expect(tools == [["name": "tabs_list", "description": "List tabs. More detail."]])
+    }
+
+    @Test func toolsWithSchemaPreservesFullLiveMetadata() throws {
+        let inv = try MCPCommandLine.invocation(["tools", "--schema"], environment: [:]).get()
+        #expect(inv.command == .tools(schema: true) && !inv.json)
+        let jsonInv = try MCPCommandLine.invocation(["--json", "tools", "--schema"], environment: [:]).get()
+        #expect(jsonInv.command == .tools(schema: true) && jsonInv.json)
+        let compactInv = try MCPCommandLine.invocation(["tools", "--schema"], environment: ["CRA_COMPACT": "1"]).get()
+        #expect(compactInv.command == .tools(schema: true) && compactInv.compact)
+        for bad in [["tools", "extra"], ["tools", "--full"], ["tools", "--schema", "--schema"], ["--schema", "tools"]] {
+            if case .success = MCPCommandLine.invocation(bad, environment: [:]) {
+                Issue.record("expected usage failure for \(bad)")
+            }
+        }
+        if case .failure(let failure) = MCPCommandLine.invocation(["--json", "tools", "--full"], environment: [:]) {
+            #expect(failure.json && failure.message == "Usage: cra tools [--schema]")
+        } else {
+            Issue.record("expected --json failure for cra --json tools --full")
+        }
+        #expect(MCPCommandLine.usage("tools").contains("--schema"))
+        #expect(MCPCommandLine.requests(for: .tools(schema: true)) == MCPCommandLine.requests(for: .tools()))
+
+        let line = Data(#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"tabs_list","description":"List tabs.\u001b[2J\u009b31m\u007f More.","inputSchema":{"type":"object","properties":{"limit":{"type":"integer","minimum":1}},"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false},"outputSchema":{"type":"object"}},{"description":"missing name ignored"}]}}"#.utf8)
+
+        let textOut = MCPCommandLine.output(for: line, command: .tools(schema: true), json: false, compact: true)
+        #expect(!textOut.failed)
+        guard case .text(let prettyText) = textOut.outputs.first else { Issue.record("no text"); return }
+        #expect(prettyText.contains("\n"))
+        let prettyTools = try #require(JSONSerialization.jsonObject(with: Data(prettyText.utf8)) as? [[String: Any]])
+        #expect(prettyTools.count == 1)
+        #expect(prettyTools[0]["name"] as? String == "tabs_list")
+        #expect(((prettyTools[0]["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])?["limit"] != nil)
+        #expect((prettyTools[0]["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool == true)
+        #expect((prettyTools[0]["outputSchema"] as? [String: Any])?["type"] as? String == "object")
+        let safePretty = MCPCommandLine.printable(prettyText)
+        #expect(!safePretty.contains("\u{1B}") && !safePretty.unicodeScalars.contains { (0x7F...0x9F).contains($0.value) })
+        #expect(safePretty.contains(#"\u009b"#) && safePretty.contains(#"\u007f"#))
+
+        let jsonOut = MCPCommandLine.output(for: line, command: .tools(schema: true), json: true)
+        #expect(!jsonOut.failed)
+        guard case .text(let compactText) = jsonOut.outputs.first else { Issue.record("no text"); return }
+        let envelope = MCPCommandLine.json(printed: [.text(compactText)], exit: .ok, command: .tools(schema: true))
+        #expect(!envelope.unicodeScalars.contains { (0x7F...0x9F).contains($0.value) })
+        #expect(envelope.contains(#"\u009b"#) && envelope.contains(#"\u007f"#))
+        let parsedEnvelope = try #require(JSONSerialization.jsonObject(with: Data(envelope.utf8)) as? [String: Any])
+        #expect(parsedEnvelope["ok"] as? Bool == true)
+        let resultTools = try #require(parsedEnvelope["result"] as? [[String: Any]])
+        #expect(resultTools.count == 1)
+        #expect((resultTools[0]["annotations"] as? [String: Any])?["destructiveHint"] as? Bool == false)
+        #expect(((resultTools[0]["inputSchema"] as? [String: Any])?["additionalProperties"] as? Bool) == false)
+
+        let emptyLine = Data(#"{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}"#.utf8)
+        let emptyOut = MCPCommandLine.output(for: emptyLine, command: .tools(schema: true), json: true)
+        guard case .text(let emptyText) = emptyOut.outputs.first else { Issue.record("no text"); return }
+        let emptyEnvelope = MCPCommandLine.json(printed: [.text(emptyText)], exit: .ok, command: .tools(schema: true))
+        #expect(emptyEnvelope == #"{"ok":true,"result":[]}"#)
     }
 
     @Test func launchRefreshesOnlyWhatIsSafe() {
@@ -503,7 +561,7 @@ struct MCPCommandLineTests {
         #expect((try? MCPCommandLine.invocation(["--keep", "nan", "tabs_list"], environment: [:]).get()) == nil)
         #expect((try? MCPCommandLine.invocation(["tabs_list"], environment: ["CRA_SESSION_KEEP": "-5"]).get()) == nil)
 
-        let reqs = MCPCommandLine.requests(for: .tools, session: "work", keep: 300)
+        let reqs = MCPCommandLine.requests(for: .tools(), session: "work", keep: 300)
         let initObj = try #require(JSONSerialization.jsonObject(with: reqs[0]) as? [String: Any])
         let meta = try #require((initObj["params"] as? [String: Any])?["_meta"] as? [String: Any])
         #expect(meta["craSession"] as? String == "work" && meta["craSessionKeep"] as? Double == 300)
@@ -681,7 +739,8 @@ struct MCPCommandLineTests {
 
     @Test func builtInSubcommandsUsageAndHelp() {
         let extraArgCases: [([String], String)] = [
-            (["tools", "extra"], "Usage: cra tools"),
+            (["tools", "extra"], "Usage: cra tools [--schema]"),
+            (["tools", "--schema", "extra"], "Usage: cra tools [--schema]"),
             (["install", "extra"], "Usage: cra install"),
             (["skill", "extra"], "Usage: cra skill"),
             (["sessions", "extra"], "Usage: cra sessions"),
@@ -912,13 +971,28 @@ struct MCPCommandLineTests {
     }
 
     @Test func bridgeLaunchArgumentsGuardMalformedMCPEntry() {
-        #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--mcp", "/tmp/mcp.sock"]) == .connect(socketPath: "/tmp/mcp.sock"))
+        #expect(MCPCommandLine.bridgeUsage == "Usage: Cra --mcp [--repl-only] <socket-path>")
+        #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--mcp", "/tmp/mcp.sock"]) == .connect(socketPath: "/tmp/mcp.sock", replOnly: false))
+        #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--mcp", "--repl-only", "/tmp/mcp.sock"]) == .connect(socketPath: "/tmp/mcp.sock", replOnly: true))
+        #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--mcp", "/tmp/mcp.sock", "--repl-only"]) == .connect(socketPath: "/tmp/mcp.sock", replOnly: true))
         #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--mcp"]) == .usage(MCPCommandLine.bridgeUsage))
+        #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--mcp", "--repl-only"]) == .usage(MCPCommandLine.bridgeUsage))
         #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--mcp", ""]) == .usage(MCPCommandLine.bridgeUsage))
+        #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--mcp", "--repl-only", ""]) == .usage(MCPCommandLine.bridgeUsage))
+        #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--mcp", "", "--repl-only"]) == .usage(MCPCommandLine.bridgeUsage))
+        #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--mcp", "--repl-only", "--repl-only", "/tmp/mcp.sock"]) == .usage(MCPCommandLine.bridgeUsage))
+        #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--mcp", "--repl-only", "/tmp/mcp.sock", "--repl-only"]) == .usage(MCPCommandLine.bridgeUsage))
+        #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--mcp", "--unknown"]) == .usage(MCPCommandLine.bridgeUsage))
+        #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--mcp", "--unknown", "/tmp/mcp.sock"]) == .usage(MCPCommandLine.bridgeUsage))
+        #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--mcp", "/tmp/mcp.sock", "-x"]) == .usage(MCPCommandLine.bridgeUsage))
+        #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--mcp", "--repl-only=true", "/tmp/mcp.sock"]) == .usage(MCPCommandLine.bridgeUsage))
+        #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--mcp", "--", "/tmp/mcp.sock"]) == .usage(MCPCommandLine.bridgeUsage))
         #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--mcp", "/tmp/a.sock", "/tmp/b.sock"]) == .usage(MCPCommandLine.bridgeUsage))
+        #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--mcp", "--repl-only", "/tmp/a.sock", "/tmp/b.sock"]) == .usage(MCPCommandLine.bridgeUsage))
         #expect(MCPCommandLine.bridgeLaunch(arguments: []) == .notBridge)
         #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra"]) == .notBridge)
         #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--cli", "tools"]) == .notBridge)
+        #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--repl-only", "/tmp/mcp.sock"]) == .notBridge)
         #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "ext+container:name=Work&url=https://example.com"]) == .notBridge)
         #expect(MCPCommandLine.bridgeLaunch(arguments: ["Cra", "--other", "--mcp"]) == .notBridge)
     }
@@ -1054,6 +1128,178 @@ struct MCPCommandLineTests {
             #expect(sc["passiveOnly"] as? Bool == true)
             let notChecked = try #require(sc["notChecked"] as? [String])
             #expect(Set(notChecked) == ["live_connection", "peer_identity", "authorization", "available_tools", "live_client_count"])
+        }
+    }
+
+    @Test func pageBatchJSONParsesStructuredSteps() throws {
+        func decode(_ raw: String) throws -> [String: Any] {
+            try #require(try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+        }
+        let batchOk = try decode(MCPCommandLine.json(
+            printed: [
+                .text(#"1. page_click: {"status":"completed","input":"chromium"}"#),
+                .text(#"2. page_read: {"text":"hello"}"#),
+            ],
+            exit: .ok,
+            command: .call("page_batch", arguments: "{}")
+        ))
+        #expect(batchOk["ok"] as? Bool == true)
+        let parsedSteps = try #require(batchOk["result"] as? [[String: Any]])
+        #expect(parsedSteps.count == 2)
+        #expect(parsedSteps[0]["step"] as? Int == 1)
+        #expect(parsedSteps[0]["tool"] as? String == "page_click")
+        #expect(parsedSteps[0]["ok"] as? Bool == true)
+        #expect((parsedSteps[0]["result"] as? [String: Any])?["status"] as? String == "completed")
+        #expect(parsedSteps[1]["step"] as? Int == 2)
+        #expect(parsedSteps[1]["tool"] as? String == "page_read")
+        #expect((parsedSteps[1]["result"] as? [String: Any])?["text"] as? String == "hello")
+
+        let batchCompact = try decode(MCPCommandLine.json(
+            printed: [.text(#"3. page_snapshot: {"elements":[]}"#)],
+            exit: .ok,
+            command: .call("page_batch", arguments: "{}")
+        ))
+        let compactSteps = try #require(batchCompact["result"] as? [[String: Any]])
+        #expect(compactSteps.count == 1 && compactSteps[0]["step"] as? Int == 3 && compactSteps[0]["tool"] as? String == "page_snapshot")
+    }
+
+
+    @Test func opensLocalFilesAndURLsDirectly() throws {
+        let existing: Set<String> = [
+            "/tmp/userdir/report.html",
+            "/tmp/userdir/my report #1.html",
+            "/work/dashboard.html",
+            "/work/docs/index.html",
+            "/shared/out.pdf",
+            "/tmp/userdir/Downloads/page.html",
+            "/tmp/userdir",
+            "/work/tools",
+            "/work/-weird.html",
+            "/work/notes:draft.html",
+        ]
+        func parse(_ words: [String]) -> Result<MCPCommandLine.Command, MCPCommandLine.Failure> {
+            MCPCommandLine.parse(words, currentDirectory: "/work", homeDirectory: "/tmp/userdir",
+                                 fileExists: { existing.contains($0) })
+        }
+        func opened(_ words: [String]) throws -> [String] {
+            guard case .success(.open(let urls)) = parse(words) else {
+                throw MCPCommandLine.Failure(message: "not .open: \(words)")
+            }
+            return urls.map(\.absoluteString)
+        }
+        func openFailure(_ words: [String]) -> String? {
+            guard case .failure(let err) = parse(words) else { return nil }
+            return err.message
+        }
+
+        // Direct absolute, relative, tilde, bare cwd file, spaces/# encoding, and multiple targets.
+        #expect(try opened(["/tmp/userdir/report.html"]) == ["file:///tmp/userdir/report.html"])
+        #expect(try opened(["/tmp/userdir/my report #1.html"]) == ["file:///tmp/userdir/my%20report%20%231.html"])
+        #expect(try opened(["./dashboard.html"]) == ["file:///work/dashboard.html"])
+        #expect(try opened(["dashboard.html"]) == ["file:///work/dashboard.html"])
+        #expect(try opened(["docs/index.html"]) == ["file:///work/docs/index.html"])
+        #expect(try opened(["../shared/out.pdf"]) == ["file:///shared/out.pdf"])
+        #expect(try opened(["~/Downloads/page.html"]) == ["file:///tmp/userdir/Downloads/page.html"])
+        #expect(try opened(["~"]) == ["file:///tmp/userdir"])
+        #expect(try opened(["notes:draft.html"]) == ["file:///work/notes:draft.html"])
+
+        // Direct URLs (http, https, file with fragment/localhost, cra, container, boost, easel).
+        #expect(try opened(["https://example.com/a?b=1#top"]) == ["https://example.com/a?b=1#top"])
+        #expect(try opened(["HTTP://localhost:3000"]) == ["HTTP://localhost:3000"])
+        #expect(try opened(["file:///tmp/userdir/report.html#sec"]) == ["file:///tmp/userdir/report.html#sec"])
+        #expect(try opened(["file://localhost/tmp/userdir/report.html"]) == ["file://localhost/tmp/userdir/report.html"])
+        #expect(try opened(["cra://settings"]) == ["cra://settings"])
+        #expect(try opened(["ext+container:name=Work&url=https%3A%2F%2Fexample.com"]) == ["ext+container:name=Work&url=https%3A%2F%2Fexample.com"])
+        #expect(try opened(["cra-boost:eJwExample"]) == ["cra-boost:eJwExample"])
+        #expect(try opened(["cra-boost://example"]) == ["cra-boost://example"])
+        #expect(try opened(["cra-easel:eJwExample"]) == ["cra-easel:eJwExample"])
+        #expect(try opened(["cra-easel://example"]) == ["cra-easel://example"])
+        #expect(try opened(["/tmp/userdir/report.html", "https://example.com"]) == [
+            "file:///tmp/userdir/report.html",
+            "https://example.com",
+        ])
+
+        // Known subcommands and tools still take precedence even if a file of the same name exists in cwd.
+        #expect(parse(["tools"]) == .success(.tools()))
+        // Explicit `cra open` disambiguates colliding names and leading dashes via `--`.
+        #expect(try opened(["open", "tools"]) == ["file:///work/tools"])
+        #expect(try opened(["open", "--", "-weird.html"]) == ["file:///work/-weird.html"])
+        #expect(parse(["open", "-h"]) == .success(.usage("open")))
+        #expect(parse(["open", "--help"]) == .success(.usage("open")))
+        #expect(parse(["help", "open"]) == .success(.usage("open")))
+        #expect(MCPCommandLine.usage("open").hasPrefix("Usage: cra open <file-or-url> [...]"))
+        #expect(openFailure(["open"]) == "Usage: cra open <file-or-url> [...]")
+        #expect(openFailure(["open", "--"]) == "Usage: cra open <file-or-url> [...]")
+
+        // Missing paths give a file error instead of "Cra has no tool ...".
+        #expect(openFailure(["/tmp/userdir/missing.html"]) == "File not found: /tmp/userdir/missing.html")
+        #expect(openFailure(["./missing.html"]) == "File not found: ./missing.html")
+        #expect(openFailure(["open", "missing.html"]) == "File not found: missing.html")
+        #expect(openFailure(["file:///tmp/userdir/missing.html"]) == "File not found: file:///tmp/userdir/missing.html")
+        #expect(openFailure(["/tmp/userdir/report.html", "/tmp/userdir/missing.html"]) == "File not found: /tmp/userdir/missing.html")
+
+        // Malformed or disallowed URL schemes are rejected cleanly.
+        #expect(openFailure(["https://"]) == "Invalid URL: https://")
+        #expect(openFailure(["http://"]) == "Invalid URL: http://")
+        #expect(openFailure(["file://remotehost/tmp/userdir/report.html"]) == "Invalid URL: file://remotehost/tmp/userdir/report.html")
+        #expect(openFailure(["cra://"]) == "Invalid URL: cra://")
+        #expect(openFailure(["ext+container:"]) == "Invalid URL: ext+container:")
+        #expect(openFailure(["cra-boost:"]) == "Invalid URL: cra-boost:")
+        #expect(openFailure(["cra-boost://"]) == "Invalid URL: cra-boost://")
+        #expect(openFailure(["cra-easel:"]) == "Invalid URL: cra-easel:")
+        #expect(openFailure(["cra-easel://"]) == "Invalid URL: cra-easel://")
+        #expect(openFailure(["javascript:alert(1)"]) == "Cra can't open URLs with the javascript: scheme.")
+        #expect(openFailure(["data:text/html,hi"]) == "Cra can't open URLs with the data: scheme.")
+        #expect(openFailure(["ftp://example.com"]) == "Cra can't open URLs with the ftp: scheme.")
+
+        // Mistyped tool names still produce the usual tool suggestion.
+        #expect(openFailure(["tab_opne"]) == "Cra has no tool tab_opne. Did you mean tab_open? `cra tools` lists them.")
+        #expect(openFailure(["page.read"]) == "Cra has no tool page.read. Did you mean page_read? `cra tools` lists them.")
+        #expect(openFailure(["frobnicate"]) == "Cra has no tool frobnicate. `cra tools` lists them.")
+
+        // Opening targets never sends MCP JSON-RPC requests.
+        let sampleURL = try #require(URL(string: "https://example.com"))
+        #expect(MCPCommandLine.requests(for: .open([sampleURL])).isEmpty)
+        #expect(MCPCommandLine.openResultJSON(for: [sampleURL]) == #"{"opened":["https://example.com"]}"#)
+    }
+
+    @Test func openInvocationOptionsAndAmbientEnv() throws {
+        let existing: Set<String> = ["/work/report.html"]
+        func invoke(_ words: [String], env: [String: String] = [:]) -> Result<MCPCommandLine.Invocation, MCPCommandLine.Failure> {
+            MCPCommandLine.invocation(words, environment: env, currentDirectory: "/work",
+                                      homeDirectory: "/tmp/userdir", fileExists: { existing.contains($0) })
+        }
+
+        // Ambient MCP env vars (even invalid ones) never block opening a file or URL directly.
+        let ambient = try invoke(["./report.html"], env: [
+            "CRA_SESSION": "bad name",
+            "CRA_SESSION_KEEP": "not-a-number",
+            "CRA_COMPACT": "1",
+        ]).get()
+        #expect(ambient.command == .open([URL(fileURLWithPath: "/work/report.html")]))
+        #expect(!ambient.json)
+
+        // --json works with direct and explicit open.
+        let asJSON = try invoke(["--json", "https://example.com"]).get()
+        #expect(asJSON.json)
+        #expect(asJSON.command == .open([try #require(URL(string: "https://example.com"))]))
+        let explicitJSON = try invoke(["--json", "open", "./report.html"]).get()
+        #expect(explicitJSON.json)
+        #expect(explicitJSON.command == .open([URL(fileURLWithPath: "/work/report.html")]))
+
+        // Explicit MCP-only flags are rejected for direct and explicit open.
+        for bad in [
+            ["--session", "work", "./report.html"],
+            ["--keep", "60", "./report.html"],
+            ["--timeout", "10", "https://example.com"],
+            ["--no-wait", "open", "./report.html"],
+            ["--compact", "open", "https://example.com"],
+        ] {
+            guard case .failure(let err) = invoke(bad) else {
+                Issue.record("Expected MCP flag rejection for \(bad)")
+                continue
+            }
+            #expect(err.message.contains("apply to MCP commands, not opening files or URLs"))
         }
     }
 

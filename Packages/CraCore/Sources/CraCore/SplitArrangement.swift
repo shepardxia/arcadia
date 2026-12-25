@@ -147,6 +147,9 @@ public indirect enum SplitArrangement: Codable, Equatable, Sendable {
                 }
                 let panes = zip(starts, sections).map { SplitPaneLayout.Pane(id: ids[$0], factor: $1.weight) }
                 var strip = SplitPaneLayout(panes: panes, orientation: axis, containerSize: bounds.size)
+                // The outer strip keeps the same factors as the plain split it replaced.
+                // Inside it, a stack's saved weights include each divider below its pane.
+                if !path.isEmpty { strip.verticalDividers = .storedWeight }
                 strip.backingScaleFactor = scale
                 strip.gap = gap
                 // A small tile must still leave room to drag its own divider.
@@ -202,10 +205,10 @@ public indirect enum SplitArrangement: Codable, Equatable, Sendable {
         return best?.id
     }
 
-    /// A nil delta evens the siblings sharing this divider (double-click).
+    /// A nil delta evens the two siblings sharing this divider (double-click).
     public func resizing(_ divider: Divider, by delta: CGFloat?) -> Self {
         let strip = divider.strip
-        let factors = delta.map { strip.dragging(dividerAfter: divider.index, by: $0).factors }
+        let factors = strip.dragging(dividerAfter: divider.index, by: delta).factors
         func update(_ node: Self, path: ArraySlice<Int>) -> Self {
             guard case .group(let axis, var sections) = node else { return node }
             if let i = path.first {
@@ -213,7 +216,7 @@ public indirect enum SplitArrangement: Codable, Equatable, Sendable {
                 sections[i].content = update(sections[i].content, path: path.dropFirst())
             } else {
                 guard sections.count == strip.panes.count else { return node }
-                for i in sections.indices { sections[i].weight = factors?[strip.panes[i].id] ?? 1 }
+                for i in sections.indices { sections[i].weight = factors[strip.panes[i].id] ?? sections[i].weight }
             }
             return .group(axis, sections)
         }

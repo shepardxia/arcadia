@@ -205,6 +205,24 @@ struct BrowserHeadersTests {
         #expect(store.rules(for: owner).map(\.id) == ["good"])
     }
 
+    /// 22 Dec: the rules were back 2.7 s after Resume, and the requests in between were listed as conflicts for good.
+    @Test func resumedSessionIsCheckedOnlyOnceItsRulesAreBack() {
+        let resumed = UUID(), other = UUID()
+        var watch = BrowserHeaders.ConflictWatch()
+        #expect(watch.checked([resumed, other], paused: [resumed]) == [other])
+
+        let first = watch.resumed([resumed])
+        #expect(watch.checked([resumed, other], paused: []) == [other])
+
+        let second = watch.resumed([resumed])
+        watch.rulesAreBack(after: first)
+        #expect(watch.checked([resumed], paused: []).isEmpty, "paused and resumed again: the newer answer counts")
+
+        watch.rulesAreBack(after: second)
+        #expect(watch.checked([resumed, other], paused: []) == [resumed, other])
+        #expect(watch.checked([resumed], paused: [resumed]).isEmpty)
+    }
+
     @Test func scopedBannerSummaryAndPauseStateIsolateOwnersAndFormatCompactCopy() {
         var store = BrowserHeaders.Store()
         let ownerA = UUID()
@@ -306,5 +324,28 @@ struct BrowserHeadersTests {
         #expect(BrowserHeaders.bannerLayoutTier(width: 200) == .compactAll)
         #expect(BrowserHeaders.formatNotice(.pausedByUser).contains("paused"))
         #expect(BrowserHeaders.formatNotice(.resumedByUser).contains("resumed"))
+    }
+
+    /// Chromium's MV3 filter worker can take more than 5 s to confirm `updateSessionRules` on cold start or behind a
+    /// queued snapshot update; keep the wait at 10 s while preserving headroom inside MCP's 20 s default tool timeout.
+    @Test func dnrApplyTimeoutAbsorbsSlowConfirmationWithMCPHeadroom() {
+        #expect(
+            BrowserHeaders.dnrApplyTimeout > 5.0,
+            "dnrApplyTimeout must exceed 5.0 s to avoid flaky >5 s Chromium DNR confirmation timeouts"
+        )
+        #expect(BrowserHeaders.dnrApplyTimeout == 10.0)
+
+        for action in ["set", "clear"] {
+            let mcpTimeout = MCPProtocol.responseTimeout(parsed: [
+                "method": "tools/call",
+                "params": ["name": "browser_headers", "arguments": ["action": action]],
+            ])
+            #expect(
+                mcpTimeout - BrowserHeaders.dnrApplyTimeout >= 5.0,
+                "browser_headers \(action) needs >=5 s headroom inside MCP's \(mcpTimeout) s response timeout"
+            )
+        }
+
+        #expect(BrowserHeaders.dnrApplyTimeout <= Double(MCPReplLimits.defaultTimeoutMs) / 1000.0)
     }
 }

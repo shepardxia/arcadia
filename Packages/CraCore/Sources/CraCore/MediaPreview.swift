@@ -49,12 +49,38 @@ public enum MediaPreview {
         return (0..<count).contains(next) ? next : nil
     }
 
+    /// The header's name and age, as wide as their fields in the `room` between ‹ › and ⋯, `gap` apart: the age whole, the
+    /// name cut when they don't fit. `name` and `age` are the texts' own widths; a field insets its text, and one as wide
+    /// as its text trimmed the last letter.
+    public static func titleWidths(name: CGFloat, age: CGFloat, room: CGFloat) -> (name: CGFloat, age: CGFloat) {
+        let room = max(0, room - gap)
+        let age = min(age.rounded(.up) + fieldInset, room)
+        return (min(name.rounded(.up) + fieldInset, room - age), age)
+    }
+
+    public static let gap: CGFloat = 8
+    private static let fieldInset: CGFloat = 8
+
     /// The header's age ("1 day ago", "5 minutes ago").
     public static func age(_ date: Date, now: Date, locale: Locale = Locale(identifier: "en_US")) -> String {
         let f = RelativeDateTimeFormatter()
         f.locale = locale
         f.unitsStyle = .full
-        if now.timeIntervalSince(date) < 60 { return "Just now" }
+        if now.timeIntervalSince(date) < 60 { return L10n.tr("Just now") }
         return f.localizedString(for: min(date, now), relativeTo: now)
+    }
+}
+
+/// What a click on a finished file in Library ▸ Downloads does. A picture opens in the Library's own preview, as in Arc
+/// (giladgd's picture on #2320, Dec 2026); a text file there went to its app. A video wasn't shown, so it does too.
+public enum DownloadPreview {
+    public static func previews(_ path: String) -> Bool { MediaLibrary.isMedia(path) && !MediaLibrary.isVideo(path) }
+
+    /// The pictures ‹ and › step through: the finished ones in the list, in its order.
+    public static func pictures(in rows: [DownloadList.Listed]) -> [MediaLibrary.File] {
+        rows.compactMap { row in
+            guard case .finished(let e) = row, previews(e.path) else { return nil }
+            return MediaLibrary.File(path: e.path, date: e.date)
+        }
     }
 }

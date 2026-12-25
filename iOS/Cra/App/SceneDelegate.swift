@@ -7,6 +7,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
+        BrowseForMe.model.refresh()
         let directory = LaunchOptions.dataDirectory
         let browser = BrowserViewController(store: TabStore(directory: directory), settings: MobileSettingsStore(directory: directory))
         let window = UIWindow(windowScene: scene)
@@ -17,13 +18,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         self.window = window
         self.browser = browser
         let context = connectionOptions.urlContexts.first
-        let opened = context?.url
+        // `-CraOpenLink` stands in for a link another app launches Cra with, for a test (#2119).
+        let opened = context?.url ?? LaunchOptions.openLink
         if let action = opened.flatMap(LaunchAction.init(link:)) {
             // A link that launches Cra gets the same check as one while it runs (#1242).
             LaunchAction.pending = action.fromLink(sourceApplication: context?.options.sourceApplication)
         } else if let url = LaunchOptions.openURL ?? opened?.absoluteString {
             browser.loadViewIfNeeded()
             browser.open(url)
+            // A link from another app opens to its page, not under the search sheet (#2119).
+            browser.launchedWithLink = opened != nil
         }
         if let action = (connectionOptions.shortcutItem?.type ?? LaunchOptions.value("CraShortcut")).flatMap(LaunchAction.init(shortcutType:)) {
             LaunchAction.pending = action
@@ -56,7 +60,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 }
 
 /// What a test run passes on the command line: `-CraDataDir <path>` for a data folder of its own
-/// (`fresh` for an empty one), `-CraOpenURL <address>` to start on a page, `-CraType <text>` to
+/// (`fresh` for an empty one), `-CraOpenURL <address>` to start on a page, `-CraOpenLink <address>` to launch with a link as another app does, `-CraType <text>` to
 /// start with that typed in the search field, `-CraSearch NO` to launch without the search sheet,
 /// `-CraFakeModel YES` for canned answers in place of the on-device model, `-CraSummarize YES`
 /// to summarize the first page once it has loaded, `-CraSyncDir <folder>` for the folder the Mac's
@@ -85,7 +89,10 @@ enum LaunchOptions {
     }()
 
     static var openURL: String? { LaunchOptions.value("CraOpenURL") }
+    /// `-CraOpenLink <address>`: launches as another app's link does ("open in default browser"), not as a test's start page.
+    static var openLink: URL? { LaunchOptions.value("CraOpenLink").flatMap(URL.init(string:)) }
     static var typedText: String? { LaunchOptions.value("CraType") }
+    static var homeButton: Bool { LaunchOptions.value("CraHomeButton") == "YES" }
     static var skipsSearch: Bool { LaunchOptions.value("CraSearch") == "NO" }
     /// `-CraOpenTo spaces` (or `search`): App Settings ▸ Open To for this launch, for a test.
     static var opensTo: MobileOpenTo? { LaunchOptions.value("CraOpenTo").flatMap(MobileOpenTo.init(rawValue:)) }
@@ -104,7 +111,14 @@ enum LaunchOptions {
         return !seen && LaunchOptions.value("CraDataDir") == nil
     }
 
+    /// `-CraHangServices YES`: the services Cra asks as it opens never answer (the on-device model, and the share inbox
+    /// held by another process), for a test (#2479).
+    static var hangsServices: Bool { LaunchOptions.value("CraHangServices") == "YES" }
+
     static var fakeVoice: String? { LaunchOptions.value("CraFakeVoice") }
+    /// `-CraFakeWallet YES`: Wallet takes only passes Apple's certificate chain signed, so a test's passes are offered in a
+    /// plain alert that says how many would go to Wallet (DownloadManager.walletSheet).
+    static var fakesWallet: Bool { LaunchOptions.value("CraFakeWallet") == "YES" }
     static var showsVoiceOverlay: Bool { LaunchOptions.value("CraShowVoice") == "YES" }
     /// `-CraHoldConnecting YES` keeps the Spaces sheet on "Connecting", for a screenshot.
     static var holdsConnecting: Bool { LaunchOptions.value("CraHoldConnecting") == "YES" }

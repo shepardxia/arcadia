@@ -45,10 +45,18 @@ built release app with a test profile. Note anything that fails in the release's
   `window-frame-adjust` scenario only checks that answer is in place; a test copy never crosses a display. After the drag, open a
   `<select>` on a page: its menu opens on the control, not a display's width away (21 Nov 2026). The
   `window-frame-after-move` scenario sends the window the server's report of such a move, not a real drag.
+- **Reload arrow on a 1x display:** run `CRA_TEST_SCREEN=<the 1x display's name> scripts/scenario.sh
+  sidebar-reload-drift` (it turns on Liquid Glass sidebar controls itself): the arrow stays centred in its button after a load and a reload (#1805). On a 2x
+  display the scenario passes without the fix too, and the nightly runs are at 2x.
 
+- **Library ▸ Spaces theme editor:** open and close the editor with a card’s brush on both sides
+  of the screen. Check that the panel grows and shrinks from the edge facing the brush.
+  Move the window down. The editor can extend above it and must stay clear of the menu bar and Dock.
 - **#155:** a space on Auto, with one colour or two, changes look when macOS switches between
   light and dark. A space on Light or Dark doesn't.
 - **#37:** over scrolling text, the sidebar stays blurred in every frame, with no hover.
+- **#2459:** with a translucent theme and Reduce transparency off, hovering a tab's × lights up only its square, no
+  taller patch. By eye: it never shows in a screenshot or recording.
 - **#83, #132:** activating the window shows a flat fill for a moment, never a sharp unblurred
   frame. In full screen a solid space sits on the wallpaper tint, not near-black.
 - **#156:** with Reduce transparency on, the sidebar is one flat colour across activations and
@@ -66,6 +74,8 @@ built release app with a test profile. Note anything that fails in the release's
   window's rounded corners clipping it; folder, pinned-tab and favorite previews open to its left.
   (The scenario checks where things are; this is how the motion looks.)
 - **#10:** neighbouring tab highlights keep a 5 pt gap.
+- **Library ▸ Spaces controls:** hover a card header and its buttons, then the +. Check that the
+  header stays highlighted between controls and the disc fills inward and pulses just once.
 - **#11:** the Library glyph is centred in its hover square.
 - **#39:** the header chevron is about 12.5 pt and points right when the pinned tabs are
   collapsed.
@@ -98,6 +108,12 @@ built release app with a test profile. Note anything that fails in the release's
   `cra://debug?windowState` adds `pageCorners=` and `windowCorners=` (top-left, top-right, bottom-left, bottom-right)
   there. `WindowCornersTests` pins the decision; no Mac here runs macOS 27 or has those screen corners, so ask the
   reporter (cryptoAlgorithm) to check it.
+- **#2275 (macOS 27, PROLED MacBook Pro only):** the same window in the bottom-left corner with the sidebar hidden and
+  a dark space: bring the floating sidebar out. Its bottom-left corner rounds with the window's, concentric with it,
+  its outline runs round it unbroken, and no smaller corner, grey blur or shadow shows under it; the other three keep
+  Arc's 12 pt. With it hidden the page card's shadow follows the card's rounder corner too. The
+  `floating-sidebar-window-corners` scenario stands macOS 27's corners in (`cra://debug?windowCorners=`); the real
+  screen corner needs the reporter (cryptoAlgorithm).
 - **#533 (macOS 27 only):** Cra alone on a second display playing a YouTube video with sound; click
   another app on the first display: the video keeps playing in its tab. Cover Cra's window with
   another app, or minimise it: the video goes to Picture in Picture. macOS 26 never called the window
@@ -107,9 +123,14 @@ built release app with a test profile. Note anything that fails in the release's
   with no strip of page colour above it. macOS 26 places the panels right without the fix, so
   FloatingSidebarTests (AppKit's own constraint) and `floating-sidebar-shadow` stand in; ask the reporter.
 - **#1672 (macOS 27 only):** two Cra windows with a see-through theme over a busy wallpaper, one key: under each the
-  shadow is a soft dark fade, as under the other apps' windows, never a light box with hard edges. On 27 the window keeps
-  the system's shadow (WindowShadow.drawsShadow); the `window-shadow-macos27` scenario checks which shadow it picks with
-  the macOS 27 way forced, this is how it looks. Ask the reporter.
+  shadow is a soft dark fade, as under the other apps' windows, never a light box with hard edges. On 27.0 to 27.2 the
+  window keeps the system's shadow (WindowShadow.drawsShadow); the `window-shadow-macos27` scenario checks which shadow it
+  picks with the macOS 27 way forced, this is how it looks. Ask the reporter.
+- **#2266 (macOS 27.3 and later):** the same two windows: from 27.3 Cra draws the shadow itself again, so it must still
+  be the soft dark fade, also under a maximized window (no see-through band under its bottom edge, #1688), and an idle,
+  visible see-through window must leave the GPU near where it is with the window hidden (Activity Monitor ▸ Window ▸ GPU
+  History, or `ioreg -r -d 1 -c IOAccelerator`'s "Device Utilization %"). `window-shadow-macos27-3` checks which shadow it
+  picks; no Mac here runs 27.3, so ask zhanglolo or aerialascent.
 - **#1693 (macOS 26 and 27):** a Cra window with a see-through theme and another app's window, then Mission Control: hovered,
   the blue outline hugs the Cra window as it does the other one, and no separate shadow thumbnail shows. Then drag the
   window (the shadow moves with it, no trail), swipe to another desktop and back (the shadow goes and comes with the
@@ -165,6 +186,9 @@ built release app with a test profile. Note anything that fails in the release's
   space's darkest tone. Recent open tabs show "Switch to Tab" before typing. Arrow through results
   and check every row's inks follow the selection; long titles truncate before the trailing action.
 
+- **#2320, resting drag:** with a real pointer, hold a tab still on the middle of a closed folder, then a file from the
+  Finder on a tab: each row lights up, blinks twice and opens after the Mac's own spring-loading wait. A scenario can't
+  rest a real pointer.
 - **#419/#422, insertion line:** drag a tab between two Today rows, then a page's link, with a real
   pointer, on a dark space and a light one: a hollow ring 2 pt before the favicons, then a line to 3 pt
   inside the row, near-white on dark. Put it next to Arc's on the same spaces; Arc's ink was measured
@@ -263,8 +287,9 @@ built release app with a test profile. Note anything that fails in the release's
   scenario never sees a real button or that key, so only this check proves the monitor does.
   With Options+'s own Back and Forward assignments (the gesture, an MX Ergo's default) the same
   holds: Console logs `Cra: mouse swipe back:`. In Split View the pane under the pointer goes back,
-  not the focused one, and a tab a link opened closes back to its opener. A test can't make a swipe
-  event, so only this check proves the swipe monitor.
+  not the focused one, and a tab a link opened stays open when it has nothing behind it, as in Arc (only
+  the toolbar's Back, ⌘[ and a two-finger swipe close it). The scenario `mouse-back-link-tab` sends both
+  the button and the swipe event; this check is that a real mouse and Options+ send those.
 - **#714:** ⌥← / ⌥→ typed on the keyboard reach the page: on a YouTube video with chapters they skip to the
   previous and next chapter, and the tab stays (Console: `Cra: mouse key back: left for the page, typed on the
   keyboard`). Then the #233 check above with Logi Options+'s ⌥← / ⌥→ keystrokes: they must still go back and
@@ -290,6 +315,8 @@ built release app with a test profile. Note anything that fails in the release's
   `little-window-swipe-back` scenario asks the swipe's questions (`cra://debug?littleSwipeBack=`).
   The same swipe over the window's address bar does the same, and a swipe to the left there goes
   forward (`little-window-bar-swipe` feeds the bar trackpad events, `cra://debug?littleBarSwipe=`).
+- **Library ▸ Spaces reorder:** drag a card diagonally by its handle, cross another card and return.
+  Check the gap follows the pointer, Escape restores the order and the card never flashes on pickup or drop.
 - **#12:** a two-finger swipe in the hidden sidebar (⌘S) switches spaces, and the next space
   draws mid-swipe. There is one link bubble only, and the dashed ring shows only on a
   cross-space keyboard switch.
@@ -303,8 +330,9 @@ built release app with a test profile. Note anything that fails in the release's
   windows.
 - **#194:** in Google Docs, ⇧⌘C copies the URL instead of opening Word count; DevTools still
   gets ⇧⌘C.
-- **#192:** in a page's rich text field, ⇧⌘V pastes plain text and Edit ▸ Paste and Match Style
-  is enabled.
+- **#192:** in a page's rich text field, ⇧⌘V pastes plain text. (That Edit ▸ Paste and Match Style is enabled
+  there, also after an installed site's window has opened (#2333): `paste-match-style-delegate`, and
+  `paste-match-style-web-app` from the real menu.)
 - **#33:** hover the player stack: check the volume slider, the Picture in Picture button, and
   the light card in a light space.
 - **#382:** rest the pointer where ⌘T's third row will appear and press ⌘T without touching the
@@ -315,14 +343,43 @@ built release app with a test profile. Note anything that fails in the release's
 - **#1217:** in Google Sheets (signed in), put `60%` in A1 and `0.04` in A2, copy A1, select A2 and press ⌥⌘V: A2
   shows `4%` (Paste format only), as in Chrome. In a plain field on another site ⌥⌘V still pastes, and with nothing
   focused it opens the copied link (#610). The `paste-and-go` scenario checks a field that keeps the key; this is Sheets.
+- **Sidebar in Chrome's bookmarks (@rei_notion, 18 Dec 2026):** open chrome://bookmarks, choose ⋮ ▸ Export bookmarks and
+  Save: the file lists the bookmarks bar with a folder per space (its emoji and name), its Favorites folder, then its pinned
+  folders and tabs in sidebar order; Today tabs are not in it. The sidebar-bookmarks scenario opens the save sheet but can't
+  press Save (macOS hosts the panel outside the app).
 
 ### Peek, Little Window, Picture in Picture, split view, Capture
 
+- **Prime Video ads on Safari's engine:** with Block ads on Strict, play a free, ad-supported episode: each break is
+  jumped over and playback goes on. `filter-hls-skip` covers a stand-in stream; Amazon's stream changes.
+- **Subtitles in Picture in Picture (Discussion #2485):** on YouTube and on Prime Video with Safari's Engine off, turn
+  subtitles on and start Picture in Picture: the line shows at the bottom of the window and keeps up with another tab in
+  front. `pip-subtitles` covers a text track and a player laying out its text as YouTube does; the real players change.
+- **#2680:** turn on Settings ▸ Tabs & Links ▸ Behavior ▸ "Tuck Picture in Picture away at the screen's edge" and drag a
+  playing video's window past the right edge with the mouse, held by its middle and by its right end: a strip with a chevron
+  stays, and the sound goes on. Click the strip, then tuck it away again and drag the strip in: both times it is back where
+  it was. Then the left edge, with the Dock on that side too.
+- **#2400:** with Cra in full screen, a video in Picture in Picture on a desktop and another app in front, pinch and swipe
+  over the window before any click: a pinch does nothing, and the app keeps the keyboard (type while you swipe). Click the
+  window once, then pinch, slowly and fast: it resizes each time and the desktop stays. A second later Space and the arrow
+  keys still control the video. Click in the other app and type: the text goes there, and a pinch does nothing again.
+  Click the window, pinch and at once swipe to Cra's Space: you stay there. Close the video's tab while it is in Picture
+  in Picture: no `CraPinchHelper` is left in Activity Monitor. (`PictureInPicturePinchHelperTests` checks which touches
+  count and whose turn it is; only a trackpad sends the pinch.)
 - **#741:** with a video in Picture in Picture and another app in front, pinch over the window: nothing happens, as in
   Arc (macOS gives a pinch only to the app in front). Click the window once: Cra comes forward (its menu bar), no
   browser window shows even for a moment, and a pinch now resizes it, again and again. The other app's windows stay
   in front of Cra's browser window. Do it once from another app's full-screen Space too (#206): you stay on that Space.
   (`pip-pinch-background` checks the click's decision in a test copy, which never comes forward.)
+- **#2394:** with Cra in full screen and a YouTube video playing, swipe on the trackpad to a desktop, resize the Picture
+  in Picture window by a corner, and swipe back without a click: the video comes home. Once more with a slow swipe back.
+  One left alone comes home too, and one opened with the page's own button stays (#2017). (`WindowCoverageTests` checks
+  the decision; ⌃→ from a scenario brought Cra forward another way and the video home without the fix.)
+- **#2326:** with Dark websites on, Gmail in a light theme and in a picture theme is drawn dark, and YouTube's own
+  dark theme keeps its look with no flash as it loads (the fixture stands in for Gmail, which needs an account). In the
+  picture theme, scroll a newsletter with dark and white parts and resize the window: Gmail stays dark throughout.
+- **Dark websites, real sites:** with Dark websites on, open linkedin.com and reddit.com signed out and signed in: both
+  are drawn dark and nothing flashes, Google's sign-in box included (scenario `dark-websites-light-dark` stands in).
 - **#1061:** play a YouTube video aloud, then switch away and back quickly a dozen times (about 1.5 s on the other tab,
   sometimes right after switching to another video). Every return puts the video back in the page, never "Playing in
   picture-in-picture" over a black player; if one ever sticks, `document.exitPictureInPicture()` in DevTools settles at
@@ -334,6 +391,12 @@ built release app with a test profile. Note anything that fails in the release's
   a normal tab, a pinned tab, a target=_blank link and a WebKit tab (a DRM site, whose page gets no posted click). With the switch off, ⌥⌘-click opens Split View (#298);
   with ⇧ or ⌃ down as well, it is another click. (`option-command-click-little-window` posts the click through
   the app's event queue; a click from the hardware, with the keys held on the keyboard, is this line.)
+- **Little Window opening:** with the pointer on a link in another app (Mail, Notes), click it and record the screen at
+  60 fps, once with Cra hidden and once with that app's window over Cra's browser window. The strip, "Open in" and a
+  blank page area grow together out of the pointer, in front of the other app's window from the first frame: five to
+  seven sizes on the way, none held longer than 50 ms, the full size within 150 ms of the first. The page loads at
+  full size and takes the keyboard. With Reduce Motion on, the window opens at full size. ⌥⌘N always shows its card
+  at its final size with the command bar in it.
 - **#435:** with Settings ▸ Links ▸ "Hide the Little Window toolbar until you need it" on, open a Little Window
   over another app and rest the pointer at its top edge: the bar and the traffic lights slide in over the page,
   which doesn't move; move down past the bar and they go. Open "Open in"'s list and the command bar from the bar:
@@ -361,6 +424,10 @@ built release app with a test profile. Note anything that fails in the release's
   address and "Open in": each works on the first click. Capture and scroll: the page moves and
   the grey picture and the lens follow. With another app full screen, ⌥⌘N opens a Little
   Window over it, and doesn't when Settings ▸ Links ▸ "Open Little Window when I press ⌥⌘N in any app" is off.
+- **#2128:** add Russian or Ukrainian under System Settings ▸ Keyboard ▸ Input Sources, switch to it in another app
+  (TextEdit) and press ⌥⌘N there, several times, switching layouts in between: a Little Window opens every time, from
+  the key that types N on the Latin layout. (`global-shortcut-any-layout` checks the key Cra registers on each layout;
+  this is a real press from another app.)
 - **#585:** signed in to Netflix (it plays in WebKit, docs/protected-media.md), play a film and choose
   View ▸ Picture in Picture: the film opens in the system's Picture in Picture window, and choosing it
   again puts it back. Switch tabs while it plays: it opens by itself, and comes home when you go back; press the
@@ -369,8 +436,8 @@ built release app with a test profile. Note anything that fails in the release's
   player makes its video with `disablePictureInPicture`; the `webkit-pip-opted-out` scenario covers such
   a video on a fixture, this checks the real player and its FairPlay video.
 - **#357:** play an embedded YouTube video aloud on a blog (the player in an iframe), switch tabs:
-  it goes into Picture in Picture. A background test copy can't hand the iframe its key press,
-  before or after #357; the pip-leave-tab scenario covers a player in the page itself.
+  it goes into Picture in Picture. The `pip-opted-out-frame` scenario covers a player in another site's
+  frame on a fixture, pip-leave-tab one in the page itself; this checks YouTube's real embed.
 - **#357:** on crabrowser.app/folder with a 4-tab folder, Open All opens one tab and the toolbar's
   crossed-out windows button (or "Pop-ups Blocked" under the sidebar's address) shows; its menu
   opens the rest, and Always Allow Pop-ups from crabrowser.app lets the next Open All open all.
@@ -426,7 +493,8 @@ built release app with a test profile. Note anything that fails in the release's
 - **Widevine that fails** (docs/protected-media.md; it takes an account, which widevine-fails.scenario's Clear Key
   fixture can't stand in for): signed in in Chromium to a DRM service that isn't listed (Viaplay, Zattoo or RTL+),
   play a film. Within seconds the tab opens again in WebKit, signed in (cra.log: "Widevine failed on <site>: moves the
-  site to Safari's engine", then "copies N cookies"), "<site> plays with Safari's engine" shows, and the film plays.
+  site to Safari's engine", then "copies N cookies"), "<site> plays with Safari's engine" hangs under the compass in
+  the address field and folds into it, and the film plays.
   The Site Control Center's switch off takes it back to Chromium, and playing there again leaves it there. Shaka
   Player's Widevine demo (shaka-player-demo.appspot.com), which plays in Chromium, doesn't move.
 - **#172:** with a space on its own profile, a Little Window from that space and a Peek from its
@@ -447,6 +515,9 @@ built release app with a test profile. Note anything that fails in the release's
   sidebar player shows the call's card (the tab's icon, a microphone and a camera). Its microphone
   mutes Meet and shows `mic.slash`; Meet's own mute button changes the card too; its camera turns
   Meet's camera off (`video.slash.fill`). Leaving the call removes the card.
+- **#2586:** in a real Meet call, share the entire screen with its sound (macOS 14.2 or later): macOS asks
+  once to let Cra record this Mac's audio. After Allow the others hear what the Mac plays, you still hear the
+  call, and the microphone keeps working. (CraCore checks the text macOS needs to ask; the answer is a person's.)
 - **#134:** with another app in front, the PiP edges show resize cursors, and a click on play
   doesn't move the window.
 - **#516:** on a trackpad, swipe the PiP with two fingers hard into each edge of the screen, into
@@ -482,11 +553,18 @@ built release app with a test profile. Note anything that fails in the release's
   Full-page capture shows "Capture in Progress" first. Share keeps the control center open. On
   an https page with a certificate error the lock reads "Not Secure" and opens the certificate
   sheet.
+- **crash-certificate-sheet-unreadable:** on an https site whose chain has an Ed25519 or ML-DSA certificate (macOS's
+  sheet can't list those), the Site Control Center offers no lock button and Cra keeps running; on an ordinary
+  https site the lock still opens the sheet. `scripts/test-certificate-window.sh` drives Apple's sheet itself; only a
+  real site shows the wiring, since a test copy can't load a page with an untrusted test chain.
 - **#723:** open the Site Control Center in dark and in light appearance. Its arrow has the panel's
   colour, with no seam where they meet, and the popover's rounded corners show no square fill behind them.
 
 ### Extensions and developer mode
 
+- **#2499:** with Dashlane installed and the Mac busy (a large build running), quit and reopen Cra, then click
+  Dashlane's icon: its popup shows in about a second. `ps -Ao pri,command | grep -- --extension-process` shows its
+  processes near 47, not 4.
 - **#203:** import a store extension from Arc, open a page, then reload the extension in
   `chrome://extensions`: it stays on and shows as from the Web Store. "Add to Chrome" puts
   nothing in `~/Downloads` and shows no save panel.
@@ -520,6 +598,11 @@ built release app with a test profile. Note anything that fails in the release's
   comes back as it was when the first tab returns. A second tab opens its own panel. MetaMask's
   panel stays on every tab. extension-side-panel-tab-switch covers this with a stand-in
   extension; only the real one shows what Claude in Chrome sets up.
+- **#2350:** in a foreground window, open an extension side panel whose page calls `textarea.focus()`
+  on load using its keyboard shortcut: the caret blinks inside the field (`document.hasFocus()` is
+  true), typing lands in it without clicking, pressing the shortcut again closes the panel, and
+  focus returns to the web page. `extension-side-panel-focus` pins responder handoff and typing in
+  the background copy, where `NSApp.isActive` is false and `document.hasFocus()` stays false.
 
 ### Profiles, privacy, media and the engine
 
@@ -539,6 +622,9 @@ built release app with a test profile. Note anything that fails in the release's
   `filter-node-text-trusted-types` pin the wiring; only real YouTube shows whether uBlock Origin's current rules still
   win. If next videos stall again, check that uBO's script ran: `ytcfg.data_.INNERTUBE_CONTEXT.client.userAgent` gains
   a "; channel" marker once a stall is detected, and YouTube's `if (window.ytcsi)…js_ld` script starts with uBO's code.
+- **#2667:** signed in to YouTube on an account it checks for ad blockers (it picks them; most never see the check), a video
+  plays on Standard and on Strict instead of "Ad blockers violate YouTube's Terms of Service".
+  `ad-blocker-check-scriptlets` pins what uBlock Origin's rules do about it on a fixture.
 - **#1595:** signed in to Google, open a site with "Sign in with Google" (FedCM, the box at the page's top right).
   "Continue as <name>" is blue with white text while Cra is in front, and turns grey only with another app in front.
   `host-paints-active` pins the hidden window painting as active; only Google's real IdP shows the brand colours.
@@ -634,6 +720,15 @@ built release app with a test profile. Note anything that fails in the release's
   minutes. No grey pane flashes and Stage Manager shows no window coming and going. After a
   minute pass, the GPU helper's footprint (`footprint -p <pid>`) still drops as the hidden tabs
   let go of their tiles (#195: 20 tabs, 386 → about 235 MB).
+- **#2596, Mission Control with Stage Manager (macOS 27, and once with two displays):** Stage Manager on, another
+  app's window in front and Cra's in the strip. Open Mission Control and pick Cra's window, ten times, and a Little
+  Window the same way: it comes in front every time, not only Cra's name in the menu bar. `link-that-never-comes`
+  pins the rule with Mission Control open; only a real pick shows macOS's own order. Then click Cra in the strip, ten
+  times: it comes out once, and doesn't fly back in first. Else see "coming forward" in cra.log.
+- **#2673, the shadow and the Dock (macOS 27.3 or later):** a Cra window with a see-through theme, minimized with ⌘M and
+  brought back with a click in the Dock, five times. The shadow grows out of the Dock with the window and never stands
+  there first, and nothing flickers a second later: the light line at the window's edge stays as bright as it was
+  (`window-rim-macos27`). macOS 26 never showed it; `window-shadow-dock` pins the rest.
 - **#308:** in full screen, drag the toolbar, the sidebar's top strip and the page's margin by
   hand. The window stays put. With the sidebar hidden, the pointer at the top of the screen
   reveals the title bar with the traffic lights in it. The `fullscreen-window-chrome` scenario
@@ -646,6 +741,22 @@ built release app with a test profile. Note anything that fails in the release's
   (phantom.kildahl.dk) shows check-ins from the new version under Version, and from Intel too under
   Chip once Intel Macs have updated. None means released copies aren't checking in (docs/sharing.md,
   "Install count"); the `install-checkin` scenario only proves a test copy does.
+
+- **#2071, an installed site's notifications:** on a signed release build, install a site that notifies (File ▸ Install
+  Page as App… on app.fastmail.com, or Slack), open it from Applications ▸ Cra Apps and allow notifications in its
+  window: macOS asks once whether the site's app (under its own name and icon, not Cra's) may send notifications. Allow
+  it, then get a notification from the site, with the app open and quit: Notification Center shows the site's icon and
+  name, as Chrome's and Safari's web apps do, and clicking it opens the site. A site allowed before the update gets
+  Chrome's prompt to turn its notifications on in macOS when its window comes forward. The `web-app-notification-icon`
+  scenario checks that Chrome hands the notification to the site's launcher; only a real Mac shows the banner.
+- **#2334, installed sites' apps on their own:** on a release build with a site installed as an app (Fastmail), open it,
+  then quit Cra with ⌘Q and once more with the Dock icon's Quit: the app's window stays and keeps working, Cra's icon
+  leaves the Dock and its browser windows go (⌘Q asks "Quit Cra?" first, as ever). Close the app's window: Cra is no
+  longer running (Activity Monitor). With
+  Cra quit, open the app from Applications ▸ Cra Apps: only the app's icon shows in the Dock, never Cra's (not even for
+  a moment), and opening Cra from Applications brings its icon and windows back. Log out with the app open: Cra and the
+  app both quit, no question in the way. The `web-app-outlives-quit` and `web-app-launch-no-dock-icon` scenarios start
+  Cra as a launcher would and quit it from its menu; only a real Mac shows the Dock and LaunchServices' launch.
 
 ### Notify Me
 
@@ -678,6 +789,10 @@ built release app with a test profile. Note anything that fails in the release's
   shows "Synced" on both and never asks which sidebar to keep after the first answer. Needs
   real iCloud: the harness only stands in for a file that is still downloading.
 - **PR #289:** the same with a folder in Dropbox, OneDrive or a similar service instead of iCloud.
+- **#2166:** with a signed build on two Macs and Settings ▸ Sync ▸ Sync through CloudKit on, a tab archived on one Mac
+  is in Library ▸ Archive on the other within a round or two; restoring it there takes it out of the first Mac's Archive
+  and puts it back in both sidebars. A Mac on the Documents container (CloudKit off) and the iPhone don't change. Needs
+  real CloudKit: the harness (`theArchiveReachesTheOtherMacThroughCloudKit`) only stands in for the zone.
 - **#1368:** with the signed release installed over one that showed a "Cra" folder in iCloud Drive, and Sync with iCloud
   on: Finder's iCloud Drive no longer lists "Cra" (after Cra has launched once), System Settings ▸ Apple Account ▸
   iCloud ▸ Manage lists Cra, and a tab opened on this Mac still shows on a Mac running the previous release and in the
@@ -722,6 +837,17 @@ built release app with a test profile. Note anything that fails in the release's
 - **#1241, a page's location:** on a TestFlight build on a real iPhone, open a store finder or weather site that asks
   for the location: iOS asks for Cra, then the page gets the position. `LocationTests` checks it on the simulator's
   simulated location.
+- **#2245, a Wallet pass from a page:** on a TestFlight build on a real iPhone, tap an airline's or a ticket site's
+  "Add to Apple Wallet": the Add Pass sheet comes up on its own, as in Safari, and Add puts the pass in Wallet. The same
+  link in a tab in the background, or finishing while Cra is in the background, only announces it; a tap on that toast
+  brings up the sheet. Only Apple's certificate
+  chain signs a pass Wallet takes, so the UI test's pass (`testAWalletPassIsKnownByItsTypeAndAnUnsignedOneIsStillKept`)
+  is unsigned and only checks the naming and the toast; `MobileDownloads.arrival` holds the decision.
+- **#2282, a bundle of Wallet passes from a page:** on a TestFlight build on a real iPhone, check in for a booking with
+  two passengers or two legs and tap "Add all to Apple Wallet" (a `.pkpasses` bundle): one Add Passes sheet comes up
+  with every pass, as in Safari, and Add puts them all in Wallet. A tap on the bundle in Settings ▸ Downloads brings up
+  the same sheet. The UI test's passes (`testABundleOfWalletPassesFromThePageGoesToOneAddPassesSheet`) are unsigned,
+  so `-CraFakeWallet` stands an alert in for Wallet's sheet there; `WalletPassBundle` and `MobileDownloads.arrival` hold the decision.
 - **#939, pinch on a page that forbids zooming:** on a TestFlight build on an iPhone with iOS 17 or 18, open a page
   whose viewport says `maximum-scale=1, user-scalable=no` (ads.vk.com was the report's) and pinch out, then turn to
   landscape and pinch in: the page zooms both ways, as in Safari. iOS 27's WebKit zooms such pages anyway, so
@@ -839,6 +965,11 @@ built release app with a test profile. Note anything that fails in the release's
   `AddedListRulesTests` compile a list of EasyList's shape on the Mac, and
   `testAnAddedListsPathRuleStopsAScriptFromAnUnlistedDomain` pins a served list in the simulator.
 
+- **#2641, a paywall list:** on a real iPhone, add the Bypass Paywalls Clean filter under Default Site
+  Settings ▸ Block Lists. Its row counts most of its rules as rules in use, and a site it names shows the
+  article after a reload. Needs the real list and sites: `ListPageRulesTests` and the UI test
+  `testAnAddedListsScriptletsAndTextRulesRunOnThePage` pin the rules on made-up ones.
+
 - **PR #827, the filter helper's new permissions on an existing profile:** update a Mac from the previous
   release, with EasyList (or any list with network rules) on in Settings ▸ Privacy ▸ Block lists. After
   the update, chrome://extensions in that profile shows no disabled helper and no permission prompt,
@@ -878,6 +1009,11 @@ built release app with a test profile. Note anything that fails in the release's
   page appears without a white frame. `testAPageOpenedFromTheSheetIsCoveredUntilItHasDrawn` checks the page and the
   band are out of sight under the cover; the timing needs a human eye.
 
+- **#2064, Browse for Me follow-up context:** on a real iPhone with Apple Intelligence enabled, Browse for Me
+  "when is thanksgiving" and tap an elliptical follow-up chip (such as "what about Canada"). The on-device rewrite
+  and answer should cover Canadian Thanksgiving rather than generic results for the bare follow-up. Simulator runs
+  use `-CraFakeModel YES`, so the real `LanguageModelSession` rewrite and synthesis need a physical device.
+
 ## Not pinned yet
 
 Each of these needs a change to production code before a test can pin it: a move into
@@ -894,7 +1030,6 @@ issue when a change touches that code anyway.
 | #47 | Move `SpaceListView.revealActiveRow` (scroll the least that shows the row) |
 | #139 | Move `navigatedAway` (pinned, URL differs from the saved one) out of `SpaceListView` |
 | #3 #21 #86 #195 | Default bindings (⇧⌘J, ⌃⌘1–9, ⇧⌘T, ⌥⌘N) live in `App/KeyBindings.swift`, a known exception |
-| #192 | A `validate=pasteAsPlainText` hook logging whether the item is enabled while a page has focus |
 | #21 | An `undoKey` hook logging whether ⌘Z undoes typing or reopens a tab |
 | #49 | `SuggestionEngine` (at most five rows, never the current tab), a known exception |
 | #171 | `themeShown` also logs the window's appearance and effective appearance (menus and sheets follow it) |

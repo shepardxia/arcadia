@@ -10,11 +10,17 @@ struct ProfilesPane: View {
     let nav: SettingsNavigation
     let actions: SettingsActions
     @Environment(SidebarStore.self) private var store
+    /// The profile on the right; nil is Default.
+    @State private var selected: UUID?
+    /// Bumped when the spell check switch writes Chromium's pref, so the row reads it again (#715).
+    @State private var spellCheckChanges = 0
+    /// Bumped when the search engine menu writes Chromium's pref, so the lines under it are read again (#2481).
+    @State private var enginePicks = 0
 
     var body: some View {
         let current = store.profile(nav.profileSelection)?.id
         VStack(alignment: .leading, spacing: 20) {
-            Text("Profiles help keep your data separate across Spaces — like history, logins, cookies, and extensions. You can use any Profile across one or more Spaces.")
+            Text(L10n.tr("Profiles help keep your data separate across Spaces — like history, logins, cookies, and extensions. You can use any Profile across one or more Spaces."))
                 .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .top, spacing: 10) {
                 list(current: current)
@@ -35,7 +41,7 @@ struct ProfilesPane: View {
     private func list(current: UUID?) -> some View {
         let name = store.profileName(current)
         return VStack(spacing: 0) {
-            Text("Your Profiles").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            Text(L10n.tr("Your Profiles")).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                 .accessibilityAddTraits(.isHeader)
                 .padding(.leading, 16)
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
@@ -49,15 +55,15 @@ struct ProfilesPane: View {
             }
             Rectangle().fill(Color.settingsHairline).frame(height: 1)
             HStack(spacing: 0) {
-                barButton("plus", help: "Create Profile…") { actions.newProfile() }
+                barButton("plus", help: L10n.tr("Create Profile…")) { actions.newProfile() }
                 barDivider
-                barButton("minus", help: current == nil ? "The default Profile cannot be deleted." : "Delete “\(name)”…") {
+                barButton("minus", help: current == nil ? L10n.tr("The default Profile cannot be deleted.") : L10n.tr("Delete “\(name)”…")) {
                     if let p = store.profile(current) { delete(p) }
                 }
                 .disabled(current == nil || !store.spaces(usingProfile: current).isEmpty)
                 barDivider
                 // Arc renames every profile, its default one too (#666).
-                barButton("rectangle.and.pencil.and.ellipsis", help: "Rename “\(name)”…") { rename(current) }
+                barButton("rectangle.and.pencil.and.ellipsis", help: L10n.tr("Rename “\(name)”…")) { rename(current) }
                 Spacer(minLength: 0)
             }
             .frame(height: 33)
@@ -74,7 +80,7 @@ struct ProfilesPane: View {
             HStack {
                 Text(name).font(.system(size: 13)).lineLimit(1)
                 Spacer(minLength: 8)
-                Text(count == 1 ? "1 Space" : "\(count) Spaces").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(L10n.plural("%lld Spaces", count)).font(.system(size: 11)).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 12)
             .frame(height: 40)
@@ -101,17 +107,39 @@ struct ProfilesPane: View {
 
     @ViewBuilder private func detail(for profileID: UUID?) -> some View {
         let path = store.profilePath(profile: profileID)
+        let ask = Binding<CleanUpTabsAsk>(
+            get: { store.settings.askToCleanUpTabs(profileID: profileID) },
+            set: { store.settings.setAskToCleanUpTabs($0, profileID: profileID) })
         VStack(alignment: .leading, spacing: 0) {
             ProfileSearchCard(profile: profileID, actions: actions)
             SettingsCard {
                 ProfileArchiveRow(profileID: profileID, openURL: actions.openURL)
+                if OldTabsCard.applies(to: store.settings.autoArchive(profileID: profileID)) {
+                    SettingsCardDivider()
+                    SettingsCardRow {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.tr("Ask to clean up tabs")).font(.system(size: Design.TypeSize.body))
+                            Text(L10n.tr("A card in the sidebar, when 10 tabs of a Space are a day old"))
+                                .font(.system(size: Design.TypeSize.caption)).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } trailing: {
+                        Picker(L10n.tr("Ask to clean up tabs"), selection: ask) {
+                            Text(CleanUpTabsAsk.onceADay.label).tag(CleanUpTabsAsk.onceADay)
+                            Text(CleanUpTabsAsk.onceAWeek.label).tag(CleanUpTabsAsk.onceAWeek)
+                            Divider()
+                            Text(CleanUpTabsAsk.never.label).tag(CleanUpTabsAsk.never)
+                        }
+                        .labelsHidden().fixedSize()
+                    }
+                }
                 SettingsCardDivider()
                 // Arc's "New documents": the app the command bar's "New …" command opens (#375).
-                SettingsCardRow { Text("New documents").font(.system(size: 13)).fixedSize() } trailing: {
+                SettingsCardRow { Text(L10n.tr("New documents")).font(.system(size: 13)).fixedSize() } trailing: {
                     documentPicker(profileID).frame(minWidth: SettingsMetrics.profilePickerColumn)
                 }
                 SettingsCardDivider()
-                SettingsCardRow { Text("Download location").font(.system(size: 13)).fixedSize() } trailing: {
+                SettingsCardRow { Text(L10n.tr("Download location")).font(.system(size: 13)).fixedSize() } trailing: {
                     downloadPicker(profileID).frame(minWidth: SettingsMetrics.profilePickerColumn)
                 }
             }
@@ -134,11 +162,11 @@ struct ProfilesPane: View {
 
     /// Arc's five rows, in its order, with the Chromium page each opens and the colour of its tile.
     static let dataPages: [(title: String, symbol: String, color: Color, url: String)] = [
-        ("Privacy and Security", "lock.fill", Color(.sRGB, red: 0.20, green: 0.45, blue: 0.95), "chrome://settings/privacy"),
-        ("Passwords", "key.fill", Color(.sRGB, red: 0.30, green: 0.72, blue: 0.35), "chrome://password-manager/passwords"),
-        ("Credit Cards", "creditcard.and.123", Color(.sRGB, red: 0.90, green: 0.75, blue: 0.20), "chrome://settings/payments"),
-        ("Notifications", "bell.fill", Color(.sRGB, red: 0.92, green: 0.55, blue: 0.25), "chrome://settings/content/notifications"),
-        ("Clear Browsing Data", "trash.fill", Color(.sRGB, red: 0.90, green: 0.28, blue: 0.30), BrowsingDataClear.pageURL),
+        (L10n.tr("Privacy and Security"), "lock.fill", Color(.sRGB, red: 0.20, green: 0.45, blue: 0.95), "chrome://settings/privacy"),
+        (L10n.tr("Passwords"), "key.fill", Color(.sRGB, red: 0.30, green: 0.72, blue: 0.35), "chrome://password-manager/passwords"),
+        (L10n.tr("Credit Cards"), "creditcard.and.123", Color(.sRGB, red: 0.90, green: 0.75, blue: 0.20), "chrome://settings/payments"),
+        (L10n.tr("Notifications"), "bell.fill", Color(.sRGB, red: 0.92, green: 0.55, blue: 0.25), "chrome://settings/content/notifications"),
+        (L10n.tr("Clear Browsing Data"), "trash.fill", Color(.sRGB, red: 0.90, green: 0.28, blue: 0.30), BrowsingDataClear.pageURL),
     ]
 
     private func dataRow(_ page: (title: String, symbol: String, color: Color, url: String), profileID: UUID?) -> some View {
@@ -175,8 +203,8 @@ struct ProfilesPane: View {
                     panel.canChooseFiles = false
                     panel.canCreateDirectories = true
                     panel.directoryURL = folder
-                    panel.prompt = "Select"
-                    panel.message = "Choose where \(name) saves downloaded files."
+                    panel.prompt = L10n.tr("Select")
+                    panel.message = L10n.tr("Choose where \(name) saves downloaded files.")
                     guard panel.runModal() == .OK, let url = panel.url else { return }
                     l.folder = url.standardizedFileURL.path == DownloadDestinations.downloadsFolder.standardizedFileURL.path ? nil : url.path
                     l.askWhereToSave = false
@@ -185,9 +213,9 @@ struct ProfilesPane: View {
                 }
                 store.settings.setDownloadLocation(l, profileID: profileID)
             })
-        return Picker("Download location", selection: choice) {
+        return Picker(L10n.tr("Download location"), selection: choice) {
             Label(FileManager.default.displayName(atPath: folder.path), systemImage: "folder").tag(DownloadChoice.folder)
-            Text("Other…").tag(DownloadChoice.other)
+            Text(L10n.tr("Other…")).tag(DownloadChoice.other)
             Divider()
             Text("Ask every time").tag(DownloadChoice.ask)
         }
@@ -201,7 +229,7 @@ struct ProfilesPane: View {
         let app = Binding<NewDocumentApp?>(
             get: { store.settings.newDocumentApp(profileID: profileID) },
             set: { store.settings.setNewDocumentApp($0, profileID: profileID) })
-        return Picker("Default Document App", selection: app) {
+        return Picker(L10n.tr("Default Document App"), selection: app) {
             Text("——").tag(NewDocumentApp?.none)
             ForEach(NewDocumentApp.allCases) { Text($0.name).tag(NewDocumentApp?.some($0)) }
         }
@@ -302,15 +330,15 @@ struct AdditionalProfileSettings: View {
         let hasSpace = !store.spaces(usingProfile: profileID).isEmpty
         return SettingsCardRow {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Website languages").font(.system(size: 13))
-                Text(summary.isEmpty ? "Chromium’s default languages" : summary)
+                Text(L10n.tr("Website languages")).font(.system(size: 13))
+                Text(summary.isEmpty ? L10n.tr("Chromium’s default languages") : summary)
                     .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                     .help(summary)
             }
         } trailing: {
-            Button("Change…") { actions.openProfilePage(BrowserLanguages.settingsPage, profileID) }
+            Button(L10n.tr("Change…")) { actions.openProfilePage(BrowserLanguages.settingsPage, profileID) }
                 .disabled(!hasSpace)
-                .help(hasSpace ? "Open Chromium’s language settings for this Profile." : "Set this Profile on a Space first.")
+                .help(hasSpace ? L10n.tr("Open Chromium’s language settings for this Profile.") : L10n.tr("Set this Profile on a Space first."))
         }
     }
 
@@ -325,14 +353,14 @@ struct AdditionalProfileSettings: View {
             set: { SpellCheckSetting.set($0, profilePath: path); spellCheckChanges += 1 })
         return SettingsCardRow {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Check spelling while typing").font(.system(size: 13))
-                Text("Underlines misspelled words in text fields, in the website languages above.")
+                Text(L10n.tr("Check spelling while typing")).font(.system(size: 13))
+                Text(L10n.tr("Underlines misspelled words in text fields, in the website languages above."))
                     .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         } trailing: {
-            Toggle("Check spelling while typing", isOn: on).settingsSwitch().labelsHidden()
+            Toggle(L10n.tr("Check spelling while typing"), isOn: on).settingsSwitch().labelsHidden()
                 .disabled(!hasSpace)
-                .help(hasSpace ? "" : "Set this Profile on a Space first.")
+                .help(hasSpace ? "" : L10n.tr("Set this Profile on a Space first."))
         }
     }
 

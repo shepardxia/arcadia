@@ -445,6 +445,56 @@ enum ExtensionStoreMigrationTests {
         }
     }
 
+    // promise: #2521
+    /// uBlock Origin comes from its own releases, which the Web Store can't install: Settings shares it, and each other
+    /// profile and container gets its signed package.
+    static func uBlockOriginIsShared() throws {
+        let work = "Profile W", box = TabContainer.starters()[1].directoryName
+        let path = { (folder: String) in AppPaths.chromiumCache.appendingPathComponent(folder, isDirectory: true).path }
+        let id = UBlockOrigin.extensionID
+        let package = "/tmp/uBlock0.chromium.crx"
+        setenv("CRA_UBLOCK_PACKAGE", package, 1)
+        defer { unsetenv("CRA_UBLOCK_PACKAGE") }
+        try run("ublock-origin-shared") { install in
+            try FileManager.default.removeItem(at: install.copy)
+            let folder = install.profile.appendingPathComponent("Extensions/\(id)/9.9_0", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: fixture.deletingLastPathComponent().appendingPathComponent("UBlockOriginExtension"), to: folder)
+            // Installed from its package: Chrome's own install, not from the Web Store. Off in Default to start with.
+            func settings(off: Bool) -> [String: Any] {
+                [id: ["location": 1, "from_webstore": false, "path": "\(id)/9.9_0", "disable_reasons": off ? [1] : []] as [String: Any]]
+            }
+            try install.liveSettings(settings(off: true))
+            try install.liveSettings([:], profile: work)
+            CraEngineRuntime.managed = [:]
+            CraEngineRuntime.installs = []
+            CraEngineRuntime.packages = []
+            CraEngineRuntime.switched = []
+            ExtensionStore.profileFoldersSource = { ["Default", work] }
+            let store = ExtensionStore()
+            store.reload()
+            guard let e = store.entries.first(where: { $0.extensionID == id }) else { return check(false, "uBlock Origin is listed") }
+            check(!e.fromWebStore && e.source == .uBlockOriginReleases, "Settings can share it")
+            store.share(e, from: "Default", with: [work])
+            RunLoop.main.run(until: Date() + 0.3)
+            check(CraEngineRuntime.installs.isEmpty, "the Web Store isn't asked for what it doesn't have")
+            check(CraEngineRuntime.packages.map(\.profile) == [path(work)] && CraEngineRuntime.packages.first?.file == package
+                  && CraEngineRuntime.packages.first?.id == id, "Work gets its package")
+            check(CraEngineRuntime.managed == ["Default": [id], work: [id]], "Chrome keeps it in both profiles")
+            check(!ExtensionStore.loadShared().isOn(id) && !CraEngineRuntime.switched.contains { $0.on },
+                  "off where it was set up: sharing doesn't turn it on")
+
+            // A container has it as well.
+            try FileManager.default.createDirectory(atPath: path(box), withIntermediateDirectories: true)
+            try install.liveSettings([:], profile: box)
+            ExtensionStore.profileFoldersSource = { ["Default", work, box] }
+            CraEngineRuntime.packages = []
+            store.reload()
+            RunLoop.main.run(until: Date() + 0.3)
+            check(CraEngineRuntime.packages.contains { $0.profile == path(box) && $0.id == id }, "the container's folder gets it too")
+        }
+    }
+
     /// A tab container's folder (one for every space) has the profiles' Web Store extensions, switched as there and using
     /// a profile's data, and loses one no profile has any more that Cra put there (Macstein23, Discord 15 Dec 2026:
     /// 1Password in a container).
@@ -556,9 +606,27 @@ enum ExtensionStoreMigrationTests {
         }
     }
 
+    // promise: #2260
+    /// The top bar measures every pinned extension's badge on each pass (#2260): the badge's font is built once a size,
+    /// and the same font comes back after that.
+    static func badgeFontIsBuiltOncePerSize() {
+        let before = ExtensionStore.debugBadgeFontBuilds
+        let first = ExtensionStore.badgeFont(size: 9.5)
+        check(ExtensionStore.debugBadgeFontBuilds == before + 1, "a new size builds its badge font")
+        for _ in 0..<20 {
+            check(ExtensionStore.badgeFont(size: 9.5) === first, "the same size gives back the font it built")
+        }
+        check(ExtensionStore.debugBadgeFontBuilds == before + 1, "twenty more passes build no font")
+        let other = ExtensionStore.badgeFont(size: 11)
+        check(other.pointSize == 11 && first.pointSize == 9.5, "each size keeps its own font")
+        check(ExtensionStore.debugBadgeFontBuilds == before + 2, "another size builds its own once")
+    }
+
     static func main() throws {
+        badgeFontIsBuiltOncePerSize()
         try logoDecodesWhenFirstRead()
         try sharedExtensions()
+        try uBlockOriginIsShared()
         try containerExtensions()
         try removedCopiesStayRemoved()
         try removedCopyWithEmptyEntry()

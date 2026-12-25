@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Colors derived from a space theme, the way Arc derives a
 /// semanticColorPalette from the window theme.
-struct SpacePalette {
+struct SpacePalette: Equatable {
     let isDark: Bool
     let backdrop: SpaceThemeBackdrop
     var windowMaterial: NSVisualEffectView.Material? {
@@ -18,7 +18,8 @@ struct SpacePalette {
     let gradientColors: [Color]
     var textPrimary: Color
     var semanticTitle: Color
-    let favoritesCard: (badge: Color, glow: Color)
+    struct FavoritesCard: Equatable { let badge: Color; let glow: Color }
+    let favoritesCard: FavoritesCard
     var textSecondary: Color
     let textTertiary: Color
     let hoverFill: Color
@@ -61,9 +62,29 @@ struct SpacePalette {
     /// on a dark grey on macOS Dark (SidebarBackdrop.solidInactiveDark, #876).
     var oneColour = false
     var macOSDark = false
+    /// The docked sidebar's own answer to `darkGradient` and `oneColour`: a theme made in the editor has Arc's light
+    /// style, which keeps the lighter grey there but not in the floating sidebar (#2363).
+    var dockedDarkGradient = false
+    var dockedOneColour = false
     /// The sidebar's colour at the bottom of the tab list, opaque, as it shows over its material: what a
     /// now-playing card in the theme's colour is laid over (NowPlayingTint.theme, Ideas #366).
     var playerGround: Color = .clear
+    /// The grey a see-through theme's colours are judged over: about what its material shows over a typical desktop,
+    /// which Cra cannot know.
+    var groundGrey = 0.0
+    /// The sidebar's colour at both ends of `stretch` of the gradient, opaque, in Display P3 numbers: what a group's
+    /// card is laid over, which its name reads against (GroupColor.title, #1268).
+    func grounds(along stretch: ClosedRange<Double>) -> [RGB] {
+        func rgba(_ color: Color, _ alpha: Double) -> SpaceGradient.RGBA {
+            let c = NSColor(color).usingColorSpace(.extendedSRGB) ?? .gray
+            return SpaceGradient.RGBA(r: c.redComponent, g: c.greenComponent, b: c.blueComponent, a: alpha)
+        }
+        let last = Double(max(1, gradientColors.count - 1))
+        let stops = gradientColors.enumerated().map { i, color in
+            rgba(color, gradientAlpha + (gradientAlphaBottom - gradientAlpha) * Double(i) / last)
+        }
+        return SpaceGradient.grounds(stops, overlay: backdrop.overlay?.last.map { rgba(Color($0.rgb), $0.alpha) }, over: groundGrey, along: stretch, fadingTo: glassFade)
+    }
     /// Added to every channel of the gradient as drawn: an opaque theme in a window that isn't in front, as Arc's
     /// (OpaqueThemeInactive, #1401). Set per window by `shown(windowActive:)`; 0 everywhere else.
     var inactiveShift = 0.0
@@ -157,8 +178,10 @@ extension SpaceTheme {
         p.lightMaterial = glassDark.map { !$0 } ?? lightMaterial
         p.darkGradient = !glass && theme.drawnOverDarkGradientMaterial
         p.glass = glass
-        p.oneColour = !glass && theme.solid
+        p.oneColour = !glass && theme.solid && theme.lightTranslucency != true
         p.macOSDark = SystemAppearance.shared.macOSDark
+        p.dockedDarkGradient = !glass && theme.dockedOnDarkGradientGrey
+        p.dockedOneColour = !glass && theme.dockedOnDarkGrey
         return p
     }
 
@@ -199,7 +222,7 @@ extension SpaceTheme {
             gradientColors: stops,
             textPrimary: dark ? .white.opacity(0.92) : SpaceTheme.inkColor(self.accent ?? base[0]),
             semanticTitle: themeColor(.title),
-            favoritesCard: (themeColor(.maxContrastColor), themeColor(.minContrastColor)),
+            favoritesCard: .init(badge: themeColor(.maxContrastColor), glow: themeColor(.minContrastColor)),
             textSecondary: dark ? .white.opacity(0.6) : .black.opacity(0.5),
             textTertiary: dark ? .white.opacity(0.38) : .black.opacity(0.38),
             // Arc 1.170 live: a hovered row darkens ~4.5% (220/210/171 → 210/200/163), it does not lighten.
@@ -312,6 +335,18 @@ struct SpaceBackground: NSViewRepresentable {
     /// layer's straight blend between this many is within 1/255 of the curve.
     static let sampleCount = 9
 
+    static func extendedColor(r: Double, g: Double, b: Double, a: Double = 1) -> NSColor {
+        if r < 0 || r > 1 || g < 0 || g > 1 || b < 0 || b > 1 {
+            let comps: [CGFloat] = [CGFloat(r), CGFloat(g), CGFloat(b), CGFloat(a)]
+            return NSColor(colorSpace: .extendedSRGB, components: comps, count: 4)
+        }
+        return NSColor(srgbRed: r, green: g, blue: b, alpha: a)
+    }
+
+    static func extendedColor(_ c: RGB, a: Double = 1) -> NSColor {
+        extendedColor(r: c.r, g: c.g, b: c.b, a: a)
+    }
+
     static func samples(_ palette: SpacePalette) -> [NSColor] {
         let stops = stops(palette).map { s -> SpaceGradient.RGBA in
             let c = s.color.usingColorSpace(.extendedSRGB) ?? .gray
@@ -352,8 +387,8 @@ struct SpaceBackground: NSViewRepresentable {
         return samples(palette).map { tint in
             let a = tint.alphaComponent
             func composite(_ component: Double) -> Double { a * component + (1 - a) * ground }
-            return NSColor(srgbRed: composite(tint.redComponent), green: composite(tint.greenComponent),
-                           blue: composite(tint.blueComponent), alpha: 1)
+            return extendedColor(r: composite(tint.redComponent), g: composite(tint.greenComponent),
+                                 b: composite(tint.blueComponent), a: 1)
         }
     }
 
@@ -938,14 +973,15 @@ final class PagedGradientView: NSView {
 
     // Weight the visible contribution, not the colours of clear pixels.
     private static func mixVisible(_ x: NSColor, _ y: NSColor, _ f: Double) -> NSColor {
-        let x = x.usingColorSpace(.sRGB) ?? x, y = y.usingColorSpace(.sRGB) ?? y
+        let x = x.usingColorSpace(.extendedSRGB) ?? x.usingColorSpace(.sRGB) ?? x
+        let y = y.usingColorSpace(.extendedSRGB) ?? y.usingColorSpace(.sRGB) ?? y
         let wa = (1 - f) * x.alphaComponent, wb = f * y.alphaComponent
         let alpha = wa + wb
         guard alpha > 0 else { return .clear }
         func blend(_ x: Double, _ y: Double) -> Double { (wa * x + wb * y) / alpha }
-        return NSColor(srgbRed: blend(x.redComponent, y.redComponent),
-                       green: blend(x.greenComponent, y.greenComponent),
-                       blue: blend(x.blueComponent, y.blueComponent), alpha: alpha)
+        return SpaceBackground.extendedColor(r: blend(x.redComponent, y.redComponent),
+                                             g: blend(x.greenComponent, y.greenComponent),
+                                             b: blend(x.blueComponent, y.blueComponent), a: alpha)
     }
 
     private func samples(for index: Int) -> [NSColor] {

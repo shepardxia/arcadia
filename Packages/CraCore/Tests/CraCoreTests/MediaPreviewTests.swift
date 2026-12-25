@@ -47,4 +47,33 @@ struct MediaPreviewTests {
         #expect(MediaPreview.age(now.addingTimeInterval(-86_400), now: now) == "1 day ago")
         #expect(MediaPreview.age(now.addingTimeInterval(-10), now: now) == "Just now")
     }
+
+    /// A picture picked in Library ▸ Downloads opens in the preview, anything else in its app.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2320"))
+    func aDownloadedPictureIsPreviewed() {
+        for picture in ["/d/Lagoon.png", "/d/a.JPG", "/d/b.heic"] { #expect(DownloadPreview.previews(picture)) }
+        for other in ["/d/notes.txt", "/d/clip.mp4", "/d/report.pdf", "/d/tree.3mf", "/d/noextension"] { #expect(!DownloadPreview.previews(other)) }
+    }
+
+    /// ‹ and › step through the listed pictures alone, in the list's order.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2320"))
+    func thePreviewStepsThroughTheListedPictures() {
+        let day = Date(timeIntervalSince1970: 1_000)
+        let rows = ["/d/b.png", "/d/notes.txt", "/d/a.jpg"].map { DownloadList.Listed.finished(.init(id: UUID(), path: $0, date: day)) }
+        #expect(rows.map(\.path) == ["/d/b.png", "/d/notes.txt", "/d/a.jpg"])
+        #expect(DownloadPreview.pictures(in: rows) == [.init(path: "/d/b.png", date: day), .init(path: "/d/a.jpg", date: day)])
+    }
+
+    /// The age is never cut for the name, and its field is wider than its text.
+    @Test(arguments: [
+        (100, 85.2, 600, 108, 94),
+        (900, 85.2, 600, 498, 94),
+        (900, 85.2, 90, 0, 82),
+        (900, 85.2, -20, 0, 0),
+    ] as [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)])
+    func headerKeepsTheWholeAge(name: CGFloat, age: CGFloat, room: CGFloat, nameWidth: CGFloat, ageWidth: CGFloat) {
+        let widths = MediaPreview.titleWidths(name: name, age: age, room: room)
+        #expect(widths.name == nameWidth)
+        #expect(widths.age == ageWidth)
+    }
 }

@@ -40,6 +40,11 @@ public enum CraEngineRuntime {
 open class CraBrowser {
     /// The canvas before a page's first frame (the real bridge: black while websites are dark); white here.
     public class var pageCanvasColor: NSColor { .white }
+    /// The colour between this page and the next (#2070); only engines from 159.0.8154.113-3 have it.
+    public var handoverColor: String?
+    /// Selectors this fake engine answers to, as an Objective-C object would (`setHandoverColor:` for #2070).
+    public var respondsTo: Set<String> = []
+    public func responds(to selector: Selector) -> Bool { respondsTo.contains(NSStringFromSelector(selector)) }
     public weak var delegate: CraBrowserDelegate?
     public let containerView: NSView
     public var hostWindow: NSWindow?
@@ -51,6 +56,10 @@ open class CraBrowser {
     public var isLoading = false
     public var hasCommittedLoad = true
     public var isInPictureInPicture = false
+    /// The real engine's flag has no setter; Cra moves it by key-value coding when Chromium never did (#2210).
+    public func setValue(_ value: Any?, forKey key: String) {
+        if key == "isInPictureInPicture" { isInPictureInPicture = value as? Bool ?? false }
+    }
     public var isPictureInPicturePlaying = false
     public var isCapturingMedia = false
     public var isAudible = false
@@ -131,6 +140,7 @@ open class CraBrowser {
     public func showDevTools() { hasDevTools = true; devToolsRequests.append("show") }
     /// The frontend work asked of the next show (a panel, "inspect"); the engine clears it once done.
     public var devToolsAction: String?
+    public var devToolsWindow: NSWindow?
     public func applyDevToolsAction() { devToolsRequests.append("apply \(devToolsAction ?? "")"); devToolsAction = nil }
     public func closeDevTools() { hasDevTools = false; devToolsRequests.append("close") }
     public func setAudioMuted(_ muted: Bool) {}
@@ -139,7 +149,9 @@ open class CraBrowser {
     public func setBoostTint(_ tint: String?) { boostTint = tint }
     public private(set) var backgroundProbes = 0
     public func probeBackgroundColor() { backgroundProbes += 1 }
-    public func setFocused(_ focused: Bool) {}
+    /// Times the page was given the focus.
+    public private(set) var focusRequests = 0
+    public func setFocused(_ focused: Bool) { if focused { focusRequests += 1 } }
     public func findText(_ text: String, forward: Bool, matchCase: Bool, findNext: Bool, generation: UUID, quote: Bool) {}
     public func stopFinding(_ clearSelection: Bool) {}
     public private(set) var pictureInPictureRequests = 0
@@ -166,6 +178,23 @@ open class CraBrowser {
         if method == "Cra.autoPictureInPicture", params.contains("hidden") { hiddenWhenAskedForCall.append(containerView.isHidden) }
         replies.append((method, params, completion))
     }
+    /// The page's picture on screen (#2230): zero, as here until a test sets it, is an engine with nothing to copy.
+    @objc public var pictureSize: NSSize = .zero
+    /// The copies Cra asked for, in order; answer the first with `answerCopy`.
+    public private(set) var pictureCopies: [(rect: NSRect, pixels: NSSize, completion: (CGImage?) -> Void)] = []
+    public func copyPicture(in rect: NSRect, pixels: NSSize, completion: @escaping (CGImage?) -> Void) {
+        pictureCopies.append((rect, pixels, completion))
+    }
+    public private(set) var toolbarSamples: [(corner: NSRect, overview: NSRect, overviewPixels: NSSize, canvasHex: String, completion: (String?, Bool) -> Void)] = []
+    @objc(sampleToolbarInRect:overviewRect:overviewPixels:canvasHex:completion:)
+    public func sampleToolbar(in cornerRect: NSRect, overview overviewRect: NSRect, overviewPixels: NSSize,
+                              canvasHex: String, completion: @escaping (String?, Bool) -> Void) {
+        toolbarSamples.append((cornerRect, overviewRect, overviewPixels, canvasHex, completion))
+    }
+    public func answerToolbarSample(hex: String?, painted: Bool = true) {
+        toolbarSamples.removeFirst().completion(hex, painted)
+    }
+    public func answerCopy(with image: CGImage?) { pictureCopies.removeFirst().completion(image) }
     /// Scripts run in the page's own world (a Boost's JavaScript), in order.
     public private(set) var scripts: [String] = []
     public func executeJavaScript(_ script: String) { scripts.append(script) }
@@ -178,6 +207,10 @@ open class CraBrowser {
     /// Every isolated-world evaluation's params, in order.
     public private(set) var isolatedParams: [String] = []
     /// Recorded as "<world>:Runtime.evaluate".
+    /// The zoom level of the page's site; every setZoomLevel in order (#2320).
+    public private(set) var zoomLevels: [Double] = []
+    public func zoomLevel() -> Double { zoomLevels.last ?? 0 }
+    public func setZoomLevel(_ level: Double) { zoomLevels.append(level) }
     public func evaluate(inIsolatedWorld world: String, params: String, completion: @escaping (String?, String?) -> Void) {
         lastIsolatedParams = params
         isolatedParams.append(params)
@@ -204,6 +237,7 @@ open class CraBrowser {
     }
     /// Main-frame navigations started: each setLoading(true) is one; a frame's load (setFrameLoading) isn't.
     public var navigationStarts = 0
+    public var navigatingURL: String?
     public func setLoading(_ loading: Bool) {
         if loading { navigationStarts += 1 }
         isLoading = loading

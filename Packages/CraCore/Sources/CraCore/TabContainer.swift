@@ -8,11 +8,15 @@ public struct TabContainer: Identifiable, Codable, Equatable, Sendable {
     public var id: UUID
     public var name: String
     public var color: Color
+    /// The profile it belongs to (GitHub #2012): its spaces list it in Move to Container ▸ and may make it their
+    /// default. nil is Default's, as every container was before, and is left out of sidebar.json.
+    public var profileID: UUID?
 
-    public init(id: UUID = UUID(), name: String, color: Color) {
+    public init(id: UUID = UUID(), name: String, color: Color, profileID: UUID? = nil) {
         self.id = id
         self.name = name
         self.color = color
+        self.profileID = profileID
     }
 
     /// Chromium's folder for it, under AppPaths.chromiumCache beside Default and the profiles: one for every space, so
@@ -22,8 +26,8 @@ public struct TabContainer: Identifiable, Codable, Equatable, Sendable {
     /// The containers Cra starts with, as Firefox and Ardia do: on by default (Victor, 14 Dec 2026). Their ids are fixed,
     /// so Settings and Move to Container ▸ name the same four before the person changes any.
     public static func starters() -> [TabContainer] {
-        [TabContainer(id: starterID(1), name: "Personal", color: .blue), TabContainer(id: starterID(2), name: "Work", color: .orange),
-         TabContainer(id: starterID(3), name: "Banking", color: .green), TabContainer(id: starterID(4), name: "Shopping", color: .pink)]
+        [TabContainer(id: starterID(1), name: L10n.tr("Personal"), color: .blue), TabContainer(id: starterID(2), name: L10n.tr("Work"), color: .orange),
+         TabContainer(id: starterID(3), name: L10n.tr("Banking"), color: .green), TabContainer(id: starterID(4), name: L10n.tr("Shopping"), color: .pink)]
     }
 
     private static func starterID(_ n: Int) -> UUID { UUID(uuidString: "C0A7A1E5-0000-4000-8000-00000000000\(n)")! }
@@ -46,7 +50,18 @@ public struct TabContainer: Identifiable, Codable, Equatable, Sendable {
             }
         }
 
-        public var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+        public var title: String {
+            switch self {
+            case .blue: L10n.tr("Blue")
+            case .turquoise: L10n.tr("Turquoise")
+            case .green: L10n.tr("Green")
+            case .yellow: L10n.tr("Yellow")
+            case .orange: L10n.tr("Orange")
+            case .red: L10n.tr("Red")
+            case .pink: L10n.tr("Pink")
+            case .purple: L10n.tr("Purple")
+            }
+        }
 
         public init(from decoder: Decoder) throws {
             // A colour a newer Cra added reads as blue rather than failing the whole sidebar file.

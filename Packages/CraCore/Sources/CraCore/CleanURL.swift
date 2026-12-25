@@ -11,7 +11,7 @@ public enum CleanURL {
     ]
     private static let names: Set<String> = [
         "cm_mmc", "fbclid", "gad_source", "gclid", "ref", "pla", "spm", "si", "trackingId", "mt", "mcid", "linkCode",
-        "srsltid", "ocid", "trk", "ncid", "mtc", "srcid", "nr_email_referer", "_pos", "_sid", "_ss", "share_id",
+        "srsltid", "ocid", "trk", "ncid", "mtc", "srcid", "nr_email_referer", "_pos", "_sid", "_ss",
     ]
     private static let amazonPrefixes = ["_encoding", "ascsubtag", "pd_rd_", "pf", "pf_rd_", "psc", "tag", "ie", "hv"]
 
@@ -26,6 +26,7 @@ public enum CleanURL {
         let items = parts.queryItems ?? []
         guard !items.isEmpty || amazon else { return (address, false) }
         var exact = names
+        if belongs(to: "reddit.com") { exact.insert("share_id") }
         var removedReferral = false
         if amazon {
             exact.formUnion(["content-id", "crid", "dib", "dib_tag", "keywords", "qid", "rnid", "s", "sprefix", "th"])

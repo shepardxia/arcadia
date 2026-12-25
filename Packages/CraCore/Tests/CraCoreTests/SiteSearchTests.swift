@@ -5,6 +5,20 @@ import Testing
 /// Chromium's search engines in the command bar: its default searches what is typed, and its
 /// keywords take Tab next to Arc's sites (reported on X, 2 Nov 2026).
 struct SiteSearchTests {
+    /// Arc's own sites search for exactly what is typed, as its Chromium keywords did: "c++" went out as "c++", which a
+    /// site reads as "c" and two spaces, and a "?" in the words ended them on Maps and Spotify, whose words are in the path.
+    @Test func arcsSitesKeepThePlusAndTheQuestionMark() throws {
+        for site in SiteSearch.all + [ChatGPTCommandBar.site] {
+            let address = site.searchURL("c++ who? a&b #1")
+            #expect(address.contains("c%2B%2B%20who%3F%20a%26b%20%231") || address.contains("c++%20who%3F%20a&b%20%231"), "\(site.name): \(address)")
+        }
+        func url(_ host: String, _ words: String) throws -> String { try #require(SiteSearch.all.first { $0.host == host }).searchURL(words) }
+        #expect(try url("youtube.com", "c++") == "https://www.youtube.com/results?search_query=c%2B%2B")
+        #expect(try url("spotify.com", "who?") == "https://open.spotify.com/search/who%3F")
+        #expect(try url("mail.google.com", "a+b") == "https://mail.google.com/mail/u/0/#search/a%2Bb")
+        #expect(try url("github.com", "swift testing") == "https://github.com/search?q=swift%20testing")
+    }
+
     @Test func suggestionTemplateKeepsEscapesInSearchTerms() {
         let engine = ChromiumSearchEngine(name: "Shop", keyword: "shop", url: "https://example.org/?q={searchTerms}",
                                           suggestURL: "https://example.org/suggest?type[]=item&q={searchTerms}")
@@ -69,7 +83,7 @@ struct SiteSearchTests {
     /// Arc's "New ChatGPT Message" (⌥⌘G) is a cloud AI partner Cra leaves out (docs/arc-parity.md); a site search
     /// added on chrome://settings/searchEngines does the same from ⌘T: its shortcut, Tab, the message, Return opens
     /// ChatGPT with it. What the reply on #828 tells people to set up.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/828"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/828"))
     func anAddedChatSiteSearchTakesTabAndCarriesTheMessage() {
         let chatGPT = ChromiumSearchEngine(id: 31, name: "ChatGPT", keyword: "gpt", url: "https://chatgpt.com/?q={searchTerms}")
         #expect(chatGPT.takesTab)
@@ -83,7 +97,7 @@ struct SiteSearchTests {
     /// goes to its URL. Arc takes Tab only (its space trigger is off, docs/arc-reverse-engineering.md), so a
     /// keyword with a space after it is a search of the words, not a scope. An added engine made the default
     /// searches what's typed, as Brave Search does here.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/854"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/854"))
     func addedEnginesTakeTheirKeywordsAndCanBeTheDefault() {
         let github = ChromiumSearchEngine(id: 40, name: "GitHub", keyword: "gh", url: "https://github.com/search?q={searchTerms}")
         let youtube = ChromiumSearchEngine(id: 41, name: "YouTube", keyword: "yt", url: "https://www.youtube.com/results?search_query={searchTerms}")
@@ -150,7 +164,7 @@ struct SiteSearchTests {
     /// Arc's Site Search (romainherubel, #1478, with Arc's YouTube picture): typing the start of a site and pressing Tab
     /// scopes the bar to it, the pill in the site's colour, and the search goes to the site's own results. A site search
     /// added on chrome://settings/searchEngines ▸ Site search takes Tab by its shortcut the same way, as in Arc.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1478"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1478"))
     func arcsSiteSearchTakesTab() {
         let youtube = SiteSearch.match("youtube", completion: nil)
         #expect(youtube?.name == "YouTube" && youtube?.color == "#FF0000")
@@ -167,6 +181,60 @@ struct SiteSearchTests {
         #expect(SiteSearch.match("twit", completion: "twitch.tv")?.host == "twitter.com")
         #expect(SiteSearch.match("gm", completion: nil) == nil)
         #expect(SiteSearch.all.first { $0.name == "YouTube" }?.searchURL("a&b") == "https://www.youtube.com/results?search_query=a%26b")
+    }
+
+    /// Settings ▸ Profiles ▸ Site shortcuts: Amazon on amazon.de. The start of either host offers it, with its name and
+    /// colour, and both the search and the home page are the new address's. A keyword typed in full still wins.
+    @Test(.bug("https://github.com/crabrowser/cra/discussions/2190"))
+    func aBuiltInSiteTakesAnotherAddress() throws {
+        var settings = AppSettings()
+        #expect(settings.siteSearchAddresses.isEmpty && SiteSearch.sites(addresses: [:]) == SiteSearch.all)
+        let problem = settings.setSiteSearchAddress(" www.amazon.de/s?k=%s ", forHost: "amazon.com")
+        #expect(problem == nil && settings.siteSearchAddresses == ["amazon.com": "https://www.amazon.de/s?k=%s"])
+
+        let sites = ChatGPTCommandBar.sites(enabled: true, among: SiteSearch.sites(addresses: settings.siteSearchAddresses))
+        for (typed, completion) in [("amazon", nil), ("amazon.com", nil), ("amazon.de", nil), ("amaz", "amazon.de")] as [(String, String?)] {
+            let site = try #require(SiteSearch.match(typed, completion: completion, sites: sites), "\(typed)")
+            #expect(site.name == "Amazon" && site.color == "#FF9900")
+            #expect(site.searchURL("c++ {a}") == "https://www.amazon.de/s?k=c%2B%2B%20%7Ba%7D")
+            #expect(site.homeURL == "https://www.amazon.de/")
+            #expect(SiteSearchHistory(site)?.words(in: "https://www.amazon.de/s?k=lamp") == "lamp")
+        }
+        #expect(sites.filter { $0.name != "Amazon" } == SiteSearch.all.filter { $0.name != "Amazon" } + [ChatGPTCommandBar.site])
+
+        let own = ChromiumSearchEngine(name: "Mine", keyword: "amazon", url: "https://www.amazon.fr/s?k={searchTerms}")
+        #expect(SiteSearch.match("amazon", completion: nil, keywords: [own], sites: sites)?.name == "Mine")
+
+        // A new host comes after every site's own: "g" is still GitHub's with Maps on google.de.
+        settings.setSiteSearchAddress("https://www.google.de/maps/search/%s", forHost: "maps.google.com")
+        let moved = SiteSearch.sites(addresses: settings.siteSearchAddresses)
+        #expect(SiteSearch.match("g", completion: nil, sites: moved)?.name == "GitHub")
+        #expect(SiteSearch.match("google.de", completion: nil, sites: moved)?.name == "Google Maps")
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/discussions/2190"))
+    func aBuiltInSitesAddressIsCheckedSavedAndReset() throws {
+        var settings = AppSettings()
+        settings.setSiteSearchAddress("https://www.amazon.de/s?k=%s", forHost: "amazon.com")
+        let noQuery = settings.setSiteSearchAddress("https://www.amazon.fr/", forHost: "amazon.com")
+        let noWebAddress = settings.setSiteSearchAddress("ftp://amazon.fr/%s", forHost: "amazon.com")
+        #expect(noQuery == .noQuery && noWebAddress == .notAnAddress)
+        #expect(settings.siteSearchAddresses == ["amazon.com": "https://www.amazon.de/s?k=%s"])
+
+        let saved = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
+        #expect(saved.siteSearchAddresses == settings.siteSearchAddresses)
+        #expect(AppSettings().applyingSynced(settings.forSync()).siteSearchAddresses == settings.siteSearchAddresses)
+        #expect(UsageStats.unreportedSettings.contains("siteSearchAddresses"))
+        // Settings from before, a value of another kind, and a saved address that searches nothing.
+        for json in ["{}", #"{"siteSearchAddresses":3}"#] {
+            #expect(try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8)).siteSearchAddresses.isEmpty)
+        }
+        #expect(SiteSearch.sites(addresses: ["amazon.com": "https://www.amazon.de/", "gone.example": "https://gone.example/%s"]) == SiteSearch.all)
+
+        // Its own address typed back is the default, as Reset is.
+        settings.setSiteSearchAddress("https://www.amazon.com/s?k=%s", forHost: "amazon.com")
+        #expect(settings == AppSettings())
+        #expect(SiteSearch.match("amazon", completion: nil, sites: SiteSearch.sites(addresses: settings.siteSearchAddresses))?.homeURL == "https://amazon.com/")
     }
 
     /// The pref Chromium keeps the default in, read and written in its own keys.
@@ -198,7 +266,7 @@ struct SiteSearchTests {
 /// so a slash stays a slash and "github.com/%s" with "VictorKildahl/cra" opens the repository, as in Arc. Cra escaped them
 /// as a query value everywhere, and GitHub answered VictorKildahl%2Fcra with a 404.
 struct SiteSearchPathTests {
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1777"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1777"))
     func wordsInThePathKeepTheirSlashes() {
         let github = ChromiumSearchEngine(name: "GitHub path", keyword: "ghp", url: "https://github.com/{searchTerms}")
         #expect(github.searchURL("VictorKildahl/cra") == "https://github.com/VictorKildahl/cra")
@@ -221,7 +289,7 @@ struct SiteSearchPathTests {
     static let repo = ChromiumSearchEngine(id: 50, name: "Cra repo", keyword: "ghcra", url: "https://github.com/VictorKildahl/cra")
     static let search = ChromiumSearchEngine(id: 51, name: "GitHub", keyword: "gh", url: "https://github.com/search?q={searchTerms}")
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1785"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1785"))
     func aKeywordWithoutSearchTermsOpensItsAddress() {
         let keywords = [SiteSearchTests.google, Self.repo, Self.search]
         #expect(!Self.repo.supportsReplacement && Self.search.supportsReplacement)
@@ -242,7 +310,7 @@ struct SiteSearchPathTests {
         #expect(ChromiumSearchEngine.shortcut(for: "ghcra", among: [auto]) == nil)
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1785"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1785"))
     func aKeywordWithoutSearchTermsTakesNoTab() {
         let keywords = [SiteSearchTests.google, Self.repo, Self.search]
         #expect(!Self.repo.takesTab)

@@ -56,6 +56,8 @@ public struct SplitPaneLayout {
         /// The slide's curve, as cubic Bézier control points: CAMediaTimingFunction's ease-out, the closest
         /// fit to the measured frames.
         public static let dropSlotCurve: [Double] = [0, 0, 0.58, 1]
+        /// The card of a pane picked up by its bar grows in under the pointer, and shrinks away when it's let go (#2403).
+        public static let paneCardDuration: Double = 0.14
     }
 
     public var panes: [Pane]
@@ -63,8 +65,11 @@ public struct SplitPaneLayout {
     public var containerSize: CGSize
     public var backingScaleFactor: CGFloat = 2
     public var gap: CGFloat = Constants.gap
-    /// Legacy vertical splits stored the divider below each pane as part of its share.
-    var includesVerticalDividersInFactors = true
+    /// A column counts its dividers toward minimums. Legacy nested layouts also stored them
+    /// in their weights. Grids and stacks provide their own minimums.
+    enum VerticalDividers { case minimum, storedWeight, separate }
+    var verticalDividers: VerticalDividers = .minimum
+    private var weightedDividers: Bool { orientation == .vertical && verticalDividers == .storedWeight }
     public var minimumPaneLength: CGFloat = Constants.minimumPaneLength
     /// The pane whose page is in full screen (a video's full-screen button), or nil (#1111).
     public var fullscreenPane: UUID?
@@ -116,10 +121,8 @@ public struct SplitPaneLayout {
 
     private var dividerLength: CGFloat { Self.fittedGap(gap, in: axisLength, paneCount: panes.count) }
 
-    // In a column each slot owns the divider below it. In a row the dividers
-    // come out before the panes share the width.
     private var availableLength: CGFloat {
-        (orientation == .horizontal || !includesVerticalDividersInFactors) ? max(0, axisLength - dividerLength * CGFloat(max(0, panes.count - 1))) : axisLength
+        weightedDividers ? max(0, axisLength) : max(0, axisLength - dividerLength * CGFloat(max(0, panes.count - 1)))
     }
 
     public func compute() -> Result {
@@ -140,16 +143,15 @@ public struct SplitPaneLayout {
         let fsum = factors.reduce(0, +)
         if fsum <= 0 { factors = Array(repeating: 1 / CGFloat(n), count: n) } else { factors = factors.map { $0 / fsum } }
         var lengths = factors.map { $0 * total }
-        let minimum = minimumLength(total: total)
+        let mins = minimumLengths(total: total)
         // Reserve panes that hit the minimum, then divide the remaining space
         // in the original ratio. A second pane can hit its minimum on that pass.
         var flexible = Array(panes.indices)
         var available = total
         while !flexible.isEmpty {
-            let constrained = Set(flexible.filter { lengths[$0] < minimum })
+            let constrained = Set(flexible.filter { lengths[$0] < mins[$0] })
             guard !constrained.isEmpty else { break }
-            for i in constrained { lengths[i] = minimum }
-            available -= minimum * CGFloat(constrained.count)
+            for i in constrained { lengths[i] = mins[i]; available -= mins[i] }
             flexible.removeAll { constrained.contains($0) }
             let weight = flexible.reduce(CGFloat.zero) { $0 + factors[$1] }
             guard weight > 0 else { break }
@@ -159,8 +161,8 @@ public struct SplitPaneLayout {
         let gap = dividerLength
         var cursor: CGFloat = 0
         for (i, pane) in panes.enumerated() {
-            let divider = i + 1 < n ? (horizontal || !includesVerticalDividersInFactors ? gap : min(gap, lengths[i])) : 0
-            let cardLength = horizontal || !includesVerticalDividersInFactors ? lengths[i] : lengths[i] - divider
+            let divider = i + 1 < n ? (weightedDividers ? min(gap, lengths[i]) : gap) : 0
+            let cardLength = weightedDividers ? lengths[i] - divider : lengths[i]
             let start = snap(cursor)
             let end = i == n - 1 ? (horizontal ? containerSize.width : containerSize.height) : snap(cursor + cardLength)
             let frame: CGRect
@@ -196,15 +198,23 @@ public struct SplitPaneLayout {
         return result
     }
 
-    /// If all panes cannot fit at the minimum, each gets an equal slot.
-    private func minimumLength(total: CGFloat) -> CGFloat {
-        min(minimumPaneLength, max(0, total / CGFloat(panes.count)))
+    /// Each pane's smallest length along the main axis. Side by side every pane keeps the minimum.
+    /// Stacked, Arc counts the divider below a pane in its minimum (each stacked pane carries its own
+    /// bottom handle): in a 1064 pt column an expanded middle pane left 210 above it and 220 below.
+    /// With no room for the minimum, every pane gets an equal share.
+    private func minimumLengths(total: CGFloat) -> [CGFloat] {
+        let n = panes.count
+        guard n > 0 else { return [] }
+        guard minimumPaneLength <= total / CGFloat(n) else { return Array(repeating: max(0, total / CGFloat(n)), count: n) }
+        guard orientation == .vertical, verticalDividers == .minimum else { return Array(repeating: minimumPaneLength, count: n) }
+        return (0..<n).map { $0 == n - 1 ? minimumPaneLength : max(0, minimumPaneLength - dividerLength) }
     }
 
     /// Move the divider after pane `index` by `delta` points along the main
     /// axis, respecting minimum sizes; returns the new factors. Snaps to the
     /// centre when two panes would end up within `snapDistance` of equal.
-    public func dragging(dividerAfter index: Int, by delta: CGFloat, snapDistance: CGFloat = Constants.snapDistance) -> (factors: [UUID: CGFloat], snapped: Bool) {
+    /// A nil `delta` is a double-click: the two panes share their room equally and the others stay, as in Arc (#2320).
+    public func dragging(dividerAfter index: Int, by delta: CGFloat?, snapDistance: CGFloat = Constants.snapDistance) -> (factors: [UUID: CGFloat], snapped: Bool) {
         let n = panes.count
         guard index >= 0, index + 1 < n else { return (Dictionary(uniqueKeysWithValues: panes.map { ($0.id, $0.factor) }), false) }
         let total = availableLength
@@ -213,10 +223,12 @@ public struct SplitPaneLayout {
         // the minimum, so the divider moves from there instead of jumping.
         let shown = compute().factors
         var lengths = panes.map { (shown[$0.id] ?? $0.factor) * total }
-        let minimum = minimumLength(total: total)
-        var d = delta
-        if lengths[index] + d < minimum { d = minimum - lengths[index] }
-        if lengths[index + 1] - d < minimum { d = lengths[index + 1] - minimum }
+        let mins = minimumLengths(total: total)
+        var d = delta ?? (lengths[index + 1] - lengths[index]) / 2
+        // Stacked panes' minimums differ: two at theirs snapped equal would take the rest from the other panes.
+        let snapDistance = delta == nil ? 0 : snapDistance
+        if lengths[index] + d < mins[index] { d = mins[index] - lengths[index] }
+        if lengths[index + 1] - d < mins[index + 1] { d = lengths[index + 1] - mins[index + 1] }
         // A divider pinned against its limit did not move. Keep the saved proportions
         // so widening the window restores the split the user set.
         guard abs(d) > 1e-9 else { return (Dictionary(uniqueKeysWithValues: panes.map { ($0.id, $0.factor) }), false) }

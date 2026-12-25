@@ -279,6 +279,10 @@ final class SidebarUIState {
 
     /// A sidebar drag over the space's list and what releasing it would do.
     var listDrop: SidebarListDrop?
+
+    /// What a drag that rests in this window's sidebar opens and closes again (SidebarSpring), and the row it lights.
+    @ObservationIgnored var spring = SidebarSpring()
+    var springLit: UUID?
 }
 
 extension SidebarUIState {
@@ -333,14 +337,14 @@ extension SidebarUIState {
     }
 
     /// The rows an action on this row moves: every picked tab and folder, in sidebar order, a row inside a picked folder
-    /// going with its folder (SidebarRowPicks.acted), when the row is one of several picks; otherwise just the row.
+    /// going with its folder (SidebarRowPicks.acted), when the row is one of several picks; otherwise just the row. Never none.
     /// The row's own space, since a drag can switch spaces on the way to its drop.
     func group(for id: UUID, in store: SidebarStore) -> [UUID] {
         if let group = itemsBeingDragged(id) { return group }
         guard multiSelection.count > 1, multiSelection.contains(id) else { return [id] }
         let space = store.spaceID(ofItem: id, window: windowID) ?? store.focusedSpaceID(window: windowID)
         let order = store.pickableRows(in: space, window: windowID).map(\.id)
-        return SidebarRowPicks.acted(multiSelection, order: order, folders: store.folderChain(of:))
+        return SidebarRowPicks.acted(on: id, picks: multiSelection, order: order, folders: store.folderChain(of:))
     }
 
     func endPicks(ifAnotherTabOpened open: UUID?) {
@@ -426,6 +430,8 @@ final class SidebarActions {
     /// Arc's Create a Space page: leave it, make the space, open the theme editor beside the row
     /// (its frame on screen), the New Profile dialog, and close what the page has opened.
     var cancelSpaceCreation: () -> Void = {}
+    /// Another space picked from the page: as Cancel, or after Create Space, the space is made.
+    var leaveSpaceCreation: () -> Void = {}
     var commitSpaceCreation: () -> Void = {}
     var chooseCreationTheme: (NSRect) -> Void = { _ in }
     var newProfileForCreation: () -> Void = {}
@@ -437,6 +443,7 @@ final class SidebarActions {
     var editSpaceTheme: (Space) -> Void = { _ in }
     /// The theme editor beside a Spaces page card (the second view), opened by its brush (the third).
     var editSpaceThemeBeside: (Space, NSView, NSView) -> Void = { _, _, _ in }
+    var pageEngine: (UUID) -> (current: PageEngine, choose: (PageEngine) -> Void)? = { _ in nil }
     var newProfile: (UUID) -> Void = { _ in }
     var manageSpaces: () -> Void = {}
     var deleteSpace: (Space) -> Void = { _ in }
@@ -445,9 +452,13 @@ final class SidebarActions {
     /// The Library in the sidebar: open it on a page, leave it, restore an archived tab from it.
     var showLibrary: (LibraryPage) -> Void = { _ in }
     var closeLibrary: () -> Void = {}
+    /// A click on a Boost's row in Library ▸ Boosts.
+    var openBoost: (Boost) -> Void = { _ in }
     /// The Library's gift button: Share Cra with a Friend, as a sheet on this window.
     var shareCra: () -> Void = {}
     var restoreArchived: (UUID) -> Void = { _ in }
+    /// A click on a tab's row in Library ▸ Archived Tabs.
+    var previewArchived: (ArchivedItem) -> Void = { _ in }
     var resetPinnedTab: (UUID) -> Void = { _ in }
     /// Close the Peeks a tab opened (a favorite going back to its pinned page, #1460).
     var dropPeeks: (UUID) -> Void = { _ in }
@@ -477,10 +488,14 @@ final class SidebarActions {
     var separatePane: (UUID) -> Void = { _ in }
     /// Split view: put the panes in a layout from the pane's split menu, that pane the big one (Links ▸ "Stack panes in a split").
     var applySplitLayout: (SplitLayoutPreset, UUID) -> Void = { _, _ in }
-    /// Split view: two panes trade places (the pane menu's Swap Panes, a pane dragged onto another; #1417).
+    /// Split view: two panes trade places (the pane menu's Swap Panes; #1417).
     var swapPanes: (UUID, UUID) -> Void = { _, _ in }
-    /// Split view: a pane dragged by its bar is at this screen point; it trades places with the pane there (#1417).
+    /// Split view: a pane dragged by its bar is at this screen point; the split shows how it would land there.
     var movePane: (UUID, NSPoint) -> Void = { _, _ in }
+    /// Split view: a pane's bar began to be dragged.
+    var beginPaneMove: () -> Void = {}
+    /// Split view: that pane was let go, and lands where it shows.
+    var endPaneMove: () -> Void = {}
     /// Split view: pane-level navigation (goBack/goForward/reload by tab).
     var paneDevTools: (UUID, DevToolsToggle.Command, String) -> Void = { _, _, _ in }
     var sidebarReloadMenuAction: () -> ((String) -> Void)? = { nil }
@@ -493,8 +508,8 @@ final class SidebarActions {
     /// Toolbar Extensions button: the extensions menu, under the pointer.
     var showExtensionsMenu: () -> Void = {}
     /// The developer bar's puzzle piece: Arc's Extensions popover under it, for the pane (#944).
-    var showDeveloperExtensions: (UUID?, NSRect?) -> Void = { _, _ in }
     var showSidebarSiteControls: (NSRect) -> Void = { _ in }
+    var showDeveloperExtensions: (UUID?, DeveloperExtensionsAnchor) -> Void = { _, _ in }
     /// Arc's translate popover for a tab (#310), hung under its button (screen rect).
     var showTranslate: (UUID, NSRect?) -> Void = { _, _ in }
     /// The blocked pop-ups menu for a tab, hung from the button's frame on screen (#357).
@@ -505,6 +520,9 @@ final class SidebarActions {
     /// first, so the action and the Site Control Center describe its page (GitHub #178).
     var paneRunExtension: (UUID, String) -> Void = { _, _ in }
     var paneExtensionsMenu: (UUID) -> Void = { _ in }
+    /// The compass in an address field (SafariEngineNotice): the Safari part of the Site Control Center under it (its
+    /// frame on screen), for a split pane's page when its own bar has it (the pane takes the focus first).
+    var showSafariEngine: (UUID?, NSRect?) -> Void = { _, _ in }
     /// The developer bar's address edited in place changed: the suggestions panel over the bar takes the text, its caret
     /// where it was (Arc, #1736).
     var editDeveloperAddress: (String, Int) -> Void = { _, _ in }

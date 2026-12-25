@@ -52,10 +52,29 @@ final class TabSwitcherView: NSView {
             l.addSublayer(innerLine)
         }
         addSubview(panel)
+        switcher.onSlide = { [weak self] in self?.slide($0) }
         observe()
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Moves what is on the cards from `places` places to the right into their own, as Arc does when one closes (#2473). The
+    /// cards themselves, and so the highlight, stay. A second close during a slide adds to it.
+    private func slide(_ places: [Int]) {
+        // The cards as they are now, in the frame that starts the slide, not a turn later (observe).
+        observe()
+        layoutSubtreeIfNeeded()
+        guard !ReduceMotion.isOn else { lastSlide = "none"; return }
+        for (card, places) in zip(cards, places) where places > 0 { card.slide(from: CGFloat(places) * M.card.width) }
+        // A card that cuts its contents off at its own edge doesn't show them coming from the next place.
+        let moving = cards.map { card in
+            card.layer.map { Set($0.movingKeyPaths) == ["position.x"] && !$0.masksToBounds } == true ? "1" : "0"
+        }.joined()
+        lastSlide = "\(places.map(String.init).joined()) moving=\(moving)"
+    }
+
+    /// cra://debug?switcher=slide: the places the cards slid after the last close, and which of them moved ("0111 moving=0111").
+    private(set) var lastSlide = "none"
 
     private func observe() {
         let (items, selected, dark, highlight, showsIcons) = withObservationTracking {
@@ -179,6 +198,22 @@ private final class TabSwitcherCardView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    private var slides = 0
+    func slide(from distance: CGFloat) {
+        let curve = SwitcherCloseSlide.curve
+        slides += 1
+        for layer in layer?.sublayers ?? [] {
+            let slide = CABasicAnimation(keyPath: "position.x")
+            slide.fromValue = distance
+            slide.toValue = 0
+            slide.isAdditive = true
+            slide.duration = SwitcherCloseSlide.duration
+            slide.timingFunction = CAMediaTimingFunction(controlPoints: curve.x1, curve.y1, curve.x2, curve.y2)
+            // A key of its own: a close during a slide adds to that one.
+            layer.add(slide, forKey: "slide \(slides)")
+        }
+    }
 
     func show(_ item: TabSwitcher.Item, icon: Icon, paneIcons icons: [Icon], selected: Bool, highlight: NSColor, dark: Bool) {
         let split = !item.panes.isEmpty
@@ -367,5 +402,11 @@ extension SpaceTheme {
         }
         let accent = ArcThemeData.color(.maxContrastColor, theme: self, dark: false)
         return NSColor(RGB.white.mixed(with: accent.rgb, 0.035))
+    }
+}
+
+extension SpaceTheme {
+    var developerDividerColor: NSColor {
+        developerSecondaryColor.withAlphaComponent(0.45)
     }
 }

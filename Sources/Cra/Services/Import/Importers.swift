@@ -20,6 +20,8 @@ struct ImportedItem {
     var faviconPath: String?
     /// A live folder's source and filter (Arc's GitHub live folder, #215): it keeps refreshing.
     var liveFolder: LiveFolderData?
+    /// An imported folder's custom icon (Arc: `data.list.customInfo.iconType`).
+    var folderIconPick: FolderIconPick? = nil
     /// The live item a tab in a live folder stands for (Arc: `liveItemID.url`).
     var liveItemURL: String?
     /// The source's list a favorite came from, when it isn't its space's (Arc: the Top Apps
@@ -163,6 +165,8 @@ struct ImportPlan {
     /// Arc's ⌘T memory, what was picked for each text typed in its bar (#1726). No tile: like the typed addresses
     /// (#809), it comes with the import, and the log says how many.
     var commandBarPicks: [ImportedCommandBarPicks.Pick] = []
+    /// Arc's Boosts (#1858), for BoostStore. No tile either.
+    var boosts: [Boost] = []
 
     var tabCount: Int {
         func count(_ items: [ImportedItem]) -> Int { items.reduce(0) { $0 + ($1.isContainer ? count($1.children) : 1) } }
@@ -209,11 +213,15 @@ extension ImportedSpace {
 
 enum ImportError: LocalizedError {
     case notFound(String)
-    case unreadable(String)
+    case unreadableSpaces(String)
+    case unreadableSpacesAndTabs(String)
+    case unreadableSidebar(String)
     var errorDescription: String? {
         switch self {
-        case .notFound(let s): return "\(s) data was not found on this Mac."
-        case .unreadable(let s): return "Could not read \(s)."
+        case .notFound(let s): return L10n.tr("\(s) data was not found on this Mac.")
+        case .unreadableSpaces(let s): return L10n.tr("Could not read \(s)'s spaces.")
+        case .unreadableSpacesAndTabs(let s): return L10n.tr("Could not read \(s)'s spaces and tabs.")
+        case .unreadableSidebar(let s): return L10n.tr("Could not read \(s)'s sidebar.")
         }
     }
 }
@@ -248,6 +256,13 @@ enum ArcImporter {
         ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Arc", isDirectory: true)
 
     static var isAvailable: Bool { FileManager.default.fileExists(atPath: supportDir.appendingPathComponent("StorableSidebar.json").path) }
+
+    /// Arc's account cache, where its Boosts are (ArcBoostsImport): beside `supportDir`, not in it. Under CRA_ARC_DIR it
+    /// is the fixture's own.
+    static var accountCache: URL {
+        let root = ProcessInfo.processInfo.environment["CRA_ARC_DIR"] != nil ? supportDir : supportDir.deletingLastPathComponent()
+        return root.appendingPathComponent("firestore/Arc/bcny-arc-server/main", isDirectory: true)
+    }
 
     /// Arc's Chromium profiles: Default and "Profile <n>", one per profile a space can be on.
     static var userData: URL { supportDir.appendingPathComponent("User Data", isDirectory: true) }
@@ -303,7 +318,10 @@ enum ArcImporter {
         let url = supportDir.appendingPathComponent("StorableSidebar.json")
         guard let data = try? Data(contentsOf: url) else { throw ImportError.notFound("Arc") }
         var plan = try plan(sidebar: data)
-        if let userData { ImportFavicons.attach(to: &plan, folder: "cra-arc-favicons", from: ImportSource.Kind.arc.iconStores(dataDir: userData)) }
+        if let userData {
+            ImportFavicons.attach(to: &plan, folder: "cra-arc-favicons", from: ImportSource.Kind.arc.iconStores(dataDir: userData))
+            plan.boosts = boosts()
+        }
         return plan
     }
 
@@ -341,14 +359,27 @@ enum ArcImporter {
         return pages
     }
 
-    /// The plan from a StorableSidebar.json's contents and a StorableArchiveItems.json's (favicons
-    /// and profiles still come from `supportDir`).
+    /// Arc's Boosts, from a copy of its account cache: a running Arc holds the folder's lock and replaces files in it.
+    private static func boosts() -> [Boost] {
+        let files = FileManager.default
+        guard files.fileExists(atPath: accountCache.path) else { return [] }
+        let copy = files.temporaryDirectory.appendingPathComponent("cra-arc-boosts-\(UUID().uuidString)", isDirectory: true)
+        defer { try? files.removeItem(at: copy) }
+        do { try files.copyItem(at: accountCache, to: copy) } catch {
+            CraLog.note("import: Arc's boosts not read: \(error.localizedDescription)")
+            return []
+        }
+        return ArcBoostsImport.boosts(in: copy)
+    }
+
+    /// The plan from a StorableSidebar.json's contents, a StorableArchiveItems.json's and a
+    /// StorableCommandBarAdditionalRanking.json's (favicons and profiles still come from `supportDir`).
     static func plan(sidebar data: Data,
                      archive: Data? = try? Data(contentsOf: supportDir.appendingPathComponent("StorableArchiveItems.json")),
                      ranking: Data? = try? Data(contentsOf: supportDir.appendingPathComponent("StorableCommandBarAdditionalRanking.json"))) throws -> ImportPlan {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let sidebar = root["sidebar"] as? [String: Any],
-              let containers = sidebar["containers"] as? [[String: Any]] else { throw ImportError.unreadable("Arc's sidebar") }
+              let containers = sidebar["containers"] as? [[String: Any]] else { throw ImportError.unreadableSidebar("Arc") }
         var plan = ImportPlan(source: "Arc")
         // ⌘T's picks (#1726), whatever the sidebar holds; a file that is missing or damaged brings none.
         plan.commandBarPicks = ranking.map(ImportedCommandBarPicks.picks(fromArcRanking:)) ?? []
@@ -390,9 +421,11 @@ enum ArcImporter {
             }
             if let list = dataDict["list"] as? [String: Any] {
                 let symbol = icon(list).symbol.flatMap { name in FolderSymbol.allCases.first { $0.spaceSymbol == name } }
+                let iconType = (list["customInfo"] as? [String: Any])?["iconType"] as? [String: Any]
+                let folderIcon = FolderIconPick.fromArcIconType(iconType, symbolExists: { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil })
                 return ImportedItem(customTitle: custom, pageTitle: custom ?? "Folder", url: nil, isFolder: true,
                                     children: childIDs.compactMap(convert), createdAt: created,
-                                    liveFolder: liveFolder(list["automaticLiveFolderData"]), arcItemID: id, folderSymbol: symbol)
+                                    liveFolder: liveFolder(list["automaticLiveFolderData"]), folderIconPick: folderIcon, arcItemID: id, folderSymbol: symbol)
             }
             if let layout = dataDict["splitView"] as? [String: Any] {
                 let panes = childIDs.compactMap { id in convert(id).map { (id, $0) } }
@@ -648,7 +681,7 @@ enum DiaImporter {
         var plan = ImportPlan(source: "Dia")
         if let secret, hasEncryptedSidebar(userData: userData) {
             plan.spaces = DiaSidebar.spaces(userData: userData, rootKey: ChromiumCrypto.key(fromSecret: secret))
-            if plan.spaces.isEmpty { throw ImportError.unreadable("Dia's spaces and tabs") }
+            if plan.spaces.isEmpty { throw ImportError.unreadableSpacesAndTabs("Dia") }
         } else {
             addLegacySidebar(to: &plan, supportDir: dir, userData: userData)
         }
@@ -729,8 +762,8 @@ enum DiaImporter {
             kind = .tabs
             refused = []
             if let other = roots["other"] as? [String: Any], let kids = (other["children"] as? [[String: Any]])?.compactMap(convert), !kids.isEmpty {
-                plan.spaces.append(ImportedSpace(title: "Other Bookmarks", emoji: "🔖", theme: nil, pinned: kids))
-                file(refused, in: "Other Bookmarks")
+                plan.spaces.append(ImportedSpace(title: L10n.tr("Other Bookmarks"), emoji: "🔖", theme: nil, pinned: kids))
+                file(refused, in: L10n.tr("Other Bookmarks"))
             } else {
                 file(refused, in: nil)
             }
@@ -942,6 +975,9 @@ extension SidebarStore {
                         self.items[folder.id]?.folderSymbol = it.folderSymbol
                         setExpanded(folder.id, false)
                         result.folders += 1
+                    }
+                    if let pick = it.folderIconPick, self.items[folder.id]?.folderIconPick == nil {
+                        self.items[folder.id]?.folderIconPick = pick
                     }
                     insert(it.children, into: folder.id, skip: existingURLs(under: folder.id), pinned: pinned)
                     restoreFolder(it, folder: folder.id)
@@ -1214,7 +1250,6 @@ extension SidebarStore {
             defer {
                 // Then the whole history, for the profiles' Chromium history (#1726): after `done`, so nothing about the
                 // import waits for it, a file per source profile that the engine takes in on its history thread.
-                defer { DispatchQueue.main.async { Self.wholeHistory.copying -= 1 } }
                 let folder = AppPaths.file(WholeHistoryImport.folder)
                 try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 var copied = 0
@@ -1222,10 +1257,22 @@ extension SidebarStore {
                     let job = WholeHistoryImport.Job(profile: source.profile)
                     if kind.copyWholeHistory(dataDir: userData, folder: source.folder, to: folder.appendingPathComponent(job.fileName)) { copied += 1 }
                 }
-                if copied > 0 { DispatchQueue.main.async { [weak self] in self?.takeWholeHistory() } }
+                // A history the browser keeps of its own (Yab's, #2108) goes to the first space's profile.
+                if let first = sources.first {
+                    let job = WholeHistoryImport.Job(profile: first.profile)
+                    if kind.copyOwnHistory(dataDir: userData, to: folder.appendingPathComponent(job.fileName)) { copied += 1 }
+                }
+                // Done copying before the engine is handed a file, in the same block: a launch's clean-up between the two
+                // took the next half-written copy for one still being written and left it.
+                DispatchQueue.main.async { [weak self] in
+                    Self.wholeHistory.copying -= 1
+                    if copied > 0 { self?.takeWholeHistory() }
+                }
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                // Merged into Cra's own history, so that is read first.
+                self.waitForSecondaryLoad()
                 var changed = 0, visited = 0
                 for (source, rows) in rows {
                     let entries = ImportedTypedHistory.merging(rows.typed, into: self.history, profile: source.profile)

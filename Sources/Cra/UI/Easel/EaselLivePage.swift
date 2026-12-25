@@ -21,6 +21,9 @@ final class EaselLivePage {
     /// The page failed to load or never drew: the card goes back to the screenshot.
     var onFail: () -> Void = {}
 
+    /// Whether the card's window can be seen (EaselCanvasView).
+    var isSeen: () -> Bool = { true }
+
     /// How often the card is redrawn from the page.
     static let interval: TimeInterval = 1
     /// Live pages made this session, for cra://debug?easelLives=.

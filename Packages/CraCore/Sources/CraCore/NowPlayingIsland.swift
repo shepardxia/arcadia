@@ -70,6 +70,28 @@ public struct NowPlayingMedia: Equatable, Sendable {
     })
     """
 
+    /// Compact cards only need the cover. Bound the reply here, before a large inline
+    /// image crosses the browser bridge and is parsed on the main thread every two seconds.
+    public static let artworkScript = """
+    (() => {
+      const md = navigator.mediaSession ? navigator.mediaSession.metadata : null;
+      const items = md && md.artwork || [];
+      const artwork = [];
+      for (let i = 0; i < Math.min(items.length, 16); i++) {
+        const {src, sizes} = items[i];
+        if (src && src.length <= 4096) artwork.push({src, sizes: (sizes || '').slice(0, 128)});
+      }
+      if (!items.length) {
+        const og = document.querySelector('meta[property="og:image"]');
+        if (og && og.content && og.content.length <= 4096) {
+          const src = new URL(og.content, location.href).href;
+          if (src.length <= 4096) artwork.push({src, sizes: ''});
+        }
+      }
+      return JSON.stringify({artwork});
+    })()
+    """
+
     /// Run in the page's isolated world: the media session's metadata (DOM objects are shared between worlds)
     /// and the element `choose` picks among the document's and, in Safari's engine, those playing outside it
     /// (`window.__cra.outside()`, PageScript: their clocks, a length of -1 for a live one). A page whose media session names no
@@ -158,6 +180,19 @@ public struct NowPlayingClock: Equatable, Sendable {
         guard let d = duration, d.isFinite, d > 0 else { return nil }
         return min(1, max(0, position(at: now) / d))
     }
+
+    /// Whether its times move on after `now`: it plays, forwards, and hasn't reached a finite end.
+    public func advances(at now: TimeInterval) -> Bool {
+        guard let d = duration, d.isFinite else { return false }
+        return playing && rate > 0 && position(at: now) < d
+    }
+}
+
+/// A card's model as the island tells two of them apart (NowPlayingIsland.change). The app's model also holds the
+/// tab's icon and the artwork as images, which CraCore can't name, so it conforms to this instead of moving here.
+public protocol NowPlayingIslandModel: Equatable {
+    var media: NowPlayingMedia? { get set }
+    var clock: NowPlayingClock? { get set }
 }
 
 /// The island's decisions: what the open card's progress row and transport buttons show.
@@ -300,6 +335,44 @@ public enum NowPlayingIsland {
         guard d.isFinite else { return .live }
         let p = clock.position(at: now)
         return .times(elapsed: timeLabel(p), remaining: "-" + timeLabel(max(0, d - p)), fraction: clock.fraction(at: now) ?? 0)
+    }
+
+    /// How often the cards' progress rows move on by themselves, nil for not at all: only while the stack is open and in
+    /// sight and one of its times runs. `clocks`: the cards', nil for one with no times to show (a call, an agent's).
+    public static func tickInterval(open: Bool, visible: Bool, clocks: [NowPlayingClock?], at now: TimeInterval) -> TimeInterval? {
+        open && visible && clocks.contains { $0?.advances(at: now) == true } ? 0.25 : nil
+    }
+
+    /// What a card's next model changes on it.
+    public enum Change: Equatable, Sendable {
+        /// Nothing: the card stays as it is.
+        case none
+        /// Only the read: when it was made and where the media was then. The progress row moves on; the words, the
+        /// colours and the card's layout stay.
+        case clockOnly
+        /// Anything more: the card takes the whole model, sets its colours again and is laid out.
+        case all
+    }
+
+    /// The island reads every card that shows again every 2 s, a paused one too (BrowserManager.scheduleMediaPoll),
+    /// and each read is a new model because its read time is new. Taken whole, every read set the card's colours
+    /// again and laid out the main window, every 2 s while a card showed. A read that differs only in its time and
+    /// the position read at it is `.clockOnly`. A new length, rate or pause is `.all`: the length decides the skips
+    /// and the open card's height, and the others come seldom.
+    public static func change<Model: NowPlayingIslandModel>(from old: Model?, to new: Model) -> Change {
+        guard let old else { return .all }
+        if old == new { return .none }
+        return withoutRead(old) == withoutRead(new) ? .clockOnly : .all
+    }
+
+    /// The model with its read time and the position read at it set aside. Whether a position was read stays: the
+    /// skips and the progress row need one (`canSeek`, `NowPlaying.Entry.clock`).
+    private static func withoutRead<Model: NowPlayingIslandModel>(_ model: Model) -> Model {
+        var m = model
+        if m.media?.position != nil { m.media?.position = 0 }
+        m.clock?.position = 0
+        m.clock?.readAt = 0
+        return m
     }
 
     /// "0:07", "12:34", "1:02:03".

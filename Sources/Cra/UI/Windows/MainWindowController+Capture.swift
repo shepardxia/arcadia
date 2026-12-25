@@ -59,6 +59,13 @@ final class CaptureDrag {
 }
 
 extension MainWindowController {
+    var debugCaptureState: String {
+        guard let overlay = pageCapture.overlay, overlay.isOpen else { return "open=0 away=0" }
+        return "open=1 away=\(!overlay.sheetHost.isKeyWindow ? 1 : 0)"
+    }
+
+    func debugCaptureEditor(_ command: String) -> String { pageCapture.overlay?.editor?.debug(command) ?? "closed" }
+
     /// Arc's Capture (⇧⌘2 again closes it): the page dims, a click takes the element under the
     /// pointer and a drag a rectangle, then a menu copies, saves or sends it (CaptureOverlay).
     /// Chromium draws the picture it works on (Page.captureScreenshot), so it holds the page

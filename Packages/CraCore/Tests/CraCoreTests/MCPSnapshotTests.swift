@@ -449,4 +449,224 @@ struct MCPSnapshotTests {
             }
         }
     }
+
+    @Test func truncationObservabilityIsNilWhenCompleteAndTracksCutoffCounts() {
+        // Non-truncated snapshots emit nil metadata (zero noise / byte-identical).
+        var complete = MCPSnapshotBudget(offset: 0, maxElements: 5)
+        complete.recordOmitted(role: "button") // no-op before cutoff
+        let completeAccepted = (0..<5).filter { _ in complete.accept(rowBytes: 50, role: "button") }
+        #expect(completeAccepted.count == 5)
+        #expect(complete.cutoff == nil)
+        #expect(complete.totalMatched == nil)
+        #expect(complete.omittedRoles == nil)
+
+        // Past-end offset without cutoff also keeps totalMatched/omittedRoles nil.
+        var pastEnd = MCPSnapshotBudget(offset: 10, maxElements: 5)
+        let skippedPastEnd = (0..<3).filter { _ in pastEnd.skip() }
+        #expect(skippedPastEnd.count == 3)
+        pastEnd.recordOmitted(role: "link") // still no-op without cutoff
+        #expect(pastEnd.cutoff == nil)
+        #expect(pastEnd.totalMatched == nil)
+        #expect(pastEnd.omittedRoles == nil)
+
+        // Element cutoff with offset > 0: totalMatched == skipped + elements + omitted.
+        var elementCut = MCPSnapshotBudget(offset: 2, maxElements: 3)
+        let s1 = elementCut.skip()
+        let s2 = elementCut.skip()
+        let s3 = elementCut.skip()
+        #expect(s1 && s2 && !s3)
+        let elemAccepted = (0..<3).filter { _ in elementCut.accept(rowBytes: 50, role: "link") }
+        #expect(elemAccepted.count == 3)
+        let triggersCutoff = elementCut.accept(rowBytes: 50, role: "button") // triggers cutoff + records button
+        let afterCutoff = elementCut.accept(rowBytes: 50, role: "ignored") // ignored after cutoff (no double-count)
+        #expect(!triggersCutoff && !afterCutoff)
+        elementCut.recordOmitted(role: "") // normalized to "unknown"
+        elementCut.recordOmitted(role: "button")
+        elementCut.recordOmitted(role: "StaticText")
+        #expect(elementCut.cutoff == .elements)
+        #expect(elementCut.nextOffset == 5)
+        #expect(elementCut.totalMatched == 9) // 2 skipped + 3 accepted + 4 omitted
+        #expect(elementCut.omittedRoles == ["button": 2, "unknown": 1, "StaticText": 1])
+
+        // Byte cutoff with nil role increments totalMatched without populating omittedRoles.
+        var byteCut = MCPSnapshotBudget(offset: 1, maxElements: 10)
+        let bs = byteCut.skip()
+        let b1 = byteCut.accept(rowBytes: 100_000, role: "article")
+        let b2 = byteCut.accept(rowBytes: 30_000) // nil role
+        let b3 = byteCut.accept(rowBytes: 10, role: "ignored") // no double-count
+        #expect(bs && b1 && !b2 && !b3)
+        #expect(byteCut.cutoff == .bytes)
+        #expect(byteCut.totalMatched == 3) // 1 skipped + 1 accepted + 1 omitted
+        #expect(byteCut.omittedRoles == nil)
+
+        // Byte cutoff recording roles after cutoff.
+        var byteCutRoles = MCPSnapshotBudget(offset: 0, maxElements: 10)
+        let br1 = byteCutRoles.accept(rowBytes: 120_000, role: "main")
+        let br2 = byteCutRoles.accept(rowBytes: 1, role: "link")
+        #expect(br1 && !br2)
+        byteCutRoles.recordOmitted(role: "StaticText")
+        #expect(byteCutRoles.cutoff == .bytes)
+        #expect(byteCutRoles.totalMatched == 3)
+        #expect(byteCutRoles.omittedRoles == ["link": 1, "StaticText": 1])
+
+        // maxElements == 1 failing .bytes on the very first row: nextOffset == nil, totalMatched == 1.
+        var firstOversized = MCPSnapshotBudget(offset: 0, maxElements: 1)
+        let fo1 = firstOversized.accept(rowBytes: 120_001, role: "article")
+        #expect(!fo1)
+        #expect(firstOversized.cutoff == .bytes)
+        #expect(firstOversized.nextOffset == nil)
+        #expect(firstOversized.totalMatched == 1)
+        #expect(firstOversized.omittedRoles == ["article": 1])
+    }
+
+    @Test func omittedRolesCapsCardinalityAndFoldsTailIntoOtherSafely() {
+        // Case 1: no existing "other" role -> top 9 kept + "other" = 10 keys, exact sum.
+        var noOther = MCPSnapshotBudget(maxElements: 1)
+        let n1 = noOther.accept(rowBytes: 10, role: "root")
+        let count1 = 12
+        let n2 = noOther.accept(rowBytes: 10, role: "r01")
+        #expect(n1 && !n2)
+        for i in 1...count1 {
+            let role = String(format: "r%02d", i)
+            let repeats = count1 + 1 - i // r01 has 12(+1), r02 has 11, ..., r12 has 1
+            for _ in 0..<repeats { noOther.recordOmitted(role: role) }
+        }
+        let roles1 = noOther.omittedRoles!
+        #expect(roles1.count == MCPSnapshotBudget.maxOmittedRoles)
+        let expectedCount = (1...count1).reduce(0, +) + 1
+        #expect(roles1.values.reduce(0, +) == expectedCount)
+        #expect(roles1["r01"] == 13)
+        #expect(roles1["r09"] == 4)
+        #expect(roles1["other"] == 3 + 2 + 1) // r10 + r11 + r12
+        #expect(roles1["r10"] == nil && roles1["r11"] == nil && roles1["r12"] == nil)
+
+        // Case 2: "other" already in top entries -> never dropped or overwritten, keys <= maxOmittedRoles, exact sum.
+        var otherInTop = MCPSnapshotBudget(maxElements: 1)
+        let o1 = otherInTop.accept(rowBytes: 10, role: "root")
+        let o2 = otherInTop.accept(rowBytes: 10, role: "other")
+        #expect(o1 && !o2)
+        for _ in 0..<19 { otherInTop.recordOmitted(role: "other") } // total "other" = 20
+        for i in 1...11 {
+            let role = String(format: "t%02d", i)
+            let repeats = 12 - i // t01=11, ..., t10=2, t11=1
+            for _ in 0..<repeats { otherInTop.recordOmitted(role: role) }
+        }
+        let roles2 = otherInTop.omittedRoles!
+        let expectedSum2 = 20 + (1...11).reduce(0, +)
+        #expect(roles2.count == MCPSnapshotBudget.maxOmittedRoles)
+        #expect(roles2.values.reduce(0, +) == expectedSum2)
+        #expect(roles2["other"] == 20 + 2 + 1) // preserved 20 + folded t10(2) + t11(1)
+        #expect(roles2["t01"] == 11)
+        #expect(roles2["t09"] == 3)
+        #expect(roles2["t10"] == nil && roles2["t11"] == nil)
+
+        // Case 3: "other" in tail -> merged with rest of tail into "other", keys == maxOmittedRoles, exact sum.
+        var otherInTail = MCPSnapshotBudget(maxElements: 1)
+        let z1 = otherInTail.accept(rowBytes: 10, role: "root")
+        let z2 = otherInTail.accept(rowBytes: 10, role: "other") // total "other" = 1 (in tail)
+        #expect(z1 && !z2)
+        for i in 1...10 {
+            let role = String(format: "z%02d", i)
+            let repeats = 20 - i // z01=19, ..., z09=11, z10=10
+            for _ in 0..<repeats { otherInTail.recordOmitted(role: role) }
+        }
+        let roles3 = otherInTail.omittedRoles!
+        let expectedSum3 = 1 + (1...10).reduce(0) { $0 + (20 - $1) }
+        #expect(roles3.count == MCPSnapshotBudget.maxOmittedRoles)
+        #expect(roles3.values.reduce(0, +) == expectedSum3)
+        #expect(roles3["z09"] == 11)
+        #expect(roles3["other"] == 10 + 1) // z10 + original other
+        #expect(roles3["z10"] == nil)
+    }
+
+    @Test func filterDropsLineBreakAndBlankOrInvisibleStaticTextOnly() {
+        // LineBreak is always dropped regardless of name (empty, whitespace, or non-empty).
+        for name in ["", "\n", " ", "\u{00A0}", "newline"] {
+            #expect(MCPSnapshotFilter.shouldOmit(role: "LineBreak", name: name))
+        }
+
+        // StaticText with empty, ASCII whitespace, newlines, NBSP, Unicode spaces, or zero-width scalars.
+        let invisibleStaticTexts = [
+            "",
+            " ",
+            "   \t\r\n\u{000B}\u{000C}  ",
+            "\u{0085}",              // NEL
+            "\u{00A0}",              // NBSP
+            "\u{00A0} \t\n\u{00A0}", // mixed NBSP and whitespace
+            "\u{1680}",              // Ogham space mark
+            "\u{2000}\u{2002}\u{2003}\u{2009}\u{200A}", // Unicode spaces
+            "\u{2028}\u{2029}",      // line/paragraph separators
+            "\u{202F}\u{205F}\u{3000}", // narrow NBSP, MMSP, ideographic space
+            "\u{00AD}",              // soft hyphen
+            "\u{200B}",              // ZWSP
+            "\u{200C}",              // ZWNJ
+            "\u{200D}",              // ZWJ
+            "\u{2060}",              // Word Joiner
+            "\u{FEFF}",              // BOM / ZWNBSP
+            "\u{200B}\u{00A0}\u{200C}\u{200D}\u{2060}\u{FEFF}\u{00AD}\n", // combination
+        ]
+        for name in invisibleStaticTexts {
+            #expect(MCPSnapshotFilter.shouldOmit(role: "StaticText", name: name), "Expected omit for StaticText \(name.debugDescription)")
+        }
+
+        // StaticText with any visible character is kept (including text containing NBSP, ZWSP, ZWJ emoji, CJK, punctuation, Braille blank).
+        let visibleStaticTexts = [
+            "Hello",
+            " a ",
+            "a\u{00A0}b",
+            "co\u{00AD}op",
+            "\u{200B}Hi\u{200B}",
+            "0",
+            ".",
+            "-",
+            "|",
+            "·",
+            "—",
+            "标题",
+            "👨‍👩‍👧‍👦",
+            "👩🏽‍💻",
+            "🏳️‍🌈",
+            "🦊",
+            "\u{2800}", // Braille blank: intentionally kept
+            "\u{3164}", // Hangul filler: intentionally kept
+        ]
+        for name in visibleStaticTexts {
+            #expect(!MCPSnapshotFilter.shouldOmit(role: "StaticText", name: name), "Expected keep for StaticText \(name.debugDescription)")
+        }
+
+        // Empty-named or whitespace-named non-text roles (controls, links, images, headings, iframes, etc.) are never dropped.
+        for role in ["button", "link", "textbox", "searchbox", "combobox", "checkbox", "radio", "switch", "heading", "image", "img", "Iframe", "RootWebArea", "article", ""] {
+            for name in ["", " ", "\u{00A0}", "\u{200B}", "Submit"] {
+                #expect(!MCPSnapshotFilter.shouldOmit(role: role, name: name), "Expected keep for \(role) \(name.debugDescription)")
+            }
+        }
+    }
+
+    @Test func filterBeforeBudgetKeepsRealRowsOutOfCutoffAndPagination() {
+        let nodes: [(role: String, name: String)] =
+            (0..<400).flatMap { i in
+                [
+                    ("LineBreak", "\n"),
+                    ("StaticText", ""),
+                    ("StaticText", "\u{00A0}\u{200B}"),
+                    ("StaticText", "Item \(i)"),
+                ]
+            }
+        var budget = MCPSnapshotBudget(offset: 0, maxElements: 600)
+        var kept: [(role: String, name: String)] = []
+        for node in nodes where !MCPSnapshotFilter.shouldOmit(role: node.role, name: node.name) {
+            if budget.cutoff != nil {
+                budget.recordOmitted(role: node.role)
+            } else if !budget.skip() {
+                if budget.accept(rowBytes: 40, role: node.role) {
+                    kept.append(node)
+                }
+            }
+        }
+        #expect(kept.count == 400)
+        #expect(budget.cutoff == nil)
+        #expect(budget.nextOffset == nil)
+        #expect(budget.totalMatched == nil)
+        #expect(budget.omittedRoles == nil)
+    }
 }

@@ -17,6 +17,7 @@ final class MediaScanner {
         case .documents: return fm.urls(for: .documentDirectory, in: .userDomainMask).first
         case .desktop: return fm.urls(for: .desktopDirectory, in: .userDomainMask).first
         case .downloads: return DownloadsFolder.current
+        case .captures: return LibraryCaptures.folder
         case .screenshots:
             // macOS's screenshot folder (Screenshot ▸ Options ▸ Save to), the Desktop by default.
             let set = UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location")
@@ -46,6 +47,10 @@ final class MediaScanner {
     func files(for page: UUID) -> [MediaLibrary.File] { scans.files(for: page) ?? [] }
 
     /// A page gone: its files go too.
+    func foldersChanged() {
+        if let start = scans.foldersChanged() { scan(start) }
+    }
+
     func forget(_ page: UUID) { scans.forget(page) }
 
     private func scan(_ request: Request) {

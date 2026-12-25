@@ -49,6 +49,10 @@ shortcuts, animations and hover states, at 1x and 2x.
   not from another browser's look. Some deviations are on purpose (favorites per space, the
   hidden sidebar's wider reveal strip): before taking a PR that moves Cra back toward Arc, check
   arc-reverse-engineering.md and the history of the lines it changes.
+- **One vocabulary.** A new view takes its corners, inks, durations, shadows and type sizes from
+  CraCore's `Design` tokens, or from its surface's measured enum, and reads Reduce Motion through
+  `ReduceMotion.isOn` ([design-system.md](design-system.md)). `scripts/lint.py` fails a raw number;
+  a PR that lowers `Tests/lint-baseline.txt` by moving old code onto the tokens is welcome.
 
 ## 3. Native and fast
 
@@ -77,6 +81,18 @@ spent on six space swipes went from about 1900 ms to 440 ms. Keep it that way.
 - **Memory and process counts stay flat.** Closing tabs returns helper processes to baseline;
   scenarios check this. Anything that holds a page, a profile or a large image says when it
   lets go.
+- **Off-by-default settings cost nothing while off.** A disabled feature does not start its
+  singleton, install global observers or event monitors, or observe `store.prefs` or `store.items`.
+  Pin the off path with a unit test that fails if turning the setting off still runs setup work.
+- **No silent view, pointer or DevTools churn.** Never hide a `lazy var` view or layer by setting
+  `isHidden` to `true` or a boolean expression, which allocates the view just to hide it (lint:
+  `lazy-view-is-hidden`). Any new local or global `.mouseMoved` monitor must gate on window
+  visibility and throttle pointer work (lint: `mouse-moved-monitor`). Do not attach persistent
+  `Page.enable` or `Page.addScriptToEvaluateOnNewDocument` sessions to normal tabs or out-of-process
+  iframes (lint: `cdp-page-enable`).
+- **Measure new Chromium feature flags at idle.** Any PR that turns on a Chromium feature flag in
+  `Packages/CraCore/Sources/CraCore/ChromiumStartFeatures.swift` or `engine/chromium/cra/bridge.mm`
+  checks idle CPU and wakeups before and after with `scripts/perf/soak.sh`.
 
 ## 4. Code
 
@@ -88,9 +104,10 @@ spent on six space swipes went from about 1900 ms to 440 ms. Keep it that way.
   `windows.json` or the other files load differently updates the fixtures in
   `Packages/CraCore/Tests/CraCoreTests/Fixtures/Model` and says why in the PR. Old files must
   still load.
-- **Matches the code around it.** Naming, structure, comment style. Doc comments say *why*,
-  and an Arc-derived value says where it came from. No dead code, debug prints, commented-out
-  code or leftover flags.
+- **Matches the code around it.** Naming and structure. New comments say only what the code
+  can't, kept short, with the issue linked for the backstory. Doc comments say *why*, and a
+  value taken from Arc says which Arc version it came from, and how it was measured if that
+  isn't obvious. No dead code, debug prints, commented-out code or leftover flags.
 - **Correct in the cases that aren't the demo:** light and dark, every theme and the White and
   Black folder icon styles, 1x and 2x and moving between them, row reuse (a row taking a
   different item must drop the old one's state), empty and huge inputs, a window that isn't key.
@@ -99,6 +116,9 @@ spent on six space swipes went from about 1900 ms to 440 ms. Keep it that way.
   or imported data is treated as untrusted.
 - **Small enough to read.** Moving code between files is fine when the PR says so, and the
   review diffs the moved code against the original rather than reading it as new.
+- **Localization ([CLAUDE.md](../CLAUDE.md) rule 9).** Every string a person reads goes through
+  `L10n`. Reject any PR that hides user-facing text in `Tests/l10n-english.tsv` (only non-UI text
+  that nobody reads belongs there) or edits `resources/l10n/<lang>.lproj/` in a feature PR.
 
 ## 5. Tests
 

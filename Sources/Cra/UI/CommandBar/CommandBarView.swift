@@ -42,6 +42,8 @@ final class CommandBarView: NSView {
     private let outerEdge = CAShapeLayer()
     private let shape = CAShapeLayer()
     private let leadingIcon = NSImageView()
+    var closable = false
+    func takeKeys() { text.takeKeys() }
     private let text: CommandTextField
     /// Arc's (i) at the field's end: it opens the search-suggestions notice (#314).
     private let info = CommandBarBadge()
@@ -239,6 +241,26 @@ final class CommandBarView: NSView {
     func debugPressBadge() -> Bool { info.accessibilityPerformPress() }
     func debugPressNotice(_ button: String) -> Bool { notice.debugPress(button) }
     /// "#RRGGBB" for the site's fill (#457), "default" for the bar's own.
+    var debugRowFill: String {
+        guard let c = shownHighlight?.usingColorSpace(.sRGB) else { return "none" }
+        return String(format: "#%02X%02X%02X at %.2f", Int((c.redComponent * 255).rounded()), Int((c.greenComponent * 255).rounded()),
+                      Int((c.blueComponent * 255).rounded()), c.alphaComponent)
+    }
+
+    var debugCloseShown: Bool { !closeTile.isHidden }
+    func debugPressClose() -> Bool { closeTile.isHidden ? false : closeTile.accessibilityPerformPress() }
+
+    var debugGround: String { debugPanel }
+    var debugGlass: String { "effect=\(material.material.rawValue) material=\(material.isHidden ? "hidden" : "shown")" }
+    var debugScopeHint: String {
+        guard !hint.isHidden, !keycap.isHidden else { return "-" }
+        return "\(hint.stringValue) \(keycapLabel.stringValue)"
+    }
+    func debugDeleteLook(_ i: Int, hover: Bool) -> String? {
+        guard rows.indices.contains(i) else { return nil }
+        return rows[i].debugDeleteLook(hover: hover)
+    }
+
     var debugFill: String {
         guard let f = shownFill else { return "default" }
         return String(format: "#%02X%02X%02X", Int((f.r * 255).rounded()), Int((f.g * 255).rounded()), Int((f.b * 255).rounded()))
@@ -300,7 +322,7 @@ final class CommandBarView: NSView {
         divider.layer?.backgroundColor = inks.divider.cgColor
         // The card's bar is Little Arc's own: opaque, a light hairline round it, a ✕ tile (Arc 1.172.1, #337).
         material.isHidden = card != nil
-        closeTile.isHidden = card == nil
+        closeTile.isHidden = card == nil && !closable
         if card != nil {
             tint.layer?.backgroundColor = LittlePalette.cardBar.cgColor
             border.strokeColor = LittlePalette.cardBarBorder.cgColor
@@ -1128,7 +1150,7 @@ final class CommandBarRowView: NSView {
             pillName.textColor = ink
             pillName.stringValue = spaceName
         }
-        let t = NSMutableAttributedString(string: spaceName == nil ? title : CommandBarSpaceRow.lead, attributes: [.font: rowFont, .foregroundColor: ink])
+        let t = NSMutableAttributedString(string: spaceName == nil ? title : CommandBarSpaceRow.words.lead, attributes: [.font: rowFont, .foregroundColor: ink])
         if !compact {
             t.append(NSAttributedString(string: Self.detail(s), attributes: [.font: NSFont.systemFont(ofSize: rowFont.pointSize), .foregroundColor: secondaryInk]))
         }
@@ -1159,6 +1181,11 @@ final class CommandBarRowView: NSView {
     }
 
     /// cra://debug?commandBarDelete (#779): the ✕'s centre in screen points, nil when the row shows none.
+    func debugDeleteLook(hover: Bool) -> String? {
+        guard !isHidden, !deleteTile.isHidden else { return nil }
+        return "fill=\(String(describing: deleteTile.layer?.backgroundColor)) glyph=\(String(describing: deleteTile.contentTintColor))"
+    }
+
     var deletePoint: NSPoint? {
         guard !isHidden, !deleteTile.isHidden, let window else { return nil }
         let r = window.convertToScreen(deleteTile.convert(deleteTile.bounds, to: nil))

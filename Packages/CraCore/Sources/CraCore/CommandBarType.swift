@@ -11,6 +11,15 @@ public enum CommandBarType {
     /// The field and its placeholder.
     public static let fieldSize: CGFloat = 18
     public static let fieldWeight = Weight.medium
+
+    /// Where the field's top goes, counted down in its row: its capitals on `mid`, the magnifier's and the scope badge's
+    /// middle, as on Arc's bar (its capitals, magnifier and info badge share one centre, #1441's picture). On a whole
+    /// pixel: macOS 15 and older smear text that sits between two (#2374).
+    public static func fieldTop(mid: CGFloat, baseline: CGFloat, capHeight: CGFloat, scale: CGFloat) -> CGFloat {
+        let top = mid - baseline + capHeight / 2
+        return scale > 0 ? (top * scale).rounded() / scale : top
+    }
+
     /// A row's title, its space pill's name, and the details after the title.
     public static let titleSize: CGFloat = 13
     public static let titleWeight = Weight.medium
@@ -50,8 +59,9 @@ public enum CommandBarType {
         }
     }
 
-    /// The field's selected text is filled with the colour of the bar's selected row (the space's theme, or a site's
-    /// colour while the bar searches that site), as in Arc; the system's highlight colour only tints the caret.
-    public enum Selection: Equatable, Sendable { case selectedRow, system }
-    public static let fieldSelection = Selection.selectedRow
+    /// The field's selected text is filled with the space's subtitle colour (`CommandBarTones.fieldSelection`, Arc 1.178
+    /// live, #2115), or the site's colour while the bar searches that site, as in Arc; the system's highlight colour
+    /// only tints the caret. Before #2115 it took the selected row's colour, faint on a grey or black space.
+    public enum Selection: Equatable, Sendable { case selectedRow, subtitle, system }
+    public static let fieldSelection = Selection.subtitle
 }

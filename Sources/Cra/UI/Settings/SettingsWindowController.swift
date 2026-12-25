@@ -62,7 +62,14 @@ final class SettingsNavigation {
     /// Counts each time Settings is brought up: panes showing what changed elsewhere (a profile's
     /// languages, set on Chromium's page) read it again.
     private(set) var shown = 0
-    func didShow() { shown += 1 }
+    func didShow() {
+        shown += 1
+        if !drawsPage { drawsPage = true }
+    }
+    /// Off once the window has closed: it is kept, and a page in it was drawn again at every settings change for as long
+    /// as Cra ran.
+    private(set) var drawsPage = true
+    func didClose() { drawsPage = false }
 
     /// The page the tab is on: the one picked last, or its first.
     func page(of tab: SettingsTab) -> SettingsPage? { pages[tab] ?? tab.pages.first }
@@ -77,8 +84,11 @@ final class SettingsNavigation {
     /// Back to the first tab on its first page, as Settings opens.
     func reset() {
         pages = [:]
+        smiley = ShortcutsSmiley.Visits()
         show(.first)
     }
+    /// How often Shortcuts has shown since Settings opened: its face plays the first two times (#2156).
+    @ObservationIgnored var smiley = ShortcutsSmiley.Visits()
 
     /// The action Shortcuts opens on: Use Both's toast's "Edit the shortcut" (#374).
     var profileSelection: UUID?
@@ -88,10 +98,14 @@ final class SettingsNavigation {
     /// The first tab's Share Cra with a Friend sheet is up.
     var sharing = false
     var quickActions = false
+    /// Privacy's Block lists sheet.
+    @ObservationIgnored let blockLists = BlockListsSheetState()
 
     // Search (Discussion #1089, not in Arc): the field takes the tabs' place and the results the pane's.
     var searching = false
     var query = ""
+    /// The search button's frame in window coordinates (top-left origin), for the #2522 scenario readout.
+    @ObservationIgnored var searchButtonFrame = CGRect.zero
     /// The result ↓ ↑ moved to, which Return picks.
     var selection = 0
     /// The row a picked result went to: its pane scrolls to it and lights it for a moment.
@@ -110,20 +124,42 @@ final class SettingsNavigation {
     func reveal(_ entry: SettingsEntry) {
         endSearch()
         let target = SettingsGate.target(for: entry, in: gateState())
-        show(target.place)
-        highlight = target.highlight
+        CraLog.note("settings search: showed \(target.place.name)\(target.sheet.map { " on its \($0.rawValue) sheet" } ?? ""), "
+                    + "lit \(target.highlight ?? "nothing")")
+        light(target.highlight, on: target.place)
+        if target.sheet == .blockLists { blockLists.isShown = true }
+    }
+
+    /// A place with one of its rows scrolled to and lit for a moment.
+    private func light(_ row: String?, on place: SettingsPlace) {
+        show(place)
+        highlight = row
         highlightGeneration += 1
         let generation = highlightGeneration
-        CraLog.note("settings search: showed \(target.place.name), lit \(highlight ?? "nothing")")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
             guard let self, self.highlightGeneration == generation else { return }
             self.highlight = nil
         }
     }
+
+    /// The command bar's Edit Ad Block Filters…: My filters, its editor open.
+    func editFilters() {
+        endSearch()
+        blockLists.edit(store)
+        light("My filters", on: SettingsPlace(.privacy))
+        blockLists.isShown = true
+    }
+
+    /// Privacy with its Ad blocker row lit: where uBlock Origin is installed.
+    func showAdBlocker() {
+        endSearch()
+        light("Ad blocker", on: SettingsPlace(.privacy))
+    }
 }
 
-/// Arc's Settings window (measured on Arc 1.172.2, 11 and 12 Nov 2026, GitHub #372): fixed, close button only, the
-/// tab's name as its title and a toolbar of tabs 32 pt down. It opens on the first tab every time, in the same place,
+/// Arc's Settings window (measured on Arc 1.172.2, 11 and 12 Nov 2026, GitHub #372): close button only, the
+/// tab's name as its title and a toolbar of tabs 32 pt down. Arc's is fixed; Cra's can be dragged taller, never shorter
+/// than it opens or wider (Discussion #2138). It opens on the first tab every time, in the same place,
 /// and a tab switch is instant. Arc's is 684 × 650; Cra's is wider by the list of pages down the left of a tab that
 /// has them, so the page beside it keeps Arc's width (Pacct's mockups, 11 Dec 2026). The tabs are drawn by the content view under a transparent title
 /// bar: macOS 26 would wrap toolbar items in a glass capsule that Arc's don't have.
@@ -146,6 +182,11 @@ final class SettingsWindowController: NSWindowController {
         nav.show(SettingsPlace(.commandBar))
         nav.quickActions = true
     }
+    /// Edit Ad Block Filters…, with Cra's own ad blocker.
+    func editFilters() { nav.editFilters() }
+    /// Edit Ad Block Filters…, with uBlock Origin chosen but not installed.
+    func showAdBlocker() { nav.showAdBlocker() }
+    var blockLists: BlockListsSheetState { nav.blockLists }
     /// Shortcuts with `action` chosen.
     func showShortcut(_ action: String) {
         nav.shortcut = action
@@ -158,6 +199,10 @@ final class SettingsWindowController: NSWindowController {
     }
     /// "design/sidebar", or the tab alone for a tab with no pages.
     var debugPane: String { nav.place.name }
+    /// cra://debug?settingsPageDrawn=: whether the window holds a page, which it doesn't once closed.
+    var debugDrawsPage: Bool { nav.drawsPage }
+    /// cra://debug?settingsFocus=: the search button's frame in window coordinates (top-left origin).
+    var debugSearchButtonFrame: CGRect { nav.searchButtonFrame }
 
     /// `cra://debug?settingsSearch=<query>[&pick=<n>]` (#1089): the query typed into the search, what it found,
     /// and with `pick` the nth result picked, as a click on it does.
@@ -188,11 +233,13 @@ final class SettingsWindowController: NSWindowController {
     init(store: SidebarStore, bindings: KeyBindingRegistry, sync: SettingsSyncService, actions: SettingsActions) {
         nav = SettingsNavigation(store: store)
         let window = SettingsWindow(contentRect: NSRect(origin: .zero, size: SettingsMetrics.windowSize),
-                                    styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+                                    styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                                    backing: .buffered, defer: false)
         super.init(window: window)
         nav.gateState = { [weak store] in
             SettingsGate.State(settings: store?.settings ?? AppSettings(), localAgents: MCPServer.shared.enabled)
         }
+        window.openSearch = { [nav] in nav.startSearch() }
         window.title = SettingsTab.first.title(fullName: store.memberFullName)
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -201,7 +248,8 @@ final class SettingsWindowController: NSWindowController {
         window.backgroundColor = SettingsPalette.window
         // Opened from a full-screen window, Settings comes over it on that window's Space, as Arc's and Safari's
         // do, instead of macOS swiping back to a Desktop to show it; one shown before follows to the active Space (#431).
-        window.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
+        // Resizable windows can be tiled beside a full-screen one; this one stays out of that.
+        window.collectionBehavior = [.fullScreenAuxiliary, .fullScreenDisallowsTiling, .moveToActiveSpace]
         let root = SettingsRoot(nav: nav, actions: actions) { [weak window, weak store] tab in
             window?.title = tab.title(fullName: store?.memberFullName ?? NSFullUserName())
         }
@@ -210,7 +258,19 @@ final class SettingsWindowController: NSWindowController {
         host.sizingOptions = []
         window.contentViewController = host
         window.setContentSize(SettingsMetrics.windowSize)
+        // Only its height grows. On the view, not in contentMinSize and contentMaxSize: AppKit resets both once a
+        // window whose content is a hosting controller's is shown (macOS 27.3).
+        NSLayoutConstraint.activate([
+            host.view.widthAnchor.constraint(equalToConstant: SettingsMetrics.windowSize.width),
+            host.view.heightAnchor.constraint(greaterThanOrEqualToConstant: SettingsMetrics.windowSize.height),
+        ])
         window.centerOnTestScreen()
+        // A taller window opens its pages with more rows.
+        NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { note in
+            MainActor.assumeIsolated {
+                if let w = note.object as? NSWindow { SettingsRowMount.windowHeight = w.frame.height }
+            }
+        }
         // On screen: shown and not entirely covered (the window needn't be key).
         for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.willCloseNotification] {
             NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [nav] note in
@@ -218,6 +278,11 @@ final class SettingsWindowController: NSWindowController {
                     guard let w = note.object as? NSWindow else { return }
                     let open = note.name != NSWindow.willCloseNotification && w.occlusionState.contains(.visible)
                     if nav.isOpen != open { nav.isOpen = open }
+                    guard note.name == NSWindow.willCloseNotification else { return }
+                    // Once it has faded out, or it would empty in sight.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak w] in
+                        if w?.isVisible != true { nav.didClose() }
+                    }
                 }
             }
         }
@@ -234,7 +299,31 @@ final class SettingsWindow: NSWindow {
     override var canBecomeKey: Bool { !CraWindow.stayBehindWhileComingForward && super.canBecomeKey }
     override var canBecomeMain: Bool { !CraWindow.stayBehindWhileComingForward && super.canBecomeMain }
 
-    /// Fixed-size dialog larger than yabai's 500×500 undersized threshold: AppKit reports a main-capable
+    var openSearch: () -> Void = {}
+    /// Only a key nothing in the window took gets here, so "/" in a text field is typed there.
+    override func keyDown(with event: NSEvent) {
+        if SettingsSearch.opens(typing: event.characters, modifiers: .init(rawValue: event.modifierFlags.rawValue)) {
+            openSearch()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
+    /// It is resizable only to be dragged taller: the green button stays off, each time it is shown, and Window ▸ Zoom
+    /// and a double-click on the title bar leave it alone. Opening clears AppKit's automatic key-view selection under
+    /// Keyboard navigation (the top-right search button, #2522); Tab still moves through Settings' controls.
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+        let wasVisible = isVisible
+        super.makeKeyAndOrderFront(sender)
+        standardWindowButton(.zoomButton)?.isEnabled = false
+        if !wasVisible { makeFirstResponder(nil) }
+    }
+    override func zoom(_ sender: Any?) {}
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        menuItem.action != #selector(NSWindow.performZoom(_:)) && super.validateMenuItem(menuItem)
+    }
+
+    /// Dialog larger than yabai's 500×500 undersized threshold: AppKit reports a main-capable
     /// NSWindow as AXStandardWindow, so yabai tiled it into a BSP slot (#1956). Answering AXDialog lets
     /// yabai auto-float it while keeping it a real window and keeping AeroSpace's workspace placement.
     /// Clients ask by attribute name, which NSWindow answers without its getter, so both answer alike.
@@ -253,6 +342,7 @@ struct SettingsRoot: View {
     let actions: SettingsActions
     let titleChanged: (SettingsTab) -> Void
     @Environment(SidebarStore.self) private var store
+    @Environment(\.colorScheme) fileprivate var scheme
 
     var body: some View {
         VStack(spacing: 0) {
@@ -265,9 +355,13 @@ struct SettingsRoot: View {
             }
             .padding(.top, SettingsMetrics.tabBarTop)
             .frame(height: SettingsMetrics.tabBarTop + SettingsMetrics.tabBarHeight, alignment: .top)
+            // macOS 27's toolbar: the bar a step lighter than the page (#2158); none before.
+            .background(barTone)
             Rectangle().fill(Color(nsColor: SettingsPalette.tabLine)).frame(height: 1)
             Group {
-                if nav.searching {
+                if !nav.drawsPage {
+                    EmptyView()
+                } else if nav.searching {
                     SettingsSearchResults(nav: nav)
                 } else if nav.tab.pages.isEmpty {
                     pane
@@ -288,25 +382,28 @@ struct SettingsRoot: View {
         .environment(\.settingsHighlight, nav.highlight)
         // Arc's title, the tab's name, centred and dimmed in the title bar (the system's would sit beside the buttons).
         .overlay(alignment: .top) {
-            Text(nav.searching ? "Search Settings" : nav.tab.title(fullName: store.memberFullName))
+            Text(nav.searching ? L10n.tr("Search Settings") : nav.tab.title(fullName: store.memberFullName))
                 .font(.system(size: 13, weight: .bold)).foregroundStyle(.secondary)
                 .frame(height: 28)
                 .allowsHitTesting(false)
         }
         // Search (#1089, Cra's own, Victor's pick of three on 2 Dec): a magnifier at the title bar's right end, and
-        // ⌘F, put the field in the tabs' place; again, or Esc, puts the tabs back.
+        // ⌘F, put the field in the tabs' place; again, or Esc, puts the tabs back. "/" opens it too (SettingsWindow).
+        // Inset from the top and right edges with a rounded shape so macOS's focus ring fits inside the title bar (#2522).
         .overlay(alignment: .topTrailing) {
             Button { nav.searching ? nav.endSearch() : nav.startSearch() } label: {
                 Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .medium))
                     .foregroundStyle(nav.searching ? Color.settingsAccent : Color.secondary)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
+                    .frame(width: SettingsWindowFrame.searchButtonSize, height: SettingsWindowFrame.searchButtonSize)
+                    .contentShape(RoundedRectangle(cornerRadius: SettingsWindowFrame.searchButtonCorner, style: .continuous))
             }
             .buttonStyle(.plain)
             .keyboardShortcut("f", modifiers: .command)
-            .help("Search Settings (⌘F)")
-            .accessibilityLabel("Search Settings")
-            .padding(.trailing, 8)
+            .help(L10n.tr("Search Settings (⌘F)"))
+            .accessibilityLabel(L10n.tr("Search Settings"))
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { nav.searchButtonFrame = $0 }
+            .padding(.top, SettingsWindowFrame.searchButtonTop)
+            .padding(.trailing, SettingsWindowFrame.searchButtonTrailing)
         }
         .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $nav.quickActions) { QuickActionsView().environment(store) }
@@ -345,7 +442,7 @@ struct SettingsRoot: View {
             case .general: GeneralPage()
             case .profiles: ProfilesPane(nav: nav, actions: actions)
             case .shortcuts: ShortcutsPane(nav: nav, actions: actions)
-            case .privacy: PrivacyPane(actions: actions)
+            case .privacy: PrivacyPane(actions: actions, blockLists: nav.blockLists)
             case .extensions: ExtensionsPane(actions: actions)
             case .design, .tabs, .ai, .system: EmptyView()
             }
@@ -400,6 +497,13 @@ private struct SettingsPageButton: View {
     }
 }
 
+extension SettingsRoot {
+    private var barTone: Color {
+        let look = SettingsTabLookSetting.shared.look
+        return scheme == .dark ? .white.opacity(look.barLiftDark) : .black.opacity(look.barShadeLight)
+    }
+}
+
 /// Arc's tab buttons: the glyph over the name, 55 pt wide at least, the chosen one on a rounded pill with its
 /// glyph and name in blue (dark: a navy pill with a hairline; light: a white one with a soft shadow).
 struct SettingsTabBar: View {
@@ -433,20 +537,43 @@ private struct SettingsTabButton: View {
             .foregroundStyle(selected ? Color.settingsAccent : Color.secondary)
             .padding(.horizontal, 5.5)
             .frame(minWidth: SettingsMetrics.tabMinWidth, minHeight: SettingsMetrics.tabPillHeight)
-            .background {
-                if selected {
-                    RoundedRectangle(cornerRadius: SettingsMetrics.tabCorner, style: .continuous)
-                        .fill(Color(nsColor: SettingsPalette.selectedTab))
-                        .overlay(RoundedRectangle(cornerRadius: SettingsMetrics.tabCorner, style: .continuous)
-                            .strokeBorder(Color(nsColor: SettingsPalette.selectedTabBorder), lineWidth: 1))
-                        .shadow(color: .black.opacity(scheme == .light ? 0.12 : 0), radius: 6, y: 2)
-                }
-            }
+            .modifier(SettingsSelectedTab(selected: selected, glass: SettingsTabLookSetting.shared.look.glassPill,
+                                          light: scheme == .light))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(tab.title(fullName: store.memberFullName))
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// The chosen tab's pill: the system's Liquid Glass under macOS 27's toolbar look, Arc's outlined pill before (#2158).
+private struct SettingsSelectedTab: ViewModifier {
+    let selected: Bool
+    let glass: Bool
+    let light: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: SettingsMetrics.tabCorner, style: .continuous)
+        if selected, glass, #available(macOS 26, *) {
+            // Dark used to draw Arc's measured pill (pillFillDark/pillRimDark) instead of the real glass Light gets;
+            // use the same system effect in both appearances (#2158).
+            content
+                .glassEffect(.regular, in: shape)
+                .onAppear { SettingsTabLookSetting.shared.drawn = "glass" }
+        } else {
+            content
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: SettingsMetrics.tabCorner, style: .continuous)
+                            .fill(Color(nsColor: SettingsPalette.selectedTab))
+                            .overlay(RoundedRectangle(cornerRadius: SettingsMetrics.tabCorner, style: .continuous)
+                                .strokeBorder(Color(nsColor: SettingsPalette.selectedTabBorder), lineWidth: 1))
+                            .shadow(color: .black.opacity(light ? 0.12 : 0), radius: 6, y: 2)
+                    }
+                }
+                .onAppear { if selected { SettingsTabLookSetting.shared.drawn = "outlined" } }
+        }
     }
 }
 
@@ -458,7 +585,7 @@ private struct SettingsSearchField: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search every setting", text: $nav.query)
+            TextField(L10n.tr("Search every setting"), text: $nav.query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .focused($focused)
@@ -469,7 +596,7 @@ private struct SettingsSearchField: View {
             if !nav.query.isEmpty {
                 Button { nav.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Clear")
+                    .accessibilityLabel(L10n.lookup(L10n.key("Clear search"), english: L10n.tr("Clear")))
             }
         }
         .padding(.horizontal, 10)
@@ -520,9 +647,9 @@ private struct SettingsSearchResults: View {
         let results = nav.results
         Group {
             if nav.query.trimmingCharacters(in: .whitespaces).isEmpty {
-                hint("Type what you’re looking for: a setting, a switch or a tab.")
+                hint(L10n.tr("Type what you’re looking for: a setting, a switch or a tab."))
             } else if results.isEmpty {
-                hint("No settings match “\(nav.query)”.")
+                hint(L10n.tr("No settings match “\(nav.query)”."))
             } else {
                 ScrollViewReader { proxy in
                     ScrollView(.vertical) {
@@ -565,10 +692,10 @@ private struct SettingsSearchRow: View {
                     .foregroundStyle(Color.settingsAccent)
                     .frame(width: 22, height: 18)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.title).font(.system(size: 13))
+                    Text(L10n.lookup(entry.title)).font(.system(size: 13))
                     Text(place).font(.system(size: 11)).foregroundStyle(.secondary)
                     if !entry.detail.isEmpty {
-                        Text(entry.detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+                        Text(L10n.lookup(entry.detail)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

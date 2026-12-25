@@ -772,6 +772,30 @@ final class SettingsTests: BrowserTestCase {
         XCTAssertTrue(app.buttons["bar-settings"].waitForExistence(timeout: 5))
     }
 
+    /// What opens over Settings closes back to it, with its own button as with a swipe: the X of "Sync with Cra for Mac",
+    /// the Archive's check and Downloads' Done took Settings away too and left the tabs.
+    // promise: #2513
+    func testWhatOpensOverSettingsClosesBackToSettings() {
+        launch(["-CraOpenURL", Self.page("First"), "-CraSearch", "NO"])
+        waitForPage("First")
+        app.buttons["bar-tabs"].tap()
+        app.buttons["bar-settings"].tap()
+        for (row, close) in [("settings-archive", "archive-done"), ("settings-downloads", "Done"), ("setting-sync", "spaces-close")] {
+            let row = app.buttons[row]
+            scrollUntilHittable(row)
+            row.tap()
+            XCTAssertTrue(app.buttons[close].waitForExistence(timeout: 5), "\(close) didn't open")
+            let covered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == false"), object: row)
+            XCTAssertEqual(XCTWaiter().wait(for: [covered], timeout: 5), .completed, "\(close) didn't open over Settings")
+            keep("over-settings-\(close)")
+            // Settings has a Done of its own under the sheet: the one in reach is the sheet's.
+            let button = app.buttons.matching(identifier: close).allElementsBoundByIndex.first { $0.isHittable }
+            XCTAssertNotNil(button, "\(close) is out of reach")
+            button?.tap()
+            waitUntilHittable(row)
+        }
+    }
+
     /// Site Settings opens from the page menu on the page's site, and a switch flipped there is
     /// still flipped when the sheet is opened again.
     func testSiteSettingsKeepsASitesChoice() {
@@ -925,7 +949,7 @@ final class BlockingTests: BrowserTestCase {
     // promise: #570
     /// A list added under Block Lists applies its path rules, not only its domains (#570). The list,
     /// served by the local fixture server, has a path rule for a script on `cra.localhost`, which no
-    /// list has, a hiding rule and a scriptlet Cra can't run. Its row says so; then a reload of the
+    /// list has, a hiding rule and a scriptlet Cra doesn't have. Its row says so; then a reload of the
     /// page stops the script (the tab's title says which of onload/onerror ran) and the menu counts it.
     /// Before #570 the list had no domains, so its fetch failed and the script loaded.
     func testAnAddedListsPathRuleStopsAScriptFromAnUnlistedDomain() throws {
@@ -971,6 +995,62 @@ final class BlockingTests: BrowserTestCase {
         let card = app.buttons["tab-card-0"]
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         XCTAssertEqual(card.label, "loader-stopped", "WebKit stopped the script")
+    }
+
+    // promise: #2641
+    /// An added list's scriptlets and hiding by text run on the page (#2641), where they were counted as rules Cra
+    /// can't use. The list, served by the local fixture server, answers the page's paywall flag before the page's own
+    /// script reads it and hides the notices that start with "Subscribe", one of them added after the page loaded.
+    /// "Reload without ad blockers" shows the page as it is, and after a relaunch the kept list runs on the first page.
+    func testAnAddedListsScriptletsAndTextRulesRunOnThePage() throws {
+        let base = ProcessInfo.processInfo.environment["CRA_POPUP_TEST_BASE_URL"] ?? "http://127.0.0.1:18765"
+        let data = FileManager.default.temporaryDirectory.appendingPathComponent("Cra-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        try #"{"hasSeenOnboarding": true, "hasSeenBlockTip": true, "customBlocklists": ["\#(base)/cra-2641/list.txt"]}"#
+            .write(to: data.appendingPathComponent("settings.json"), atomically: true, encoding: .utf8)
+        app.launchArguments = ["-CraDataDir", data.path, "-CraOpenURL", base + "/cra-2641/page", "-CraSearch", "NO"]
+        app.launch()
+        waitForPage("Page rules")
+
+        app.buttons["bar-tabs"].tap()
+        app.buttons["bar-settings"].tap()
+        XCTAssertTrue(app.buttons["setting-global-site-settings"].waitForExistence(timeout: 5))
+        app.buttons["setting-global-site-settings"].tap()
+        XCTAssertTrue(app.buttons["setting-block-lists"].waitForExistence(timeout: 5))
+        app.buttons["setting-block-lists"].tap()
+        XCTAssertTrue(app.staticTexts["Cra test list 2641"].waitForExistence(timeout: 30), "the list was fetched")
+        let summary = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "2 rules · 1 rule Cra can’t use · ")).firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout: 10), "the row counts them as rules in use")
+        keep("added-list-page-rules")
+        app.buttons["Done"].tap()
+
+        XCTAssertTrue(app.buttons["tab-card-0"].waitForExistence(timeout: 5))
+        app.buttons["tab-card-0"].tap()
+        waitForPage("Page rules")
+        app.buttons["bar-menu"].tap()
+        XCTAssertTrue(app.buttons["menu-reload"].waitForExistence(timeout: 5))
+        app.buttons["menu-reload"].tap()
+        assertPageRulesRan("after a reload")
+        keep("added-list-page-rules-ran")
+
+        app.buttons["bar-menu"].tap()
+        let footer = app.buttons["menu-reload-without-blockers"]
+        XCTAssertTrue(footer.waitForExistence(timeout: 10))
+        footer.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Story locked"].waitForExistence(timeout: 10), "without blockers no scriptlet runs")
+        XCTAssertTrue(app.webViews.staticTexts["Subscribe now"].exists, "nor is the notice hidden")
+
+        app.terminate()
+        app.launch()
+        assertPageRulesRan("on the first page after a launch")
+    }
+
+    private func assertPageRulesRan(_ when: String) {
+        XCTAssertTrue(app.webViews.staticTexts["Story open"].waitForExistence(timeout: 40), "the scriptlet ran before the page's script, \(when)")
+        XCTAssertTrue(app.webViews.staticTexts["All added"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Subscribe later"].waitForNonExistence(timeout: 5), "a notice added later is hidden, \(when)")
+        XCTAssertFalse(app.webViews.staticTexts["Subscribe now"].exists, "the notice is hidden, \(when)")
+        XCTAssertTrue(app.webViews.staticTexts["Weather today"].exists, "another notice stays, \(when)")
     }
 
     // promise: #507
@@ -1846,6 +1926,38 @@ final class BrowseFollowUpTests: BrowserTestCase {
         XCTAssertTrue(app.staticTexts["browse-query"].waitForExistence(timeout: 8))
         XCTAssertEqual(app.staticTexts["browse-query"].label, "best pizza ovens")
     }
+
+    // promise: #2064
+    /// An elliptical follow-up chip ("what about next year" after "when is thanksgiving") carries
+    /// the earlier question's context into its search, answer and editable query capsule (#2064).
+    func testAnEllipticalFollowUpKeepsTheFirstQuestionsContext() {
+        launch(["-CraFakeModel", "YES"])
+        let field = app.textFields["search-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.typeText("when is thanksgiving")
+        let chip = app.buttons["browse-for-me"].firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        chip.tap()
+        XCTAssertTrue(app.webViews.staticTexts["About when is thanksgiving"].waitForExistence(timeout: 15))
+        let followUp = app.webViews.links["what about next year"]
+        for _ in 0..<4 where !followUp.isHittable { app.webViews.firstMatch.swipeUp() }
+        XCTAssertTrue(followUp.waitForExistence(timeout: 5), "the elliptical follow-up is offered")
+        settle(followUp)
+        followUp.tap()
+        XCTAssertTrue(app.staticTexts["browse-query"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.staticTexts["browse-query"].label, "what about next year")
+        XCTAssertTrue(app.webViews.staticTexts["About when is thanksgiving what about next year"].waitForExistence(timeout: 15),
+                      "the follow-up answer keeps the first question's context")
+        XCTAssertTrue(app.webViews.staticTexts["Alpha on when is thanksgiving what about next year"].exists,
+                      "the search query carried the first question's context")
+        let capsule = app.webViews.links["what about next year"].firstMatch
+        XCTAssertTrue(capsule.waitForExistence(timeout: 5))
+        settle(capsule)
+        capsule.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "when is thanksgiving what about next year",
+                       "editing the follow-up capsule keeps the full contextual query")
+    }
 }
 
 final class BrowseQueryEditTests: BrowserTestCase {
@@ -1866,6 +1978,24 @@ final class BrowseQueryEditTests: BrowserTestCase {
 }
 
 final class StarterQuestionsTests: BrowserTestCase {
+    /// On its side an iPhone has no room for the coach mark over the field: half of its text ran off the top.
+    func testTheCoachMarkStaysAwayInLandscape() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "an iPad has the room in landscape")
+        // A failed check skips `defer`, which left the simulator on its side for the next test.
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .portrait
+        launch(["-CraFakeModel", "YES"])
+        let coachMark = app.staticTexts["coach-mark"]
+        XCTAssertTrue(coachMark.waitForExistence(timeout: 10), "upright it shows")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.textFields["search-field"].waitForExistence(timeout: 5))
+        sleep(2)
+        keep("coach-mark-landscape")
+        XCTAssertFalse(coachMark.exists, "on its side it would be cut off: \(coachMark.exists ? coachMark.frame : .zero)")
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(coachMark.waitForExistence(timeout: 5), "and it is back upright")
+    }
+
     /// Someone new sees Arc Search's sample questions under the empty field until a first search.
     func testStarterQuestionsShowUntilTheFirstSearch() {
         launch(["-CraFakeModel", "YES"])
@@ -2196,6 +2326,27 @@ final class SpacesTests: BrowserTestCase {
             XCTAssertTrue(app.buttons["space-tab-Docs"].waitForExistence(timeout: 2))
             XCTAssertEqual(work.value as? String, "Open, star inside")
             keep("spaces-folder-icons-\(appearance)")
+            app.terminate()
+        }
+    }
+
+    /// A Space whose icon is a picture shows it in the bar, tinted as the Mac tints it, and a GitHub live folder wears
+    /// GitHub's mark as on the Mac. The bar showed "•" for the picture and the folder was plain.
+    func testPictureSpaceIconsAndLiveFolderIconsShowInTheSpaces() {
+        for appearance in ["light", "dark"] {
+            launch(["-CraOpenURL", Self.page("First"), "-CraSearch", "NO", "-CraSyncDir", "demo", "-CraDemoFolderIcons", "YES",
+                    "-CraFolderGlyphReadout", "YES", "-CraAppearance", appearance])
+            waitForPage("First")
+            app.buttons["bar-tabs"].tap()
+            XCTAssertTrue(app.buttons["bar-spaces"].waitForExistence(timeout: 5))
+            app.buttons["bar-spaces"].tap()
+            let noThanks = app.buttons["share-prompt-no-thanks"]
+            if noThanks.waitForExistence(timeout: 5) { noThanks.tap() }
+            let pulls = app.buttons["space-folder-Pull Requests"]
+            XCTAssertTrue(pulls.waitForExistence(timeout: 5))
+            XCTAssertEqual(pulls.value as? String, "Closed, cra.github inside")
+            XCTAssertEqual(app.buttons["space-icon-Play"].value as? String, "picture, tinted")
+            keep("spaces-live-folder-picture-icon-\(appearance)")
             app.terminate()
         }
     }
@@ -2935,6 +3086,41 @@ final class PageBasicsTests: BrowserTestCase {
         XCTAssertGreaterThan(brightness, 200, "the page is white, not the app's black")
     }
 
+    // promise: #2245
+    /// A link to a Wallet pass named without .pkpass: the pass is known by its type, so it lands as a .pkpass. The pass is
+    /// unsigned (only Apple's certificate chain signs one Wallet takes), so it can't go to the Add Pass sheet and is
+    /// announced instead, still in Downloads. A real pass going straight to the sheet is on the release checklist.
+    func testAWalletPassIsKnownByItsTypeAndAnUnsignedOneIsStillKept() {
+        let page = "data:text/html,<meta name=viewport content=width=device-width><title>Check In</title><h1>Check In</h1>"
+            + "<a href=data:application/vnd.apple.pkpass;base64,UEsDBBQAAAAAAKailF1E0uIDEwAAABMAAAAJAAAAcGFzcy5qc29ueyJmb3JtYXRWZXJzaW9uIjoxfVBLAQIUAxQAAAAAAKailF1E0uIDEwAAABMAAAAJAAAAAAAAAAAAAACAAQAAAABwYXNzLmpzb25QSwUGAAAAAAEAAQA3AAAAOgAAAAAA download=boardingpass style=font-size:40px>Add to Wallet</a>"
+        launch(["-CraOpenURL", page, "-CraSearch", "NO"])
+        waitForPage("Check In")
+        app.webViews.links["Add to Wallet"].tap()
+        let toast = app.buttons["download-toast"]
+        XCTAssertTrue(toast.waitForExistence(timeout: 10), "a pass Wallet can't take is announced, not lost")
+        // A run before may have left one, so this one may be numbered.
+        XCTAssertTrue(toast.label.contains("boardingpass") && toast.label.hasSuffix(".pkpass"), toast.label)
+        keep("wallet-pass-unsigned")
+    }
+
+    // promise: #2282
+    /// A link to a bundle of Wallet passes (application/vnd.apple.pkpasses, a zip with one pass per passenger), as an
+    /// airline's "Add all to Apple Wallet" serves: both passes come out of it into one Add Passes sheet, as in Safari.
+    /// Cra only previewed the bundle. Wallet takes only passes Apple's chain signed, so `-CraFakeWallet` stands an alert
+    /// in for the sheet that says how many passes it got; a real bundle going to Wallet is on the release checklist.
+    func testABundleOfWalletPassesFromThePageGoesToOneAddPassesSheet() {
+        let page = "data:text/html,<meta name=viewport content=width=device-width><title>Trip</title><h1>Trip</h1>"
+            + "<a href=data:application/vnd.apple.pkpasses;base64,UEsDBBQAAAAAAAAAIQBci3k9JAAAACQAAAARAAAAcGFzc2VuZ2VyMS5wa3Bhc3NQQVNTIE9ORSBQQVNTIE9ORSBQQVNTIE9ORSBQQVNTIE9ORSBQSwMEFAAAAAgAAAAhACfYINEQAAAAaAEAABYAAABsZWdzL3Bhc3NlbmdlcjIucGtwYXNzC3AMDlYICfdXCBhl0JIBAFBLAwQUAAAAAAAAACEA3o9Jzw0AAAANAAAAHAAAAF9fTUFDT1NYLy5fcGFzc2VuZ2VyMS5wa3Bhc3NyZXNvdXJjZSBmb3JrUEsDBBQAAAAAAAAAIQD1TISlCgAAAAoAAAAKAAAAcmVhZG1lLnR4dG5vdCBhIHBhc3NQSwECFAMUAAAAAAAAACEAXIt5PSQAAAAkAAAAEQAAAAAAAAAAAAAAgAEAAAAAcGFzc2VuZ2VyMS5wa3Bhc3NQSwECFAMUAAAACAAAACEAJ9gg0RAAAABoAQAAFgAAAAAAAAAAAAAAgAFTAAAAbGVncy9wYXNzZW5nZXIyLnBrcGFzc1BLAQIUAxQAAAAAAAAAIQDej0nPDQAAAA0AAAAcAAAAAAAAAAAAAACAAZcAAABfX01BQ09TWC8uX3Bhc3NlbmdlcjEucGtwYXNzUEsBAhQDFAAAAAAAAAAhAPVMhKUKAAAACgAAAAoAAAAAAAAAAAAAAIAB3gAAAHJlYWRtZS50eHRQSwUGAAAAAAQABAAFAQAAEAEAAAAA download=trip style=font-size:40px>Add all to Wallet</a>"
+        launch(["-CraOpenURL", page, "-CraSearch", "NO", "-CraFakeWallet", "YES"])
+        waitForPage("Trip")
+        app.webViews.links["Add all to Wallet"].tap()
+        XCTAssertTrue(app.alerts["Add 2 Passes"].waitForExistence(timeout: 10),
+                      "the bundle's two passes, one stored and one deflated, go to one sheet, not a preview")
+        XCTAssertFalse(app.buttons["download-toast"].exists, "offered to Wallet, not only announced")
+        keep("wallet-passes-sheet")
+        app.alerts["Add 2 Passes"].buttons["Cancel"].tap()
+    }
+
     /// A download link saves the file, says so above the bar, and lists it under Settings ▸ Downloads;
     /// downloading it again keeps both, the second one numbered.
     func testADownloadIsSavedAnnouncedAndListed() {
@@ -2957,7 +3143,11 @@ final class PageBasicsTests: BrowserTestCase {
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'download-row-hello'"))
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(rows.count, 2)
-        XCTAssertTrue(app.buttons["download-row-hello 2.txt"].exists, "the second copy is numbered, not written over the first")
+        // The simulator's Downloads folder outlives a run, so a run before may have left hello.txt and numbered copies:
+        // the number is whatever is free, not always 2.
+        let names = rows.allElementsBoundByIndex.map(\.identifier)
+        XCTAssertEqual(Set(names).count, 2, "the second copy is numbered, not written over the first: \(names)")
+        XCTAssertTrue(names.contains { $0.range(of: #"^download-row-hello [0-9]+\.txt$"#, options: .regularExpression) != nil }, "\(names)")
         keep("downloads")
     }
 
@@ -3456,11 +3646,13 @@ final class WidgetGuideTests: BrowserTestCase {
         keep("widget-guide-1")
         app.buttons["widget-guide-next"].tap()
         sleep(2)
-        XCTAssertTrue(title.label.hasPrefix("Start by holding"))
+        // The whole sentence: a prefix let the italic word's debug dump through (Discussion #240).
+        XCTAssertEqual(title.label, "Start by holding anywhere on your home screen")
         keep("widget-guide-2")
         app.buttons["widget-guide-next"].tap()
         sleep(3)
-        XCTAssertTrue(title.label.contains("Add Widget"))
+        XCTAssertTrue(title.label.hasPrefix("Tap ") && title.label.hasSuffix(" Edit and select Add Widget"), title.label)
+        XCTAssertFalse(title.label.contains("("), "the hand is drawn, not described: \(title.label)")
         keep("widget-guide-3")
         app.buttons["widget-guide-next"].tap()
         XCTAssertFalse(title.waitForExistence(timeout: 2), "Done! closes the guide")
@@ -3501,7 +3693,7 @@ final class AppIconDockTests: BrowserTestCase {
             XCTAssertLessThanOrEqual(frame.width, 200, "\(icon) grew to the iPad sheet's width")
         }
         keep("app-icon-picker-ipad")
-        let last = app.buttons["icon-early-birds"]
+        let last = app.buttons["icon-landscape"]
         for _ in 0..<8 where !(last.exists && sheet.contains(last.frame)) { app.scrollViews.firstMatch.swipeUp() }
         XCTAssertTrue(last.exists && sheet.contains(last.frame), "the last icon never scrolled into the picker \(sheet)")
     }
@@ -3514,7 +3706,8 @@ final class AppIconDockTests: BrowserTestCase {
         launch(["-CraOpenURL", Self.page("First"), "-CraSearch", "NO", "-CraShortcut", "change-icon"])
         XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 5))
         keep("app-icon-picker-arc-set")
-        for icon in ["original", "candy", "hologram", "neon", "fluted-glass", "schoolbook", "colorful", "canary", "early-birds"] {
+        for icon in ["original", "candy", "hologram", "neon", "fluted-glass", "schoolbook", "colorful", "canary", "early-birds",
+                     "arcade", "landscape"] {
             XCTAssertTrue(reveal(icon, down: true), "\(icon) is in the picker")
         }
         keep("app-icon-picker-arc-set-end")
@@ -3629,10 +3822,10 @@ final class AppIconDockTests: BrowserTestCase {
         let first = app.buttons["icon-segments"].frame
         XCTAssertEqual(first.minX, shelf.frame.minX + 24, accuracy: 6, "the row starts at \(first.minX), not the sheet's left margin \(shelf.frame.minX + 24)")
         keep("icon-dock-ipad")
-        let last = app.buttons["icon-early-birds"]
+        let last = app.buttons["icon-landscape"]
         for _ in 0..<6 where !(last.exists && last.isHittable) { shelf.swipeLeft() }
         sleep(1)
-        XCTAssertTrue(last.exists && last.isHittable, "the row never scrolled to Early Birds")
+        XCTAssertTrue(last.exists && last.isHittable, "the row never scrolled to Landscape")
         XCTAssertEqual(last.frame.maxX, shelf.frame.maxX - 24, accuracy: 6,
                        "the row ends at \(last.frame.maxX), not the sheet's right margin \(shelf.frame.maxX - 24)")
         keep("icon-dock-ipad-end")

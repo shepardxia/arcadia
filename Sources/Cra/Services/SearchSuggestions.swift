@@ -11,6 +11,8 @@ final class SearchSuggestions {
         let url: String?
     }
 
+    private static let maxCacheEntries = 128
+
     private var cache: [String: [Item]] = [:]
     /// The newest answer, kept on screen while the query's own answer loads (Chrome's omnibox
     /// does the same), so rows don't empty and refill on every keystroke.
@@ -18,16 +20,27 @@ final class SearchSuggestions {
     /// The query whose answer is loading.
     private var pending: String?
     private var task: Task<Void, Never>?
+    private var activeRequestID: UInt64 = 0
 
     /// No cookies: the request says nothing about who is typing beyond the text itself.
-    private let session: URLSession = {
+    private var sessionStorage: URLSession?
+    private var session: URLSession {
+        if let sessionStorage { return sessionStorage }
         let c = URLSessionConfiguration.ephemeral
         c.httpShouldSetCookies = false
         c.httpCookieStorage = nil
         c.timeoutIntervalForRequest = 3
+        c.timeoutIntervalForResource = 5
+        c.waitsForConnectivity = false
         c.httpAdditionalHeaders = ["Accept-Language": SearchSuggestions.acceptLanguage]
-        return URLSession(configuration: c)
-    }()
+        let created = URLSession(configuration: c)
+        sessionStorage = created
+        return created
+    }
+
+    deinit {
+        sessionStorage?.invalidateAndCancel()
+    }
 
     private static var acceptLanguage: String {
         let langs = Locale.preferredLanguages.prefix(4)
@@ -47,7 +60,9 @@ final class SearchSuggestions {
 
     func fetch(_ query: String, engine: ChromiumSearchEngine, done: @escaping @MainActor () -> Void) {
         task?.cancel()
+        task = nil
         pending = nil
+        activeRequestID &+= 1
         let q = query.lowercased()
         let key = "\(engine.suggestURL)|\(q)"
         if let items = cache[key] {
@@ -55,17 +70,26 @@ final class SearchSuggestions {
             return
         }
         guard let url = engine.suggestURL(query) else { return }
+        let requestID = activeRequestID
         pending = q
-        task = Task { [session, weak self] in
-            let answer = Self.debugHeld ? await self?.debugWait(q) : try? await session.data(from: url)
-            guard !Task.isCancelled, let self else { return }
+        task = Task { [weak self] in
+            guard !Task.isCancelled, let self, self.activeRequestID == requestID else { return }
+            let answer: (Data, URLResponse)?
+            if Self.debugHeld {
+                answer = await self.debugWait(q)
+            } else {
+                answer = try? await self.session.data(from: url)
+            }
+            guard !Task.isCancelled, self.activeRequestID == requestID else { return }
             self.pending = nil
             guard let (data, response) = answer, (response as? HTTPURLResponse)?.statusCode == 200 else {
-                // No answer: stop holding the previous one on screen.
+                // No answer (timeout, dropped connection, HTTP error): stop holding stale rows on screen.
+                self.last = nil
                 done()
                 return
             }
             let items = Self.parse(data)
+            if self.cache.count >= Self.maxCacheEntries { self.cache.removeAll(keepingCapacity: true) }
             self.cache[key] = items
             self.last = (engine.suggestURL, items)
             done()
@@ -98,6 +122,7 @@ final class SearchSuggestions {
         debugWaiting = [:]
         task?.cancel()
         task = nil
+        activeRequestID &+= 1
         pending = nil
         cache = [:]
         last = nil

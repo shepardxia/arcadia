@@ -26,6 +26,9 @@ public final class ItemTable {
     /// Advances on tree edits. Visiting a page or updating its favicon keeps redo available.
     @ObservationIgnored public private(set) var treeChangeCount = 0
     @ObservationIgnored private var tabs = 0
+    /// Empty tab groups (`isTabGroup && children.isEmpty`), kept as items change so
+    /// `SidebarStore.pruneEmptyGroups()` avoids scanning every space's Today list on each `touch()`.
+    @ObservationIgnored public private(set) var emptyTabGroupIDs: Set<UUID> = []
 
     public init() {}
 
@@ -42,9 +45,20 @@ public final class ItemTable {
             }
             storage[id] = newValue
             tabs += (newValue?.isTab == true ? 1 : 0) - (old?.isTab == true ? 1 : 0)
+            let wasEmptyGroup = old.map { $0.isTabGroup && $0.children.isEmpty } ?? false
+            let isEmptyGroup = newValue.map { $0.isTabGroup && $0.children.isEmpty } ?? false
+            if wasEmptyGroup != isEmptyGroup {
+                if isEmptyGroup { emptyTabGroupIDs.insert(id) } else { emptyTabGroupIDs.remove(id) }
+            }
             notify(id)
+            // Its readers were told and read it again if they still show it, which makes a new one. Kept, there was one
+            // for every tab, folder and group of the session.
+            if newValue == nil { signals[id] = nil }
         }
     }
+
+    /// Change counters held, for tests.
+    @ObservationIgnored public var signalCount: Int { signals.count }
 
     /// How many items are tabs, kept as items change: the performance recorder reads it every
     /// five seconds, and counting 2,600 items there cost 2–6 ms of the main thread (GitHub #214).

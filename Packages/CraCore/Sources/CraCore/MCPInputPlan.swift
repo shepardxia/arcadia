@@ -155,8 +155,87 @@ public enum MCPInputPlan {
         typesKeys(text) ? min(100, 45 + Double(textPieces(text).count) * 0.25) : 60
     }
 
+    /// What an upload may take: 2 GiB written out from a disk that reads 20 MB a second (`MCPUploadCopy`), and still
+    /// answered before the request itself times out (#2660).
+    public static let uploadBudget: Double = 110
+
     public static func validText(_ text: String) -> Bool {
         text.count <= textLimit && text.utf8.count <= 100_000
             && !text.unicodeScalars.contains { $0.value < 32 && $0.value != 10 || $0.value == 127 }
+    }
+
+    /// Whether `prepare()` needs `DOM.scrollIntoViewIfNeeded` and the 2-frame settle wait.
+    /// When the element is already fully in the viewport with a valid hit point, scrolling is a no-op.
+    public static func needsScrollIntoView(scrollRequested: Bool, inViewport: Bool, hasHitPoint: Bool) -> Bool {
+        scrollRequested && !(inViewport && hasHitPoint)
+    }
+
+    /// Whether an already-computed inspection hit point can be reused directly by `move()`/`click()`.
+    public static func canReusePreparedHitPoint(hasHitPoint: Bool, covered: Bool) -> Bool {
+        hasHitPoint && !covered
+    }
+
+    /// Whether `page_fill` needs to dispatch `Cmd+A` and `Backspace` before typing/inserting text.
+    public static func needsClearBeforeFill(existingValue: String) -> Bool {
+        !existingValue.isEmpty
+    }
+
+    /// Maximum horizontal or vertical shift (CSS px) tolerated before a pointer target counts as moved.
+    public static let moveTolerance: Double = 2
+    /// Total time budget (ms) for pre-press pointer settle when a target shifts during movement.
+    public static let moveSettleBudgetMs: Int = 300
+    /// Polling interval (ms) between consecutive target inspections during pre-press settle.
+    public static let moveSettlePollMs: Int = 45
+
+    public enum MoveSettleAction: Equatable, Sendable {
+        case settled(point: CGPoint, realign: Bool)
+        case retry(delayMs: Int)
+        case fail
+    }
+
+    public static func withinMoveTolerance(_ a: CGPoint, _ b: CGPoint) -> Bool {
+        a.x.isFinite && a.y.isFinite && b.x.isFinite && b.y.isFinite
+            && abs(a.x - b.x) < moveTolerance && abs(a.y - b.y) < moveTolerance
+    }
+
+    /// Decides whether `move()` accepts the observed target position, waits to sample again, or fails.
+    /// On the first sample (`previous == end`), a stationary target settles immediately with zero extra delay.
+    public static func moveSettleStep(aimedAt end: CGPoint, previous: CGPoint, observed: CGPoint,
+                                      elapsedMs: Int, allowRetry: Bool) -> MoveSettleAction {
+        guard end.x.isFinite, end.y.isFinite,
+              previous.x.isFinite, previous.y.isFinite,
+              observed.x.isFinite, observed.y.isFinite else {
+            return .fail
+        }
+        if withinMoveTolerance(observed, previous) {
+            return .settled(point: observed, realign: !withinMoveTolerance(observed, end))
+        }
+        guard allowRetry else { return .fail }
+        let remaining = moveSettleBudgetMs - max(0, elapsedMs)
+        guard remaining > 0 else { return .fail }
+        return .retry(delayMs: min(moveSettlePollMs, remaining))
+    }
+
+    /// Whether trusted mouse events confirm a click. Normal left clicks require mousedown + mouseup + click;
+    /// single left clicks on pointerdown-driven triggers (e.g. Radix menus that open an overlay or call
+    /// preventDefault() on pointerdown) also confirm when pointerdown fired and either pointerup fired or
+    /// the press already reacted by detaching, covering, or toggling the target.
+    public static func mouseConfirmed(counts: [String: Int], button: String, clickCount: Int, pressHandled: Bool = false) -> Bool {
+        let clicked = button == "right" ? (counts["contextmenu"] ?? 0) > 0 : button == "middle" ? true : (counts["click"] ?? 0) > 0
+        let standard = (counts["mousedown"] ?? 0) > 0 && (counts["mouseup"] ?? 0) > 0 && clicked
+            && (clickCount < 2 || (counts["dblclick"] ?? 0) > 0)
+        if standard { return true }
+        guard button == "left", clickCount == 1 else { return false }
+        let pressed = (counts["pointerdown"] ?? 0) > 0 || (counts["mousedown"] ?? 0) > 0
+        guard pressed else { return false }
+        return pressHandled || ((counts["pointerdown"] ?? 0) > 0 && (counts["pointerup"] ?? 0) > 0)
+    }
+
+    /// CDP `Input.dispatchMouseEvent` parameters to release a held mouse button during cleanup.
+    /// Returns `nil` when no button is held; unrecognized button names normalize to `"left"`.
+    public static func cleanupMouseRelease(button: String?) -> [String: Any]? {
+        guard let button else { return nil }
+        let normalized = (button == "right" || button == "middle") ? button : "left"
+        return ["type": "mouseReleased", "x": -1, "y": -1, "button": normalized, "buttons": 0, "clickCount": 1]
     }
 }

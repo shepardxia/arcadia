@@ -35,7 +35,7 @@ struct MemberPane: View {
         }
         .scrollIndicators(.automatic)
         .settingsSearchTarget("Member Card")
-        .onAppear { system.refresh() }
+        .onAppear { system.refreshSoon() }
         .sheet(isPresented: $nav.sharing) { ShareCraSheet() }
     }
 }

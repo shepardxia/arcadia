@@ -36,26 +36,29 @@ struct ImportedLogin: Codable {
     var passwordElement: String = ""
     var password: String
     var signonRealm: String
+    /// The kind of sign-in it was saved for (SavedLoginScheme); nil when the source doesn't say.
+    var scheme: Int64?
     var created: Int64
     /// The source browser's profile folder it was read from.
     var sourceProfile: String?
 
-    /// A login from a CSV or Firefox: the realm is the page's origin.
-    init?(url: String, username: String, password: String, created: Int64 = ChromiumTime.now) {
+    /// A login from a CSV or Firefox: the realm is the page's origin, then `httpRealm` when it belongs to the browser's
+    /// own sign-in box (#2492).
+    init?(url: String, username: String, password: String, httpRealm: String = "", created: Int64 = ChromiumTime.now) {
         guard let u = URL(string: url), let scheme = u.scheme, let host = u.host, !password.isEmpty else { return nil }
         let origin = "\(scheme)://\(host)\(u.port.map { ":\($0)" } ?? "")"
         originURL = origin + "/"
-        signonRealm = origin + "/"
+        signonRealm = origin + "/" + httpRealm
         self.username = username
         self.password = password
         self.created = created
     }
 
     init(originURL: String, actionURL: String, usernameElement: String, username: String, passwordElement: String,
-         password: String, signonRealm: String, created: Int64) {
+         password: String, signonRealm: String, scheme: Int64?, created: Int64) {
         self.originURL = originURL; self.actionURL = actionURL; self.usernameElement = usernameElement
         self.username = username; self.passwordElement = passwordElement; self.password = password
-        self.signonRealm = signonRealm; self.created = created
+        self.signonRealm = signonRealm; self.scheme = scheme; self.created = created
     }
 }
 
@@ -71,9 +74,9 @@ enum CredentialImportError: LocalizedError {
     case primaryPassword(String)
     var errorDescription: String? {
         switch self {
-        case .keychainDenied(let s): return "macOS did not unlock \(s)'s data."
-        case .unreadable(let s): return "Could not read \(s)'s passwords and cookies."
-        case .primaryPassword(let s): return "\(s) is protected by a primary password; turn it off in \(s) to import passwords."
+        case .keychainDenied(let s): return L10n.tr("macOS did not unlock \(s)'s data.")
+        case .unreadable(let s): return L10n.tr("Could not read \(s)'s passwords and cookies.")
+        case .primaryPassword(let s): return L10n.tr("\(s) is protected by a primary password; turn it off in \(s) to import passwords.")
         }
     }
 }
@@ -184,6 +187,12 @@ final class SQLiteSnapshot {
     /// Rows as [column: Int64 | Double | String | Data].
     func rows(_ sql: String, strings: [String] = []) -> [[String: Any]] { SQLite.rows(db, sql, strings: strings) }
 
+    /// The same, but nil when the file can't be read to the last row: no rows then says there are none.
+    func allRows(_ sql: String) -> [[String: Any]]? {
+        let (rows, complete) = SQLite.read(db, sql)
+        return complete ? rows : nil
+    }
+
     /// Writes a new SQLite file at `file` with `sql`, given the name the new file is attached under
     /// (WholeHistoryImport's copies, #1726). Written under another name first, so a half-written file is never taken
     /// for a finished one. False when nothing was written.
@@ -209,16 +218,51 @@ final class SQLiteSnapshot {
 }
 
 enum SQLite {
-    static func rows(_ db: OpaquePointer?, _ sql: String, strings: [String] = []) -> [[String: Any]] {
+    /// Writes `pages` into a new SQLite file at `file`, the shape WholeHistoryImport's engine query reads (#2108):
+    /// under another name first, as SQLiteSnapshot.copy does, so a half-written file is never taken for a finished one.
+    static func write(_ pages: [WholeHistoryImport.Page], to file: URL) -> Bool {
+        let fm = FileManager.default
+        let part = file.appendingPathExtension("part")
+        try? fm.removeItem(at: part)
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(part.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK else {
+            sqlite3_close(db)
+            try? fm.removeItem(at: part)
+            return false
+        }
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+        var written = sqlite3_exec(db, WholeHistoryImport.createPages, nil, nil, nil) == SQLITE_OK
+            && sqlite3_exec(db, "BEGIN", nil, nil, nil) == SQLITE_OK
+            && sqlite3_prepare_v2(db, WholeHistoryImport.insertPage, -1, &stmt, nil) == SQLITE_OK
+        for page in pages where written {
+            sqlite3_reset(stmt)
+            bind(stmt, [page.url, page.title, page.visitCount, page.lastVisitTime])
+            written = sqlite3_step(stmt) == SQLITE_DONE
+        }
+        sqlite3_finalize(stmt)
+        written = written && sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK
+        sqlite3_close(db)
+        guard written, (try? fm.moveItem(at: part, to: file)) != nil else {
+            try? fm.removeItem(at: part)
+            return false
+        }
+        return true
+    }
+
+    static func rows(_ db: OpaquePointer?, _ sql: String, strings: [String] = []) -> [[String: Any]] { read(db, sql, strings: strings).rows }
+
+    /// The rows read, and whether they are all of them (false: an error came first).
+    static func read(_ db: OpaquePointer?, _ sql: String, strings: [String] = []) -> (rows: [[String: Any]], complete: Bool) {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return ([], false) }
         defer { sqlite3_finalize(stmt) }
         for (offset, value) in strings.enumerated() {
             let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-            guard sqlite3_bind_text(stmt, Int32(offset + 1), value, -1, transient) == SQLITE_OK else { return [] }
+            guard sqlite3_bind_text(stmt, Int32(offset + 1), value, -1, transient) == SQLITE_OK else { return ([], false) }
         }
         var out: [[String: Any]] = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
+        var step = sqlite3_step(stmt)
+        while step == SQLITE_ROW {
             var row: [String: Any] = [:]
             for i in 0..<sqlite3_column_count(stmt) {
                 let name = String(cString: sqlite3_column_name(stmt, i))
@@ -233,8 +277,9 @@ enum SQLite {
                 }
             }
             out.append(row)
+            step = sqlite3_step(stmt)
         }
-        return out
+        return (out, step == SQLITE_DONE)
     }
 
     /// Binds Int64, Int, Bool, Double, String and Data; anything else is NULL.
@@ -340,7 +385,7 @@ enum CredentialImport {
                 if !logins.isEmpty { createDatabase(loginsDB, like: template.appendingPathComponent("Login Data")) }
             }
             let cookiesOK = cookies.isEmpty || insertCookies(cookies, into: cookiesDB, key: key)
-            let loginsOK = logins.isEmpty || insertLogins(logins, into: loginsDB)
+            let loginsOK = logins.isEmpty || insertLogins(logins.map { ($0.l, $0.encrypted) }, into: loginsDB)
             if !cookies.isEmpty && cookiesOK { cookiesImported(profileDir: dir) }
             if cookiesOK { pending.cookies.removeAll { ($0.profile ?? "Default") == folder } }
             if loginsOK { pending.logins.removeAll { ($0.profile ?? "Default") == folder } }
@@ -373,9 +418,11 @@ enum CredentialImport {
         guard sqlite3_open_v2(staging.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK else { sqlite3_close(db); return }
         let ok = transaction(db) {
             for sql in schema where sqlite3_exec(db, sql, nil, nil, nil) != SQLITE_OK { return false }
+            let inserter = TableInserter(db: db, table: "meta", orIgnore: false)
+            defer { inserter.finish() }
             for row in meta {
                 guard let k = row["key"] as? String else { return false }
-                if !insert(db, table: "meta", values: ["key": k, "value": row["value"] ?? ""], orIgnore: false) { return false }
+                if !inserter.insert(["key": k, "value": row["value"] ?? ""]) { return false }
             }
             return true
         }
@@ -392,23 +439,67 @@ enum CredentialImport {
         return db
     }
 
-    /// Fills every NOT NULL column the row does not name with 0 or "", so the
-    /// insert keeps working across Chromium schema versions.
-    private static func insert(_ db: OpaquePointer?, table: String, values: [String: Any], orIgnore: Bool) -> Bool {
-        var row = values
-        for col in SQLite.rows(db, "SELECT name, type, \"notnull\" AS nn, dflt_value FROM pragma_table_info('\(table)')") {
-            guard let name = col["name"] as? String, row[name] == nil, (col["nn"] as? Int64) == 1, col["dflt_value"] == nil else { continue }
-            let type = (col["type"] as? String ?? "").uppercased()
-            row[name] = type.contains("INT") ? Int64(0) : (type.contains("BLOB") ? Data() : "")
+    /// Caches a table's schema and prepared INSERT statements for reuse across rows.
+    /// Fills every NOT NULL column without a default value with 0, Data() or "", so
+    /// inserts keep working across Chromium schema versions.
+    final class TableInserter {
+        private let db: OpaquePointer?
+        private let table: String
+        private let orIgnore: Bool
+        private let schemaLoaded: Bool
+        private let known: Set<String>
+        private let requiredDefaults: [String: Any]
+        private var statements: [[String]: OpaquePointer] = [:]
+
+        init(db: OpaquePointer?, table: String, orIgnore: Bool) {
+            self.db = db
+            self.table = table
+            self.orIgnore = orIgnore
+            let (rows, complete) = SQLite.read(db, "SELECT name, type, \"notnull\" AS nn, dflt_value FROM pragma_table_info('\(table)')")
+            self.schemaLoaded = complete
+            var known: Set<String> = []
+            var defaults: [String: Any] = [:]
+            for col in rows {
+                guard let name = col["name"] as? String else { continue }
+                known.insert(name)
+                if (col["nn"] as? Int64) == 1 && col["dflt_value"] == nil {
+                    let type = (col["type"] as? String ?? "").uppercased()
+                    defaults[name] = type.contains("INT") ? Int64(0) : (type.contains("BLOB") ? Data() : "")
+                }
+            }
+            self.known = known
+            self.requiredDefaults = defaults
         }
-        let known = Set(SQLite.rows(db, "SELECT name FROM pragma_table_info('\(table)')").compactMap { $0["name"] as? String })
-        let cols = row.keys.filter(known.contains).sorted()
-        let sql = "INSERT \(orIgnore ? "OR IGNORE " : "")INTO \(table) (\(cols.joined(separator: ","))) VALUES (\(cols.map { _ in "?" }.joined(separator: ",")))"
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return false }
-        defer { sqlite3_finalize(stmt) }
-        SQLite.bind(stmt, cols.map { row[$0] })
-        return sqlite3_step(stmt) == SQLITE_DONE
+
+        deinit {
+            finish()
+        }
+
+        func finish() {
+            for stmt in statements.values {
+                sqlite3_finalize(stmt)
+            }
+            statements.removeAll()
+        }
+
+        func insert(_ values: [String: Any]) -> Bool {
+            guard schemaLoaded else { return false }
+            let cols = known.filter { values[$0] != nil || requiredDefaults[$0] != nil }.sorted()
+            guard let stmt = statement(for: cols) else { return false }
+            sqlite3_reset(stmt)
+            sqlite3_clear_bindings(stmt)
+            SQLite.bind(stmt, cols.map { values[$0] ?? requiredDefaults[$0] })
+            return sqlite3_step(stmt) == SQLITE_DONE
+        }
+
+        private func statement(for cols: [String]) -> OpaquePointer? {
+            if let existing = statements[cols] { return existing }
+            let sql = "INSERT \(orIgnore ? "OR IGNORE " : "")INTO \(table) (\(cols.joined(separator: ","))) VALUES (\(cols.map { _ in "?" }.joined(separator: ",")))"
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let prepared = stmt else { return nil }
+            statements[cols] = prepared
+            return prepared
+        }
     }
 
     private static func transaction(_ db: OpaquePointer?, _ body: () -> Bool) -> Bool {
@@ -423,13 +514,15 @@ enum CredentialImport {
         defer { sqlite3_close(db) }
         let version = Int(SQLite.rows(db, "SELECT value FROM meta WHERE key = 'version'").first?["value"] as? String ?? "") ?? 0
         return transaction(db) {
+            let inserter = TableInserter(db: db, table: "cookies", orIgnore: true)
+            defer { inserter.finish() }
             for p in cookies {
                 let c = p.c
                 var encrypted = p.encrypted
                 if version >= 24, let plain = ChromiumCrypto.decrypt(encrypted, key: key) {
                     encrypted = ChromiumCrypto.encrypt(ChromiumCrypto.hostDigest(c.host) + plain, key: key)
                 }
-                let ok = insert(db, table: "cookies", values: [
+                let ok = inserter.insert([
                     "creation_utc": c.created, "host_key": c.host, "top_frame_site_key": "", "name": c.name, "value": "",
                     "encrypted_value": encrypted, "path": c.path, "expires_utc": c.expires, "is_secure": c.secure,
                     "is_httponly": c.httpOnly, "last_access_utc": c.lastAccess, "has_expires": c.expires > 0,
@@ -438,7 +531,7 @@ enum CredentialImport {
                     // Chromium stores every unpartitioned cookie with has_cross_site_ancestor = 1 and
                     // matches on it when it updates or deletes one; see repairImportedCookies.
                     "last_update_utc": c.lastAccess, "source_type": Int64(0), "has_cross_site_ancestor": true,
-                ], orIgnore: true)
+                ])
                 if !ok { return false }
             }
             return true
@@ -485,22 +578,56 @@ enum CredentialImport {
         }
     }
 
-    private static func insertLogins(_ logins: [Pending.Login], into url: URL) -> Bool {
+    static let loginsRepairedMarker = ".logins-repaired"
+
+    /// Imports before #2492 saved every password as a page form's, so the browser's own sign-in box never offered the
+    /// ones that belong to it. Called from main.swift before Chromium starts, for each profile; a marker file keeps it
+    /// to once, since imports now write the right kind.
+    static func repairImportedLogins(profileDir: URL) {
+        let fm = FileManager.default
+        let marker = profileDir.appendingPathComponent(loginsRepairedMarker)
+        guard !fm.fileExists(atPath: marker.path), let db = open(profileDir.appendingPathComponent("Login Data")) else { return }
+        defer { sqlite3_close(db) }
+        let ok = transaction(db) {
+            for row in SQLite.rows(db, "SELECT rowid AS row, scheme, signon_realm FROM logins WHERE scheme = \(SavedLoginScheme.form)") {
+                guard let id = row["row"] as? Int64, let scheme = row["scheme"] as? Int64, let realm = row["signon_realm"] as? String,
+                      SavedLoginScheme.needsRepair(scheme: scheme, realm: realm) else { continue }
+                let sql = "UPDATE logins SET scheme = \(SavedLoginScheme.basic) WHERE rowid = \(id)"
+                if sqlite3_exec(db, sql, nil, nil, nil) != SQLITE_OK { return false }
+            }
+            return true
+        }
+        if ok {
+            fm.createFile(atPath: marker.path, contents: Data())
+        } else {
+            NSLog("Cra: could not repair imported passwords")
+        }
+    }
+
+    /// `encrypted` is the password, encrypted for Cra's profile.
+    static func insertLogins(_ logins: [(login: ImportedLogin, encrypted: Data)], into url: URL) -> Bool {
         guard let db = open(url) else { return false }
         defer { sqlite3_close(db) }
         return transaction(db) {
-            for p in logins {
-                let l = p.l
-                // A login already saved in Cra for the same site and user wins.
-                let exists = SQLite.rows(db, "SELECT 1 FROM logins WHERE signon_realm = '\(l.signonRealm.replacingOccurrences(of: "'", with: "''"))' AND username_value = '\(l.username.replacingOccurrences(of: "'", with: "''"))' LIMIT 1")
-                if !exists.isEmpty { continue }
-                let ok = insert(db, table: "logins", values: [
+            let inserter = TableInserter(db: db, table: "logins", orIgnore: true)
+            defer { inserter.finish() }
+            for (l, encrypted) in logins {
+                // A login already saved in Cra for the same site and user wins. Its kind is set right when the other browser
+                // knows it: an earlier import saved a Digest one as a form's, and the repair could only guess Basic (#2492).
+                let same = "signon_realm = '\(l.signonRealm.replacingOccurrences(of: "'", with: "''"))' AND username_value = '\(l.username.replacingOccurrences(of: "'", with: "''"))'"
+                if let saved = SQLite.rows(db, "SELECT scheme FROM logins WHERE \(same) LIMIT 1").first {
+                    if let kind = l.scheme, SavedLoginScheme.corrects(saved: saved["scheme"] as? Int64, source: kind, realm: l.signonRealm),
+                       sqlite3_exec(db, "UPDATE logins SET scheme = \(kind) WHERE \(same)", nil, nil, nil) != SQLITE_OK { return false }
+                    continue
+                }
+                let ok = inserter.insert([
                     "origin_url": l.originURL, "action_url": l.actionURL, "username_element": l.usernameElement,
-                    "username_value": l.username, "password_element": l.passwordElement, "password_value": p.encrypted,
+                    "username_value": l.username, "password_element": l.passwordElement, "password_value": encrypted,
                     "submit_element": "", "signon_realm": l.signonRealm, "date_created": l.created,
-                    "blacklisted_by_user": false, "scheme": Int64(0), "password_type": Int64(0), "times_used": Int64(0),
+                    "blacklisted_by_user": false, "scheme": SavedLoginScheme.forImport(source: l.scheme, realm: l.signonRealm),
+                    "password_type": Int64(0), "times_used": Int64(0),
                     "date_password_modified": l.created, "date_last_used": Int64(0),
-                ], orIgnore: true)
+                ])
                 if !ok { return false }
             }
             return true

@@ -253,7 +253,7 @@ struct GroupIconTests {
     /// #1426: the logo a group gets on cards is only the icon it starts with. Arc's folder picked in Change Icon… shows,
     /// and stays, with the tab's logo still there to go back to; the picker keeps opening for it, so the folder can be
     /// changed again; and an emoji picked, or Remove, replaces the folder.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1426"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1426"))
     func theFolderCanBePickedInPlaceOfTheLogoAndChangedBack() {
         let s = sidebar(), all = lookup(s.items)
         var group1 = s.group1
@@ -281,7 +281,7 @@ struct GroupIconTests {
 
     /// #1426: the folder picked is saved in sidebar.json, only when picked, and loads back; a sidebar.json without it
     /// loads as a group that shows its logo.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1426"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1426"))
     func theFolderPickedIsSavedOnlyWhenPicked() throws {
         var group = SidebarItem.folder("Trip", parent: UUID())
         let plain = String(decoding: try JSONEncoder().encode(group), as: UTF8.self)
@@ -292,5 +292,71 @@ struct GroupIconTests {
         #expect(try JSONDecoder().decode(SidebarItem.self, from: data).groupShowsFolder == true)
         group.groupShowsFolder = false
         #expect(!String(decoding: try JSONEncoder().encode(group), as: UTF8.self).contains("groupShowsFolder"))
+    }
+
+    /// A group an extension made (Claude in Chrome's, `groupMaker`) shows that extension's icon in place of its first
+    /// tab's logo, in Today and in Pinned, and with Site icons on folders off in place of Arc's folder, also in the command
+    /// bar. A group with no maker, and any group with cards off, shows what it did.
+    @Test func aGroupAnExtensionMadeShowsTheExtensionsIcon() {
+        let s = sidebar(), all = lookup(s.items)
+        func shown(_ g: SidebarItem, cards: Bool = true, siteIcons: Bool = true) -> GroupIcon {
+            GroupIcon.shown(g, item: all, cards: cards, siteIcons: siteIcons, makerIcon: { $0 == "claude" })
+        }
+        var today = s.design, pinned = s.work, empty = s.empty
+        today.groupMaker = "claude"
+        pinned.groupMaker = "claude"
+        pinned.groupIconKey = nil
+        empty.groupMaker = "claude"
+        for g in [today, pinned, empty] {
+            #expect(shown(g) == .maker("claude"))
+            #expect(shown(g, siteIcons: false) == .maker("claude"))
+            #expect(shown(g, cards: false) == .folder)
+        }
+        #expect(shown(s.design) == .tab(s.designTab.id, key: "figma.example"), "a group the person made")
+        #expect(shown(s.design, siteIcons: false) == .folder)
+        #expect(shown(today).commandBar.key == ExtensionCommand.iconKey("claude"))
+        #expect(shown(today).commandBar.symbol == "puzzlepiece.extension")
+    }
+
+    /// The extension removed, or its icon not readable: the group shows what it would without a maker.
+    @Test func withoutItsExtensionsIconAGroupShowsItsLogoOrFolderAgain() {
+        let s = sidebar(), all = lookup(s.items)
+        var group = s.design
+        group.groupMaker = "claude"
+        #expect(GroupIcon.shown(group, item: all, cards: true, makerIcon: { _ in false }) == .tab(s.designTab.id, key: "figma.example"))
+        #expect(GroupIcon.shown(group, item: all, cards: true, siteIcons: false, makerIcon: { _ in false }) == .folder)
+        #expect(!GroupIcon.picksLikeATab(group, item: all, cards: true, siteIcons: false, makerIcon: { _ in false }))
+    }
+
+    /// What the person picks for an extension's group wins over the extension's icon: an icon, Arc's folder, or with Site
+    /// icons on folders off a folder symbol. Remove gives the extension's icon back.
+    @Test func anIconPickedWinsOverTheExtensions() {
+        let s = sidebar(), all = lookup(s.items)
+        func shown(_ g: SidebarItem, siteIcons: Bool = true) -> GroupIcon {
+            GroupIcon.shown(g, item: all, cards: true, siteIcons: siteIcons, makerIcon: { _ in true })
+        }
+        func picksLikeATab(_ g: SidebarItem) -> Bool {
+            GroupIcon.picksLikeATab(g, item: all, cards: true, siteIcons: false, makerIcon: { _ in true })
+        }
+        var group = s.design
+        group.groupMaker = "claude"
+        #expect(picksLikeATab(group), "with site icons off too, so the pick shows and Remove is there")
+        GroupIcon.choose(.picked("custom-emoji-robot"), on: &group)
+        #expect(shown(group) == .picked("custom-emoji-robot"))
+        GroupIcon.choose(.folder, on: &group)
+        #expect(shown(group) == .folder)
+        GroupIcon.choose(.logo, on: &group)
+        #expect(shown(group) == .maker("claude"))
+        group.folderIconPick = .system("star")
+        #expect(shown(group, siteIcons: false) == .folder)
+        #expect(!picksLikeATab(group), "Arc's folder symbols, where the symbol is changed")
+    }
+
+    /// The extension is saved in sidebar.json with the group, so its icon is there after a relaunch, and only when set.
+    @Test func theExtensionThatMadeAGroupIsSavedOnlyWhenSet() throws {
+        var group = SidebarItem.folder("Claude", parent: UUID())
+        #expect(!String(decoding: try JSONEncoder().encode(group), as: UTF8.self).contains("groupMaker"))
+        group.groupMaker = "claude"
+        #expect(try JSONDecoder().decode(SidebarItem.self, from: JSONEncoder().encode(group)).groupMaker == "claude")
     }
 }

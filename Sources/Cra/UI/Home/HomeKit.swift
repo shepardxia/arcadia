@@ -145,7 +145,7 @@ final class HomeSuggestionList: NSView {
         /// HomeRowView: `height` tall at `pitch`, the selected row in `selection`.
         case light(height: CGFloat, pitch: CGFloat, radius: CGFloat, titleSize: CGFloat)
     }
-    var style: Style = .arc { didSet { if style != oldValue { for r in rows { r.removeFromSuperview() }; rows = [] } } }
+    var style: Style = .arc { didSet { if style != oldValue { for r in rows.values { r.removeFromSuperview() }; rows = [:] } } }
     /// The light rows' selected fill (nil: the space's, as the bar's).
     var selection: NSColor?
     var rowHeight: CGFloat { if case .light(let h, _, _, _) = style { return h }; return 46 }
@@ -154,7 +154,8 @@ final class HomeSuggestionList: NSView {
 
     let controller: CommandBarController
     private let favicons: FaviconCache
-    private var rows: [HomeRow] = []
+    /// By their place in the list, each made when it first comes into view, as the ⌘T bar's (#2588).
+    private var rows: [Int: HomeRow] = [:]
     private(set) var shownRows = 0
     /// Where the list is scrolled to, in points, as the ⌘T bar's (CraCore CommandBarRowWindow.Offset, #1333).
     private var offset: CGFloat = 0
@@ -198,7 +199,7 @@ final class HomeSuggestionList: NSView {
     }
 
     func clear() {
-        for r in rows { r.isHidden = true }
+        for r in rows.values { r.isHidden = true }
         shownRows = 0
         offset = 0
         alignedFor = nil
@@ -216,24 +217,6 @@ final class HomeSuggestionList: NSView {
             highlight = NSColor(srgbRed: tones.selection.rgb.r, green: tones.selection.rgb.g, blue: tones.selection.rgb.b, alpha: tones.selection.alpha)
         }
         if let sel = selection, case .light = style, c.scope == nil { highlight = sel }
-        while rows.count < items.count {
-            let r: HomeRow
-            if case .light(_, _, let radius, let size) = style { r = HomeRowView(radius: radius, titleSize: size) } else { r = CommandBarRowView() }
-            r.connect(hover: { [weak self, weak r] in
-                guard let self, let r, let i = self.rows.firstIndex(where: { $0 === r }) else { return }
-                self.controller.hover(row: i)
-                // A hover selects the row where it is, a cut one included: the list doesn't move under the pointer.
-                self.alignedFor = (self.controller.selectedIndex, self.controller.result.items.count, self.controller.query)
-            }, click: { [weak self, weak r] in
-                guard let self, let r, let i = self.rows.firstIndex(where: { $0 === r }), self.controller.result.items.indices.contains(i) else { return }
-                self.controller.commit(self.controller.result.items[i])
-            }, delete: { [weak self, weak r] in
-                guard let self, let r, let i = self.rows.firstIndex(where: { $0 === r }) else { return }
-                self.controller.delete(row: i)
-            })
-            rows.append(r)
-            addSubview(r, positioned: .below, relativeTo: notice)
-        }
         notice.isHidden = !c.showsNoticeBanner
         if !notice.isHidden { notice.apply(tones: tones) }
         shownRows = CommandBarRowWindow.shown(count: items.count, banner: c.showsNoticeBanner)
@@ -252,8 +235,25 @@ final class HomeSuggestionList: NSView {
         let entering = wasEmpty && shownRows > 0
         wasEmpty = shownRows == 0
         let inView = rowsInView
-        for (i, r) in rows.enumerated() {
-            guard i < items.count, inView.contains(i) else { r.isHidden = true; continue }
+        for i in inView where rows[i] == nil {
+            let r: HomeRow
+            if case .light(_, _, let radius, let size) = style { r = HomeRowView(radius: radius, titleSize: size) } else { r = CommandBarRowView() }
+            r.connect(hover: { [weak self] in
+                guard let self else { return }
+                self.controller.hover(row: i)
+                self.alignedFor = (self.controller.selectedIndex, self.controller.result.items.count, self.controller.query)
+            }, click: { [weak self] in
+                guard let self, self.controller.result.items.indices.contains(i) else { return }
+                self.controller.commit(self.controller.result.items[i])
+            }, delete: { [weak self] in
+                self?.controller.delete(row: i)
+            })
+            rows[i] = r
+            addSubview(r, positioned: .below, relativeTo: notice)
+        }
+        for (i, r) in rows where !inView.contains(i) { r.isHidden = true }
+        for i in inView {
+            guard let r = rows[i] else { continue }
             let s = items[i]
             let icon = s.faviconKey.flatMap { favicons.image(forKey: $0) }
             if !favicons.hasOwnImage(forKey: s.faviconKey), let url = s.url {
@@ -311,7 +311,7 @@ final class HomeSuggestionList: NSView {
 
     /// Each row at its place in the whole list, less the offset; the clip shows the ones in view.
     private func layoutRows() {
-        for (i, r) in rows.enumerated() where !r.isHidden {
+        for (i, r) in rows where !r.isHidden {
             r.frame = NSRect(x: inset, y: CGFloat(i) * pitch - offset, width: max(0, bounds.width - 2 * inset), height: rowHeight)
         }
         // The rows may have moved under a resting pointer (a scroll, ↓ past the rows in view, a new list): each row's
@@ -394,8 +394,23 @@ class HomeSiteControl: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        for a in trackingAreas { removeTrackingArea(a) }
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+        // From the pointer, also when it is already inside (#1546, #2110).
+        trackPointer(options: [.activeInKeyWindow, .inVisibleRect])
+    }
+
+    /// The page went (a click opened the site) or came back (the next New Tab): AppKit sends no mouseExited or
+    /// mouseEntered then, so the site takes the pointer's word where it is now (#2110).
+    override func viewDidHide() {
+        super.viewDidHide()
+        set(hovered: false, pressed: false)
+    }
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        recheckPointer()
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        recheckPointer()
     }
 
     override func mouseEntered(with event: NSEvent) { set(hovered: true, pressed: pressed) }
@@ -449,21 +464,21 @@ class HomeSiteControl: NSView {
             menu.addItem(item)
         }
         menu.autoenablesItems = false
-        add("Open in New Tab", #selector(openBehind))
-        add("Copy Link", #selector(copyLink))
+        add(L10n.tr("Open in New Tab"), #selector(openBehind))
+        add(L10n.tr("Copy Link"), #selector(copyLink))
         menu.addItem(.separator())
-        if onEdit != nil { add("Edit…", #selector(edit)) }
-        if onPin != nil { add(pinned ? "Unpin from Home Page" : "Pin to Home Page", #selector(pin)) }
+        if onEdit != nil { add(L10n.tr("Edit…"), #selector(edit)) }
+        if onPin != nil { add(pinned ? L10n.tr("Unpin from Home Page") : L10n.tr("Pin to Home Page"), #selector(pin)) }
         if onMove != nil {
             let room = canMove()
-            add("Move Left", #selector(moveCardLeft), enabled: room.left)
-            add("Move Right", #selector(moveCardRight), enabled: room.right)
+            add(L10n.tr("Move Left"), #selector(moveCardLeft), enabled: room.left)
+            add(L10n.tr("Move Right"), #selector(moveCardRight), enabled: room.right)
         }
         if menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) }
-        add(onEdit != nil ? "Remove “\(site.title)”" : "Hide “\(site.title)”", #selector(hide))
+        add(onEdit != nil ? L10n.tr("Remove “\(site.title)”") : L10n.tr("Hide “\(site.title)”"), #selector(hide))
         if onAddWebsite != nil {
             menu.addItem(.separator())
-            add("Add Website…", #selector(addWebsite))
+            add(L10n.tr("Add Website…"), #selector(addWebsite))
         }
         return menu
     }
@@ -581,7 +596,7 @@ class HomeDesignView: NSView {
     var sites: [FrequentSites.Site] = [] { didSet { if sites != oldValue { sitesChanged() } } }
     /// The search while it is open in the page.
     private(set) var search: HomeSearch?
-    var placeholder = "Search or Enter URL…"
+    var placeholder = L10n.tr("Search or Enter URL…")
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -712,11 +727,11 @@ final class HomeRowView: NSView, HomeRow {
         hint.alignment = .right
         remove.isBordered = false
         remove.bezelStyle = .regularSquare
-        remove.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Remove from History")?
+        remove.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: L10n.tr("Remove from History"))?
             .withSymbolConfiguration(.init(pointSize: 10, weight: .regular))
         remove.wantsLayer = true
         remove.layer?.cornerRadius = 4
-        remove.toolTip = "Remove from History"
+        remove.toolTip = L10n.tr("Remove from History")
         remove.target = self
         remove.action = #selector(removePressed)
         for v in [icon, letter, label, hint, remove] { addSubview(v) }
@@ -763,7 +778,7 @@ final class HomeRowView: NSView, HomeRow {
         ])
         let accessory: String? = {
             switch s.kind {
-            case .switchToTab: return otherSpace ?? "Switch to Tab"
+            case .switchToTab: return otherSpace ?? L10n.tr("Switch to Tab")
             case .search, .command, .switchSpace, .moveToSpace, .moveToFolder, .revealFolder: return nil
             case .archived: return s.subtitle.isEmpty ? nil : s.subtitle
             default:
@@ -834,6 +849,19 @@ extension HomeRowView: PointerHovering {
         guard hovered != inside else { return }
         hovered = inside
         needsLayout = true
+    }
+}
+
+/// A site clicked on the page kept its hover look when the page came back with the pointer elsewhere: it set its hover only
+/// from mouseEntered and mouseExited, and the page went before the mouseExited came (#2110). It takes the pointer's word
+/// where it is now, as the page's search rows do (#1765). Not while pressed or carried: the press and the drag have the
+/// pointer.
+extension HomeSiteControl: PointerHovering {
+    var pointerHovered: Bool { hovered }
+    var pointerHoverNeedsActiveApp: Bool { true }
+    func pointerHoverChecked(_ inside: Bool) {
+        guard !pressed, !dragging, !lifted, inside != hovered else { return }
+        set(hovered: inside, pressed: false)
     }
 }
 

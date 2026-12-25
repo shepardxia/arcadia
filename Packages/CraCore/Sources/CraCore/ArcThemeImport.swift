@@ -88,7 +88,10 @@ public enum ArcThemeImport {
         var appearance = appearance
         if let a = v["contentOverBackgroundAppearance"] as? String { appearance = a }
         let vibrant = v["isVibrant"] as? Bool ?? false
-        func comp(_ c: [String: Any], _ k: String) -> Double { max(0, min(1, c[k] as? Double ?? 0)) }
+        func rawComp(_ c: [String: Any], _ k: String) -> Double { c[k] as? Double ?? 0 }
+        func comp(_ c: [String: Any], _ k: String) -> Double { max(0, min(1, rawComp(c, k))) }
+        func rawRGB(_ c: [String: Any]) -> [Double] { [rawComp(c, "red"), rawComp(c, "green"), rawComp(c, "blue")] }
+        func isOutOfSRGB(_ rgb: [Double]) -> Bool { rgb.contains { $0 < -0.002 || $0 > 1.002 } }
         func hexOf(_ c: [String: Any]) -> String {
             String(format: "#%02X%02X%02X", Int((comp(c, "red") * 255).rounded()),
                    Int((comp(c, "green") * 255).rounded()), Int((comp(c, "blue") * 255).rounded()))
@@ -116,6 +119,9 @@ public enum ArcThemeImport {
             var t = solidTheme(hexOf(c), intensity: mods?["intensityFactor"] as? Double ?? 1,
                               noise: mods?["noiseFactor"] as? Double ?? 0, appearance: appearance, texture: texture(mods))
             t.background = SpaceThemeBackdrop(base: [stop(c)], overlay: nil, intensity: t.intensity)
+            if vibrant && appearance == "dark", (s["translucencyStyle"] as? String) == "light" { t.lightTranslucency = true }
+            let raw = rawRGB(c)
+            if isOutOfSRGB(raw) { t.extendedColors = [raw, raw] }
             return t
         }
         guard let bg2 = c0?["blendedGradient"] as? [String: Any], let g = bg2["_0"] as? [String: Any],
@@ -176,11 +182,18 @@ public enum ArcThemeImport {
             intensity = 1
         }
         let wheel = g["wheel"] as? [String: Any]
-        return SpaceTheme(colors: colors, intensity: intensity,
+        var t = SpaceTheme(colors: colors, intensity: intensity,
                           noise: mods?["noiseFactor"] as? Double ?? 0.15, appearance: appearance, vibrant: vibrant, accent: accent, texture: texture(mods),
                           background: SpaceThemeBackdrop(base: base.map(stop), overlay: overlays.map(stop), intensity: nativeIntensity,
                                                         translucency: (g["translucencyStyle"] as? String).flatMap(SpaceThemeBackdrop.Translucency.init(rawValue:)),
                                                         wheel: SpaceThemeWheel.allCases.first { wheel?[$0.rawValue] != nil }))
+        if vibrant && appearance == "dark" {
+            if (g["translucencyStyle"] as? String) == "light" { t.lightTranslucency = true }
+            var rawList = [rawRGB(base[0]), rawRGB(base[min(1, base.count - 1)])]
+            if let third = overlays.last(where: { comp($0, "alpha") > 0 }) { rawList.append(rawRGB(third)) }
+            if rawList.contains(where: isOutOfSRGB) { t.extendedColors = rawList }
+        }
+        return t
     }
 
     /// The modifiers' `overlay` (grain, sand, denim, tweed), grain when it is missing or one Cra doesn't know (#1293).

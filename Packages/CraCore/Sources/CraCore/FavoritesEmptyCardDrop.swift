@@ -1,9 +1,25 @@
+import CoreGraphics
+
 /// Arc's empty Favorites card ("Drag to add Favorites", #157) closes for good with its ×, and then a tab dragged to the
 /// top of the sidebar brings it back under the pointer: let go there, the tab becomes a favorite, and the card hides
 /// again once the drag ends (Arc, screen recording, 2 Dec 2026). The 8 pt drop strip that stands in for the closed card
 /// lies in front of the top of the space's name (#1095); a drag that reaches the strip first brings the card back too,
 /// so the first favorite lands on Arc's card and not on the strip's own "Add to Favorites".
 public enum FavoritesEmptyCardDrop {
+    /// Fit whole dash-gap pairs around the rounded outline, keeping the original 5.5:4.5 ratio.
+    public static func borderPattern(width: Double, height: Double, radius: Double) -> [Double] {
+        let perimeter = 2 * (width + height) - (8 - 2 * .pi) * radius
+        let period = perimeter / max(1, (perimeter / 10).rounded())
+        return [0.55 * period, 0.45 * period]
+    }
+
+    /// The subtitle's width on a card this wide: Arc's 150 pt, or the whole card in a language whose text needs more
+    /// than its two lines there (Turkish and French lost the third). `lines` counts the text's lines at a width.
+    public static func subtitleWidth(card: CGFloat, lines: (CGFloat) -> Int) -> CGFloat {
+        let room = max(0, card - 20), arc = min(150, room)
+        return lines(arc) <= 2 ? arc : room
+    }
+
     /// Whether the card stands in for the tiles: no favorites yet, not a Blank or incognito window's space (which has no
     /// card), and either never closed or a drag that these favorites take has come over the space's name.
     public static func shows(hasFavorites: Bool, standalone: Bool, closed: Bool, draggedOverName: Bool) -> Bool {

@@ -8,13 +8,24 @@ cat > "$TEST_DIR/CraEngineStub.swift" <<'EOF'
 import Foundation
 public enum CraEngineRuntime {
     nonisolated(unsafe) public static var stubHistoryRows: [[String: Any]] = []
-    public static func loadState(ofProfile _: String?) -> Int { 0 }
-    public static func preference(_: String, forProfile _: String?) -> String? { nil }
-    public static func setPreference(_: String, json _: String, forProfile _: String?) -> Bool { false }
+    nonisolated(unsafe) public static var stubPreferences: [String: String] = [:]
+    nonisolated(unsafe) public static var stubLoadState = 0
+    nonisolated(unsafe) public static var stubSeedApplied = true
+    nonisolated(unsafe) public static var stubSeedSteps: [[String: String]] = []
+    public static func loadState(ofProfile _: String?) -> Int { stubLoadState }
+    public static func preference(_ key: String, forProfile _: String?) -> String? { stubPreferences[key] }
+    public static func setPreference(_ key: String, json: String, forProfile _: String?) -> Bool {
+        stubPreferences[key] = json
+        return true
+    }
     public static func deleteHistoryURL(_: String, profilePath _: String?) -> Bool { true }
     public static func setExtensionEnabled(_: String, enabled _: Bool, profilePath _: String?) -> Bool { true }
     public static func searchHistory(_: String, profilePath _: String?, maxCount _: Int, completion: @escaping ([[String: Any]]) -> Void) {
         completion(stubHistoryRows)
+    }
+    public static func seedSiteSearches(_ steps: [[String: String]], profilePath _: String?, completion: @escaping (Bool) -> Void) {
+        stubSeedSteps = steps
+        completion(stubSeedApplied)
     }
 }
 EOF
@@ -36,7 +47,7 @@ xcrun swiftc -swift-version 5 -emit-module -emit-library -module-name CraEngine 
   -emit-module-path "$TEST_DIR/CraEngine.swiftmodule"
 source scripts/harness-cracore.sh
 xcrun swiftc -swift-version 5 -parse-as-library ${CRA_TEST_SWIFTC_FLAGS:-} \
-  -I "$TEST_DIR" -L "$TEST_DIR" -lCraEngine -Xlinker -rpath -Xlinker "$TEST_DIR" \
+  -I "$TEST_DIR" -L "$TEST_DIR" -lCraEngine \
   "${CRACORE[@]}" Sources/Cra/Perf/Perf.swift \
   Sources/Cra/Services/Import/*.swift \
   Sources/Cra/Services/SidebarStore.swift Sources/Cra/Services/SidebarIntegrity.swift Sources/Cra/Services/Persistence.swift \

@@ -414,10 +414,11 @@ struct RowTitle: View {
     let title: String
     let caption: String
     let c: ImportColors
+    var captionLines = 1
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(title).font(.system(size: 14, weight: .medium)).foregroundStyle(c.title).lineLimit(1)
-            Text(caption).font(.system(size: 12)).foregroundStyle(c.caption).lineLimit(1)
+            Text(caption).font(.system(size: 12)).foregroundStyle(c.caption).lineLimit(captionLines)
         }
     }
 }

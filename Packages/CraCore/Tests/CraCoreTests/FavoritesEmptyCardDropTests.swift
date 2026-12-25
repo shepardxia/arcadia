@@ -1,10 +1,21 @@
+import CoreGraphics
 import CraCore
 import Testing
 
 /// Arc's empty Favorites card, closed with its ×, comes back while a tab that the favorites take is dragged over the
 /// space's name, so the tab can still become the first favorite.
 struct FavoritesEmptyCardDropTests {
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1095")) func aDragOverTheNameBringsTheClosedCardBack() {
+    @Test func dashesCloseEvenlyAtDifferentSidebarWidths() {
+        for width in [164.0, 249.5, 297, 327, 450] {
+            let pattern = FavoritesEmptyCardDrop.borderPattern(width: width, height: 92.5, radius: 11.5)
+            let perimeter = 2 * (width + 92.5 - 4 * 11.5) + 2 * Double.pi * 11.5
+            let count = perimeter / pattern.reduce(0, +)
+            #expect(abs(count - count.rounded()) < 0.000001)
+            #expect(abs(pattern[0] - 5.5) < 0.1 && abs(pattern[1] - 4.5) < 0.1)
+        }
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1095")) func aDragOverTheNameBringsTheClosedCardBack() {
         // Closed with its ×: hidden at rest.
         #expect(!FavoritesEmptyCardDrop.shows(hasFavorites: false, standalone: false, closed: true, draggedOverName: false))
         // Cra kept it hidden under a drag too, and the name refused the drop: there was nowhere to add a favorite.
@@ -26,7 +37,7 @@ struct FavoritesEmptyCardDropTests {
     }
 
     /// A folder or a group never becomes a favorite, so dragging one over the name leaves the closed card closed.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1095")) func onlyATabOrASplitBringsTheClosedCardBack() {
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1095")) func onlyATabOrASplitBringsTheClosedCardBack() {
         #expect(FavoritesEmptyCardDrop.comesBack(for: .tab, accepted: true))
         #expect(FavoritesEmptyCardDrop.comesBack(for: .split, accepted: true))
         #expect(!FavoritesEmptyCardDrop.comesBack(for: .other, accepted: true),
@@ -38,7 +49,7 @@ struct FavoritesEmptyCardDropTests {
 
     /// Arc's card under a drag, the pointer elsewhere: the dashed line stays, its × goes, and the fill's edge takes the
     /// space's colour. Cra kept the × and drew the card as at rest.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1095")) func aDragHidesTheCloseAndTintsTheCardsEdge() {
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1095")) func aDragHidesTheCloseAndTintsTheCardsEdge() {
         let rest = FavoritesEmptyCardDrop.Look(dragging: false, over: false)
         #expect(rest == .rest)
         #expect(rest.dashedLine && rest.showsClose && !rest.tintedEdge && !rest.dimmed)
@@ -54,12 +65,18 @@ struct FavoritesEmptyCardDropTests {
     /// Arc with the pointer over the card: the line turns solid, the inside dims, and the row that follows the pointer
     /// becomes a favorite tile with the site's icon. Cra kept the full row there. A drag from another window that
     /// reaches the card without passing the name is over it all the same.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1095")) func overTheCardTheLineTurnsSolidAndTheRowBecomesATile() {
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1095")) func overTheCardTheLineTurnsSolidAndTheRowBecomesATile() {
         for dragging in [false, true] {
             let over = FavoritesEmptyCardDrop.Look(dragging: dragging, over: true)
             #expect(over == .over)
             #expect(!over.dashedLine && over.dimmed && over.tintedEdge && !over.showsClose)
             #expect(over.dragImage == .tile, "over the Favorites card the dragged row becomes a tile with the site's icon")
         }
+    }
+
+    /// Two lines at Arc's 150 pt stay there; a third line takes the card's whole width.
+    @Test(arguments: [(224, 240, 150), (224, 300, 150), (224, 301, 204), (224, 420, 204), (140, 200, 120), (10, 200, 0)] as [(CGFloat, CGFloat, CGFloat)])
+    func subtitleTakesTheCardOnlyForAThirdLine(card: CGFloat, text: CGFloat, width: CGFloat) {
+        #expect(FavoritesEmptyCardDrop.subtitleWidth(card: card) { Int((text / max(1, $0)).rounded(.up)) } == width)
     }
 }

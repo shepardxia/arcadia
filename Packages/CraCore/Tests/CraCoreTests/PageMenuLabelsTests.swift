@@ -4,7 +4,28 @@ import CraCore
 /// Chromium 156's strings, from its locale packs (as CEF 156.0.26 shipped them): IDS_CONTENT_CONTEXT_SEARCHLENSFORIMAGE
 /// and IDS_CONTENT_CONTEXT_SEARCHWEBFORIMAGE.
 @Suite struct PageMenuLabelsTests {
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/276"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2608"))
+    func craSuppliesItsOwnTitlesInItsDisplayLanguage() {
+        L10n.using(.english) {
+            #expect(SharedExtensions.removalHint == nil)
+        }
+        let translations = [
+            "Open Link in Split View": "Ouvrir le lien en vue scindée",
+            "Open Link in Little Window": "Ouvrir le lien dans une petite fenêtre",
+            "Capture Image…": "Capturer l’image…",
+            "Managed by Cra": "Gérée par Cra",
+            "Cra manages this extension. Remove it, or choose its profiles, in Cra's Settings ▸ Extensions.": "Gérer les profils.",
+        ]
+        L10n.using(L10nCatalog(language: "fr", strings: translations)) {
+            #expect(PageMenuLabels.splitView == "Ouvrir le lien en vue scindée")
+            #expect(PageMenuLabels.littleWindow == "Ouvrir le lien dans une petite fenêtre")
+            #expect(PageMenuLabels.captureImage == "Capturer l’image…")
+            #expect(SharedExtensions.managedTitle == "Gérée par Cra")
+            #expect(SharedExtensions.removalHint == "Gérer les profils.")
+        }
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/276"))
     func imageSearchReadsInChromiumsLanguage() {
         #expect(PageMenuLabels.imageSearch(lensLabel: "Найти через Google", lensTemplate: "Найти через $1",
                                            webTemplate: "&Найти картинку ($1)") == "&Найти картинку (Google)")
@@ -14,7 +35,7 @@ import CraCore
                                            webTemplate: "$1 で画像を検索(&S)") == "Bing で画像を検索(&S)")
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/276"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/276"))
     func englishStillReadsLikeArc() {
         #expect(PageMenuLabels.imageSearch(lensLabel: "Search Image with Google", lensTemplate: "Search Image with $1",
                                            webTemplate: "&Search $1 for Image") == "&Search Google for Image")
@@ -22,7 +43,7 @@ import CraCore
                                            webTemplate: "&Search $1 for Image") == "&Search Bing for Image")
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/276"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/276"))
     func aLabelThatIsNotTheTemplatesKeepsChromiumsItem() {
         #expect(PageMenuLabels.imageSearch(lensLabel: "Search image with Google", lensTemplate: "Найти через $1",
                                            webTemplate: "&Найти картинку ($1)") == nil)

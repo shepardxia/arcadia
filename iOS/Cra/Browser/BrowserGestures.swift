@@ -40,9 +40,11 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
 
     public func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         if let pinch = gesture as? UIPinchGestureRecognizer, pinch.name == Name.pinch {
-            // Pinching in on a page that is not zoomed: there is nothing to zoom out of, so it summarizes.
-            guard pinchSummarizes, readerView == nil, let scroll = shownPage?.webView.scrollView else { return false }
-            return pinch.scale < 1 && scroll.zoomScale <= scroll.minimumZoomScale + 0.01
+            // Pinching in on a page that is not zoomed: there is nothing to zoom out of, so it summarizes or opens the tab row.
+            pagePinchAction = offeredPagePinch
+            pagePinchUnderWay = false
+            guard pagePinchAction != nil, let scroll = shownPage?.webView.scrollView else { return false }
+            return MobilePagePinch.starts(zoom: scroll.zoomScale, minimumZoom: scroll.minimumZoomScale)
         }
         guard let pan = gesture as? UIPanGestureRecognizer else { return true }
         let velocity = pan.velocity(in: view)
@@ -739,8 +741,8 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
         voice.onTranscript = { [weak overlay] in overlay?.setTranscript($0) }
         voice.onLevel = { [weak overlay] in overlay?.setLevel($0) }
         voice.onFailure = { [weak overlay] failure in
-            overlay?.setMessage(failure == .denied ? "Allow the microphone and speech recognition in Settings to search by voice."
-                                                   : "Voice search needs on-device speech recognition, which this iPhone doesn't have for your language.")
+            overlay?.setMessage(failure == .denied ? L10n.tr("Allow the microphone and speech recognition in Settings to search by voice.")
+                                                   : L10n.tr("Voice search needs on-device speech recognition, which this iPhone doesn't have for your language."))
         }
         self.voice = voice
         voiceIsIncognito = store.selected?.isIncognito ?? false

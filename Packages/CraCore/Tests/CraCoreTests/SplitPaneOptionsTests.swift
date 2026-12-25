@@ -8,7 +8,7 @@ import Testing
 struct SplitPaneOptionsTests {
     static let link = "https://example.com/next"
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/498"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/498"))
     func aSplitHoldsArcsFourUnlessMorePanesIsOn() {
         #expect(SplitPaneLimit.maximum(morePanes: false) == 4)
         #expect(SplitPaneLimit.maximum(morePanes: true) == Int.max)
@@ -22,7 +22,7 @@ struct SplitPaneOptionsTests {
 
     /// A link Option-clicked in a split of four opens in a tab behind the page, under "Cannot Add New Pane", as in Arc 1.178;
     /// Cra opened nothing. A split with room, or a tab on its own, takes it as a pane; "More than four panes" moves the line.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/1771"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1771"))
     func aFullSplitsLinkOpensInATabBehind() {
         #expect(SplitPaneLimit.link(into: 1, morePanes: false) == .pane)
         #expect(SplitPaneLimit.link(into: 3, morePanes: false) == .pane)
@@ -32,7 +32,7 @@ struct SplitPaneOptionsTests {
     }
 
     /// A tab dragged to a full split's edge opens no region at four, and does with the setting on.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/498"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/498"))
     func aDropOnFourPanesOpensAFifthOnlyWithMorePanes() {
         let t = SplitDropProposalTests.self
         let ids = [t.a, t.b, t.c, t.d]
@@ -45,14 +45,14 @@ struct SplitPaneOptionsTests {
             == .insert(.init(index: 4, orientation: .horizontal, anchor: t.d)))
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/498"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/498"))
     func openInSplitViewTakesUpToTheLimit() {
         #expect(!PickedTabsMenu.isEnabled("openInSplitView", for: .init(count: 5)))
         #expect(PickedTabsMenu.isEnabled("openInSplitView", for: .init(count: 5, paneLimit: SplitPaneLimit.more)))
         #expect(PickedTabsMenu.isEnabled("openInSplitView", for: .init(count: 12, paneLimit: SplitPaneLimit.more)))
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/498"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/498"))
     func aMiddleClickInASplitAddsAPaneWhenTurnedOn() {
         func adds(_ url: String = SplitPaneOptionsTests.link, on: Bool = true, panes: Int = 2, limit: Int = 4, age: TimeInterval = 0.05,
                   modifiers: UInt = 0) -> Bool {
@@ -74,7 +74,7 @@ struct SplitPaneOptionsTests {
     }
 
     /// Off unless turned on, for new settings and ones saved before they existed; kept once on.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/498"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/498"))
     func offByDefault() throws {
         let decoder = ModelFixtureTests.decoder
         let old = try decoder.decode(AppSettings.self, from: Data("{}".utf8))

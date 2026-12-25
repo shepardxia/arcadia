@@ -361,7 +361,7 @@ public extension SidebarDocument {
 
 public extension AppSettings {
     /// The settings as written to the sync folder: what is the same on every Mac. Download
-    /// folders, the engine choice (a restart), the performance recorder, what the Mac shares
+    /// folders, the engine choice and Cra's language (a restart), the performance recorder, what the Mac shares
     /// (each Mac's own consent) and the one-time prompts and migrations are each Mac's own.
     func forSync() -> AppSettings {
         var s = self
@@ -375,6 +375,7 @@ public extension AppSettings {
         s.hasSeenImportPrompt = false
         s.introPlayed = false
         s.chromeEngine = AppSettings().chromeEngine
+        s.language = nil
         s.perfRecording = AppSettings.perfRecordingDefault
         s.perfHidesSiteNames = false
         s.toolbarDefaultMigrated = true
@@ -383,6 +384,8 @@ public extension AppSettings {
         s.splitStacksDefaultMigrated = true
         s.backgroundTabsBelowCurrentDefaultMigrated = true
         s.littleWindowOnOptionCommandClickDefaultMigrated = true
+        s.warnBeforeQuittingDefaultMigrated = true
+        s.siteSearchHistoryDefaultMigrated = true
         return s
     }
 
@@ -399,6 +402,7 @@ public extension AppSettings {
         s.hasSeenImportPrompt = hasSeenImportPrompt
         s.introPlayed = introPlayed
         s.chromeEngine = chromeEngine
+        s.language = language
         s.perfRecording = perfRecording
         s.perfHidesSiteNames = perfHidesSiteNames
         // The home page's Default Browser bar is about this Mac (its week's try names an app here), and so is the version
@@ -412,6 +416,8 @@ public extension AppSettings {
         s.splitStacksDefaultMigrated = true
         s.backgroundTabsBelowCurrentDefaultMigrated = true
         s.littleWindowOnOptionCommandClickDefaultMigrated = true
+        s.warnBeforeQuittingDefaultMigrated = true
+        s.siteSearchHistoryDefaultMigrated = true
         return s
     }
 }
@@ -423,6 +429,12 @@ extension SettingsSync {
     /// the other Mac's bundles and as the fallback; a change made here no longer waits for it (#598).
     public static let writeSoonDelay: TimeInterval = 3
 
+    /// How long a change only the pages made waits: where a tab has browsed to, its title, icon and colour. Browsing
+    /// changes them at every page, and the next tab switch then wrote and uploaded the whole bundle, about once a minute
+    /// in a day of use. Several pages now go up in one write; the 30-second look may bring them sooner. What the user
+    /// did still goes up after `writeSoonDelay` (#598).
+    public static let pagesSettleDelay: TimeInterval = 30
+
     /// Whether a look writes what changed here since this Mac's last write (#1707). A look the folder watcher or
     /// iCloud's metadata query asked for, which found this Mac's own bundle there, saw this Mac's own write (or iCloud
     /// uploading it): writing again from it fed the watcher back, so a page that keeps changing its title rewrote the
@@ -431,6 +443,39 @@ extension SettingsSync {
     /// change made here goes up with it.
     public static func writesLocalChanges(afterFolderChange: Bool, folderHoldsOwnBundle: Bool) -> Bool {
         !(afterFolderChange && folderHoldsOwnBundle)
+    }
+}
+
+// MARK: How often the poller looks (#2224)
+
+/// How often sync looks at its folder, or runs a CloudKit round, besides when the folder's watcher, iCloud's metadata
+/// query or CloudKit's push asks it to: a provider may change a file without telling. Every 30 seconds for as long as Cra
+/// ran was 120 wake-ups an hour behind other apps too, most finding nothing (#2224). There those others still bring other
+/// Macs' changes in, and a change made here is still written a few seconds after it (#598), so the poller looks every 5
+/// minutes, and coming forward once right away.
+public struct SyncPollPace: Equatable, Sendable {
+    public static let active: TimeInterval = 30
+    public static let background: TimeInterval = 300
+
+    public private(set) var appIsActive: Bool
+
+    public init(appIsActive: Bool = true) {
+        self.appIsActive = appIsActive
+    }
+
+    public var interval: TimeInterval { appIsActive ? Self.active : Self.background }
+
+    /// Cra came forward or went behind other apps. Returns whether the poller looks right away: only coming forward.
+    public mutating func appBecame(active: Bool) -> Bool {
+        defer { appIsActive = active }
+        return active && !appIsActive
+    }
+
+    /// Whether a look due now runs. With Cra in front and nobody at the Mac (no key, click or movement for `background`)
+    /// it looks as often as behind other apps: a Mac left on with Cra in front ran a CloudKit round every 30 seconds all
+    /// night. The first look after someone is back runs.
+    public func looks(secondsSinceInput: TimeInterval, sinceLastLook: TimeInterval) -> Bool {
+        secondsSinceInput < Self.background || sinceLastLook >= Self.background
     }
 }
 
@@ -457,6 +502,27 @@ extension SidebarDocument {
         }
         return doc
     }
+
+    /// Whether all that differs, last-active times aside, is what the tabs' pages set by themselves as they loaded or
+    /// browsed on (`SettingsSync.pagesSettleDelay`): nothing the user did to the sidebar. Both in the order sync sorts
+    /// their items.
+    public func differsOnlyInPages(from other: SidebarDocument) -> Bool {
+        var mine = withoutActivity()
+        let theirs = other.withoutActivity()
+        guard mine.items.count == theirs.items.count else { return false }
+        for i in mine.items.indices {
+            guard case .tab(var t) = mine.items[i].data, case .tab(let o) = theirs.items[i].data, t != o else { continue }
+            // A Today tab's own address follows its page; a pinned tab's stays until the user changes it.
+            if t.savedURL == t.url, o.savedURL == o.url { t.savedURL = o.savedURL }
+            t.url = o.url
+            t.savedTitle = o.savedTitle
+            t.homeTitle = o.homeTitle
+            t.faviconKey = o.faviconKey
+            t.themeColor = o.themeColor
+            mine.items[i].data = .tab(t)
+        }
+        return mine == theirs
+    }
 }
 
 /// SettingsSync.easelChoice. An easel file this Mac can't read is never sent as deleted: the other Mac would delete its copy.
@@ -478,7 +544,7 @@ public enum ICloudSyncUnavailable {
     /// the two apart, so the line names both (#1167).
     public static func reason(hasIdentity: Bool) -> String {
         hasIdentity
-            ? "This build of Cra cannot use iCloud. The signed release can."
-            : "Sign in to iCloud and turn on iCloud Drive in System Settings to sync this way."
+            ? L10n.tr("This build of Cra cannot use iCloud. The signed release can.")
+            : L10n.tr("Sign in to iCloud and turn on iCloud Drive in System Settings to sync this way.")
     }
 }

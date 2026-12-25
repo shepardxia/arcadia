@@ -25,7 +25,7 @@ struct AnsweredAgentRow: View {
     }
 
     var subtitle: String {
-        let status = agent.allowed ? "Allowed" : "Not allowed"
+        let status = agent.allowed ? L10n.tr("Allowed") : L10n.tr("Not allowed")
         return MCPAgents.launcherDetail(for: agent).map { "\(status) · \($0)" } ?? status
     }
 
@@ -46,7 +46,7 @@ struct AnsweredAgentRow: View {
     var body: some View {
         let row = SettingsCardRow {
             VStack(alignment: .leading, spacing: 2) {
-                Text(agent.via.isEmpty ? agent.name : "\(agent.name) in \(agent.via)").font(.system(size: 13))
+                Text(agent.via.isEmpty ? agent.name : L10n.tr("\(agent.name) in \(agent.via)")).font(.system(size: 13))
                 Text(subtitle)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -54,14 +54,14 @@ struct AnsweredAgentRow: View {
                     .truncationMode(.middle)
             }
         } trailing: {
-            Button("Forget", action: onForget)
+            Button(L10n.tr("Forget"), action: onForget)
         }
         .contentShape(Rectangle())
         if agent.launcherPath != nil {
             rowWithHelp(row)
                 .contextMenu {
-                    Button("Copy Path") { _ = copyLauncherPath() }
-                    Button("Show in Finder") { _ = revealLauncherInFinder() }
+                    Button(L10n.tr("Copy Path")) { _ = copyLauncherPath() }
+                    Button(L10n.tr("Show in Finder")) { _ = revealLauncherInFinder() }
                 }
         } else {
             rowWithHelp(row)

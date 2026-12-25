@@ -239,15 +239,16 @@ enum PageCommands {
     }
 
     /// The toast's Save: Arc's "Save Capture Image" panel, in Downloads.
-    static func saveCapture(_ png: Data, over window: NSWindow, host: PageCommandHost) {
+    static func saveCapture(_ png: Data, over window: NSWindow, host: PageCommandHost, done: @escaping () -> Void = {}) {
         let panel = NSSavePanel()
         panel.title = "Save Capture Image"
         panel.nameFieldStringValue = captureFileName()
         panel.allowedContentTypes = [.png]
         panel.directoryURL = DownloadsFolder.current
         panel.beginSheetModal(for: window) { [weak host] response in
-            guard response == .OK, let url = panel.url else { return }
+            guard response == .OK, let url = panel.url else { return done() }
             Task { @MainActor [weak host] in
+                defer { done() }
                 do {
                     try await Task.detached(priority: .userInitiated) {
                         try png.write(to: url, options: .atomic)
@@ -319,4 +320,43 @@ extension LittleWindowController: PageCommandHost {
     }
     var commandPageColor: String? { state.themeColor }
     func showCommandToast(_ text: String, subtitle: String?, action: ShinyToast.Action?) { showToast(text, subtitle: subtitle, action: action) }
+}
+
+/// Messages' compose window for a capture (#2154): shown over the capture's window, and `done` once it has gone, sent or
+/// not, so the capture it came from takes the keys back.
+@MainActor
+final class CaptureShare: NSObject, NSSharingServiceDelegate {
+    private static var live: Set<CaptureShare> = []
+    private let window: NSWindow?
+    private let done: () -> Void
+
+    private init(window: NSWindow?, done: @escaping () -> Void) {
+        self.window = window
+        self.done = done
+    }
+
+    static func perform(_ service: NSSharingService, items: [Any], from window: NSWindow?, done: @escaping () -> Void) {
+        let share = CaptureShare(window: window, done: done)
+        live.insert(share)
+        service.delegate = share
+        service.perform(withItems: items)
+    }
+
+    private func end() {
+        guard Self.live.remove(self) != nil else { return }
+        done()
+    }
+
+    nonisolated func sharingService(_ sharingService: NSSharingService, sourceWindowForShareItems items: [Any],
+                                    sharingContentScope: UnsafeMutablePointer<NSSharingService.SharingContentScope>) -> NSWindow? {
+        MainActor.assumeIsolated { window }
+    }
+
+    nonisolated func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
+        MainActor.assumeIsolated { end() }
+    }
+
+    nonisolated func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error) {
+        MainActor.assumeIsolated { end() }
+    }
 }

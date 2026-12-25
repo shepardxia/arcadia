@@ -50,15 +50,15 @@ struct IconPane: View {
         let detail: String = if let parts,
             let mark = AppIconComposition.marks.first(where: { $0.id == parts.mark }),
             let background = AppIconComposition.backgrounds.first(where: { $0.id == parts.background }) {
-            "\(mark.name) mark on \(background.name)"
+            L10n.tr("\(mark.name) mark on \(background.name)")
         } else if current == AppIconManager.customID {
-            "An image of your own"
+            L10n.tr("An image of your own")
         } else {
-            "Ready-made"
+            L10n.tr("Ready-made")
         }
         return VStack(spacing: 2) {
             IconArt(image: icons.dockLook(for: current), canvas: previewCanvas)
-            Text("CURRENT ICON").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.settingsAccent)
+            Text(L10n.tr("CURRENT ICON")).font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.settingsAccent)
             Text(name).font(.system(size: 14, weight: .semibold))
             Text(detail).font(.system(size: 11)).foregroundStyle(.secondary)
         }
@@ -68,14 +68,14 @@ struct IconPane: View {
         .padding(.horizontal, 8)
         .frame(width: previewWidth)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Current icon: \(name), \(detail)")
+        .accessibilityLabel(L10n.tr("Current icon: \(name), \(detail)"))
     }
 
     private func chooseImage() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
         panel.message = "Choose an image for Arcadia’s icon"
-        panel.prompt = "Use as Icon"
+        panel.prompt = L10n.tr("Use as Icon")
         let done: (NSApplication.ModalResponse) -> Void = { response in
             if response == .OK, let url = panel.url { use(url) }
         }
@@ -257,7 +257,7 @@ private struct IconRow<Trailing: View>: View {
                         Text(name).font(.system(size: 14, weight: .semibold))
                         if let credit { Text(credit).font(.system(size: 11)).foregroundStyle(.secondary) }
                         if selected {
-                            Text("CURRENT ICON").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.settingsAccent)
+                            Text(L10n.tr("CURRENT ICON")).font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.settingsAccent)
                         }
                     }
                     .padding(.leading, 8)
@@ -270,7 +270,7 @@ private struct IconRow<Trailing: View>: View {
         }
         .frame(height: tileCanvas + 14)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(name) app icon")
+        .accessibilityLabel(L10n.tr("\(name) app icon"))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

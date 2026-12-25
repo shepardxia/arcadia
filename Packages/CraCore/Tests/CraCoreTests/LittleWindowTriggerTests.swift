@@ -22,7 +22,7 @@ struct LittleWindowTriggerTests {
         return LittleWindowTrigger.opens(url, clickModifiers: keys, clickAge: age, enabled: s.littleWindowOnOptionCommandClick)
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/373"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/373"))
     func aLinkClickedWithOptionCommandOpensOneWhenTheSwitchIsOn() {
         #expect(Self.opens())
         #expect(Self.opens("http://127.0.0.1:8765/lab.html", age: 0))
@@ -32,7 +32,7 @@ struct LittleWindowTriggerTests {
         #expect(!Self.opens { $0.littleWindowOnOptionCommandClick = false })
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/373"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/373"))
     func theKeysAreTheClicksNotTheOnesHeldWhenChromiumAsks() {
         // A plain click, a ⌘-click (a background tab) and an Option-click (Split View) stay what they are,
         // even when ⌥⌘ are down by the time Chromium's callback arrives.
@@ -44,14 +44,14 @@ struct LittleWindowTriggerTests {
         #expect(!Self.opens(keys: Self.option | Self.command | Self.control))
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/373"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/373"))
     func onlyAClickInThisPageJustNowCounts() {
         #expect(Self.opens(age: LinkSplitClick.freshness))
         #expect(!Self.opens(age: LinkSplitClick.freshness + 0.01), "a page's own window.open long after the click")
         #expect(!Self.opens(age: -1), "the last click was in another page or window")
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/373"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/373"))
     func onlyPagesATabCanShowOpenOne() {
         #expect(!Self.opens("file:///tmp/a.html"))
         #expect(!Self.opens("cra://settings"))
@@ -60,7 +60,7 @@ struct LittleWindowTriggerTests {
     }
 
     /// New installs use Arc's gesture. Older Cra settings keep their split-view shortcut.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/373"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/373"))
     func theSwitchIsKeptInSettingsAndOlderFilesGetTheDefault() throws {
         // On by default since #1771, as Arc's (Victor's call): see aSwitchCraSavedOffWhileItWasTheDefaultTurnsOnOnce.
         #expect(AppSettings().littleWindowOnOptionCommandClick)

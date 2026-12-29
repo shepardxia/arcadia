@@ -1,0 +1,10 @@
+#2866  Packages/CraCore/Tests/CraCoreTests/PhonePinsTests.swift::aNameGivenOnThePhoneIsTheTabsOnTheMac  3fecd1fd425f
+#2866  Packages/CraCore/Tests/CraCoreTests/PhonePinsTests.swift::aTabInALockedSpaceIsNotEdited  d0b7a50b2086
+#2866  Packages/CraCore/Tests/CraCoreTests/PhonePinsTests.swift::aTodayTabUsedOnTheMacSinceIsKept  c7c8fa598dc3
+#2866  Packages/CraCore/Tests/CraCoreTests/PhonePinsTests.swift::aWaitingPinIsNamedAndRemovedToo  433c0912fd9e
+#2866  Packages/CraCore/Tests/CraCoreTests/PhonePinsTests.swift::removeAndNameRequestsReadAndSave  626cb10a58de
+#2866  Packages/CraCore/Tests/CraCoreTests/PhonePinsTests.swift::removingATabOnThePhoneUnpinsItOrArchivesATodayTab  e17c1d598967
+#2866  Packages/CraCore/Tests/CraCoreTests/PhonePinsTests.swift::theMenuIsOnTabsOnly  30d94bd44534
+#2866  Tests/StoreTests.swift::syncCarriesOutRemovesAndNamesFromThePhone  4b34a878d71d
+#2866  iOS/CraUITests/SpaceLockTests.swift::testTheRenameBoxGoesAsTheSpaceLocks  64fa1fd54214
+#2866  iOS/CraUITests/SpacesHomeTests.swift::testALongPressOnATabRenamesAndRemovesIt  ed54c122d840

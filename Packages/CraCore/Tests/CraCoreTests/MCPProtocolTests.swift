@@ -1,4 +1,4 @@
-import CraCore
+@testable import CraCore
 import CoreGraphics
 import Foundation
 import Testing
@@ -329,6 +329,35 @@ struct MCPProtocolTests {
         }
     }
 
+    @Test func emptyHostURLsAreNotNavigable() {
+        for url in [
+            "https://:443",
+            "https://user@",
+            "https://user:pass@:443/path",
+            "https://:443/path?a=1#b",
+            "http://@",
+            "http://:@",
+            "http://user:pass@",
+            "https://[]/",
+            "http://",
+            "https:///path",
+            "https://?q=1",
+            "https://#frag",
+        ] {
+            #expect(!MCPProtocol.navigable(url), "\(url) must not be navigable")
+        }
+        for url in [
+            "https://example.com",
+            "http://localhost:8080",
+            "http://[::1]:8080",
+            "http://127.0.0.1/",
+            "https://user@example.com",
+            "https://user:pass@example.com:8443/path?q=1#f",
+        ] {
+            #expect(MCPProtocol.navigable(url), "\(url) must remain navigable")
+        }
+    }
+
     @Test func envelopesRoundTrip() throws {
         let error = MCPProtocol.error(id: "request-1", code: -32602, message: "Invalid")
         let encoded = try JSONSerialization.data(withJSONObject: error)
@@ -490,6 +519,43 @@ struct MCPProtocolTests {
         #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "set", "url": "/a", "status": 199]) == "status must be at least 200.")
         #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "set", "url": "/a", "status": 600]) == "status must be at most 599.")
         #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "set", "url": "/a", "status": true]) == "status must be a whole number.")
+    }
+
+    @Test func mockMethodIsCaseInsensitiveWithoutRelaxingOtherEnums() {
+        let allowedError = "method must be one of " + MCPMock.allowedMethods.sorted().joined(separator: ", ") + "."
+        for method in ["get", "Post", "delete", "pUt", "patch", "Head", "options"] {
+            #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "set", "url": "/a", "method": method]) == nil,
+                    "expected set to accept method \(method)")
+            #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "clear", "url": "/a", "method": method]) == nil,
+                    "expected clear to accept method \(method)")
+        }
+        #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "list", "method": "get"])
+                == "list does not take url, method, status, body, contentType, headers or error.")
+        #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "clear", "method": "get"])
+                == "method in clear requires url.")
+
+        for invalid in ["fetch", "trace", "TRACE", ""] {
+            #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "set", "url": "/a", "method": invalid]) == allowedError)
+            #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "clear", "url": "/a", "method": invalid]) == allowedError)
+        }
+        #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "list", "method": "TRACE"]) == allowedError)
+        #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "clear", "method": "TRACE"]) == allowedError)
+
+        for nonString: Any in [123, true] {
+            #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "set", "url": "/a", "method": nonString]) == "method must be a string.")
+        }
+
+        // Unrelated enum properties must stay case-sensitive.
+        #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "SET", "url": "/a"]) == "action must be one of set, list, clear.")
+        #expect(MCPProtocol.problem(name: "page_mock", arguments: ["tabId": "id", "action": "set", "url": "/a", "error": "failed"])
+                == "error must be one of " + MCPMock.allowedErrorReasons.joined(separator: ", ") + ".")
+        #expect(MCPProtocol.problem(name: "page_click", arguments: ["tabId": "id", "selector": "a", "button": "LEFT"]) == "button must be one of left, right, middle.")
+        #expect(MCPProtocol.problem(name: "page_screenshot", arguments: ["tabId": "id", "format": "PNG"]) == "format must be one of jpeg, png.")
+        #expect(MCPProtocol.problem(name: "page_dialog", arguments: ["tabId": "id", "action": "ACCEPT"]) == "action must be one of accept, dismiss.")
+        #expect(MCPProtocol.problem(name: "page_history", arguments: ["tabId": "id", "action": "BACK"]) == "action must be one of back, forward, reload.")
+        #expect(MCPProtocol.problem(name: "page_console", arguments: ["tabId": "id", "level": "ERROR"]) == "level must be one of all, warning, error.")
+        #expect(MCPProtocol.problem(name: "page_wait", arguments: ["tabId": "id", "selector": "#go", "state": "VISIBLE"])
+                == "state must be one of visible, hidden, attached, detached, actionable.")
     }
 
     @Test func pageSnapshotOffsetSchemaAndValidation() throws {
@@ -677,6 +743,8 @@ struct MCPProtocolTests {
                 return ["action": "set", "domains": ["example.com"], "requestHeaders": ["X-Test": "1"]]
             case "browser_repl":
                 return ["code": "return 1;"]
+            case "page_wait" where key == "match":
+                return ["tabId": "id", "event": "console"]
             default:
                 return ["tabId": "id"]
             }
@@ -835,14 +903,22 @@ struct MCPProtocolTests {
         #expect(MCPProtocol.problem(name: "folder_delete", arguments: ["folder": "Old", "moveTabsToToday": "yes"]) == "moveTabsToToday must be true or false.")
     }
 
+    @Test func tabMoveRejectsSelfAsAfterCaseInsensitively() {
+        let id = "00000000-0000-4000-8000-00000000000a"
+        #expect(MCPProtocol.problem(name: "tab_move", arguments: ["tabId": id, "after": id]) == "after must be another tab from tabs_list.")
+        #expect(MCPProtocol.problem(name: "tab_move", arguments: ["tabId": id, "after": id.uppercased(), "space": "Work"]) == "after must be another tab from tabs_list.")
+        #expect(MCPProtocol.problem(name: "tab_move", arguments: ["tabId": id, "after": "00000000-0000-4000-8000-00000000000b"]) == nil)
+        // Non-UUID tabIds stay open for MCPServer's unknownTab reply instead of turning into -32602.
+        #expect(MCPProtocol.problem(name: "tab_move", arguments: ["tabId": "id", "after": "id"]) == nil)
+    }
+
     @Test func toolsListWireSizeStaysWithinBudget() throws {
-        // Match MCPSession.swift wire serialization (compact JSON, sorted keys).
         let fullResponse = MCPProtocol.result(id: 1, value: ["tools": MCPProtocol.tools])
-        let fullData = try JSONSerialization.data(withJSONObject: fullResponse, options: [.sortedKeys])
+        let fullData = try MCPProtocol.encodeReply(fullResponse)
         let disabled = MCPSettings(allowsScripts: false, allowsHistory: false, allowsRepl: false).disabledTools
         let defaultTools = MCPProtocol.tools.filter { !disabled.contains($0["name"] as? String ?? "") }
         let defaultResponse = MCPProtocol.result(id: 1, value: ["tools": defaultTools])
-        let defaultData = try JSONSerialization.data(withJSONObject: defaultResponse, options: [.sortedKeys])
+        let defaultData = try MCPProtocol.encodeReply(defaultResponse)
 
         #expect(MCPProtocol.tools.count == 42)
         #expect(defaultTools.count == 37)
@@ -850,7 +926,7 @@ struct MCPProtocolTests {
         #expect(defaultData.count <= 30_000, "tools/list default wire size \(defaultData.count) B exceeds 30,000 B budget")
 
         let compactTools = MCPProtocol.tools.filter { $0["name"] as? String == "browser_repl" }
-        let compactData = try JSONSerialization.data(withJSONObject: MCPProtocol.result(id: 1, value: ["tools": compactTools]), options: [.sortedKeys])
+        let compactData = try MCPProtocol.encodeReply(MCPProtocol.result(id: 1, value: ["tools": compactTools]))
         #expect(compactTools.count == 1)
         #expect(compactData.count <= 1_000, "compact tools/list wire size \(compactData.count) B unexpectedly large")
 

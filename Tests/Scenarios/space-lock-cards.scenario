@@ -1,0 +1,65 @@
+# promise: #2850
+# The links on the sidebar's update and usage cards ask to unlock the space they open in. Refused, nothing opens and Star on
+# GitHub stays on the card; unlocked, the page opens. A link Air Traffic Control sends to a locked space asks for that one.
+# Offline: only the address the tab is given counts.
+budget rss=1200 stalls50=40
+arg --host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "defaultLinkDestination": {"mostRecentSpace": {}}, "linkRoutes": [{"id": "E0000000-0000-0000-0000-000000000001", "match": "contains", "text": "crabrowser.app/release-notes", "destination": {"space": {"_0": "A0000000-0000-0000-0000-000000000002"}}}]}
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001","A0000000-0000-0000-0000-000000000002"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Home","emoji":"🏠","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-11-06T08:00:00Z"},{"id":"A0000000-0000-0000-0000-000000000002","title":"Work","emoji":"💼","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000021","pinnedContainerID":"C0000000-0000-0000-0000-000000000022","todayContainerID":"C0000000-0000-0000-0000-000000000023","createdAt":"2026-11-06T08:00:00Z"}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000021","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000022","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000023","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}}]}
+cra://open?url=${PAGE}?n=start
+until-log cra://debug?browserWindows=start Cra browser windows start: kind=normal space=Home .*tabs=\[\S*n=start\]
+cra://debug?spaceLockAnswer=no
+cra://debug?banner=0.1.98
+cra://action/nextSpace
+until-log cra://debug?currentSpace=work current space work: Work 
+cra://debug?spaceLockDo=lock
+wait 1
+cra://debug?answerDialog=Lock%20Space
+until-log cra://debug?spaceLock=lockWork space lock lockWork: Work locked in front, sidebar lock, page lock, pages 0
+cra://action/previousSpace
+until-log cra://debug?currentSpace=home current space home: Home 
+# What's new is routed to Work: refused, the window stays on Home.
+cra://debug?updatedCard=x&press=whatsNew
+expect-log space lock: test answer no
+wait 1
+until-log cra://debug?browserWindows=routed Cra browser windows routed: kind=normal space=Home .*tabs=\[\S*n=start\]
+cra://debug?spaceLockDo=lock
+wait 1
+cra://debug?answerDialog=Lock%20Space
+until-log cra://debug?spaceLock=lockHome space lock lockHome: Home locked in front, sidebar lock, page lock, pages 0
+cra://debug?updatedCard=x&press=sponsor
+wait 1
+until-log cra://debug?browserWindows=sponsor Cra browser windows sponsor: kind=normal space=Home .*tabs=\[\S*n=start\]
+until-log cra://debug?spaceLock=sponsor space lock sponsor: Home locked in front, sidebar lock, page lock, pages 0
+cra://debug?updatedCard=x&press=star
+wait 1
+until-log cra://debug?browserWindows=star Cra browser windows star: kind=normal space=Home .*tabs=\[\S*n=start\]
+until-log cra://debug?spaceLock=star space lock star: Home locked in front, sidebar lock, page lock, pages 0
+# The card picks its rows as it comes up: shown again, it still has the row.
+cra://debug?banner=none
+cra://debug?banner=0.1.98
+until-log cra://debug?updatedCard=rows updated card rows: .*Star on GitHub
+cra://debug?sharing=card-sent
+wait 1
+until-log cra://debug?browserWindows=sent Cra browser windows sent: kind=normal space=Home .*tabs=\[\S*n=start\]
+until-log cra://debug?spaceLock=sent space lock sent: Home locked in front, sidebar lock, page lock, pages 0
+# Unlocked, each opens in sight.
+cra://debug?spaceLockAnswer=yes
+cra://debug?updatedCard=x&press=sponsor
+until-log cra://debug?selectedTab=sponsor selected tab sponsor: https://crabrowser\.app/go/sponsor
+until-log cra://debug?spaceLock=sponsored space lock sponsored: Home open in front, .* page page
+cra://action/lockSpace
+until-log cra://debug?spaceLock=again space lock again: Home locked in front
+cra://debug?updatedCard=x&press=star
+until-log cra://debug?selectedTab=star selected tab star: https://crabrowser\.app/go/star
+cra://debug?banner=none
+cra://debug?banner=0.1.98
+until-log cra://debug?updatedCard=starred updated card starred: What’s new \| Sponsor Cra \(
+cra://action/lockSpace
+until-log cra://debug?spaceLock=third space lock third: Home locked in front
+cra://debug?sharing=card-sent
+until-log cra://debug?selectedTab=sent selected tab sent: https://crabrowser\.app/privacy
+cra://debug?updatedCard=x&press=whatsNew
+until-log cra://debug?selectedTab=notes selected tab notes: https://crabrowser\.app/release-notes
+until-log cra://debug?spaceLock=notes space lock notes: Work open in front, sidebar list, page page
+cra://debug?checkStore=1

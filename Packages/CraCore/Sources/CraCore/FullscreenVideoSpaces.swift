@@ -29,13 +29,17 @@ public struct FullscreenVideoSpaces: Equatable, Sendable {
     /// A page went in or out of its own full screen. `movable`: Cra holds the page's view and can move it to another
     /// window (Chromium pages; a Safari-engine page's full screen is already WebKit's own window, and a Chrome-style
     /// page lives in Chrome's). `closing`: the browser window is closing or going to the menu bar.
-    public mutating func page(_ tab: UUID, fullscreen: Bool, setting: Bool, movable: Bool, closing: Bool) -> Step {
+    /// `tabCloses`: the page left its full screen because its tab is closing (⌘W), and it hasn't asked "Leave site?":
+    /// it stays in its Space until it is gone, or until it asks and comes home.
+    public mutating func page(_ tab: UUID, fullscreen: Bool, setting: Bool, movable: Bool, closing: Bool,
+                              tabCloses: Bool = false) -> Step {
         if fullscreen {
             if tabs.contains(tab) { return .stay }
             guard setting, movable, !closing else { return .window }
             tabs.insert(tab)
             return .open
         }
+        if tabCloses, tabs.contains(tab) { return .stay }
         return tabs.remove(tab) == nil ? .window : .close
     }
 

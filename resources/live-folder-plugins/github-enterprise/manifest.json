@@ -1,0 +1,14 @@
+{
+  "id": "cra.github-enterprise",
+  "name": "GitHub Enterprise",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "sessionSetting": "server",
+  "command": {
+    "title": "New GitHub Enterprise Live Folder",
+    "description": "Add a folder that fills itself with pull requests from your company’s GitHub server.",
+    "triggers": ["live folder", "pull requests", "github enterprise"]
+  },
+  "sessionOrigins": []
+}

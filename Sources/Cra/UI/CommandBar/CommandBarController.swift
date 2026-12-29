@@ -393,9 +393,9 @@ extension CommandBarController {
         previewText = nil
     }
 
-    /// Search suggestions, history or engines changed: list again, keeping the selection on its row while that is
-    /// listed. Once the arrows moved the selection for what is typed, nothing that comes in changes the rows: only
-    /// one that went away leaves (CraCore CommandBarRelist).
+    /// Search suggestions, history or engines changed: list again, keeping the selection at the top, or on the
+    /// row the pointer selected while that is listed. Once the arrows moved the selection for what is typed, nothing that
+    /// comes in changes the rows: only one that went away leaves (CraCore CommandBarRelist).
     private func relist() {
         let selectedID = selectedByUser && result.items.indices.contains(selectedIndex) ? result.items[selectedIndex].id : nil
         switch scope {
@@ -734,6 +734,7 @@ extension CommandBarController {
         if scope == nil, let request = quickActionRequest, request.query == query, quickActionTask == nil {
             let row: Suggestion
             if let action = scriptedQuickActionRow {
+                r.items.removeAll { $0.id == action.id }
                 row = action
                 r.scope = nil
             } else {
@@ -853,6 +854,13 @@ extension CommandBarController {
     }
 }
 
+extension NSApplication {
+    /// Another app's floating panel has the keyboard over Cra, still the active app (CommandBarClosing, #2793).
+    var otherAppsPanelHasKeys: Bool {
+        CommandBarClosing.otherAppsPanelHasKeys(craActive: isActive, keyWindowHasKeys: keyWindow?.isKeyWindow)
+    }
+}
+
 /// Borderless floating panel that can take keyboard focus.
 final class CommandBarPanel: InWindowPanel {
     /// The panel lost the keys: tells `finish` which window holds them, which decides whether the bar
@@ -876,7 +884,7 @@ final class CommandBarPanel: InWindowPanel {
             return
         }
         DispatchQueue.main.async {
-            finish(NSApp.isActive ? holder(NSApp.keyWindow) : .none)
+            finish(!NSApp.isActive ? .none : NSApp.otherAppsPanelHasKeys ? .otherAppsPanel : holder(NSApp.keyWindow))
         }
     }
 

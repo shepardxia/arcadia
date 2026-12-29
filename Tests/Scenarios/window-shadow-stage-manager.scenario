@@ -1,0 +1,25 @@
+# promise: #2887
+# A see-through window's shadow is drawn in a window of its own. As Cra came out of Stage Manager's strip, macOS showed that
+# one at full size where the window would land, about 0.2 s before the window flew in. It is out while the window is in the
+# strip, and until it has landed the window has macOS's own shadow, which moves with it. stageStrip plays the strip: nothing
+# here has Stage Manager on (docs/release-checklist.md has the look at the real one).
+budget rss=900 stalls50=40
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "translucentSidebar": true}
+cra://open?url=${PAGE}?n=stage
+expect-log loaded 127\.0\.0\.1
+cra://debug?state=active
+cra://debug?windowSize=1000x700
+wait 1
+until-log cra://debug?drawnShadow=before drawn shadow before: system=false drawn=(active|inactive) visible=true below=true
+cra://debug?stageStrip=1
+expect-log window shadow: out in Stage Manager's strip
+cra://debug?drawnShadow=strip
+expect-log drawn shadow strip: system=false drawn=(active|inactive) visible=false
+cra://debug?stageStrip=0
+cra://debug?drawnShadow=out
+expect-log drawn shadow out: system=true drawn=none window=\d+ shadowWindow=0$
+until-log cra://debug?drawnShadow=landed drawn shadow landed: system=false drawn=(active|inactive) visible=true below=true
+expect-log window shadow: [1-9]\.\d+ s after Stage Manager's strip, drawn=yes
+cra://debug?drawnShadowFits=landed
+expect-log drawn shadow fits landed: true
+reject-log fault:

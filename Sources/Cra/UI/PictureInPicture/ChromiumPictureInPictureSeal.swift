@@ -8,8 +8,9 @@ import ObjectiveC
 /// logs it once per kind, so a report says how it got there.
 ///
 /// Chromium's window class (NativeWidgetMacNSWindow, which every Chromium widget uses) gets
-/// `sendEvent:` and `canBecomeKeyWindow` replaced once; they act only for sealed windows and hand
-/// everything else to Chromium's own. The window's class itself is left alone: AppKit observes
+/// `sendEvent:`, `canBecomeKeyWindow`, `setAlphaValue:` and `orderWindow:relativeTo:` replaced once; they act only for
+/// sealed windows and hand everything else to Chromium's own. The last says when a video's window is about to go: Chromium
+/// tells its page's side only afterwards (#3031). The window's class itself is left alone: AppKit observes
 /// windows by key-value observing, and that swaps in a class of its own.
 @MainActor
 enum ChromiumPictureInPictureSeal {
@@ -71,8 +72,12 @@ enum ChromiumPictureInPictureSeal {
     private static func patch(_ cls: AnyClass) -> Bool {
         let sendSelector = #selector(NSWindow.sendEvent(_:))
         let keySelector = #selector(getter: NSWindow.canBecomeKey)
+        let alphaSelector = #selector(setter: NSWindow.alphaValue)
+        let orderSelector = #selector(NSWindow.order(_:relativeTo:))
         guard let sendTypes = class_getInstanceMethod(cls, sendSelector).flatMap(method_getTypeEncoding),
-              let keyTypes = class_getInstanceMethod(cls, keySelector).flatMap(method_getTypeEncoding) else { return false }
+              let keyTypes = class_getInstanceMethod(cls, keySelector).flatMap(method_getTypeEncoding),
+              let alphaTypes = class_getInstanceMethod(cls, alphaSelector).flatMap(method_getTypeEncoding),
+              let orderTypes = class_getInstanceMethod(cls, orderSelector).flatMap(method_getTypeEncoding) else { return false }
 
         typealias Send = @convention(c) (NSWindow, Selector, NSEvent) -> Void
         let chromiumSend = unsafeBitCast(class_getMethodImplementation(cls, sendSelector), to: Send.self)
@@ -90,9 +95,26 @@ enum ChromiumPictureInPictureSeal {
             isSealedHere(window) ? PictureInPictureInput.chromiumCanBecomeKey : chromiumCanBecomeKey(window, keySelector)
         }
 
+        typealias SetAlpha = @convention(c) (NSWindow, Selector, CGFloat) -> Void
+        let chromiumSetAlpha = unsafeBitCast(class_getMethodImplementation(cls, alphaSelector), to: SetAlpha.self)
+        let setAlpha: @convention(block) (NSWindow, CGFloat) -> Void = { window, alpha in
+            chromiumSetAlpha(window, alphaSelector, PictureInPictureWindow.opacity(asked: alpha, underOverlay: isSealedHere(window)))
+        }
+
+        typealias Order = @convention(c) (NSWindow, Selector, Int, Int) -> Void
+        let chromiumOrder = unsafeBitCast(class_getMethodImplementation(cls, orderSelector), to: Order.self)
+        let order: @convention(block) (NSWindow, Int, Int) -> Void = { window, place, other in
+            if place == NSWindow.OrderingMode.out.rawValue, isSealedHere(window) {
+                MainActor.assumeIsolated { PictureInPictureChrome.shared.windowGoes(window) }
+            }
+            chromiumOrder(window, orderSelector, place, other)
+        }
+
         // Replaces the class's own, or adds one over the inherited (whose code `chromium…` holds).
         class_replaceMethod(cls, sendSelector, imp_implementationWithBlock(send), sendTypes)
         class_replaceMethod(cls, keySelector, imp_implementationWithBlock(canBecomeKey), keyTypes)
+        class_replaceMethod(cls, alphaSelector, imp_implementationWithBlock(setAlpha), alphaTypes)
+        class_replaceMethod(cls, orderSelector, imp_implementationWithBlock(order), orderTypes)
         return true
     }
 

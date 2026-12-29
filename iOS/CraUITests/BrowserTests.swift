@@ -1053,6 +1053,98 @@ final class BlockingTests: BrowserTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Weather today"].exists, "another notice stays, \(when)")
     }
 
+    // promise: #2989
+    /// An added list's `$popup` rules stop the ad tabs a page opens (#2989), however it opens them: straight at the ad,
+    /// blank and then sent there, through a redirect or from a link. A tab of the page's own still opens, and "Reload
+    /// without ad blockers" lets the ad through.
+    func testAnAddedListsPopupRulesStopTheTabsAPageOpens() throws {
+        let data = try popupData(lists: [popupBase + "/cra-2989/list.txt"])
+        launchPopupPage(data)
+        app.buttons["bar-tabs"].tap()
+        app.buttons["bar-settings"].tap()
+        XCTAssertTrue(app.buttons["setting-global-site-settings"].waitForExistence(timeout: 5))
+        app.buttons["setting-global-site-settings"].tap()
+        XCTAssertTrue(app.buttons["setting-block-lists"].waitForExistence(timeout: 5))
+        app.buttons["setting-block-lists"].tap()
+        XCTAssertTrue(app.staticTexts["Cra test list 2989"].waitForExistence(timeout: 30), "the list was fetched")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["tab-card-0"].waitForExistence(timeout: 5))
+        app.buttons["tab-card-0"].tap()
+        waitForPage("Stream")
+        assertAdTabsAreStopped()
+        keep("popup-ads-stopped")
+
+        app.webViews.buttons["Own tab"].tap()
+        waitForPage("Plain HTTP Fixture")
+        app.buttons["bar-tabs"].tap()
+        XCTAssertTrue(app.buttons["tab-card-1"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["tab-card-2"].exists, "no ad tab was left in the row")
+        app.buttons["tab-card-0"].tap()
+        waitForPage("Stream")
+
+        app.buttons["bar-menu"].tap()
+        let footer = app.buttons["menu-reload-without-blockers"]
+        XCTAssertTrue(footer.waitForExistence(timeout: 10))
+        footer.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Asked nothing"].waitForExistence(timeout: 10), "the page loaded again")
+        // WebKit sometimes reports a visible button as not hittable to XCTest.
+        app.webViews.buttons["Direct ad"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.webViews.staticTexts["Ad tab"].waitForExistence(timeout: 10), "without blockers the page opens what it asks for")
+    }
+
+    // promise: #2989
+    /// With no list added, the pop-up rules Cra fetches for itself stop the same tabs (#2989), here from the kept copy
+    /// after a relaunch. `-CraPopupList` stands in for EasyList.
+    func testCrasOwnPopupRulesStopTheTabsAPageOpens() throws {
+        let data = try popupData(lists: [])
+        let own = ["-CraPopupList", popupBase + "/cra-2989/list.txt"]
+        launchPopupPage(data, own)
+        sleep(3)
+        app.terminate()
+        launchPopupPage(data, own)
+        assertAdTabsAreStopped()
+    }
+
+    // promise: #2989
+    /// A page can't open a tab without a tap, list or not (#2989): WebKit's own rule, which Cra leaves on.
+    func testAPageCantOpenATabWithoutATap() throws {
+        launchPopupPage(try popupData(lists: []), query: "?untapped")
+        XCTAssertTrue(app.webViews.staticTexts["Asked untapped"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.webViews.staticTexts["Ad tab"].waitForExistence(timeout: 4))
+    }
+
+    private var popupBase: String { ProcessInfo.processInfo.environment["CRA_POPUP_TEST_BASE_URL"] ?? "http://127.0.0.1:18765" }
+
+    private func popupData(lists: [String]) throws -> URL {
+        let data = FileManager.default.temporaryDirectory.appendingPathComponent("Cra-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        let quoted = lists.map { "\"\($0)\"" }.joined(separator: ", ")
+        try #"{"hasSeenOnboarding": true, "hasSeenBlockTip": true, "customBlocklists": [\#(quoted)]}"#
+            .write(to: data.appendingPathComponent("settings.json"), atomically: true, encoding: .utf8)
+        return data
+    }
+
+    private func launchPopupPage(_ data: URL, _ more: [String] = [], query: String = "") {
+        app.launchArguments = ["-CraDataDir", data.path, "-CraOpenURL", popupBase + "/cra-2989/page" + query, "-CraSearch", "NO"] + more
+        app.launch()
+        waitForPage("Stream")
+    }
+
+    /// Asks for the ad in each way; one that opens is named and closed, so the rest are tried too.
+    private func assertAdTabsAreStopped() {
+        continueAfterFailure = true
+        defer { continueAfterFailure = false }
+        for how in ["direct", "blank", "redirect", "link"] {
+            let name = how.capitalized + " ad"
+            (how == "link" ? app.webViews.links[name] : app.webViews.buttons[name]).tap()
+            if app.webViews.staticTexts["Ad tab"].waitForExistence(timeout: 4) {
+                XCTFail("the \(how) ad opened a tab")
+                app.webViews.buttons["Close ad"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
+            XCTAssertTrue(app.webViews.staticTexts["Asked \(how)"].waitForExistence(timeout: 10), "back on the page that asked")
+        }
+    }
+
     // promise: #507
     /// An added list blocks from the first page after launch (#507): its kept copy in the data
     /// folder is compiled before that page loads, even when the list can't be fetched again
@@ -3121,6 +3213,40 @@ final class PageBasicsTests: BrowserTestCase {
         app.alerts["Add 2 Passes"].buttons["Cancel"].tap()
     }
 
+    func testAMovedFileStillHasItsOwnNameInDownloads() throws {
+        let data = FileManager.default.temporaryDirectory.appendingPathComponent("cra-download-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: data) }
+        let file = data.appendingPathComponent("downloads.json")
+        let stem = "report-\(UUID().uuidString.prefix(8))"
+        let old = MobileDownloads.Item(name: "\(stem).txt", source: "data:text/plain,old", date: .distantPast, bytes: 3)
+        var downloads = MobileDownloads()
+        downloads.add(old)
+        try JSONEncoder().encode(downloads).write(to: file)
+        let page = Self.page("Files") + "<a href=data:text/plain,new download=\(old.name) style=font-size:40px>Get file</a>"
+        app.launchArguments = ["-CraDataDir", data.path, "-CraOpenURL", page, "-CraSearch", "NO"]
+        app.launch()
+        waitForPage("Files")
+        app.webViews.links["Get file"].tap()
+        XCTAssertTrue(app.buttons["download-toast"].waitForExistence(timeout: 10))
+        let saved = try JSONDecoder().decode(MobileDownloads.self, from: Data(contentsOf: file))
+        app.buttons["bar-tabs"].tap()
+        app.buttons["bar-settings"].tap()
+        app.buttons["settings-downloads"].tap()
+        let numbered = "\(stem) 2.txt"
+        XCTAssertEqual(saved.items.map(\.name), [numbered, old.name])
+        let newRow = app.buttons["download-row-\(numbered)"]
+        let oldRow = app.buttons["download-row-\(old.name)"]
+        XCTAssertTrue(newRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(oldRow.exists)
+        keep("downloads-after-moving-file")
+        newRow.swipeLeft()
+        app.buttons["Delete"].tap()
+        XCTAssertTrue(newRow.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(oldRow.exists)
+        XCTAssertEqual(try JSONDecoder().decode(MobileDownloads.self, from: Data(contentsOf: file)).items, [old])
+    }
+
     /// A download link saves the file, says so above the bar, and lists it under Settings ▸ Downloads;
     /// downloading it again keeps both, the second one numbered.
     func testADownloadIsSavedAnnouncedAndListed() {
@@ -3508,6 +3634,49 @@ final class ShareExtensionTests: BrowserTestCase {
         launch(["-CraFakeShare", "https://saved.invalid/page", "-CraFakeShareTo", "favorites"])
         XCTAssertTrue(app.textFields["search-field"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Shared page"].waitForExistence(timeout: 5))
+    }
+
+    private func sharePageThroughCra(_ arguments: [String] = []) -> XCUIElement {
+        launch(["-CraOpenURL", fixtureBase + "/plain", "-CraSearch", "NO"] + arguments)
+        waitForPage("Plain HTTP Fixture")
+        app.buttons["bar-menu"].press(forDuration: 1.2)
+        let cra = app.collectionViews.cells.matching(NSPredicate(format: "label == 'Cra'")).firstMatch
+        XCTAssertTrue(cra.waitForExistence(timeout: 8))
+        cra.tap()
+        let done = app.buttons["share-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 8))
+        let ready = expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: done)
+        wait(for: [ready], timeout: 5)
+        done.tap()
+        return done
+    }
+
+    func testDoneSavesThePageBeforeTheShareSheetCloses() {
+        let done = sharePageThroughCra()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 8))
+        let tabs = app.buttons["bar-tabs"]
+        waitUntilHittable(tabs)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        waitUntilHittable(tabs)
+        tabs.tap()
+        XCTAssertTrue(app.buttons["tab-card-1"].waitForExistence(timeout: 5), "the shared page came back as a tab")
+        XCTAssertFalse(app.buttons["tab-card-2"].exists)
+    }
+
+    func testTheShareSheetOffersAnotherTryWhenTheInboxIsUnavailable() {
+        let done = sharePageThroughCra(["-CraHangServices", "YES", "-CraFakeShare", fixtureBase + "/themed"])
+        XCTAssertFalse(done.isEnabled)
+        XCTAssertFalse(app.buttons["share-destination"].isEnabled)
+        let alert = app.alerts["Couldn’t Save the Page"]
+        waitUntilHittable(alert.buttons["Try Again"], timeout: 10)
+        keep("share-failed")
+        alert.buttons["Try Again"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 3))
+        waitUntilHittable(alert.buttons["Cancel"], timeout: 10)
+        alert.buttons["Cancel"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
     }
 
     // promise: #829
@@ -4081,6 +4250,62 @@ final class FavoriteOrderTests: BrowserTestCase {
         XCTAssertFalse(app.scrollViews["suggestion-list"].staticTexts["Inbox"].exists)
     }
 
+    /// A site row that comes up while typing swipes away as the rows under the empty field do (#2978): Remove takes the
+    /// page out of the suggestions and the next match moves up, what was typed and the search rows stay, and the closed
+    /// tab is still in the archive. What was typed itself has no Remove, and a row left open closes as the list changes.
+    // promise: #2978
+    func testASiteSuggestedWhileTypingSwipedLeftLeavesTheSuggestions() throws {
+        let data = FileManager.default.temporaryDirectory.appendingPathComponent("Cra-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: data) }
+        let now = Date()
+        let open = MobileTab(url: Self.page("First"), title: "First", lastActive: now)
+        let closed = [MobileTab(url: "https://haul.invalid/", title: "Zebra haul", lastActive: now.addingTimeInterval(-60)),
+                      MobileTab(url: "https://econ.invalid/", title: "Zebra econ", lastActive: now.addingTimeInterval(-120)),
+                      MobileTab(url: "https://last.invalid/", title: "Zebra last", lastActive: now.addingTimeInterval(-180))]
+        try JSONEncoder().encode(MobileTabsDocument(tabs: [open], selected: open.id, archived: closed))
+            .write(to: data.appendingPathComponent("tabs.json"))
+        try Data(#"{"hasSearched":true}"#.utf8).write(to: data.appendingPathComponent("settings.json"))
+        app.launchArguments = ["-CraDataDir", data.path, "-CraSearch", "NO"]
+        app.launch()
+        waitForPage("First")
+        app.buttons["bar-search"].tap()
+        let field = app.textFields["search-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("zebr")
+        let row = { (n: Int) in self.app.descendants(matching: .any)["suggestion-\(n)"] }
+        let list = app.scrollViews["suggestion-list"]
+        XCTAssertTrue(row(1).staticTexts["Zebra haul"].waitForExistence(timeout: 10), "the newest match follows what was typed")
+        XCTAssertTrue(row(2).staticTexts["Zebra econ"].exists)
+        let delete = app.buttons["favorite-delete"]
+        row(0).swipeLeft()
+        XCTAssertFalse(delete.waitForExistence(timeout: 1), "what was typed has no Remove")
+        row(1).swipeLeft()
+        XCTAssertTrue(delete.waitForExistence(timeout: 3) && delete.isHittable, "swiped left, the site row shows Remove")
+        XCTAssertEqual(delete.label, "Remove")
+        keep("typed site swiped")
+        delete.tap()
+        XCTAssertTrue(row(1).staticTexts["Zebra econ"].waitForExistence(timeout: 3), "the next match moves up")
+        XCTAssertTrue(row(2).staticTexts["Zebra last"].waitForExistence(timeout: 3), "and one more fills its place")
+        XCTAssertFalse(list.staticTexts["Zebra haul"].exists, "swiped away")
+        XCTAssertEqual(field.value as? String, "zebr", "what was typed stays")
+        // Open under the finger, then the list changes to other pages: Remove must not stand on one never swiped.
+        row(1).swipeLeft()
+        XCTAssertTrue(delete.waitForExistence(timeout: 3) && delete.isHittable)
+        field.typeText("a l")
+        XCTAssertTrue(row(1).staticTexts["Zebra last"].waitForExistence(timeout: 5))
+        XCTAssertFalse(delete.exists && delete.isHittable, "the open row closed as another page took it")
+        // Typed again, and under the empty field, it stays away; the archive keeps it.
+        app.buttons["search-clear"].tap()
+        XCTAssertTrue(row(0).staticTexts["Zebra econ"].waitForExistence(timeout: 5), "gone from the recent tabs too")
+        XCTAssertFalse(list.staticTexts["Zebra haul"].exists)
+        field.typeText("zebr")
+        XCTAssertTrue(row(1).staticTexts["Zebra econ"].waitForExistence(timeout: 5))
+        XCTAssertFalse(list.staticTexts["Zebra haul"].exists)
+        let saved = try JSONDecoder().decode(MobileTabsDocument.self, from: Data(contentsOf: data.appendingPathComponent("tabs.json")))
+        XCTAssertTrue(saved.archived.contains { $0.url == "https://haul.invalid/" }, "still in the archive")
+    }
+
     /// The phone's own closed tabs under the empty search field swipe away the same way (#1950: the reporter's rows
     /// were pages closed on the phone, where #1407's test swipes the Mac's): Remove takes the row out and the next
     /// closed tab moves up into its place.
@@ -4373,6 +4598,21 @@ final class CookieBannerScrollTests: BrowserTestCase {
         for _ in 0..<4 { app.webViews.firstMatch.swipeUp() }
         sleep(2)
         keep("consent-locked page after scrolling")
+        XCTAssertFalse(heading.isHittable, "scrolled past the heading")
+    }
+
+    // promise: #2998
+    /// Didomi (cinema-arvor.fr) locks the body with an !important rule that comes after Cra's stylesheet, so at equal
+    /// specificity Didomi's won: the banner was hidden and the page stayed on its first screen.
+    func testAPageLockedByDidomisLaterRuleStillScrolls() {
+        launch(["-CraOpenURL", fixtureBase + "/consent-locked-didomi", "-CraSearch", "NO"])
+        waitForPage("Didomi Locked")
+        let heading = app.webViews.staticTexts["Didomi Locked"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.webViews.staticTexts["Didomi Banner: we use cookies"].exists, "the banner is hidden")
+        for _ in 0..<4 { app.webViews.firstMatch.swipeUp() }
+        sleep(2)
+        keep("didomi-locked page after scrolling")
         XCTAssertFalse(heading.isHittable, "scrolled past the heading")
     }
 }

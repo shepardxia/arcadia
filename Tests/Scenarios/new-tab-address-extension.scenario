@@ -1,0 +1,17 @@
+# promise: #1653
+# chrome://newtab typed in the command bar stays an extension's own new tab page where one replaces it (#2008): Cra's home
+# page (new-tab-address-home-page) takes only the place of Chrome's.
+budget rss=900 stalls50=20
+extension ${FIXTURES}/NewTabExtension
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "searchSuggestions": false}
+cra://open?url=${PAGE}?n=main
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://commandbar?query=chrome://newtab
+wait 1
+cra://debug?commandBarReturn=typed
+until-log cra://debug?selectedTab=extension selected tab extension: chrome://newtab/?$
+until-log cra://debug?pagePixel=extension&x=20&y=20 Cra page pixel extension: (29|3[0-3])/(4[0-4])/(6[6-9]|70)$
+cra://debug?homePage=extension
+expect-log home page extension: shown=0 bar=0
+reject-log typed new tab address: the home page

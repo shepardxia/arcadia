@@ -1,0 +1,39 @@
+# promise: #3064
+# An extension shared across Profiles that keeps its data in a profile other than Default has that data as Cra starts.
+# Default is loaded first, and until the home has loaded too the engine answers with Default's own old data, so an
+# extension that reads its settings once, as it starts, would keep the old ones for the whole launch. #3064 (Tampermonkey's
+# scripts off after each restart) was checked for this and it held: the engine loads the home as soon as Cra names it.
+# Default holds "own-old", the home (Random's profile Hobbies) "from-home"; at each launch the one in Default starts with the home's.
+# The recorder that counts is the relaunched Cra's, which records for a few seconds.
+budget rss=900 stalls50=20
+budget perfcpu=0.2
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001","A0000000-0000-0000-0000-000000000002"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Personal","emoji":"🏠","favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-11-06T08:00:00Z","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]}},{"id":"A0000000-0000-0000-0000-000000000002","title":"Random","emoji":"🎲","favoritesContainerID":"C0000000-0000-0000-0000-000000000021","pinnedContainerID":"C0000000-0000-0000-0000-000000000022","todayContainerID":"C0000000-0000-0000-0000-000000000023","createdAt":"2026-11-06T08:00:00Z","profileID":"B0000000-0000-0000-0000-000000000001","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]}}],"profiles":[{"id":"B0000000-0000-0000-0000-000000000001","name":"Hobbies"}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000021","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000022","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000023","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}}]}
+extension ${FIXTURES}/StartDataExtension
+cra://open?url=chrome-extension://${START_DATA_EXTENSION_ID}/options.html&space=A0000000-0000-0000-0000-000000000001
+wait 3
+cra://debug?cdp=Runtime.evaluate&params={"expression":"chrome.storage.local.set({value:'own-old'}).then(()=>'personal-set:ok')","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*personal-set:ok
+cra://open?url=${PAGE}?n=random&space=A0000000-0000-0000-0000-000000000002
+wait 3
+cra://debug?shareExtension=${START_DATA_EXTENSION_ID}&home=Profile%20B0000000-0000-0000-0000-000000000001&with=Default,Profile%20B0000000-0000-0000-0000-000000000001
+expect-log shared extension ${START_DATA_EXTENSION_ID}: shared from
+cra://open?url=chrome-extension://${START_DATA_EXTENSION_ID}/options.html&space=A0000000-0000-0000-0000-000000000002
+wait 3
+cra://debug?cdp=Runtime.evaluate&params={"expression":"chrome.storage.local.set({value:'from-home'}).then(()=>'home-set:ok')","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*home-set:ok
+cra://action/closeTab
+cra://open?url=${PAGE}?n=personal&space=A0000000-0000-0000-0000-000000000001
+wait 2
+relaunch
+cra://open?url=chrome-extension://${START_DATA_EXTENSION_ID}/options.html&space=A0000000-0000-0000-0000-000000000001
+wait 3
+cra://debug?cdp=Runtime.evaluate&params={"expression":"chrome.runtime.sendMessage('start').then(v=>'second-start:'+v)","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*second-start:from-home
+cra://action/closeTab
+relaunch
+cra://open?url=chrome-extension://${START_DATA_EXTENSION_ID}/options.html&space=A0000000-0000-0000-0000-000000000001
+wait 3
+cra://debug?cdp=Runtime.evaluate&params={"expression":"chrome.runtime.sendMessage('start').then(v=>'third-start:'+v)","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*third-start:from-home
+cra://action/closeTab

@@ -7,6 +7,7 @@ import Foundation
 /// Intelligence. A Settings search that finds a hidden row lights the one it hangs on instead.
 public enum SettingsGate: CaseIterable, Sendable {
     case siteIconsOnFolders
+    case sidebarGlassButtons
     case roundedCorners
     case toolbarFullURL, toolbarSuggestions, toolbarAutoHide
     case sitesKeptLight
@@ -30,6 +31,7 @@ public enum SettingsGate: CaseIterable, Sendable {
     public var title: String {
         switch self {
         case .siteIconsOnFolders: "Site icons on folders"
+        case .sidebarGlassButtons: "Liquid Glass sidebar buttons"
         case .roundedCorners: "Rounded corners"
         case .toolbarFullURL: "Show full URL"
         case .toolbarSuggestions: "Show suggestions under the toolbar’s address"
@@ -59,6 +61,7 @@ public enum SettingsGate: CaseIterable, Sendable {
     public var parent: String {
         switch self {
         case .siteIconsOnFolders: "Open folders on cards"
+        case .sidebarGlassButtons: "Liquid Glass sidebar controls"
         case .roundedCorners: "Page edges"
         case .toolbarFullURL, .toolbarSuggestions, .toolbarAutoHide: "Address bar"
         case .sitesKeptLight: "Dark websites"
@@ -86,6 +89,7 @@ public enum SettingsGate: CaseIterable, Sendable {
         let s = state.settings
         switch self {
         case .siteIconsOnFolders: return s.folderCards
+        case .sidebarGlassButtons: return s.liquidGlassSidebarControls
         case .roundedCorners: return s.edgeToEdgeContent
         case .toolbarFullURL, .toolbarSuggestions, .toolbarAutoHide: return s.addressBarPlacement == .toolbar
         case .sitesKeptLight: return s.darkenWebsites
@@ -191,7 +195,10 @@ public struct UnloadedTabFadeChoice: Equatable, Sendable {
         case 1: return kinds.first!.title
         case 2:
             let names = Kind.allCases.filter(kinds.contains).map { $0 == .favorites ? L10n.tr("Favorites") : $0 == .pinned ? L10n.tr("Pinned") : L10n.tr("Today") }
-            return L10n.tr("\(names[0]) and \(names[1])")
+            // "Pinned" also stands for one tab and "Today" for a date, so a language can give the whole text instead.
+            let joined = L10n.tr("\(names[0]) and \(names[1])")
+            if !kinds.contains(.today) { return L10n.tr("Favorites and Pinned", otherwise: joined) }
+            return kinds.contains(.pinned) ? L10n.tr("Pinned and Today", otherwise: joined) : L10n.tr("Favorites and Today", otherwise: joined)
         default: return L10n.tr("Favorites, Pinned and Today")
         }
     }

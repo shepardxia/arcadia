@@ -48,6 +48,12 @@ final class MCPInput {
     /// The cursor the user may be watching; `watching` is read once a call.
     var pointer: MCPPointerWatcher?
     private var watching = false
+    private static var contextMenuSuppression = MCPInputPlan.ContextMenuSuppressionTracker<ObjectIdentifier>()
+    private var contextMenuToken: UInt64?
+    /// Schedules the delayed context-menu suppression reset; tests substitute a manual queue.
+    var scheduleContextMenuReset: (@MainActor @escaping () -> Void) -> Void = { action in
+        Task { @MainActor in try? await Task.sleep(for: .milliseconds(MCPInputPlan.contextMenuSuppressMs)); action() }
+    }
 
     /// Mouse button, click count and modifiers of a page_click.
     private var button = "left"
@@ -772,6 +778,7 @@ final class MCPInput {
             return n.matches(':disabled') || n.closest('[inert],button:disabled,[aria-disabled="true"]');
           };
           \(MCPTargetVisibility.script)
+          \(MCPTargetVisibility.clearFieldScript)
           \(MCPTargetVisibility.labelProxyScript)
           \(MCPTargetVisibility.shadowTreeScript)
           \(MCPTargetVisibility.hitPointScript)
@@ -787,7 +794,8 @@ final class MCPInput {
           const active = deepActive(shadowRoots(n));
           if (disabled(n)) return refuse('disabled', 'Target is disabled or inert.');
           let boxNode = n;
-          let point = visible(n) ? hitPoint(n, !editing) : null;
+          const shown = visible(n) || clearField(n);
+          let point = shown ? hitPoint(n, !editing) : null;
           if (!editing && (!point || point.covered)) {
             const proxy = labelProxy(n);
             if (proxy) {
@@ -800,7 +808,7 @@ final class MCPInput {
               }
             }
           }
-          if (boxNode === n && !visible(n)) return refuse('not_visible', 'Target is not visible.');
+          if (boxNode === n && !shown) return refuse('not_visible', 'Target is not visible.');
           \(Self.fieldInspection)
           if (editing && kind === 'none') return refuse('not_editable', 'Nothing editable here. Click a field or editor first, or pass its ref or selector.');
           if (editing && n.readOnly) return refuse('read_only', 'Target is read-only.');
@@ -823,7 +831,8 @@ final class MCPInput {
               start = Math.min(a.toString().length, b.toString().length); end = Math.max(a.toString().length, b.toString().length);
             } else if (!n.textContent) { start = 0; end = 0; }
           }
-          return {x,y,hasHitPoint:!!point,covered:point ? point.covered : true,inViewport,counts:this.counts,kind,editable:kind !== 'none',value,start,end,multiline:n instanceof HTMLTextAreaElement || kind === 'rich',focused:active === n,src:kind === 'frame' ? n.src : '',inputType,autocomplete,autofilled};
+          return {x,y,hasHitPoint:!!point,covered:point ? point.covered : true,inViewport,counts:this.counts,kind,editable:kind !== 'none',value,start,end,multiline:n instanceof HTMLTextAreaElement || kind === 'rich',focused:active === n,src:kind === 'frame' ? n.src : '',inputType,autocomplete,autofilled,
+                  spin:n.getAttribute('role') === 'spinbutton' || inputType === 'number' ? {now:n.getAttribute('aria-valuenow'),text:n.getAttribute('aria-valuetext')} : null};
         }
         """, arguments: [editing, focused, hit])
         guard let value = (response["result"] as? [String: Any])?["value"] as? [String: Any] else {
@@ -911,10 +920,13 @@ final class MCPInput {
     /// Press and release `button` clickCount times at a point; `between` runs while it is held.
     private func pressMouse(at point: CGPoint, between: (() async throws -> Void)? = nil) async throws {
         let buttons = ["left": 1, "right": 2, "middle": 4][button] ?? 1
-        if button == "right" { browser.suppressesContextMenu = true }
         // The user sees what is about to be pressed before the page answers it.
         if watching { try await pause(MCPAgentPresence.dwell) }
         pointer?.pressed()
+        if button == "right" {
+            contextMenuToken = Self.contextMenuSuppression.arm(for: ObjectIdentifier(browser))
+            browser.suppressesContextMenu = true
+        }
         for count in 1...clickCount {
             mouseDownButton = button
             dispatched = true
@@ -1101,6 +1113,12 @@ final class MCPInput {
         heldKey = nil
     }
 
+    private static func holds(_ expected: String, _ state: [String: Any]) -> Bool {
+        let value = state["value"] as? String
+        guard value != expected, let spin = state["spin"] as? [String: Any] else { return value == expected }
+        return MCPFieldValue.spinHolds(expected, value: value ?? "", valueNow: spin["now"] as? String, valueText: spin["text"] as? String)
+    }
+
     private enum Verify { case none, exact(String), contains(String) }
 
     private func finish(_ verify: Verify, keyboard: Bool = false, inserted: Bool = false, mouse: Bool = true) async throws -> [String: Any] {
@@ -1109,8 +1127,15 @@ final class MCPInput {
             switch verify {
             case .none: break
             case .exact(let expected):
-                let state = try await inspect(editing: true, focused: true)
-                guard state["value"] as? String == expected else {
+                var state = try await inspect(editing: true, focused: true)
+                // A number field may write its number another way, a moment later (MCPFieldValue.spinHolds, #2939).
+                var held = Self.holds(expected, state)
+                for _ in 0..<10 where !held && state["spin"] is [String: Any] {
+                    try await pause(0.05)
+                    state = try await inspect(editing: true)
+                    held = Self.holds(expected, state)
+                }
+                guard held else {
                     throw Failure(message: "The field value differs from the requested edit (the page may have transformed or rejected input).")
                 }
                 preCounts = state["counts"] as? [String: Int]
@@ -1277,6 +1302,11 @@ final class MCPInput {
     /// picking them in the open panel would. No chooser within two seconds is refused.
     private func uploadThroughChooser(_ paths: [String]) async throws -> [String: Any] {
         guard let stageUploads else { throw Failure(message: "Upload staging is unavailable.") }
+        try check()
+        let files = try await stageUploads(paths) { [weak self] in self.map { (try? $0.check()) != nil } ?? false }
+        var stagedFilesToDiscard: [String]? = files
+        defer { if let stagedFilesToDiscard { discardUploads?(stagedFilesToDiscard) } }
+        try check()
         let id = ObjectIdentifier(browser)
         MCPPage.fileChoosers[id] = nil
         choosersIntercepted = true
@@ -1315,8 +1345,8 @@ final class MCPInput {
           this.addEventListener('change', this.craUploadListener, true);
         }
         """])
-        let files = try await stageUploads(paths) { [weak self] in self.map { (try? $0.check()) != nil } ?? false }
-        do { try check() } catch { discardUploads?(files); throw error }
+        try check()
+        stagedFilesToDiscard = nil
         // From here a cancellation can hide a successful selection; keep the staged files, as upload() does.
         _ = try await rawCall("DOM.setFileInputFiles", ["backendNodeId": chooser.node, "files": files])
         try check()
@@ -1476,10 +1506,21 @@ final class MCPInput {
     private static let strokeStep = 0.016
 
     private func cleanup() async {
-        if browser.suppressesContextMenu {
-            // Chromium asks for the menu just after the press; keep refusing it a little longer.
-            let browser = browser
-            Task { @MainActor in try? await Task.sleep(for: .milliseconds(600)); browser.suppressesContextMenu = false }
+        if let token = contextMenuToken {
+            contextMenuToken = nil
+            let id = ObjectIdentifier(browser)
+            if browser.isClosed {
+                if Self.contextMenuSuppression.shouldClear(token: token, for: id) {
+                    browser.suppressesContextMenu = false
+                }
+            } else {
+                // Chromium asks for the menu just after the press; keep refusing it a little longer.
+                scheduleContextMenuReset { [weak browser] in
+                    if Self.contextMenuSuppression.shouldClear(token: token, for: id) {
+                        browser?.suppressesContextMenu = false
+                    }
+                }
+            }
         }
         if choosersIntercepted {
             _ = try? await rawCall("Page.setInterceptFileChooserDialog", ["enabled": false])

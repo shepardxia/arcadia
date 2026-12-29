@@ -15,6 +15,8 @@ enum DockedWindowAccessibilityTests {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         DockedWindowAccessibility.install()
+        // First: AppKit ignores a size set in-process on a top-level window once a docked one was asked for its AXWindow.
+        aTuckedWindowKeepsItsFrame()
 
         // Borderless keeps the test off screen (AppKit pulls a titled window onto the display).
         let browser = window(NSWindow.self, style: [.borderless, .resizable])
@@ -203,6 +205,33 @@ enum DockedWindowAccessibilityTests {
         expect(value(NSApp, .focusedWindow) as AnyObject? === appKit, "with no window from the override, AppKit's answer holds")
         DockedWindowAccessibility.focusedWindowOverride = nil
         pip.orderOut(nil)
+    }
+
+    /// Chromium's window for the video: a class of its own, that can be resized.
+    private final class VideoWindow: NSWindow {}
+
+    /// Picture in Picture's window tucked away at the screen's edge keeps its frame when a window manager (Rectangle's snap
+    /// areas) sets one, on the window or on the overlay docked on it; every other window, and that one later, takes it.
+    // promise: #2680
+    @MainActor
+    private static func aTuckedWindowKeepsItsFrame() {
+        let video = window(VideoWindow.self, style: [.borderless, .resizable]), overlay = window(NSPanel.self, style: [.borderless, .nonactivatingPanel])
+        video.addChildWindow(overlay, ordered: .above)
+        defer { video.removeChildWindow(overlay); overlay.orderOut(nil); video.orderOut(nil); DockedWindowAccessibility.keepsItsFrame = nil }
+        func snap(_ w: NSWindow) {
+            let size = (value(w, .size) as! NSValue).sizeValue, position = (value(w, .position) as! NSValue).pointValue
+            w.accessibilitySetValue(NSValue(size: NSSize(width: size.width + 40, height: size.height + 10)), forAttribute: .size)
+            w.accessibilitySetValue(NSValue(point: NSPoint(x: position.x + 30, y: position.y)), forAttribute: .position)
+        }
+        for asked in [video, overlay] {
+            let before = video.frame
+            DockedWindowAccessibility.keepsItsFrame = { $0 === video }
+            snap(asked)
+            expect(video.frame == before, "it keeps its frame, not \(video.frame)")
+            DockedWindowAccessibility.keepsItsFrame = { _ in false }
+            snap(asked)
+            expect(video.frame.width == before.width + 40 && video.frame.minX == before.minX + 30, "then it takes the one it's given")
+        }
     }
 
     @MainActor

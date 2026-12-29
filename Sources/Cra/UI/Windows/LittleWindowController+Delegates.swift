@@ -57,6 +57,7 @@ extension LittleWindowController {
         // later showed or let go of that page window, AppKit put its parent back on screen, a blank Little Window behind
         // the browser window that stayed for as long as Cra ran. One more for each Little Window or Peek closed that way.
         if let window {
+            HiddenPageFocusMemory.shared.invalidate(window: window)
             BoostEditorController.shared.windowClosing(window)
             for child in window.childWindows ?? [] {
                 window.removeChildWindow(child)
@@ -229,6 +230,11 @@ extension LittleWindowController {
         ChromiumPageFocus.focus(host)
     }
 
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window, let window else { return }
+        if window.occlusionState.contains(.visible) { DisplaySleepMonitor.shared.recheckWakeIfAsleep() }
+    }
+
     /// Cra came forward: on a desktop the window stops being a non-activating panel (LittleWindowActivation, #581).
     /// Picked in Mission Control or App Exposé, Cra comes forward as the pick lands, a moment before Mission Control
     /// hands the screen back: the WindowServer then sees an ordinary window of Cra's on that desktop and leaves Cra in
@@ -237,7 +243,9 @@ extension LittleWindowController {
         guard let window, !isPeek, window.isVisible, window.styleMask.contains(.nonactivatingPanel),
               !window.styleMask.contains(.fullScreen) else { return }
         let space = WindowSpaces.space(of: window)
-        guard !LittleWindowActivation.staysNonActivating(on: space) else { return }
+        let inStrip = app.hasWindowInStageManagersStrip
+        guard !LittleWindowActivation.staysNonActivating(on: space, browserWindowInStrip: inStrip,
+                                                         missionControl: inStrip && MainWindowController.missionControlShowing()) else { return }
         (window as? LittleWindow)?.becomeActivating()
         CraLog.note("little window: an ordinary panel on its \(space)")
     }
@@ -268,6 +276,8 @@ extension LittleWindowController {
             // A click on the card below a shrunk bar keeps it; another window or app closes it.
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.commandBar.isOpen else { return }
+                // Another app's panel over Cra (a clipboard history, #2793) keeps the keys, and the card is there to paste into.
+                if NSApp.otherAppsPanelHasKeys { return }
                 if NSApp.isActive, NSApp.keyWindow === self.window { self.commandPanel.makeKeyAndOrderFront(nil); return }
                 if NSApp.keyWindow === self.commandPanel { return }
                 // A test copy runs behind other apps (CRA_TEST_BACKGROUND): it never has the focus to lose.
@@ -376,17 +386,35 @@ extension LittleWindowController {
         if state.awaitsFirstResponse != waiting { state.awaitsFirstResponse = waiting }
     }
 
+    func browserStartsHidden(_ browser: CraBrowser) -> Bool {
+        isPageHiddenForAppOrSleep
+    }
+
     func browser(_ browser: CraBrowser, didChangeProgress progress: Double) { state.progress = progress }
 
     func browser(_ browser: CraBrowser, didFinishLoadingURL url: String, title: String, statusCode: Int) {
         browser.mainDocumentFinished()
+        if isPageHiddenForAppOrSleep, browser === self.browser {
+            syncPageVisibility()
+            pulsePopupHiddenIfNeeded()
+        }
         if openingPeek, browser === self.browser { captureOpeningPage(finished: true) }
         app.watchVerificationFields(in: browser)
         state.isLoading = browser.showsPageLoading
         peekParent?.syncPeekAddress()
         guard !isIncognito else { return }
         BrowserManager.watchDeletedPages(browser, store: store)
+        savedVisit = nil
+        guard HistoryVisits.counts(statusCode: statusCode) else { return }
         store.recordVisit(url: url, title: title, profile: state.profileID)
+        savedVisit = url
+    }
+
+    /// As a tab's: a page that only sent the window on was no visit (#2928).
+    func browser(_ browser: CraBrowser, pageSentOnFromURL url: String) {
+        guard savedVisit == url else { return }
+        savedVisit = nil
+        store.takeBackVisit(url: url)
     }
 
     func browser(_ browser: CraBrowser, didLoadFavicon image: NSImage, forURL iconURL: String) {

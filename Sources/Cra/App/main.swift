@@ -21,6 +21,12 @@ final class CraBrowserApplication: CraApplication {
     }
 }
 
+// Bare `Cra --help` / `Cra -h` prints usage and exits before reserving descriptors, launching AppKit, or replacing a running copy.
+if let usage = AppLaunchHelp.response(for: CommandLine.arguments) {
+    _ = MCPConnection.write(Data(usage.utf8), to: STDOUT_FILENO)
+    exit(0)
+}
+
 // A web app's launcher that started this Cra names the data folder its app belongs to (#2072): a copy of Cra on a folder
 // of its own comes back on that folder, not on the default one, before anything reads the data folder.
 if let folder = WebAppLaunch.dataFolder(arguments: CommandLine.arguments, environment: ProcessInfo.processInfo.environment,
@@ -134,6 +140,7 @@ MainActor.assumeIsolated {
     if profileIsFree {
         let profile = AppPaths.chromiumCache.appendingPathComponent("Default", isDirectory: true)
         if CredentialImport.hasPending { CredentialImport.applyPending(root: AppPaths.chromiumCache) }
+        ExtensionDataImport.applyPending(root: AppPaths.chromiumCache)
         CredentialImport.repairImportedCookies(profileDir: profile)
         for folder in ProfileCleanup.chromiumFolders {
             CredentialImport.repairImportedLogins(profileDir: AppPaths.chromiumCache.appendingPathComponent(folder, isDirectory: true))
@@ -159,7 +166,7 @@ MainActor.assumeIsolated {
     var scopes = extensions.profiles
     if profileIsFree {
         do {
-            paths.append(try ChromiumFilterLists.install())
+            paths.append(try ChromiumFilterLists.install(restoreRules: delegate.store.settings.craBlocks(on: .chromium)))
             scopes = scopes.map { $0 + ",*" }
         } catch { CraLog.note("network filter setup failed: " + error.localizedDescription) }
     }

@@ -23,7 +23,7 @@ public struct LittleDownloadCard: Equatable, Sendable {
 
     /// A report on download `id` from this window's page. A new download that runs takes the card, and so does any that
     /// runs while the card is empty; the card's own one ending (finished, cancelled or failed) takes the card away, and
-    /// another's end leaves it.
+    /// another's end leaves it. A held download counts as running here: the card stays for its answer (#3051).
     public mutating func report(_ id: UInt32, running: Bool) {
         let new = seen.insert(id).inserted
         if running {

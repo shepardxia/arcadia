@@ -3,6 +3,22 @@ import Foundation
 import Testing
 
 struct AutoPictureInPictureMomentTests {
+    /// Minimizing opens Picture in Picture unless Settings' "Also when you minimize the window" is off; a call follows either way.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2863")) func minimizingOpensPictureInPictureUnlessSwitchedOff() throws {
+        let old = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        #expect(old.autoPictureInPictureOnMinimize, "a file from before the switch")
+        #expect(AppSettings().autoPictureInPictureOnMinimize)
+        var settings = old
+        settings.autoPictureInPictureOnMinimize = false
+        let saved = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
+        #expect(!saved.autoPictureInPictureOnMinimize)
+        #expect(saved.autoPictureInPicture)
+        #expect(AutoPictureInPictureMoment.allowsVideo(minimized: true, onMinimize: old.autoPictureInPictureOnMinimize, capturing: false))
+        #expect(AutoPictureInPictureMoment.allowsVideo(minimized: false, onMinimize: false, capturing: false))
+        #expect(!AutoPictureInPictureMoment.allowsVideo(minimized: true, onMinimize: saved.autoPictureInPictureOnMinimize, capturing: false))
+        #expect(AutoPictureInPictureMoment.allowsVideo(minimized: true, onMinimize: false, capturing: true))
+    }
+
     @MainActor
     @Test(.bug("https://github.com/crabrowser/cra/issues/1044"))
     func anAgentAttachedToACallRespectsItsVisibilityWhileAway() {

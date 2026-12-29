@@ -1,0 +1,60 @@
+# promise: #3025
+# A video in Picture in Picture because another app covers Cra's window, and a link clicked in that app opens in a Little
+# Window. Cra comes forward for the link with the browser window still behind the other app, and AppKit gives that window
+# the keyboard on the way: Cra took it as the user being back there, and the video went home to a tab nobody could see
+# (on some Macs it came out again 0.7 s later, so what is watched is that it never leaves).
+# It stays out until the browser window is in use again, and goes home once Cra comes forward by itself or no link
+# followed after all.
+# Leaves the front to another app and takes it back, so it needs the screen.
+requires screen
+env CRA_TEST_BACKGROUND=0
+budget rss=900 stalls50=60
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "defaultLinkDestination": {"littleWindow": {}}}
+cra://debug?windowSize=1000x700
+cra://open?url=${ORIGIN}/sound-video.html
+expect-log loaded 127\.0\.0\.1
+wait 1
+cra://debug?activate=1
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"unmute()","userGesture":true,"awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"unmuted"
+wait 1
+
+# Another app's window over the browser window: the video goes into Picture in Picture.
+cover
+cra://debug?yieldTo=${COVER}
+wait 3
+until-log cra://debug?pip=out Cra.pip.out:.windows=1
+
+# A link clicked there: the Little Window has the keyboard, the browser window is still behind, the video still out.
+cra://debug?linkOnComingForward=1
+cover link
+cra://debug?externalURL=${PAGE}?n=link
+wait 2
+until-log cra://debug?littleFocus=link little.focus.link:.active=1.key=little0.*mainOver=[1-9]
+cra://debug?pip=link
+expect-log Cra pip link: windows=1
+reject-log leaves Picture in Picture
+
+# The Little Window closed, so the browser window is the one that comes forward next.
+cra://action/closeTab
+wait 1
+cra://debug?yieldTo=${COVER}
+wait 2
+
+# Cra comes forward for a link that never comes: the browser window comes in front, and the video goes home.
+cra://debug?linkOnComingForward=none
+cover link
+wait 2
+until-log cra://debug?littleFocus=never little.focus.never:.active=1.key=main.*mainOver=0
+until-log cra://debug?pip=never Cra.pip.never:.windows=0
+expect-log leaves Picture in Picture
+
+# Out again, and Cra comes forward with no link at all: home.
+cra://debug?yieldTo=${COVER}
+wait 3
+until-log cra://debug?pip=again Cra.pip.again:.windows=1
+cover link
+wait 2
+until-log cra://debug?pip=plain Cra.pip.plain:.windows=0

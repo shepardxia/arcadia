@@ -24,6 +24,9 @@ struct ImportedCookie: Codable {
     var httpOnly: Bool
     /// Chromium CookieSameSite: -1 unspecified, 0 none, 1 lax, 2 strict.
     var sameSite: Int
+    /// The site a partitioned cookie belongs under (CHIPS), and whether a frame of another site set it; nil for the others.
+    var partition: String?
+    var partitionCrossSite: Bool?
     /// The source browser's profile folder it was read from.
     var sourceProfile: String?
 }
@@ -523,14 +526,14 @@ enum CredentialImport {
                     encrypted = ChromiumCrypto.encrypt(ChromiumCrypto.hostDigest(c.host) + plain, key: key)
                 }
                 let ok = inserter.insert([
-                    "creation_utc": c.created, "host_key": c.host, "top_frame_site_key": "", "name": c.name, "value": "",
+                    "creation_utc": c.created, "host_key": c.host, "top_frame_site_key": c.partition ?? "", "name": c.name, "value": "",
                     "encrypted_value": encrypted, "path": c.path, "expires_utc": c.expires, "is_secure": c.secure,
                     "is_httponly": c.httpOnly, "last_access_utc": c.lastAccess, "has_expires": c.expires > 0,
                     "is_persistent": c.expires > 0, "priority": Int64(1), "samesite": Int64(c.sameSite),
                     "source_scheme": Int64(c.secure ? 2 : 1), "source_port": Int64(c.secure ? 443 : 80),
                     // Chromium stores every unpartitioned cookie with has_cross_site_ancestor = 1 and
                     // matches on it when it updates or deletes one; see repairImportedCookies.
-                    "last_update_utc": c.lastAccess, "source_type": Int64(0), "has_cross_site_ancestor": true,
+                    "last_update_utc": c.lastAccess, "source_type": Int64(0), "has_cross_site_ancestor": c.partitionCrossSite ?? true,
                 ])
                 if !ok { return false }
             }

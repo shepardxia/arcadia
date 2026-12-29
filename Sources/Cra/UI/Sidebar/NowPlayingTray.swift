@@ -9,9 +9,8 @@ import AppKit
 /// (50 pt above the window's), filled with the window palette's `backgroundExtra`: 15 % of the
 /// theme's deep shade on dark spaces, near-white on light ones. At rest only the newest card
 /// shows, 33 pt tall: favicon ("Back to Tab"), previous, play/pause, next and volume, laid out
-/// like an HStack (glyphs 16 / 13 / 8.5 / 13 / 19 pt wide, equal gaps, 14 pt in on the left and
-/// 12.5 on the right). Up to two more peek out behind it, each 7 pt higher, 5 pt narrower a side
-/// and 20 % fainter; the second shows the tops of its controls at 15 %, 7.25 pt higher than the
+/// with equal gaps between their slots (CraCore's PlayerControlsRow). Up to two more peek out behind it, each
+/// 7 pt higher, 5 pt narrower a side and 20 % fainter; the second shows the tops of its controls at 15 %, 7.25 pt higher than the
 /// front card's. Hovering opens every card to 65.5 pt with the tab's title (13 pt, 14.5 pt in,
 /// centred 16.25 pt from the top), Picture in Picture for a video and ✕, stacked upward 5 pt apart,
 /// oldest on top, in 0.2 s (ease-out); leaving folds them back the same way. The volume button
@@ -35,9 +34,6 @@ enum NowPlayingMetrics {
     static let pipCentreFromRight: CGFloat = 45.5
     static let titleCentreFromTop: CGFloat = 16.25
     static let rowCentreFromBottom: CGFloat = 16.5
-    static let controlWidths: [CGFloat] = [16, 13, 8.5, 13, 19]
-    static let controlsLeading: CGFloat = 14
-    static let controlsTrailing: CGFloat = 12.5
     /// A call card's buttons (#1054), Arc 1.176.1: glyph centres from the card's right edge, and their symbols' size.
     static let microphoneCentreFromRight: CGFloat = 50
     static let cameraCentreFromRight: CGFloat = 21.75
@@ -52,7 +48,7 @@ enum NowPlayingMetrics {
                                            // recording); (0.15, 0.85, 0.3, 1) was there in two frames.
                                            openDuration: PlayerCardMotion.duration, openCurve: arcCurve,
                                            closeDuration: PlayerCardMotion.duration, closeCurve: arcCurve, hoverDelay: 0)
-    private static var arcCurve: (Float, Float, Float, Float) {
+    static var arcCurve: (Float, Float, Float, Float) {
         let c = PlayerCardMotion.curve
         return (Float(c.x1), Float(c.y1), Float(c.x2), Float(c.y2))
     }
@@ -108,6 +104,12 @@ protocol NowPlayingCard: NSView {
     /// What the progress row's times run on; nil without them.
     var shownClock: NowPlayingClock? { get }
     var debugReadout: String { get }
+    /// How its title row is drawn partway through an open or a fold; nil for a card without one.
+    var debugTitle: String? { get }
+    /// Where its title's text is drawn now and how lit it is.
+    var debugTitleText: (rect: CGRect, alpha: Double)? { get }
+    /// How far its contents are from their place as the volume drawer moves them.
+    var debugContents: String? { get }
     /// The card's height in the open stack at a width, when it isn't the style's open card (an agent card's).
     func openHeight(width: CGFloat) -> CGFloat?
 }
@@ -122,6 +124,9 @@ extension NowPlayingCard {
     func tick(now: TimeInterval) {}
     var shownClock: NowPlayingClock? { nil }
     var debugReadout: String { "arc h=\(Int(frame.height.rounded()))" }
+    var debugTitle: String? { nil }
+    var debugTitleText: (rect: CGRect, alpha: Double)? { nil }
+    var debugContents: String? { nil }
 }
 
 /// The card's colours for a theme colour and scheme. Arc derives them from the window palette
@@ -273,6 +278,10 @@ final class NowPlayingTrayView: NSView {
 
     /// cra://debug?nowPlaying=open|fold: the stack as a hover opens and folds it, without the pointer.
     func debugSetOpen(_ open: Bool) { setExpanded(open && !order.isEmpty) }
+    /// The front card's volume button pressed (cra://debug?nowPlaying=volume).
+    func debugPressVolume() { if let id = order.last { toggleDrawer(id) } }
+    /// How far its contents are from their place as the drawer moves them.
+    var debugContents: String? { order.last.flatMap { cards[$0]?.debugContents } }
 
     /// cra://debug's readout of each card, front first.
     var debugCards: [String] { order.reversed().compactMap { cards[$0]?.debugReadout } }
@@ -286,14 +295,10 @@ final class NowPlayingTrayView: NSView {
         }
         return islands.reduce(layouts) { $0 + $1.layouts }
     }
-    /// The Arc cards' title rows, front first: "alpha=<0…1, as drawn now>" (#1818).
-    var debugTitles: [String] {
-        order.reversed().compactMap { (cards[$0] as? NowPlayingCardView)?.debugTitle }
-    }
-    /// Where the Arc cards' title texts are drawn now and how lit their rows are, front first (#1818).
-    var debugTitleTexts: [(rect: CGRect, alpha: Double)] {
-        order.reversed().compactMap { (cards[$0] as? NowPlayingCardView)?.debugTitleText }
-    }
+    /// The cards' title rows, front first: "alpha=<0…1, as drawn now> drop=<pt>" (#1818).
+    var debugTitles: [String] { order.reversed().compactMap { cards[$0]?.debugTitle } }
+    /// Where the cards' title texts are drawn now and how lit their rows are, front first (#1818).
+    var debugTitleTexts: [(rect: CGRect, alpha: Double)] { order.reversed().compactMap { cards[$0]?.debugTitleText } }
 
     init(store: SidebarStore, ui: SidebarUIState, favicons: FaviconCache) {
         self.store = store
@@ -569,15 +574,18 @@ final class NowPlayingTrayView: NSView {
         return menu
     }
 
+    /// Arc's volume button opens the volume drawer; the tab's mute stays on its row.
+    private func toggleDrawer(_ id: UUID) {
+        drawerID = drawerID == id ? nil : id
+        // An accessibility press can come without the hover that opens the stack.
+        if expanded { place(animated: true) } else { setExpanded(true) }
+    }
+
     private func makeCard(_ id: UUID) -> any NowPlayingCard {
         let perform: (NowPlaying.Action) -> Void = { [weak self] action in
             guard let self else { return }
             if case .toggleMute = action {
-                // Arc's volume button opens the volume drawer; the tab's mute stays on its row.
-                self.drawerID = self.drawerID == id ? nil : id
-                // An accessibility press can come without the hover that opens the stack.
-                if self.expanded { self.place(animated: true) } else { self.setExpanded(true) }
-                return
+                return self.toggleDrawer(id)
             }
             self.ui.nowPlaying.perform(id, action)
         }
@@ -909,7 +917,7 @@ final class NowPlayingCardView: NSView, NowPlayingCard {
         didSet {
             guard drawerOpen != oldValue else { return }
             volume.highlighted = drawerOpen
-            slider.isHidden = !drawerOpen
+            NowPlayingRide.drawer(content, slider: slider, open: drawerOpen, layout: NowPlayingMetrics.tray)
             needsLayout = true
         }
     }
@@ -925,39 +933,12 @@ final class NowPlayingCardView: NSView, NowPlayingCard {
         titleShown = open
         let rows: [NSView] = [titleRow, pip, close]
         let alpha: CGFloat = open ? 1 : 0
-        for r in rows { r.layer?.removeAnimation(forKey: Self.rideKey) }
+        NowPlayingRide.stop(rows)
         guard animated else { rows.forEach { $0.alphaValue = alpha }; return }
-        let m = NowPlayingMetrics.tray
-        let c = open ? m.openCurve : m.closeCurve
-        let timing = CAMediaTimingFunction(controlPoints: c.0, c.1, c.2, c.3)
-        let duration = open ? m.openDuration : m.closeDuration
-        // The fade is the title's own (PlayerCardMotion): it lags the card as it opens and is out in 70 ms as it folds.
-        let fade = open ? PlayerCardMotion.titleFadeIn : PlayerCardMotion.titleFadeOut
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = fade.duration
-            ctx.timingFunction = CAMediaTimingFunction(controlPoints: Float(fade.curve.x1), Float(fade.curve.y1),
-                                                       Float(fade.curve.x2), Float(fade.curve.y2))
-            rows.forEach { $0.animator().alphaValue = alpha }
-        }
-        // Down is -y unless the content is flipped. The ride is additive, so a layout during it keeps the row's place.
-        let drop = CGFloat(PlayerCardMotion.titleDrop(openHeight: Double(NowPlayingMetrics.expandedHeight),
-                                                      restingHeight: Double(NowPlayingMetrics.collapsedHeight), progress: 0))
-        let down = content.isFlipped ? drop : -drop
-        for r in rows {
-            guard let layer = r.layer else { continue }
-            let ride = CABasicAnimation(keyPath: "position.y")
-            ride.isAdditive = true
-            ride.fromValue = open ? down : 0
-            ride.toValue = open ? 0 : down
-            ride.duration = duration
-            ride.timingFunction = timing
-            // Folded, the row stays down until it is shown again (out of sight by then).
-            ride.fillMode = .forwards
-            ride.isRemovedOnCompletion = open
-            layer.add(ride, forKey: Self.rideKey)
-        }
+        let drop = PlayerCardMotion.titleDrop(openHeight: Double(NowPlayingMetrics.expandedHeight),
+                                              restingHeight: Double(NowPlayingMetrics.collapsedHeight), progress: 0)
+        NowPlayingRide.run(rows, open: open, drop: CGFloat(drop), layout: NowPlayingMetrics.tray)
     }
-    private static let rideKey = "playerTitleRide"
 
     var contentHidden: Bool {
         get { content.isHidden }
@@ -1095,17 +1076,12 @@ final class NowPlayingCardView: NSView, NowPlayingCard {
         let drawer = drawerOpen ? m.drawerHeight : 0
         let h = m.expandedHeight + drawer
         content.frame = NSRect(x: 0, y: 0, width: w, height: h)
-        if drawerOpen {
-            slider.frame = NSRect(x: 8, y: m.rowCentreFromBottom + 0.25 - 10, width: w - 16, height: 20)
-        }
+        // Closed, it is under the card's bottom edge, from where it comes up with the rest (NowPlayingRide.drawer).
+        slider.frame = NSRect(x: 8, y: m.rowCentreFromBottom + 0.25 - 10 - (m.drawerHeight - drawer), width: w - 16, height: 20)
         let row = m.rowCentreFromBottom + drawer
-        let gap = (w - m.controlsLeading - m.controlsTrailing - m.controlWidths.reduce(0, +)) / 4
-        var x = m.controlsLeading
-        for (v, glyphWidth) in zip([icon, previous, playPause, next, volume] as [NSView], m.controlWidths) {
+        for (v, cx) in zip([icon, previous, playPause, next, volume] as [NSView], PlayerControlsRow.centres(width: w)) {
             let s = v.frame.size == .zero ? NSSize(width: 24, height: 23) : v.frame.size
-            let cx = x + glyphWidth / 2
             v.frame = NSRect(x: cx - s.width / 2, y: (row - s.height / 2).rounded(), width: s.width, height: s.height)
-            x += glyphWidth + gap
         }
         // A call's microphone and camera sit at the right end, centred 50 and 21.75 pt from the edge (Arc 1.176.1).
         for (v, fromRight) in [(microphone, m.microphoneCentreFromRight), (camera, m.cameraCentreFromRight)] {
@@ -1129,12 +1105,10 @@ final class NowPlayingCardView: NSView, NowPlayingCard {
         return super.hitTest(point)
     }
 
-    var debugTitle: String {
-        let shown = titleRow.layer?.presentation()?.opacity ?? Float(titleRow.alphaValue)
-        // How far below its own place the row is drawn now: on the card's top edge while the card grows (#1818).
-        let drop = titleRow.layer.map { l in ((l.presentation() ?? l).position.y - l.position.y) * (content.isFlipped ? 1 : -1) } ?? 0
-        return String(format: "alpha=%.2f drop=%.1f", shown, drop == 0 ? 0 : drop)  // never "-0.0"
-    }
+    /// How lit the title row is and how far below its own place it is drawn now: on the card's top edge while the card
+    /// grows (#1818).
+    var debugTitle: String? { NowPlayingRide.readout(titleRow) }
+    var debugContents: String? { NowPlayingRide.contentsReadout(content) }
     /// Where the title's text is drawn right now, in the window's points from its top left, as the open or fold has it
     /// (the presentation layers'), and how lit its row is, for cra://debug to measure the text in the window server's
     /// picture (#1818). The row's opacity alone said the title faded while the text itself was gone from the first frame

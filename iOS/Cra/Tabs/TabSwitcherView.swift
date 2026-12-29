@@ -8,6 +8,8 @@ protocol TabSwitcherDelegate: AnyObject {
     func tabSwitcher(_ switcher: TabSwitcherView, didClose id: UUID)
     /// A tap on the row's background, away from the cards.
     func tabSwitcherDidTapOutside(_ switcher: TabSwitcherView)
+    /// A favorite in the row over the cards was tapped (Discussion #781).
+    func tabSwitcher(_ switcher: TabSwitcherView, didPickFavorite site: MobileFavorites.Site)
 }
 
 /// The tab switcher: every open tab as a card in one row (`MobileTabCarousel` places them).
@@ -21,11 +23,16 @@ final class TabSwitcherView: UIView, UIGestureRecognizerDelegate {
     /// The cards in order, and which are flying off (`MobileTabRow`).
     private var row = MobileTabRow(cards: [])
     private var views: [UUID: TabCardView] = [:]
+    private var pictures: Pictures?
+    /// The cards with their picture, or with it on its way.
+    private var pictured: Set<UUID> = []
     private var cards: [TabCardView] { row.cards.compactMap { views[$0] } }
     /// The strip between the page's bottom and the screen's edge (the bar's own band), in the
     /// page's own colour while a card fills the screen: the bar's material must not show the row's
     /// backdrop there mid-transition.
     private let bottomFill = UIView()
+    /// The favorites over the cards, under them as one is thrown or grows (`MobileSwitcherFavorites`).
+    private let favorites = SwitcherFavoritesRow()
     private(set) var position: CGFloat = 0
     private var dragStart: CGFloat = 0
     private var draggedCard: TabCardView?
@@ -74,6 +81,9 @@ final class TabSwitcherView: UIView, UIGestureRecognizerDelegate {
         bottomFill.isUserInteractionEnabled = false
         bottomFill.alpha = 0
         addSubview(bottomFill)
+        favorites.isHidden = true
+        favorites.picked = { [weak self] site in self.map { $0.delegate?.tabSwitcher($0, didPickFavorite: site) } }
+        addSubview(favorites)
         applyColors()
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: TabSwitcherView, _) in view.applyColors() }
 
@@ -102,23 +112,91 @@ final class TabSwitcherView: UIView, UIGestureRecognizerDelegate {
     var focusedID: UUID? { cards.indices.contains(focusedIndex) ? cards[focusedIndex].tabID : nil }
     var isEmpty: Bool { cards.isEmpty }
 
-    /// Shows `tabs`, oldest first, focused on `focus`.
-    func setTabs(_ tabs: [MobileTab], focus: UUID?, snapshot: (UUID) -> UIImage?, favicon: (MobileTab) -> UIImage?,
-                 band: (MobileTab) -> UIColor?) {
+    /// What a tab's card shows.
+    struct Card {
+        var tab: MobileTab
+        var favicon: UIImage?
+        /// Its space is locked (Discussion #929): its picture is a blur, and a lock stands where its icon and title were.
+        var isLocked = false
+    }
+
+    /// Where the cards' pictures and bands come from.
+    struct Pictures {
+        /// At once, for the cards that show as the row opens.
+        let now: (UUID) -> UIImage?
+        /// Off the main thread, for the cards a drag brings in.
+        let load: (UUID, @escaping (UIImage?) -> Void) -> Void
+        let band: (UUID) -> UIColor?
+    }
+
+    /// The favorites over the cards; none hides the row.
+    func setFavorites(_ sites: [(site: MobileFavorites.Site, icon: UIImage?)]) {
+        favorites.show(sites)
+        setNeedsLayout()
+    }
+
+    /// The row in the strip over the cards, gone while a card fills the screen, and where the strip can't hold it.
+    private func layoutFavorites() {
+        let frame = MobileSwitcherFavorites.frame(in: bounds.size, safeTop: bandHeight, sideInsets: sideInsets, page: cardPage)
+        if let frame { favorites.frame = frame }
+        favorites.alpha = frame == nil ? 0 : 1 - min(1, expansion * 2)
+    }
+
+    /// Draws a card again after its space locked or opened.
+    func refresh(_ card: Card) {
+        let id = card.tab.id
+        views[id]?.configure(card)
+        // At once: a card whose space locked must not show its page while the blur is made.
+        if pictured.contains(id) { showPicture(of: id) }
+        setNeedsLayout()
+    }
+
+    /// Shows `cards`, oldest first, focused on `focus`.
+    func setTabs(_ tabs: [Card], focus: UUID?, pictures: Pictures) {
         stopSettling()
         views.values.forEach { $0.removeFromSuperview() }
         views = [:]
-        for (index, tab) in tabs.enumerated() {
-            let card = TabCardView(tabID: tab.id)
-            card.configure(title: tab.displayTitle, snapshot: snapshot(tab.id), favicon: favicon(tab),
-                           incognito: tab.isIncognito, band: band(tab))
+        self.pictures = pictures
+        pictured = []
+        for (index, content) in tabs.enumerated() {
+            let card = TabCardView(tabID: content.tab.id)
+            card.configure(content)
             card.accessibilityIdentifier = "tab-card-\(index)"
             addSubview(card)
-            views[tab.id] = card
+            views[content.tab.id] = card
         }
-        row = MobileTabRow(cards: tabs.map(\.id))
-        position = CGFloat(tabs.firstIndex { $0.id == focus } ?? max(0, tabs.count - 1))
+        row = MobileTabRow(cards: tabs.map(\.tab.id))
+        position = CGFloat(tabs.firstIndex { $0.tab.id == focus } ?? max(0, tabs.count - 1))
         setNeedsLayout()
+    }
+
+    /// Gives the cards around `position` their pictures and takes the others' away (`MobileTabCarousel.pictured`). The
+    /// card that fills the screen keeps its own wherever the row is.
+    private func updatePictures() {
+        guard let pictures else { return }
+        let near = MobileTabCarousel.pictured(position: position, count: row.cards.count, in: bounds.size, sideInsets: sideInsets, page: cardPage)
+        var wanted = Set(row.cards[near])
+        if let expandedID, views[expandedID] != nil { wanted.insert(expandedID) }
+        guard wanted != pictured else { return }
+        let opening = pictured.isEmpty
+        for id in pictured.subtracting(wanted) { views[id]?.show(picture: nil, band: nil) }
+        let missing = wanted.subtracting(pictured)
+        pictured = wanted
+        for id in missing {
+            if opening {
+                showPicture(of: id)
+            } else {
+                pictures.load(id) { [weak self] image in
+                    guard let self, self.pictured.contains(id) else { return }
+                    self.views[id]?.show(picture: image, band: pictures.band(id))
+                }
+            }
+        }
+    }
+
+    private func showPicture(of id: UUID) {
+        guard let pictures else { return }
+        views[id]?.show(picture: pictures.now(id), band: pictures.band(id))
     }
 
     /// Grows `id`'s card with the live page (`LivePageCard`): the page's container, above the
@@ -127,6 +205,8 @@ final class TabSwitcherView: UIView, UIGestureRecognizerDelegate {
     func growLive(_ live: LivePageCard, for id: UUID, front: UIView) {
         guard let card = views[id], let index = cards.firstIndex(where: { $0 === card }) else { return }
         card.live = live
+        // Picked before its picture was in.
+        if card.pictureImage == nil { showPicture(of: id) }
         live.overlayPicture.image = card.pictureImage
         front.addSubview(live.overlay)
         for later in cards[(index + 1)...] { front.addSubview(later) }
@@ -165,6 +245,7 @@ final class TabSwitcherView: UIView, UIGestureRecognizerDelegate {
         background.frame = bounds
         CATransaction.commit()
         layoutCards()
+        layoutFavorites()
         let bottom = pageBottom ?? bounds.height
         bottomFill.frame = CGRect(x: 0, y: bottom, width: bounds.width, height: max(0, bounds.height - bottom))
     }
@@ -234,6 +315,7 @@ final class TabSwitcherView: UIView, UIGestureRecognizerDelegate {
     private func layoutCards(offScreen: Bool = false, each: (Int, @escaping () -> Void) -> Void = { $1() }) {
         let screen = bounds.size
         guard screen.width > 0 else { return }
+        updatePictures()
         let bottom = pageBottom ?? screen.height
         let expandedIndex = cards.firstIndex { $0.tabID == expandedID }
         let centring = MobileTabCarousel.endCentring(position: position, count: cards.count), page = pageIndex
@@ -313,6 +395,8 @@ final class TabSwitcherView: UIView, UIGestureRecognizerDelegate {
 
     override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         guard let pan = gesture as? UIPanGestureRecognizer else { return true }
+        // A drag along the favorites scrolls them, not the cards.
+        if !favorites.isHidden, favorites.alpha > 0, favorites.frame.contains(pan.location(in: self)) { return false }
         let velocity = pan.velocity(in: self)
         if abs(velocity.y) > abs(velocity.x) {
             // A vertical drag takes hold of the card under the finger: up to throw it away, down only for the feel.
@@ -540,6 +624,8 @@ final class TabCardView: UIView {
                                                subtitleColour: subtitle.textColor, subtitleFrame: subtitle.frame))
     }
     private(set) var cardFrame: CGRect = .zero
+    /// The card under its band, where the picture goes.
+    private var area: CGRect = .zero
     /// The favicon and title above the card, which belong to it for a tap or a throw.
     private(set) var headerFrame: CGRect = .zero
     /// What the shadow's path was last drawn for (`layoutShadow`).
@@ -598,12 +684,22 @@ final class TabCardView: UIView {
         set {}
     }
 
-    func configure(title text: String, snapshot: UIImage?, favicon: UIImage?, incognito: Bool, band colour: UIColor?) {
-        title.text = text
-        picture.image = snapshot
+    /// The page's picture and its band's colour, or neither while the card is far along the row.
+    func show(picture image: UIImage?, band colour: UIColor?) {
+        picture.image = image
+        picture.frame = MobileTabCarousel.pictureFrame(image: image?.size ?? .zero, in: area)
+        band.backgroundColor = colour
+        band.isHidden = colour == nil
+        readPicture()
+    }
+
+    func configure(_ card: TabSwitcherView.Card) {
+        let incognito = card.tab.isIncognito
+        let favicon = card.isLocked ? UIImage(systemName: "lock.fill") : card.favicon
+        title.text = card.isLocked ? nil : card.tab.displayTitle
         isIncognito = incognito
         bandWord.isHidden = !incognito
-        subtitle.isHidden = !incognito
+        subtitle.isHidden = !incognito || card.isLocked
         frost.isHidden = !incognito
         clip.backgroundColor = incognito ? .clear : Self.fill
         // A dark colourless mark (GitHub's octocat) would vanish on the dark row: it takes the
@@ -614,9 +710,7 @@ final class TabCardView: UIView {
             icon.image = favicon
         }
         icon.backgroundColor = favicon == nil ? Palette.barControlFill : .clear
-        band.backgroundColor = colour
-        band.isHidden = colour == nil
-        accessibilityLabel = text
+        accessibilityLabel = card.isLocked ? L10n.tr("Locked tab") : card.tab.displayTitle
     }
 
     /// Places the card. `frame` is its place in the row; `fill` (0…1) grows it to the whole
@@ -635,7 +729,7 @@ final class TabCardView: UIView {
         // tab grows its band back with it.
         let cardBand = bandHeight * frame.width / max(1, screen.width) * fill
         band.frame = CGRect(x: 0, y: 0, width: frame.width, height: cardBand)
-        let area = CGRect(x: 0, y: cardBand, width: frame.width, height: max(0, frame.height - cardBand))
+        area = CGRect(x: 0, y: cardBand, width: frame.width, height: max(0, frame.height - cardBand))
         picture.frame = MobileTabCarousel.pictureFrame(image: picture.image?.size ?? .zero, in: area)
         // A private page is blurred, but for the card of the page the row opened from, which fades into the blur.
         let frosted = isIncognito ? (crossfades ? 1 - fill : 1) : 0
@@ -674,6 +768,7 @@ final class TabCardView: UIView {
         icon.alpha = headerAlpha
         title.alpha = headerAlpha * titleAlpha
         subtitle.alpha = title.alpha
+        readPicture()
         if Self.readsTitles {
             accessibilityValue = (title.alpha > 0.01 && titleWidth > 0 ? "title to \(Int(title.frame.maxX.rounded()))" : "favicon alone")
                 + (moving ? ", moving" : "") + (frost.isHidden ? "" : ", frosted")
@@ -698,6 +793,12 @@ final class TabCardView: UIView {
     /// `-CraReadCardTitles YES`: each card says in its accessibility value whether its title shows
     /// and where it ends, for the UI tests (#816), and ", moving" while the row is dragged or settles.
     private static let readsTitles = LaunchOptions.value("CraReadCardTitles") == "YES"
+
+    /// `-CraReadCardPictures YES`: each card says in its accessibility value whether it holds its page's picture.
+    private static let readsPictures = LaunchOptions.value("CraReadCardPictures") == "YES"
+    private func readPicture() {
+        if Self.readsPictures { accessibilityValue = picture.image == nil ? "no picture" : "picture" }
+    }
 }
 
 /// A picked card's live page as it grows: the page's own container, never moved out of its place

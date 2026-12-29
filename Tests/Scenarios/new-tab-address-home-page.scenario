@@ -1,0 +1,57 @@
+# promise: #1653
+# chrome://newtab typed in the command bar opens Cra's home page in a New Tab (Discussion #1653, not in Arc), with New tab
+# opens ▸ Command Bar, the default: ⌘T stays Arc's bar, there and everywhere, and a window's other tabs show no home page.
+budget rss=700 stalls50=10
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "searchSuggestions": false}
+cra://debug?windowSize=1280x800
+cra://open?url=${PAGE}?n=one
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://commandbar?query=chrome://newtab
+wait 1
+cra://debug?commandBarReturn=typed
+expect-log typed new tab address: the home page
+until-log cra://debug?homePage=typed home page typed: shown=1 on=newtab .*bar=1 onBox=1 inPage=1
+# Its search goes and ⌘T is Arc's panel over the page, not the page's search.
+cra://action/newTab
+until-log cra://debug?commandPanelShown=cmdt command panel shown cmdt: visible=1 .*open=1 pageSearch=0
+# What it opens loads in that New Tab.
+cra://commandbar?query=${PAGE}?n=two
+wait 1
+cra://debug?commandBarReturn=two
+expect-log GET /page\.html\?n=two
+until-log cra://debug?homePage=loaded home page loaded: shown=0 bar=0
+cra://debug?browserWindows=loaded
+expect-log browser windows loaded: kind=normal listed=1 tabs=2
+# cra://newtab is the same page's address as Cra shows it. Escape with nothing typed closes the New Tab, as ⌘T's does.
+cra://commandbar?query=cra://newtab
+wait 1
+cra://debug?commandBarReturn=cra
+until-log cra://debug?homePage=cra home page cra: shown=1 on=newtab .*bar=1 onBox=1 inPage=1
+cra://debug?homePageEscape=1
+until-log cra://debug?homePage=escaped home page escaped: shown=0 bar=0
+cra://debug?browserWindows=escaped
+expect-log browser windows escaped: kind=normal listed=1 tabs=2
+# Web Page: the home page's own box still opens its search, not another page's tab.
+cra://commandbar?query=chrome://newtab
+wait 1
+cra://debug?newTabOpens=webPage&address=${PAGE}?n=mine
+cra://debug?commandBarReturn=web
+until-log cra://debug?homePage=web home page web: shown=1 on=newtab .*bar=1 onBox=1 inPage=1
+cra://debug?homePageEscape=1
+until-log cra://debug?homePage=webclosed home page webclosed: shown=0 bar=0
+reject-log new tab opens web page
+cra://debug?newTabOpens=commandBar
+# Chrome's own page still opens at the address it has itself.
+cra://commandbar?query=chrome://new-tab-page
+wait 1
+cra://debug?commandBarReturn=chrome
+until-log cra://debug?selectedTab=chrome selected tab chrome: chrome://new-tab-page/?$
+# ⌘L on a page: the New Tab opens beside it, and the page stays in its tab.
+cra://open?url=${PAGE}?n=three
+expect-log GET /page\.html\?n=three
+cra://commandbar?mode=edit&query=chrome://newtab
+wait 1
+cra://debug?commandBarReturn=edit
+until-log cra://debug?homePage=edit home page edit: shown=1 on=newtab .*bar=1 onBox=1 inPage=1
+cra://debug?browserWindows=edit
+expect-log browser windows edit: kind=normal listed=1 tabs=5

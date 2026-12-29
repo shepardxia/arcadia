@@ -10,7 +10,8 @@ cra://action/viewDownloads
 expect-log library covers the tab list
 cra://action/showArchive
 # Take the field editor off the search prompt before drawing the reference.
-cra://debug?clickAt=700,300
+cra://debug?endEditing=search
+expect-log end editing search: ended
 cra://debug?libraryShown=header
 expect-log library shown header: archive
 snapshot LibraryListView library-archive-search-and-filter

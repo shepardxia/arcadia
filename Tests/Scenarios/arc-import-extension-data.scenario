@@ -1,0 +1,29 @@
+# An extension imported from Arc starts with the settings and data it had there. The import copied the extension only, so
+# each one started as new: signed out, its lists and scripts gone. The made-up Arc profile's extension has
+# chrome.storage.local and an IndexedDB written by a real Chromium. They go into Cra's profile at the next launch, before
+# Chromium opens it, so the extension has them the first time it runs; what it saves in Cra afterwards stays, also when
+# Arc is imported again.
+budget rss=900 stalls50=40
+env CRA_ARC_DIR=${FIXTURES}/ArcExtensionData
+fresh
+wait 3
+cra://import?source=arc&extensions=1
+expect-log imported extension ${START_DATA_EXTENSION_ID}, data staged
+relaunch
+expect-log imported the data of extension ${START_DATA_EXTENSION_ID} into Default
+cra://open?url=chrome-extension://${START_DATA_EXTENSION_ID}/options.html
+wait 3
+cra://debug?cdp=Runtime.evaluate&params={"awaitPromise":true,"expression":"(async()=>{const {value='none'}=await chrome.storage.local.get('value');const db=await new Promise((ok,no)=>{const r=indexedDB.open('settings',1);r.onsuccess=()=>{const g=r.result.transaction('kv').objectStore('kv').get('value');g.onsuccess=()=>{r.result.close();ok(g.result)};g.onerror=()=>no(g.error)};r.onupgradeneeded=()=>r.transaction.abort();r.onerror=()=>ok('none')});return 'imported:'+value+' '+db})()"}
+expect-log Cra cdp Runtime.evaluate .*"value":"imported:from-arc db-from-arc"
+cra://debug?cdp=Runtime.evaluate&params={"awaitPromise":true,"expression":"chrome.storage.local.set({value:'from-cra'}).then(()=>'changed:ok')"}
+expect-log Cra cdp Runtime.evaluate .*changed:ok
+cra://action/closeTab
+cra://import?source=arc&extensions=1
+wait 2   # the second import copies its files; its log line would match the first one's
+relaunch
+expect-log extension ${START_DATA_EXTENSION_ID} already has data in Default; the imported data is left out
+cra://open?url=chrome-extension://${START_DATA_EXTENSION_ID}/options.html
+wait 3
+cra://debug?cdp=Runtime.evaluate&params={"awaitPromise":true,"expression":"chrome.storage.local.get('value').then(({value})=>'kept:'+value)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"kept:from-cra"
+reject-log fault:

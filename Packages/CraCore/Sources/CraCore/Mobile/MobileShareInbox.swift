@@ -91,7 +91,8 @@ public struct MobileShareInbox: Codable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        items = (try? c.decodeIfPresent([Item].self, forKey: .items)) ?? []
+        // A link that can't be read goes, and the others stay: refusing the whole file would keep every later link out too.
+        items = ((try? c.decode([Lossy<Item>].self, forKey: .items)) ?? []).compactMap(\.value)
         lastDestination = (try? c.decodeIfPresent(Destination.self, forKey: .lastDestination)) ?? .tabs
         lastSpaceID = (try? c.decodeIfPresent(UUID.self, forKey: .lastSpaceID)) ?? nil
         macSpaces = (try? c.decodeIfPresent([MacSpace].self, forKey: .macSpaces)) ?? []
@@ -134,6 +135,14 @@ public struct MobileShareInbox: Codable, Equatable {
         return true
     }
 
+    /// Done in the share sheet, which can say that a link wasn't saved: nil when the Space is no longer the Mac's or the
+    /// inbox is full (a new link would push out the oldest), else whether the address is one Cra keeps.
+    public mutating func saveFromSheet(url: String, title: String, to place: Place, at date: Date) -> Bool? {
+        if case .space(let id) = place, !macSpaces.contains(where: { $0.id == id }) { return nil }
+        guard items.count < Self.limit || items.contains(where: { $0.url == url && $0.place == place }) else { return nil }
+        return save(url: url, title: title, to: place, at: date)
+    }
+
     /// The waiting links, oldest first, leaving the inbox empty (the last place stays).
     public mutating func take() -> [Item] {
         defer { items = [] }
@@ -148,27 +157,52 @@ public struct MobileShareInbox: Codable, Equatable {
         return taken
     }
 
-    /// Whether links wait in `folder`'s inbox, read without coordination (every write replaces the file whole): `update`
-    /// waits for as long as another process holds the file, so it is only for when there is something to take (#2479).
+    /// Each save replaces the whole file, so the picker can read the last destination without waiting for a writer (#2479).
+    public static func read(in folder: URL) -> MobileShareInbox? {
+        read(folder.appendingPathComponent(fileName))
+    }
+
+    /// Nil when the file is there but can't be opened: it is left alone. One that isn't an inbox holds no link to keep, and
+    /// the next save replaces it.
+    private static func read(_ file: URL) -> MobileShareInbox? {
+        let data: Data
+        do { data = try Data(contentsOf: file) }
+        catch CocoaError.fileReadNoSuchFile { return Self() }
+        catch { return nil }
+        return (try? JSONDecoder.inbox.decode(Self.self, from: data)) ?? Self()
+    }
+
+    /// Whether links wait in `folder`'s inbox, for the app to call `update` only when there is something to take (#2479).
     public static func hasLinks(in folder: URL) -> Bool {
-        (try? Data(contentsOf: folder.appendingPathComponent(fileName)))
-            .flatMap { try? JSONDecoder.inbox.decode(MobileShareInbox.self, from: $0) }?.items.isEmpty == false
+        read(in: folder)?.items.isEmpty == false
     }
 
     /// Reads, changes and writes the inbox in `folder` as one coordinated step, so the extension
-    /// and the app never write over each other.
+    /// and the app never write over each other. Returns nil if the change could not be saved.
     @discardableResult
-    public static func update<T>(in folder: URL, _ change: (inout MobileShareInbox) -> T) -> T? {
+    public static func update<T>(in folder: URL, wait: TimeInterval? = nil,
+                                  _ change: (inout MobileShareInbox) -> T) -> T? {
         let file = folder.appendingPathComponent(fileName)
         var result: T?
         var error: NSError?
-        NSFileCoordinator().coordinate(writingItemAt: file, options: [], error: &error) { url in
-            var inbox = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder.inbox.decode(MobileShareInbox.self, from: $0) } ?? MobileShareInbox()
+        let coordinator = NSFileCoordinator()
+        let deadline = wait.map { DispatchTime.now() + $0 }
+        if let deadline {
+            DispatchQueue.global().asyncAfter(deadline: deadline) { [weak coordinator] in coordinator?.cancel() }
+        }
+        coordinator.coordinate(writingItemAt: file, options: [], error: &error) { url in
+            if let deadline, DispatchTime.now() >= deadline { return }
+            guard var inbox = read(url) else { return }
             let before = inbox
-            result = change(&inbox)
-            guard inbox != before, let data = try? JSONEncoder.inbox.encode(inbox) else { return }
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try? data.write(to: url, options: .atomic)
+            let value = change(&inbox)
+            if inbox != before {
+                do {
+                    let data = try JSONEncoder.inbox.encode(inbox)
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try data.write(to: url, options: .atomic)
+                } catch { return }
+            }
+            result = value
         }
         return result
     }

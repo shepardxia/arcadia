@@ -1,0 +1,174 @@
+# Discussion #2773. Two synthetic fingers through Chromium's HistorySwiper with a real
+# page's delegate. The gesture can replace, but must never add to, ordinary Back/Forward.
+budget rss=900 stalls50=40
+pace 0.2
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "hapticFeedbackOnSpaceSwipe": false}
+
+cra://open?url=${PAGE}?n=one
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"location.href='${PAGE}?n=two'","userGesture":true}
+wait 1.5
+cra://debug?cdp=Runtime.evaluate&params={"expression":"location.href='${PAGE}?n=three'","userGesture":true}
+wait 1.5
+
+# After opening Back and moving to another row, a short pull to the left dismisses
+# before lift. Moving back into the list and lifting must not navigate or reopen it.
+cra://debug?holdSwipe=back
+wait 1
+cra://debug?holdSwipe=-0.018,-0.07
+wait 0.3
+cra://debug?historyMenu=beforePull
+expect-log history menu beforePull: rows=2 .* selected=0$
+cra://debug?holdSwipe=-0.045,-0.07
+expect-log held swipe -0.045,-0.07: idle$
+cra://debug?historyMenu=withdrawn
+expect-log history menu withdrawn: closed$
+cra://debug?holdSwipe=-0.07
+cra://debug?holdSwipe=lift
+wait 1
+cra://debug?back=withdrawn
+expect-log back withdrawn: selected=\S+n=three back=1 today=1$
+
+# Hold Back at the third page. Slide down past the nearest, then lift on the first.
+cra://debug?holdSwipe=back
+expect-log held swipe back: tracking
+wait 1
+cra://debug?historyMenu=near
+expect-log history menu near: rows=2 .* selected=1$
+# The vertical movement belongs to the menu. It must not also scroll the page.
+cra://debug?holdSwipe=wheel
+expect-log held swipe wheel: consumed$
+# Follow a diagonal motion, cross the first detent and hold still.
+cra://debug?holdSwipe=0.02,-0.0175
+cra://debug?historyMenu=drift
+expect-log history menu drift: rows=2 .* selected=1$
+cra://debug?holdSwipe=-0.041
+cra://debug?holdSwipe=-0.0401
+cra://debug?historyMenu=detent
+expect-log history menu detent: rows=2 .* selected=0$
+cra://debug?holdSwipe=-0.07
+cra://debug?historyMenu=far
+expect-log history menu far: rows=2 .* selected=0$
+cra://debug?holdSwipe=lift
+wait 1
+cra://debug?back=jump
+expect-log back jump: selected=\S+n=one back=0 today=1$
+cra://debug?historyMenu=gone
+expect-log history menu gone: closed$
+
+# Forward mirrors Back. Slide past the starting row towards the empty side to cancel.
+cra://debug?holdSwipe=forward
+wait 1
+cra://debug?historyMenu=other
+expect-log history menu other: rows=2 .* selected=0$
+cra://debug?holdSwipe=-0.08
+cra://debug?historyMenu=clear
+expect-log history menu clear: rows=2 .* selected=-1$
+cra://debug?holdSwipe=lift
+wait 1
+cra://debug?back=stayed
+expect-log back stayed: selected=\S+n=one back=0 today=1$
+
+cra://debug?holdSwipe=forward
+wait 1
+cra://debug?holdSwipe=0.07
+cra://debug?historyMenu=last
+expect-log history menu last: rows=2 .* selected=1$
+cra://debug?holdSwipe=lift
+wait 1
+cra://debug?back=again
+expect-log back again: selected=\S+n=three back=1 today=1$
+
+# A quick swipe still goes one page through Chromium. Its delayed menu must never appear.
+cra://debug?holdSwipe=back
+cra://debug?holdSwipe=lift
+wait 1
+cra://debug?historyMenu=short
+expect-log history menu short: closed$
+cra://debug?back=short
+expect-log back short: selected=\S+n=two back=1 today=1$
+
+# A system interruption after the list opens is not a lift, even on a highlighted row.
+cra://debug?holdSwipe=forward
+wait 1
+cra://debug?historyMenu=interrupted
+expect-log history menu interrupted: rows=1 .* selected=0$
+cra://debug?holdSwipe=cancel
+cra://debug?historyMenu=cancelled
+expect-log history menu cancelled: closed$
+cra://debug?back=cancelled
+expect-log back cancelled: selected=\S+n=two back=1 today=1$
+
+# A single lifted finger can end the gesture. Forward still goes just one page.
+cra://debug?holdSwipe=forward
+wait 1
+cra://debug?holdSwipe=oneUp
+wait 1
+cra://debug?back=single
+expect-log back single: selected=\S+n=three back=1 today=1$
+
+# A link's first page has no previous history entry. Even a long pause leaves the
+# original gesture to close the tab and return to the opener (#370).
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(a=>(a.href='${PAGE}?n=link',a.target='_blank',document.body.append(a),a.click(),'clicked'))(document.createElement('a'))","userGesture":true}
+wait 1.5
+cra://debug?back=link
+expect-log back link: selected=\S+n=link back=1 today=2$
+cra://debug?holdSwipe=back
+wait 1
+cra://debug?historyMenu=link
+expect-log history menu link: closed$
+cra://debug?holdSwipe=lift
+wait 1
+cra://debug?back=referrer
+expect-log back referrer: selected=\S+n=three back=1 today=1$
+
+# #2773. Twelve entries in a short window. At the bottom of the display lift on the
+# oldest entry, then at the top lift on the newest. Check the actual button and URL.
+cra://debug?mainFrame=100,650,940,325
+wait 0.6
+cra://debug?cdp=Runtime.evaluate&params={"expression":"for(let i=1;i<=12;i++){history.pushState({},'', '?n='+i);document.title='History '+i}","userGesture":true}
+wait 1.5
+cra://debug?holdSwipe=back
+wait 1
+# The 12 entries share 0.46 of available trackpad travel. Test both sides of
+# the first two midpoints and a fast sweep across several rows in one sample.
+cra://debug?holdSwipe=-0.020
+cra://debug?historyMenu=initial
+expect-log history menu initial: rows=12 .* selected=11$
+cra://debug?holdSwipe=-0.022
+cra://debug?historyMenu=firstStep
+expect-log history menu firstStep: rows=12 .* selected=10$
+cra://debug?holdSwipe=-0.0221
+cra://debug?historyMenu=steady
+expect-log history menu steady: rows=12 .* selected=10$
+cra://debug?holdSwipe=-0.063
+cra://debug?historyMenu=nextStep
+expect-log history menu nextStep: rows=12 .* selected=9$
+cra://debug?holdSwipe=-0.062
+cra://debug?historyMenu=reverseStep
+expect-log history menu reverseStep: rows=12 .* selected=10$
+cra://debug?holdSwipe=-0.460000
+wait 0.3
+cra://debug?historyMenu=shortback
+expect-log history menu shortback: rows=12 .* selected=0$
+cra://debug?holdSwipe=visible
+expect-log held swipe visible: visible row 0$
+cra://debug?holdSwipe=lift
+wait 1
+cra://debug?back=shortback
+expect-log back shortback: selected=\S+n=three back=1 today=1$
+cra://debug?mainFrame=100,0,940,325
+wait 0.6
+cra://debug?holdSwipe=forward
+wait 1
+cra://debug?holdSwipe=0.460000
+wait 0.3
+cra://debug?historyMenu=shortforward
+expect-log history menu shortforward: rows=12 .* selected=11$
+cra://debug?holdSwipe=visible
+expect-log held swipe visible: visible row 11$
+cra://debug?holdSwipe=lift
+wait 1
+cra://debug?back=shortforward
+expect-log back shortforward: selected=\S+n=12 back=1 today=1$

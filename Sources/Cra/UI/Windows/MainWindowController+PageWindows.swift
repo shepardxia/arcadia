@@ -1400,6 +1400,15 @@ extension MainWindowController {
         return true
     }
 
+    func browserManagerMovesToLittleWindow(_ tabID: UUID, url: String, space: UUID, activate: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, store.item(tabID)?.isTab == true else { return }
+            closeTab(tabID)
+            store.removeFromArchive(tabID)  // it moved, it wasn't closed
+            app.openLittleWindow(url: url, activate: activate, space: space, fromOtherApp: true)
+        }
+    }
+
     func browserManagerCaptureImage(at point: NSPoint, tabID: UUID) {
         guard tabID == browsers.visibleTabID else { return }
         capturePage(liftImageAt: point)
@@ -1811,6 +1820,8 @@ extension MainWindowController {
     /// sight while another is, and goes with its tab (PeekPresence).
     func syncPeeks(onScreen panes: [UUID]) {
         for p in peeks {
+            // One with no tab of its own (the Library's) goes with the space it was opened in (#929).
+            if store.isLocked(space: p.originSpaceID) { p.parkPeek(); continue }
             switch PeekPresence.of(peekFrom: p.peekSourceTab, onScreen: panes, tabExists: p.peekSourceTab.map { store.item($0) != nil } ?? false) {
             case .shown:
                 p.unparkPeek()

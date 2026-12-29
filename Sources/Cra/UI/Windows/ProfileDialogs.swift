@@ -4,6 +4,7 @@ import SwiftUI
 /// measured from a 2x capture (3 Nov): a 450 × 506 pt card; each space as a 63 × 95 pt card in its
 /// theme over a 16 pt circle (green with a tick when chosen) and its name, 76 pt apart.
 struct ProfileSpacesStep: View {
+    @Environment(\.dialogPalette) private var palette
     let spaces: [Space]
     @Binding var ticked: Set<UUID>
     let onBack: () -> Void
@@ -19,7 +20,7 @@ struct ProfileSpacesStep: View {
             Text(L10n.tr("These Spaces will start fresh in your brand new Profile — so you’ll have to log back in to websites, re-save your passwords, add extensions, etc. You can always switch back to your previous Profile though if you forgot something!"))
                 .font(.system(size: 14))
                 .lineSpacing(0.7)
-                .foregroundStyle(NewProfileDialog.body)
+                .foregroundStyle(Color(palette.body))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(width: 375.5, alignment: .leading)
                 .padding(.top, 12)
@@ -54,6 +55,7 @@ struct ProfileSpacesStep: View {
 
 /// One space in the step above: the theme as a little window, the circle, the name.
 private struct SpaceChoice: View {
+    @Environment(\.dialogPalette) private var palette
     let space: Space
     let on: Bool
     let toggle: () -> Void
@@ -73,7 +75,7 @@ private struct SpaceChoice: View {
                         Circle().fill(Color(hex: "#007C00"))
                         Image(systemName: "checkmark").font(.system(size: 8.5, weight: .bold)).foregroundStyle(Color(hex: "#062A1E"))
                     } else {
-                        Circle().strokeBorder(Color(hex: "#5B616F"), lineWidth: 1.5)
+                        Circle().strokeBorder(palette.shade("#5B616F"), lineWidth: 1.5)
                     }
                 }
                 .frame(width: 16, height: 16)
@@ -84,7 +86,7 @@ private struct SpaceChoice: View {
                     Text(space.title)
                 }
                 .font(.system(size: 12))
-                .foregroundStyle(Color(hex: "#C8CAD2"))
+                .foregroundStyle(palette.shade("#C8CAD2"))
                 .lineLimit(1)
                 .frame(width: 76)
             }
@@ -101,6 +103,7 @@ private struct SpaceChoice: View {
 /// card, the space's icon on a blue tile with a profile badge, and a blue pill that picks Default,
 /// another profile or New Profile. Change Profile with New Profile goes on to Create a new Profile.
 struct ChangeProfileDialog: View {
+    @Environment(\.dialogPalette) private var palette
     let space: Space
     let profiles: [BrowserProfile]
     /// The Default profile's name (#666).
@@ -175,29 +178,29 @@ struct ChangeProfileDialog: View {
             Text(L10n.tr("Each Profile has different browser data, so you might get logged out of some websites, see different Favorites up top, or need to re-install extensions."))
                 .font(.system(size: 14))
                 .lineSpacing(0.7)
-                .foregroundStyle(NewProfileDialog.body)
+                .foregroundStyle(Color(palette.body))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(width: 375.5, alignment: .leading)
                 .padding(.top, 12)
             HStack(spacing: 6) {
                 Text(L10n.tr("\(L10nSlots.at(0)) Profile"), slots: [Text(L10n.tr("\(space.title)’s")).bold()])
                     .font(.system(size: 14))
-                    .foregroundStyle(Color(hex: "#DBDCDF"))
+                    .foregroundStyle(palette.shade("#DBDCDF"))
                 // An NSMenu under the pill, like Arc's (Default, the other profiles, New Profile).
                 Button(action: showMenu) {
                     // Arc's lavender circle with the chevron cut in the pill's blue, 14 pt.
                     HStack(spacing: 5) {
                         ZStack {
-                            Circle().fill(Color(hex: "#BEC0F3"))
-                            Image(systemName: "chevron.down").font(.system(size: 7, weight: .heavy)).foregroundStyle(Color(hex: "#2E36E7"))
+                            Circle().fill(palette.shade("#BEC0F3"))
+                            Image(systemName: "chevron.down").font(.system(size: 7, weight: .heavy)).foregroundStyle(palette.shade("#2E36E7"))
                                 .offset(y: 0.5)
                         }
                         .frame(width: 14, height: 14)
-                        Text(choiceName).font(.system(size: 14)).foregroundStyle(Color(hex: "#BEC0F3"))
+                        Text(choiceName).font(.system(size: 14)).foregroundStyle(palette.shade("#BEC0F3"))
                     }
                     .padding(.horizontal, 8)
                     .frame(height: 27)
-                    .background(Color(hex: "#2E36E7"), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .background(palette.shade("#2E36E7"), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                     .background(GeometryReader { g in Color.clear.onAppear { pill = g.frame(in: .global) }
                         .onChange(of: g.frame(in: .global)) { _, f in pill = f } })
                 }
@@ -227,14 +230,16 @@ struct ChangeProfileDialog: View {
 
 /// The space's emoji (or Icon-tab glyph) on Arc's 62 pt blue tile, with the profile smiley badge.
 private struct SpaceProfileIcon: View {
+    @Environment(\.dialogPalette) private var palette
     let space: Space
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(hex: "#4049DC"))
-                if let data = space.iconImage, let image = SpaceIconImage.image(data, points: 34, template: space.tintsIconImage) {
-                    // A tinted picture in the symbol's white (Space.iconImageTinted).
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(palette.shade("#4049DC"))
+                if let data = space.iconImage,
+                   let image = SpaceIconImage.picture(data, points: 34, open: false, ink: .white, dark: true) {
+                    // A closed space picture on the dark blue tile (one-colour template or two shades).
                     Image(nsImage: image).foregroundStyle(.white)
                 } else if let symbol = space.symbol {
                     Image(nsImage: SpaceIconImage.symbol(symbol, points: 26) ?? NSImage()).foregroundStyle(.white)
@@ -245,19 +250,19 @@ private struct SpaceProfileIcon: View {
             .frame(width: 62, height: 62)
             .frame(width: 68, height: 68, alignment: .topLeading)
             ZStack {
-                Circle().fill(Color(hex: "#30305D"))
-                Circle().strokeBorder(Color(hex: "#6262A3"), lineWidth: 1.5)
+                Circle().fill(palette.shade("#30305D"))
+                Circle().strokeBorder(palette.shade("#6262A3"), lineWidth: 1.5)
                 VStack(spacing: 2.5) {
                     HStack(spacing: 3.5) {
-                        Capsule().fill(Color(hex: "#C4C4DC")).frame(width: 2, height: 5)
-                        Capsule().fill(Color(hex: "#C4C4DC")).frame(width: 2, height: 5)
+                        Capsule().fill(palette.shade("#C4C4DC")).frame(width: 2, height: 5)
+                        Capsule().fill(palette.shade("#C4C4DC")).frame(width: 2, height: 5)
                     }
-                    SmileArc().stroke(Color(hex: "#C4C4DC"), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    SmileArc().stroke(palette.shade("#C4C4DC"), style: StrokeStyle(lineWidth: 2, lineCap: .round))
                         .frame(width: 10, height: 2.5)
                 }
             }
             .frame(width: 23, height: 23)
-            .overlay(Circle().strokeBorder(NewProfileDialog.card, lineWidth: 2))
+            .overlay(Circle().strokeBorder(Color(palette.card), lineWidth: 2))
         }
         .frame(width: 68, height: 68)
     }

@@ -21,6 +21,7 @@ enum BehindWindowCaptureTests {
             print("AppKit makes no capture layer on this Mac (GitHub's runners): compared with the values recorded from its own")
         }
         theLayerHasTheRecordedValues()
+        theKeeperIsOnePointOfTheSameCapture()
         print(failures == 0 ? "behind-window capture: all passed" : "behind-window capture: \(failures) failed")
         exit(failures == 0 ? 0 : 1)
     }
@@ -87,6 +88,13 @@ enum BehindWindowCaptureTests {
         }
         let filters = ["sdrNormalize", "gaussianBlur inputRadius=30 inputNormalizeEdges=1", "colorSaturate inputAmount=1.6"]
         check(read(cra) == filters, "the filters are the recorded ones: \(read(cra))")
+    }
+
+    /// It keeps the blur alive while the sidebar's own capture is out (space-swipe-keeps-blur): another kind of layer wouldn't.
+    static func theKeeperIsOnePointOfTheSameCapture() {
+        guard let keeper = BehindWindowCapture.makeKeeper(), let cra = BehindWindowCapture.makeLayer() else { return check(false, "Cra makes its keeper") }
+        check(keeper.frame == CGRect(x: 0, y: 0, width: 1, height: 1), "the keeper is one point: \(keeper.frame)")
+        check(settings(of: keeper) == settings(of: cra) && read(keeper) == read(cra), "the keeper is the sidebar's capture in every setting")
     }
 
     static func read(_ layer: CALayer?) -> [String] {

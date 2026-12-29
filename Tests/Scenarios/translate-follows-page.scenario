@@ -1,0 +1,48 @@
+# promise: #2991
+# GitHub #2991: German sites that stayed German after Translate. A paragraph that loads after the translation was never
+# translated. On a site that opens its next article in the same document, Cra said "Translated" over an article in
+# German and offered only Use Original. Now new words are translated as they come. What is on the screen also goes before
+# a closed menu that stands first in the page's code (Apple's translator takes one text at a time). Capitals stand in
+# for Apple's model, 40 ms a text.
+env GOOGLE_API_KEY=cra-scenario
+env CRA_TEST_FAKE_TRANSLATE=1
+env CRA_TEST_FAKE_TRANSLATE_MS=40
+pace 0.3
+cra://open?url=${PAGE}/../translate-app.html
+expect-log loaded 127.0.0.1
+expect-log translate: offer de→en
+wait 1
+cra://debug?translate=open
+expect-log translate popover: Translate this page to English\? \| Options, Translate
+cra://debug?translate=press:Translate
+expect-log translate: first part 1 of 64 on the Mac
+expect-log translate: translated de→en on the Mac
+# The heading and the text on the screen, the line far below, then the closed menu's links.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'firsts:'+firsts()+'|'+words()+'|'+document.title","returnByValue":true}
+expect-log "value":"firsts:H1,P,P,P,A\|DER GARTEN IM WINTER\|-\|MENÜPUNKT 1\|Gartenblatt"
+
+cra://debug?cdp=Runtime.evaluate&params={"expression":"more()","returnByValue":true}
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"'later:'+words()","returnByValue":true} "value":"later:DER.GARTEN.IM.WINTER\|DIESER.ABSATZ.WURDE.ERST.SPÄTER.GELADEN\.\|MENÜPUNKT.1"
+
+# The next article, in the same document.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"go()","returnByValue":true}
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"'next:'+words()+document.title+location.search","returnByValue":true} "value":"next:DER.GARTEN.IM.SOMMER\|-\|MENÜPUNKT.1Der.Garten.im.Sommer\?artikel=2"
+cra://debug?translate=line
+expect-log translate line: Translated
+cra://debug?translate=open
+expect-log translate popover: Translated from German\. \| Options, Use Original
+cra://debug?translate=press:Use Original
+expect-log translate: original on the Mac
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'back:'+words()","returnByValue":true}
+expect-log "value":"back:Der Garten im Sommer\|-\|Menüpunkt 1"
+
+# After Use Original the page is left alone, and Translate translates the article there is now.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"more()","returnByValue":true}
+wait 1.5
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'left:'+words()","returnByValue":true}
+expect-log "value":"left:Der Garten im Sommer\|Dieser Absatz wurde erst später geladen\.\|Menüpunkt 1"
+cra://debug?translate=open
+wait 0.5
+cra://debug?translate=press:Translate
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"'again:'+words()","returnByValue":true} "value":"again:DER.GARTEN.IM.SOMMER\|DIESER.ABSATZ.WURDE.ERST.SPÄTER.GELADEN\.\|MENÜPUNKT.1"
+reject-log fault:

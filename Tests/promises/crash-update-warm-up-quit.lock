@@ -1,0 +1,2 @@
+crash-update-warm-up-quit Packages/CraCore/Tests/CraCoreTests/UpdatePrewarmTests.swift::nothingOfTheCopyRunsOnceCraQuits  73e0f1cde4f8
+crash-update-warm-up-quit Tests/Scenarios/update-prewarm-quit.scenario  04654f6f7601

@@ -99,6 +99,57 @@ import Testing
         #expect(SidebarFolderCards.cornerRadius(level: 0, roundness: CornerRoundness(percent: 0)) == 0)
     }
 
+    /// No corner is rounder than its shape has room for, at any height and roundness: the New Tab row's fill, an open
+    /// folder's card at its shortest, and a favorite tile narrower than it is tall, as in a narrow sidebar.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2923")) func everyCornerFitsItsShape() {
+        for h in Self.heights {
+            for p in Self.percents {
+                let s = TabSize(height: h, roundness: CornerRoundness(percent: p))
+                #expect(s.rowFillCorner <= (s.rowHeight - 2 * TabSize.fillInset) / 2, "\(p) % at \(h)")
+                for level in 0...3 { #expect(s.cardCorner(level: level) <= (s.rowHeight + 2 * SidebarFolderCards.pad) / 2) }
+                for width in [0.0, 24, 36, 47, 90] {
+                    let corner = s.tileCorner(on: CGSize(width: width, height: s.tileHeight))
+                    #expect(corner <= min(width, s.tileHeight) / 2 && corner <= s.tileCorner, "\(p) % at \(h), \(width) wide")
+                }
+            }
+        }
+        // counilantoine-blip's settings: 44 pt tabs at 200 % on a 36 pt wide tile, and 28 pt tabs at 200 %.
+        let high = TabSize(height: 44, roundness: CornerRoundness(percent: 200))
+        #expect(high.tileCorner == 24 && high.tileCorner(on: CGSize(width: 36, height: high.tileHeight)) == 18)
+        let low = TabSize(height: 28, roundness: CornerRoundness(percent: 200))
+        #expect(low.rowFillCorner == 12 && low.rowFillCorner == low.tabFillCorner, "New Tab is a capsule, as a tab is")
+        #expect(low.cardCorner(level: 0) == low.tabFillCorner + TabSize.fillInset + SidebarFolderCards.pad, "the card runs parallel to them")
+    }
+
+    /// A closed group's box is a card one row tall, 4 pt shorter than its row: with its open card's corner it came out
+    /// pointed (18 pt on 24 at 28 pt tabs and 200 %). As tall as a card it keeps the card's.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3076")) func aGroupsBoxIsNeverPointed() {
+        for h in Self.heights {
+            for p in Self.percents {
+                let s = TabSize(height: h, roundness: CornerRoundness(percent: p))
+                let box = s.rowHeight - 2 * TabSize.fillInset
+                for level in 0...3 {
+                    #expect(s.boxCorner(level: level, height: box) <= box / 2, "\(p) % at \(h), \(level) deep")
+                    #expect(s.boxCorner(level: level, height: 200) == s.cardCorner(level: level))
+                    if p == 100 { #expect(s.boxCorner(level: level, height: box) == s.cardCorner(level: level), "Arc's at \(h)") }
+                }
+            }
+        }
+        let low = TabSize(height: 28, roundness: CornerRoundness(percent: 200))
+        #expect(low.boxCorner(level: 0, height: 24) == low.tabFillCorner, "a capsule, as the tabs around it")
+        #expect(low.boxCorner(level: 0, height: 0) == 0)
+    }
+
+    /// At Arc's roundness the limits change nothing: every shape has room for Arc's corner.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2923")) func arcFitsEverywhere() {
+        for h in Self.heights {
+            let s = TabSize(height: h)
+            #expect(s.rowFillCorner == s.rowCorner)
+            for level in 0...3 { #expect(s.cardCorner(level: level) == SidebarFolderCards.cornerRadius(level: level)) }
+            #expect(s.tileCorner(on: CGSize(width: 36, height: s.tileHeight)) == s.tileCorner)
+        }
+    }
+
     /// The page card scales with the roundness but never so square that its corner would poke out past the window's
     /// round corner at a narrow margin (a page is a window of its own that the main window doesn't clip).
     @Test func pageCardStaysInsideTheWindow() {

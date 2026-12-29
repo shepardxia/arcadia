@@ -1,0 +1,30 @@
+# promise: #2878
+# The volume drawer opens smoothly (killswitch09, 26 Dec 2026: "choppy rather than smooth"): the card's buttons move up
+# with its top edge as it grows, and the slider comes up from under its bottom edge. They were in their new place at once,
+# while the card was still growing. Read 40 ms after the press (sample=), in the plain player and the one with artwork.
+budget rss=800 stalls50=30
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false}
+pace 0.5
+cra://open?url=${ORIGIN}/now-playing.html
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+until-log cra://debug?cdp=Runtime.evaluate&params={"userGesture":true,"awaitPromise":true,"returnByValue":true,"expression":"song?'song:playing':play()"} "value":"song:playing"
+cra://open?url=${PAGE}?n=other
+expect-log GET /page\.html\?n=other
+until-log cra://debug?nowPlaying=state&label=rest Cra nowPlaying\[rest\] title alpha=0\.00
+cra://debug?nowPlaying=open&label=open
+until-log cra://debug?nowPlaying=state&label=plain Cra nowPlaying\[plain\] title alpha=1\.00
+cra://debug?nowPlaying=volume&label=up&sample=0.04
+expect-log Cra nowPlaying\[up\] contents drop=([1-9]|[12][0-9]|3[0-2])\.[0-9] at=
+cra://debug?nowPlaying=state&label=drawn
+expect-log Cra nowPlaying\[drawn\] card arc h=99
+cra://debug?nowPlaying=volume&label=down&sample=0.04
+expect-log Cra nowPlaying\[down\] contents drop=-([1-9]|[12][0-9]|3[0-2])\.[0-9] at=
+cra://debug?nowPlaying=fold&label=folded
+cra://debug?nowPlayingStyle=island
+until-log cra://debug?nowPlaying=state&label=art Cra nowPlaying\[art\] card island h=30 open=0
+cra://debug?nowPlaying=open&label=artopen
+until-log cra://debug?nowPlaying=state&label=artwork Cra nowPlaying\[artwork\] title alpha=1\.00 drop=0\.0
+cra://debug?nowPlaying=volume&label=artup&sample=0.04
+expect-log Cra nowPlaying\[artup\] contents drop=([1-9]|[12][0-9]|3[0-2])\.[0-9] at=
+cra://debug?nowPlaying=volume&label=artdown&sample=0.04
+expect-log Cra nowPlaying\[artdown\] contents drop=-([1-9]|[12][0-9]|3[0-2])\.[0-9] at=

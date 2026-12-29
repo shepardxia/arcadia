@@ -154,6 +154,58 @@ struct PhonePinsTests {
 
     // MARK: The phone
 
+    @Test func aPinPickedBeforeItsCheckmarkAppearsKeepsOneRequest() {
+        let s = Sidebar(), url = "https://example.org/"
+        let first = pin(url, in: s.work.id)
+        var pins = PhonePins(requests: [first])
+        func pick(_ space: UUID, _ folder: UUID? = nil, existing: UUID? = nil) -> Bool {
+            pins.toggle(url: url, title: "Page", spaceID: space, folderID: folder, existing: existing, now: now, in: s.doc, handled: [])
+        }
+        let checked = pick(s.work.id)
+        #expect(checked && pins.requests == [first])
+        _ = pick(s.work.id, UUID())
+        #expect(pins.requests == [first])
+        _ = pick(s.work.id, s.docs.id)
+        _ = pick(s.work.id, s.docs.id)
+        _ = pick(s.play.id)
+        #expect(pins.requests.count == 3)
+        let unchecked = pick(s.work.id, existing: first.id)
+        #expect(!unchecked)
+        #expect(!pins.requests.contains { $0.action == .pin && $0.spaceID == s.work.id && $0.folderID == nil })
+        #expect(pins.requests.last?.action == .unpin && pins.requests.last?.tabID == first.id)
+        _ = pick(s.work.id)
+        #expect(pins.requests.last?.action == .pin && pins.requests.last?.id != first.id)
+
+        let expired = pin(url, in: s.work.id, ago: PhonePins.lifetime + 1)
+        pins = PhonePins(requests: [expired])
+        _ = pick(s.work.id)
+        #expect(pins.requests.last?.id != expired.id && pins.requests.last?.createdAt == now)
+
+        pins = PhonePins(requests: [first])
+        pins.toggle(url: url, title: "Page", spaceID: s.work.id, folderID: nil, existing: nil, now: now, in: s.doc, handled: [first.id])
+        #expect(pins.requests.last?.id != first.id && pins.requests.last?.createdAt == now)
+    }
+
+    @Test func pickingAPageAgainAfterUnpinningTheMacsCopyAddsItBack() throws {
+        let s = Sidebar(), url = "https://mail.example/"
+        let first = pin(url, in: s.work.id, ago: 60)
+        var pins = PhonePins(requests: [first])
+        pins.toggle(url: url, title: "Mail", spaceID: s.work.id, folderID: nil, existing: s.mail.id, now: now)
+        let later = now.addingTimeInterval(1)
+        let shown = pins.applied(to: s.doc, handled: [], now: later)
+        #expect(!shown.items.contains { $0.id == s.mail.id || $0.id == first.id })
+        pins.toggle(url: url, title: "Mail", spaceID: s.work.id, folderID: nil, existing: nil, now: later, in: s.doc, handled: [])
+        #expect(pins.requests.map(\.action) == [.pin, .unpin, .pin])
+        let last = try #require(pins.requests.last)
+        let projected = pins.applied(to: s.doc, handled: [], now: later)
+        let menu = try #require(MobilePinMenu.menu(for: url, in: projected))
+        #expect(menu.spaces.first?.pinnedTab == last.id)
+        let added = try #require(projected.items.first { $0.id == last.id })
+        let plan = PhonePins.plan(pins.requests, in: s.doc, handled: [], now: later)
+        #expect(plan.steps == [.unpin(s.mail.id), .add(added)])
+        #expect(plan.handled == pins.requests.map(\.id))
+    }
+
     @Test(.bug("https://github.com/crabrowser/cra/issues/829"))
     func thePhoneShowsItsPinsWhileTheyWait() {
         let s = Sidebar()
@@ -311,6 +363,126 @@ struct PhonePinsTests {
         let saved = try ModelFixtureTests.encoder.encode(loaded)
         #expect(String(decoding: saved, as: UTF8.self)
             == String(decoding: try ModelFixtureTests.data("recorded", "phone-pins-today.json"), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    // MARK: A long press on a tab in the phone's Spaces (#2866)
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2866"))
+    func removingATabOnThePhoneUnpinsItOrArchivesATodayTab() {
+        let s = Sidebar()
+        var pins = PhonePins()
+        pins.remove(tabID: s.mail.id, in: s.doc, now: now)
+        pins.remove(tabID: s.story.id, in: s.doc, now: now)
+        #expect(pins.requests.map(\.action) == [.unpin, .archive])
+        #expect(pins.requests[1].fromURL == "https://news.example/story")
+        let plan = PhonePins.plan(pins.requests, in: s.doc, handled: [], now: now)
+        #expect(plan.steps == [.unpin(s.mail.id), .archive(s.story.id)])
+        let shown = pins.applied(to: s.doc, handled: [], now: now)
+        #expect(!shown.items.contains { $0.id == s.mail.id || $0.id == s.story.id }, "gone from the phone at once")
+        #expect(shown.items.first { $0.id == s.work.todayContainerID }!.children.isEmpty)
+        // It waits for a Mac to say so: the phone's copy of the sidebar can be an old one.
+        #expect(pins.pending(document: shown, handled: [], now: now).count == 2)
+        #expect(pins.pending(document: s.doc, handled: Set(pins.requests.map(\.id)), now: now).isEmpty)
+        // Asked twice, and for what isn't a tab: nothing more.
+        let before = pins
+        pins.remove(tabID: s.mail.id, in: s.doc, now: now)
+        pins.remove(tabID: s.story.id, in: s.doc, now: now)
+        pins.remove(tabID: s.docs.id, in: s.doc, now: now)
+        pins.remove(tabID: UUID(), in: s.doc, now: now)
+        #expect(pins == before)
+    }
+
+    /// The Mac went on to another page in that Today tab, or pinned it, before the phone's request came: it stays.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2866"))
+    func aTodayTabUsedOnTheMacSinceIsKept() {
+        var s = Sidebar()
+        let request = PhonePins.Request.archive(tabID: s.story.id, fromURL: "https://news.example/story", at: now)
+        var moved = s.doc
+        let i = moved.items.firstIndex { $0.id == s.story.id }!
+        moved.items[i].data = .tab(TabData(url: "https://news.example/next", title: "Next"))
+        #expect(PhonePins.plan([request], in: moved, handled: [], now: now) == PhonePins.Plan(handled: [request.id]))
+        s.set(children: [], of: s.work.todayContainerID)
+        s.set(children: [s.story.id], of: s.work.pinnedContainerID)
+        s.doc.items[s.doc.items.firstIndex { $0.id == s.story.id }!].parentID = s.work.pinnedContainerID
+        #expect(PhonePins.plan([request], in: s.doc, handled: [], now: now) == PhonePins.Plan(handled: [request.id]))
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2866"))
+    func aNameGivenOnThePhoneIsTheTabsOnTheMac() {
+        let s = Sidebar()
+        var pins = PhonePins()
+        pins.rename(tabID: s.mail.id, to: "  Post  ", in: s.doc, now: now)
+        pins.rename(tabID: s.story.id, to: "Read", in: s.doc, now: now)
+        #expect(PhonePins.plan(pins.requests, in: s.doc, handled: [], now: now).steps == [.rename(s.mail.id, "Post"), .rename(s.story.id, "Read")])
+        let shown = pins.applied(to: s.doc, handled: [], now: now)
+        #expect(shown.items.first { $0.id == s.mail.id }?.title == "Post")
+        #expect(pins.pending(document: shown, handled: [], now: now).isEmpty, "done once the Mac's sidebar has the name")
+        // Named again while the first waits: the last name only. Emptied: the page's own title comes back.
+        pins.rename(tabID: s.mail.id, to: "Letters", in: shown, now: now)
+        #expect(pins.requests.filter { $0.tabID == s.mail.id }.map(\.title) == ["Letters"])
+        pins.rename(tabID: s.mail.id, to: " ", in: shown, now: now)
+        let named = PhonePins(requests: pins.requests).applied(to: shown, handled: [], now: now)
+        #expect(named.items.first { $0.id == s.mail.id }!.title == nil)
+        // A folder, a tab that is gone, and a name past the limit.
+        let folder = PhonePins.Request.rename(tabID: s.docs.id, title: "X", at: now)
+        let gone = PhonePins.Request.rename(tabID: UUID(), title: "X", at: now)
+        #expect(PhonePins.plan([folder, gone], in: s.doc, handled: [], now: now).steps.isEmpty)
+        let long = PhonePins.Request.rename(tabID: s.mail.id, title: String(repeating: "a", count: 5000), at: now)
+        #expect(PhonePins.plan([long], in: s.doc, handled: [], now: now).steps
+            == [.rename(s.mail.id, String(repeating: "a", count: PhonePins.maximumTitleLength))])
+    }
+
+    /// A pin made on the phone and not yet on a Mac can be named and removed as well.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2866"))
+    func aWaitingPinIsNamedAndRemovedToo() {
+        let s = Sidebar()
+        var pins = PhonePins()
+        pins.toggle(url: "https://phone.example/a", title: "A", spaceID: s.work.id, folderID: nil, existing: nil, now: now)
+        let id = pins.requests[0].id
+        var shown = pins.applied(to: s.doc, handled: [], now: now)
+        pins.rename(tabID: id, to: "Mine", in: shown, now: now)
+        shown = pins.applied(to: s.doc, handled: [], now: now)
+        #expect(shown.items.first { $0.id == id }?.title == "Mine")
+        pins.remove(tabID: id, in: shown, now: now)
+        #expect(!pins.applied(to: s.doc, handled: [], now: now).items.contains { $0.id == id })
+        #expect(!pins.requests.contains { $0.action == .pin }, "the pin is taken back")
+    }
+
+    /// The rows that get the menu: tabs, in folders too, not a live folder's, which fills itself.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2866"))
+    func theMenuIsOnTabsOnly() {
+        var s = Sidebar()
+        let inDocs = SidebarItem.tab("https://a.example/", title: "In Docs", parent: s.docs.id)
+        let inLive = SidebarItem.tab("https://b.example/", title: "A PR", parent: s.live.id)
+        s.doc.items += [inDocs, inLive]
+        s.set(children: [s.specs.id, inDocs.id], of: s.docs.id)
+        s.set(children: [inLive.id], of: s.live.id)
+        let rows = MobileSpaces.spaces(in: s.doc, openFolders: [s.docs.id, s.live.id], newTab: true)[0].rows
+        #expect(Set(rows.filter(\.isEditable).map(\.title)) == ["Mail", "In Docs", "Story"])
+        #expect(rows.contains { $0.title == "A PR" })
+    }
+
+    /// The menu or the rename box can be open as the tab's Space locks, or the Mac takes the tab away.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2866"))
+    func aTabInALockedSpaceIsNotEdited() {
+        var s = Sidebar()
+        let space = s.doc.spaces[0].id
+        #expect(MobileSpaces.canEdit(s.mail.id, in: MobileSpaces.spaces(in: s.doc)))
+        #expect(!MobileSpaces.canEdit(s.mail.id, in: MobileSpaces.spaces(in: s.doc, locked: [space])))
+        #expect(!MobileSpaces.canEdit(s.docs.id, in: MobileSpaces.spaces(in: s.doc)), "a folder")
+        let mail = s.mail.id
+        s.doc.items.removeAll { $0.id == mail }
+        #expect(!MobileSpaces.canEdit(s.mail.id, in: MobileSpaces.spaces(in: s.doc)), "gone on the Mac")
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2866"))
+    func removeAndNameRequestsReadAndSave() throws {
+        let (loaded, recorded) = try ModelFixtureTests.load("phone-pins-changes.json", as: PhonePins.self)
+        #expect(loaded == recorded)
+        #expect(loaded.requests.map(\.action) == [.archive, .rename])
+        let saved = try ModelFixtureTests.encoder.encode(loaded)
+        #expect(String(decoding: saved, as: UTF8.self)
+            == String(decoding: try ModelFixtureTests.data("recorded", "phone-pins-changes.json"), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     // MARK: The file

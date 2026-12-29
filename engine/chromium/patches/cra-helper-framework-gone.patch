@@ -12,7 +12,7 @@ diff --git a/chrome/app/chrome_main.cc b/chrome/app/chrome_main.cc
  #endif
  
  #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-@@ -69,6 +73,35 @@
+@@ -69,6 +73,38 @@
    return *initial_command_line;
  }
  
@@ -31,8 +31,11 @@ diff --git a/chrome/app/chrome_main.cc b/chrome/app/chrome_main.cc
 +    return false;
 +  }
 +  base::FilePath exe;
++  // The path is resolved on disk (realpath), so with the helper's own folder
++  // gone there is none: that is the replaced app too, and taking it for "all
++  // is well" let 1.0.5's Alerts helper stop on its bundle.
 +  if (!base::PathService::Get(base::FILE_EXE, &exe)) {
-+    return false;
++    return true;
 +  }
 +  // <framework>/Versions/<v>/Helpers/<helper>.app/Contents/MacOS/<helper>
 +  base::FilePath version =
@@ -48,7 +51,7 @@ diff --git a/chrome/app/chrome_main.cc b/chrome/app/chrome_main.cc
  }  // namespace
  
  const base::CommandLine& GetInitialBrowserCommandLine() {
-@@ -180,6 +213,10 @@
+@@ -180,6 +216,10 @@
  
  #if BUILDFLAG(IS_MAC)
    chrome::InitializeExitSixtyNineDetector();

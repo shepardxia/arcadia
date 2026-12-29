@@ -13,8 +13,12 @@ extension AppDelegate {
         if let p = dict["boostPick"] { (BoostEditorController.shared.tools ?? main.boostTools).debugPick(p); return true }
         // boostType=<text>: the Code panel's editor clicked and typed into (#478).
         if let t = dict["boostType"] { BoostEditorController.shared.debugType(t); return true }
-        // boostAdvanced=1|0 (dark=1: in Dark Mode): the editor's Advanced color controls popover (#478).
-        if let a = dict["boostAdvanced"] { BoostEditorController.shared.debugAdvanced(a == "1", dark: dict["dark"] == "1"); return true }
+        // boostAdvanced=1|0 (dark=1: in Dark Mode; lift=<pt>: the editor moved up first): the editor's Advanced color
+        // controls popover (#478).
+        if let a = dict["boostAdvanced"] {
+            BoostEditorController.shared.debugAdvanced(a == "1", dark: dict["dark"] == "1", lift: CGFloat(Double(dict["lift"] ?? "") ?? 0))
+            return true
+        }
         // boostDrag=x,y: the editor dragged from x,y in it, then closed and opened again (#1045).
         if let g = dict["boostDrag"]?.split(separator: ",").compactMap({ Double($0) }), g.count == 2 {
             BoostEditorController.shared.debugDrag(x: g[0], y: g[1]); return true
@@ -28,6 +32,9 @@ extension AppDelegate {
             guard let b = BoostStore.shared.boosts.first(where: { $0.name == n && !BuiltInBoosts.isBuiltIn($0.id) }) else {
                 CraLog.note("boost open \(n): none"); return true
             }
+            // An open Site Control Center closes first, as from its own Edit. A click elsewhere closes it for a person, but
+            // not in a copy that isn't the active app, and the next press on its button then closed it (boost-size-zooms-site).
+            main.siteControlCenter.close()
             main.openBoostEditor(b.id)
             CraLog.note("boost open \(n): opened"); return true
         }
@@ -97,7 +104,7 @@ extension AppDelegate {
         }
         // easels=list: the easels Library ▸ Easels and the capture menu list, the latest edited first;
         // easels=open (as=<label>): what the open easel shows and what its file holds; easels=tiles: how many
-        // tiles Library ▸ Easels shows.
+        // tiles Library ▸ Easels shows; easels=titles (as=<label>): the names on them.
         if let what = dict["easels"] {
             if what == "tiles" {
                 // The tiles Library ▸ Easels shows now.
@@ -105,6 +112,13 @@ extension AppDelegate {
                     (view is EaselTile && !view.isHiddenOrHasHiddenAncestor ? 1 : 0) + view.subviews.reduce(0) { $0 + count(in: $1) }
                 }
                 CraLog.note("easel tiles: \(main.window?.contentView.map(count(in:)) ?? 0)")
+            } else if what == "titles" {
+                // The names on those tiles, in order.
+                func titles(in view: NSView) -> [String] {
+                    if let tile = view as? EaselTile { return tile.isHiddenOrHasHiddenAncestor ? [] : [tile.accessibilityLabel() ?? ""] }
+                    return view.subviews.flatMap(titles(in:))
+                }
+                CraLog.note("easel tile titles\(dict["as"].map { " " + $0 } ?? ""): \(main.window?.contentView.map(titles(in:))?.joined(separator: "|") ?? "")")
             } else if what == "open", let canvas = (main.currentBrowser as? EaselBrowser)?.canvasView {
                 let id = canvas.document.id
                 // as=<label> names the line, for a scenario that reads the easel more than once (#680).
@@ -467,6 +481,10 @@ extension AppDelegate {
             MCPServer.shared.showsWorkBehind = v == "behind"
             CraLog.note("mcp shows work: \(v)"); return true
         }
+        // mcpQuiet=<seconds>: asks quiet agents for their places as it would that many seconds from now (MCPIdleRelease, #459).
+        if let seconds = dict["mcpQuiet"].flatMap(Double.init) {
+            MCPServer.shared.releaseIdleConnections(now: composition.clock.now.addingTimeInterval(seconds)); return true
+        }
         if let url = dict["mcpOpen"] {
             MCPServer.shared.debugOpenTab(url: url, windowless: dict["windowless"] == "1", select: dict["select"] == "1"); return true
         }
@@ -713,6 +731,18 @@ extension AppDelegate {
             do { try ExtensionStore.shared.add(folder: URL(fileURLWithPath: path, isDirectory: true)) } catch {
                 CraLog.note("scenario: extension not installed: \(error.localizedDescription)")
             }
+            return true
+        }
+        // extensionAutoReload=<name>[&on=1|0]: Settings ▸ Extensions' Auto-reload switch on that extension's row, then
+        // what the row says and how often it reloaded since launch (#2886).
+        if let name = dict["extensionAutoReload"] {
+            guard let entry = ExtensionStore.shared.entries.first(where: { $0.name == name }) else {
+                CraLog.note("extension auto-reload \(name): not installed"); return true
+            }
+            let service = ExtensionHotReloadService.shared
+            if let on = dict["on"] { service.setEnabled(on == "1", for: entry) }
+            CraLog.note("extension auto-reload \(name): offered=\(service.isEligible(entry: entry) ? 1 : 0) on=\(service.isEnabled(for: entry) ? 1 : 0) "
+                        + "version=\(entry.version) reloads=\(service.reloadCounts[entry.extensionID] ?? 0) status=\(service.status(for: entry))")
             return true
         }
         // pinExtension=<id>: pinned to the toolbar on the Default profile, as the Extensions menu's pin does.
@@ -999,8 +1029,8 @@ extension AppDelegate {
         // fullScreenExitShowsLights=1 (#1177): leaving full screen shows the window's lights again before Cra
         // hears of it, as AppKit does on macOS 27.
         if let v = dict["fullScreenExitShowsLights"] { CraWindow.exitShowsLightsForTests = v == "1"; return true }
-        // closeLeavesFullScreenFirst=1 (#1238): a window closed in full screen leaves it first and closes once out, as on
-        // macOS 27, where closing it on its Space left the Space behind ("full screen close: …" lines).
+        // closeLeavesFullScreenFirst=1 (#1238): a window closed in full screen leaves it first and closes once out, as one
+        // still on its way in does on macOS 27 ("full screen close: …" lines).
         if let v = dict["closeLeavesFullScreenFirst"] { MainWindowController.closeLeavesFullScreenFirstForTests = v == "1"; return true }
         // customFullScreenEntry=1: ⌘N's window from one in full screen goes in as on macOS 27, with Cra's own transition.
         if let v = dict["customFullScreenEntry"] { MainWindowController.customEntryForTests = v == "1"; return true }
@@ -1009,6 +1039,8 @@ extension AppDelegate {
         if let v = dict["failFullScreenEntry"], let n = Int(v) { MainWindowController.failFullScreenEntryForTests = max(0, n); return true }
         // screenLocked=<0|1> (#2587): Cra hears that the screen was locked or unlocked.
         if let v = dict["screenLocked"] { MainWindowController.setScreenLockedForTests(v == "1"); return true }
+        // displaysAsleep=<0|1>: deterministic display-sleep state for tests and scenarios.
+        if let v = dict["displaysAsleep"] { DisplaySleepMonitor.shared.setForTests(v == "1"); return true }
         if let spec = dict["snapshot"], let out = dict["out"] { ViewSnapshot.write(spec, in: main.window, to: out); return true }
         // The visible Library empty message's presentation animation for the scenario.
         if let label = dict["libraryEmptyAppearance"] {

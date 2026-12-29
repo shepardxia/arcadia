@@ -145,10 +145,16 @@ public enum OnDeviceTranslation {
     ) async throws -> [String] where Answers.Element == (index: Int, text: String) {
         var out = texts
         var flush = TranslationFlush()
-        for batch in MobileTranslate.batches(texts) {
-            for try await answer in answers(batch) where out.indices.contains(answer.index) {
-                out[answer.index] = answer.text
-                if let part = flush.add(answer.index, answer.text, now: now()) { progress(part) }
+        // A text the page has more than once ("Mehr", a menu at the top and the bottom) is asked for once: each takes
+        // Apple's translator its time, one after the other (#2991).
+        var places: [String: [Int]] = [:]
+        for (index, text) in texts.enumerated() { places[text, default: []].append(index) }
+        let first = texts.indices.filter { places[texts[$0]]?.first == $0 }
+        for batch in MobileTranslate.batches(first.map { texts[$0] }) {
+            for try await answer in answers(batch.map { first[$0] }) where out.indices.contains(answer.index) {
+                let same = places[texts[answer.index]] ?? [answer.index]
+                for index in same { out[index] = answer.text }
+                if let part = flush.add(same, answer.text, now: now()) { progress(part) }
             }
         }
         let rest = flush.finish()
@@ -178,11 +184,15 @@ public enum OnDeviceTranslation {
         public var target: String
         /// The words are still being translated (or the languages downloaded).
         public var pending: Bool
+        /// The language its own words are in. Chromium reads the page again when it changes its address, and then takes
+        /// the translated words for the page's own (#2991). Empty: as Chromium says.
+        public var source: String
 
-        public init(url: String, target: String, pending: Bool) {
+        public init(url: String, target: String, pending: Bool, source: String = "") {
             self.url = url
             self.target = target
             self.pending = pending
+            self.source = source
         }
     }
 
@@ -192,9 +202,10 @@ public enum OnDeviceTranslation {
     public static func state(_ chromium: PageTranslation, page: Page?) -> PageTranslation {
         guard let page, page.url == chromium.url else { return chromium }
         var state = chromium
+        if !page.source.isEmpty { state.source = page.source }
         state.pending = page.pending
         state.translated = !page.pending
-        state.current = page.pending ? chromium.source : page.target
+        state.current = page.pending ? state.source : page.target
         state.target = page.target
         if state.step == .reverted || state.step == .offer { state.step = nil }
         return state
@@ -204,7 +215,7 @@ public enum OnDeviceTranslation {
     /// translated, or Arc's error toast with Chromium's "translation" error.
     public static func finished(_ chromium: PageTranslation, page: Page, succeeded: Bool) -> PageTranslation {
         if succeeded {
-            var state = Self.state(chromium, page: Page(url: page.url, target: page.target, pending: false))
+            var state = Self.state(chromium, page: Page(url: page.url, target: page.target, pending: false, source: page.source))
             state.step = .translated
             return state
         }

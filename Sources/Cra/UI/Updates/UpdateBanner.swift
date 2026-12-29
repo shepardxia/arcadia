@@ -608,13 +608,20 @@ final class SharingCard: BannerCard {
         if share { app.main.showToast(L10n.tr("Thanks! Usage stats are on")) }
     }
 
+    /// The card's What's sent row, in the space in use, unlocked first (#2850); also cra://debug?sharing=card-sent.
+    static func openWhatsSent() {
+        guard let app = NSApp.delegate as? AppDelegate, let window = app.main else { return }
+        let space = window.focusedSpaceID
+        app.unlockSpace(space) {
+            app.store.createTab(url: SiteLinks.tagged("https://crabrowser.app/privacy", from: .sharingCard), in: space, select: true,
+                                window: window.windowID)
+            window.showWindow(nil)
+        }
+    }
+
     init() {
         rows = [BannerRow(symbol: "chart.bar", text: L10n.tr("Share usage stats")) { SharingCard.answer(share: true) },
-                BannerRow(symbol: "lock", text: L10n.tr("What’s sent")) {
-                    guard let app = NSApp.delegate as? AppDelegate else { return }
-                    app.store.createTab(url: SiteLinks.tagged("https://crabrowser.app/privacy", from: .sharingCard), select: true)
-                    app.main.showWindow(nil)
-                }]
+                BannerRow(symbol: "lock", text: L10n.tr("What’s sent")) { SharingCard.openWhatsSent() }]
         super.init(frame: .zero)
         title.stringValue = L10n.tr("Help improve Cra")
         subtitle.stringValue = L10n.tr("Anonymous, never the sites you visit")

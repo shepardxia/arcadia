@@ -1,0 +1,33 @@
+# Settings ▸ Tabs & Links ▸ Behavior ▸ "Tuck Picture in Picture away at the screen’s edge": a window manager that snaps a
+# window dragged to the screen's edge (Rectangle, on by default there) set the tucked window to half the screen, and it
+# came back that large (found in 1.0.5). Tucked away it keeps its size; back on screen a window manager can size it again.
+# No pointer: the window is let go past the edge by cra://debug, then asked for the size through accessibility.
+# promise: #2680
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "pictureInPictureTucksAway": true}
+
+cra://open?url=file://${FIXTURES}/Pages/video.html
+expect-log loaded file:
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(v=>{v.loop=true;return v.play().then(()=>v.requestPictureInPicture()).then(()=>'pip:open')})(document.getElementById('v'))","awaitPromise":true,"userGesture":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"pip:open"
+wait 1
+cra://debug?pipSize=0.25
+wait 1
+cra://debug?pip=open
+expect-log Cra pip open: windows=1 .*share=0\.25 .* onScreen=1 tucked=-
+
+cra://debug?pipDrop=right&pipSnap=640x360
+expect-log pip: tucked away past the right edge
+expect-log pip: a window manager asked for 640x360
+wait 2
+cra://debug?pip=right
+expect-log Cra pip right: windows=1 .*share=0\.25 .* onScreen=0 tucked=right
+
+cra://debug?pipClick=1
+expect-log pip: back from the edge
+wait 2
+cra://debug?pip=back
+expect-log Cra pip back: windows=1 .*share=0\.25 .* onScreen=1 tucked=-
+
+cra://debug?pipSnap=640x360
+expect-log pip: a window manager asked for 640x360, it is 640x360

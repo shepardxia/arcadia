@@ -23,7 +23,7 @@ expect-log window shadow on27_3: shadow=true opaque=false$
 cra://debug?powerSaving=1
 wait 1
 cra://debug?drawnShadow=saving27_3
-expect-log drawn shadow saving27_3: system=false drawn=none window=\d+ shadowWindow=0$
+expect-log drawn shadow saving27_3: system=true drawn=none window=\d+ shadowWindow=0$
 cra://debug?powerSaving=0
 wait 1
 cra://debug?shadowMacOS=28

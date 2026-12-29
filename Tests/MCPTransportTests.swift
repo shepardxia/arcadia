@@ -114,9 +114,13 @@ enum MCPTransportTests {
         precondition(MCPConnection.formattedTimeout(0.25) == "0.25")
         print("MCP transport: fragmentation, batching, Unicode, limits and EOF passed")
         try fullServerSaysWhy()
+        try fullServerWaitsForTheFirstMessage()
         bridgeWithoutStderr()
         try doctorPreflightChecks()
+        readStdinChecks()
+        try serverVersionChecks()
         try MainActor.assumeIsolated {
+            channelIdleConnectionTests()
             try channelTimeoutResilienceTests()
             try channelTimeoutCancelRaceTests()
             try channelOverloadAndCancelExemptionTests()
@@ -129,6 +133,89 @@ enum MCPTransportTests {
             channelFullCloseWhilePausedTests()
             try bridgeKeepsMovingWhilePausedTests()
         }
+    }
+
+    /// Bounded fd stdin reader: empty, fragmented short reads, exact limit, limit+1 cap, invalid UTF-8, and read errors.
+    static func readStdinChecks() {
+        func withPipe(_ writeBody: @escaping (Int32) -> Void, readLimit: Int) -> MCPCommandLine.StdinInput {
+            var fds: [Int32] = [-1, -1]
+            precondition(pipe(&fds) == 0)
+            let readFD = fds[0], writeFD = fds[1]
+            let writer = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async {
+                writeBody(writeFD)
+                close(writeFD)
+                writer.signal()
+            }
+            let result = MCPConnection.readStdin(fd: readFD, limit: readLimit)
+            close(readFD)
+            writer.wait()
+            return result
+        }
+
+        precondition(withPipe({ _ in }, readLimit: 16) == .empty)
+        precondition(withPipe({ fd in _ = MCPConnection.write(Data([0xFF, 0xFE]), to: fd) }, readLimit: 16) == .invalidUTF8)
+        let multiChunk = String(repeating: "x", count: 100_000)
+        precondition(withPipe({ fd in
+            _ = MCPConnection.write(Data(multiChunk.utf8), to: fd)
+        }, readLimit: 100_000) == .text(multiChunk))
+        precondition(withPipe({ fd in
+            _ = MCPConnection.write(Data(repeating: 0x61, count: 16), to: fd)
+        }, readLimit: 16) == .text(String(repeating: "a", count: 16)))
+        precondition(withPipe({ fd in
+            _ = MCPConnection.write(Data(repeating: 0x61, count: 17), to: fd)
+        }, readLimit: 16) == .tooLarge)
+        precondition(withPipe({ fd in
+            _ = MCPConnection.write(Data(repeating: 0xFF, count: 17), to: fd)
+        }, readLimit: 16) == .tooLarge)
+        precondition(withPipe({ fd in
+            _ = MCPConnection.write(Data([0x61]), to: fd)
+        }, readLimit: 0) == .tooLarge)
+        precondition(MCPConnection.readStdin(fd: -1, limit: 16) == .readError(EBADF))
+        print("MCP stdin reader: empty, short reads, exact limit, limit+1 cap, invalid UTF-8 and EBADF passed")
+    }
+
+    static func serverVersionChecks() throws {
+        let root = URL(fileURLWithPath: "/tmp").appendingPathComponent("cra-server-version-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        func makeBundle(_ name: String, shortVersion: Any?) throws -> Bundle {
+            let app = root.appendingPathComponent("\(name).app")
+            let contents = app.appendingPathComponent("Contents")
+            try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            var info: [String: Any] = [
+                "CFBundleIdentifier": "dk.kildahl.cra.test.\(name)",
+                "CFBundleName": "Cra",
+                "CFBundlePackageType": "APPL",
+                "CFBundleInfoDictionaryVersion": "6.0",
+            ]
+            if let shortVersion {
+                info["CFBundleShortVersionString"] = shortVersion
+            }
+            let data = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            try data.write(to: contents.appendingPathComponent("Info.plist"))
+            guard let bundle = Bundle(url: app) else {
+                fatalError("Could not open fixture bundle \(app.path)")
+            }
+            return bundle
+        }
+
+        let cases: [(String, Any?, String)] = [
+            ("valid", "2.3.4", "2.3.4"),
+            ("trimmed", "  2.3.4 \n", "2.3.4"),
+            ("missing", nil, "unknown"),
+            ("empty", "", "unknown"),
+            ("whitespace", "   \t\n", "unknown"),
+            ("template", "__VERSION__", "unknown"),
+            ("number", 123, "unknown"),
+        ]
+        for (name, raw, expected) in cases {
+            let bundle = try makeBundle(name, shortVersion: raw)
+            let got = MCPConnection.serverVersion(in: bundle)
+            precondition(got == expected, "bundle \(name): expected \(expected), got \(got)")
+        }
+        print("MCP serverVersion: valid, trimmed, missing, empty, whitespace, template and non-string plist checks passed")
     }
 
     // promise: crash-mcp-bridge-closed-stderr
@@ -152,6 +239,28 @@ enum MCPTransportTests {
         let signal = status & 0x7f, code = (status >> 8) & 0xff
         precondition(signal == 0 && code == 1, "a bridge without stderr exits 1, not on signal \(signal) (code \(code))")
         print("MCP bridge without stderr: Cra unavailable exits 1, no crash")
+    }
+
+    /// Cra makes each connection non-blocking before it looks for room (MCPServer.acceptClient). Past the limit it then
+    /// read nothing unless the agent's first message was already there: the error came without the request's id, and the
+    /// bridge answered the request a second time (Tests/mcp_integration.py's 33rd client, 25 Dec 2026).
+    static func fullServerWaitsForTheFirstMessage() throws {
+        var pair: [Int32] = [-1, -1]
+        precondition(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+        let agent = pair[1]
+        defer { close(agent) }
+        var one: Int32 = 1
+        setsockopt(agent, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        var patience = timeval(tv_sec: 10, tv_usec: 0)
+        setsockopt(agent, SOL_SOCKET, SO_RCVTIMEO, &patience, socklen_t(MemoryLayout<timeval>.size))
+        _ = fcntl(pair[0], F_SETFL, fcntl(pair[0], F_GETFL) | O_NONBLOCK)
+        precondition(!MCPConnection.admit(pair[0], open: MCPProtocol.clientLimit))
+        usleep(300_000)
+        _ = MCPConnection.write(Data((#"{"jsonrpc":"2.0","id":7,"method":"initialize","params":{}}"# + "\n").utf8), to: agent)
+        let line = MCPConnection.Reader().next(agent) ?? Data()
+        let reply = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
+        precondition(reply?["id"] as? Int == 7, "a full Cra reads the first message before it answers: \(String(decoding: line, as: UTF8.self))")
+        print("MCP full server: waits for a first message that comes a moment later, and answers it by its id")
     }
 
     // promise: #459
@@ -419,6 +528,48 @@ enum MCPTransportTests {
 
     private static func jsonOK(id: Any, value: Any) -> Data {
         try! JSONSerialization.data(withJSONObject: MCPProtocol.result(id: id, value: value), options: [.sortedKeys])
+    }
+
+    @MainActor
+    static func channelIdleConnectionTests() {
+        let harness = SocketHarness()
+        var now = Date(timeIntervalSince1970: 0)
+        var disconnected = false
+        var finish: ((Data?) -> Void)?
+        let dispatcher = MCPChannelDispatcher(isActive: { true }) { _, parsed, _, done in
+            if (parsed as? [String: Any])?["method"] as? String == "ping" {
+                done(jsonOK(id: 2, value: true))
+            } else {
+                finish = done
+            }
+        }
+        let channel = MCPClientChannel(fd: harness.serverFD, now: { now }) { channel, line, parsed in
+            dispatcher.dispatch(channel: channel, line: line, parsed: parsed)
+        } onDisconnected: { disconnected = true }
+        channel.start()
+        now.addTimeInterval(900)
+        precondition(channel.quietSince == Date(timeIntervalSince1970: 0), "quiet since it connected")
+        channel.askToRelease()
+        harness.pump { harness.received.count == 1 }
+        precondition(harness.takeReceived().first?["method"] as? String == "notifications/cra/idle")
+        precondition(channel.quietSince == now, "one that stays is asked again only after others")
+
+        // A request raced the notice: the agent is busy until its answer, and quiet from there, even if pings keep coming.
+        now.addTimeInterval(10)
+        harness.send(["jsonrpc": "2.0", "id": 1, "method": "tools/call"])
+        harness.pump { finish != nil }
+        precondition(channel.quietSince == nil, "at work")
+        now.addTimeInterval(900)
+        finish?(nil)
+        let answered = now
+        precondition(channel.quietSince == answered)
+        now.addTimeInterval(899)
+        harness.send(["jsonrpc": "2.0", "id": 2, "method": "ping"])
+        harness.pump { harness.received.count == 1 }
+        precondition(harness.takeReceived().first?["id"] as? Int == 2)
+        precondition(channel.quietSince == answered, "a ping is no work")
+        harness.closeWrite()
+        harness.pump { disconnected }
     }
 
     @MainActor
@@ -705,14 +856,16 @@ enum MCPTransportTests {
         return at - offset
     }
 
-    /// Writes `data` and never reads, until Cra has taken all of it or nothing more for 50 turns. Returns the bytes written.
+    /// Writes `data` and never reads, until Cra has taken all of it or nothing more for half a second: a bridge process that
+    /// a busy Mac hasn't run yet takes nothing either, and 50 turns of the run loop could pass before it did. Returns the
+    /// bytes written.
     @MainActor
     private static func flood(_ data: Data, to fd: Int32) -> Int {
-        var written = 0, idle = 0
-        while written < data.count, idle < 50 {
+        var written = 0, lastTaken = ProcessInfo.processInfo.systemUptime
+        while written < data.count, ProcessInfo.processInfo.systemUptime - lastTaken < 0.5 {
             let n = writeSome(data, from: written, to: fd)
             written += n
-            idle = n > 0 ? 0 : idle + 1
+            if n > 0 { lastTaken = ProcessInfo.processInfo.systemUptime }
             CFRunLoopRunInMode(.defaultMode, 0.001, true)
         }
         return written

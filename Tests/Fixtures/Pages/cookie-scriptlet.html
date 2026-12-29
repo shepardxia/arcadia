@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Cookie scriptlet</title>
+<script>
+window.headSeen = {
+  cookie: document.cookie,
+  ls: localStorage.getItem('cra-ls'),
+  ss: sessionStorage.getItem('cra-ss'),
+};
+window.subLoaded = false;
+</script>
+<script src="/cookie-scriptlet-sub.js?n=1"></script>
+</head>
+<body>
+<p>Cookie scriptlet</p>
+</body>
+</html>

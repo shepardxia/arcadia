@@ -1,0 +1,22 @@
+# Settings ▸ Design ▸ Command Bar ▸ "Dialogs in the space’s color" (Discussion #1571, not in Arc): Cra's dialogs take the hue of
+# the space on screen and follow it to the next one. Off, the default, they are Arc's navy sheet. The space's colour is
+# teal, then red; the card keeps its lightness, so the text on it reads as before.
+budget rss=900
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001","A0000000-0000-0000-0000-000000000002"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Teal","emoji":"🌙","theme":{"colors":["#1A9E99"],"intensity":0.8,"noise":0,"appearance":"auto"},"favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-11-06T08:00:00Z"},{"id":"A0000000-0000-0000-0000-000000000002","title":"Red","emoji":"☀️","theme":{"colors":["#C0392B"],"intensity":0.8,"noise":0,"appearance":"auto"},"favoritesContainerID":"C0000000-0000-0000-0000-000000000021","pinnedContainerID":"C0000000-0000-0000-0000-000000000022","todayContainerID":"C0000000-0000-0000-0000-000000000023","createdAt":"2026-11-06T08:00:00Z"}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000021","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000022","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000023","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}}]}
+cra://action/appearanceDark
+wait 1
+cra://debug?dialogLook=off
+expect-log dialog look off: Quit Cra\? card=#161C2F title=#FFFFFF cancel=#302F60 dark=1
+cra://debug?dialogsInSpaceColor=on
+cra://debug?dialogLook=teal
+expect-log dialog look teal: Quit Cra\? card=#0F201F title=#FFFFFF cancel=#1C3938 dark=1
+cra://action/nextSpace
+wait 1
+cra://debug?dialogLook=red
+expect-log dialog look red: Quit Cra\? card=#2C1715 title=#FFFFFF cancel=#4F2B27 dark=1
+cra://debug?dialogsInSpaceColor=off
+cra://debug?dialogLook=again
+expect-log dialog look again: Quit Cra\? card=#161C2F title=#FFFFFF cancel=#302F60 dark=1
+cra://action/appearanceAutomatic
+wait 1
+reject-log fault:

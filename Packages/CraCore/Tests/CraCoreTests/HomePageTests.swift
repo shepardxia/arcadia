@@ -71,6 +71,14 @@ struct HomePageTests {
         #expect(HomePage.newTab(opens: .homePage, homeShown: true, forGroup: false, standalone: true) == .barOnHome)
     }
 
+    /// A New Tab made in a locked space would stay behind the lock: ⌘T opens the bar there, whatever is chosen.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2850"), arguments: NewTabOpens.allCases)
+    func commandTInALockedSpaceOpensTheBar(opens: NewTabOpens) {
+        for homeShown in [false, true] {
+            #expect(HomePage.newTab(opens: opens, homeShown: homeShown, forGroup: false, locked: true) == .bar)
+        }
+    }
+
     @Test func escapeOnAnEmptyNewTabClosesIt() {
         #expect(HomePage.escapeClosesTab(onHomeTab: true, typed: ""))
         #expect(HomePage.escapeClosesTab(onHomeTab: true, typed: "  "))
@@ -403,6 +411,58 @@ struct HomeMarkChoiceTests {
         #expect(!HomePage.adoptsRestoredEmptyTab(opens: .commandBar, inSplit: false, lone: true, emptyTab: true, named: false, customIcon: false))
         #expect(!HomePage.adoptsRestoredEmptyTab(opens: .homePage, inSplit: true, lone: true, emptyTab: true, named: false, customIcon: false))
         #expect(!HomePage.adoptsRestoredEmptyTab(opens: .homePage, inSplit: false, lone: true, emptyTab: false, named: false, customIcon: false))
+    }
+}
+
+/// chrome://newtab typed in a browser window opens Cra's home page (Discussion #1653), whatever "New tab opens" says.
+struct NewTabAddressTests {
+    private func opens(_ url: String, replaced: Bool = false, standalone: Bool = false, fillsPane: Bool = false, locked: Bool = false) -> Bool {
+        NewTabPage.opensHomePage(url, replaced: replaced, standalone: standalone, fillsPane: fillsPane, locked: locked)
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1653"))
+    func theTypedNewTabAddressOpensTheHomePage() {
+        for typed in ["chrome://newtab", "chrome://newtab/", "cra://newtab", "arc://newtab", " Chrome://NewTab "] {
+            #expect(opens(TypedURL.fromInput(typed)), "\(typed)")
+        }
+        // Chrome's own page stays there under the address it has itself, and nothing else is taken for it.
+        for typed in ["chrome://new-tab-page", "chrome://settings", "newtab.com", "https://newtab/", "chrome://newtabs", ""] {
+            #expect(!opens(TypedURL.fromInput(typed)), "\(typed)")
+        }
+    }
+
+    /// An extension's own new tab page keeps showing at chrome://newtab (#2008).
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1653"))
+    func anExtensionsNewTabPageWins() {
+        #expect(!opens("chrome://newtab/", replaced: true))
+        #expect(NewTabPage.isReplaced(manifest: ["chrome_url_overrides": ["newtab": "newtab.html"]]))
+        #expect(!NewTabPage.isReplaced(manifest: ["chrome_url_overrides": ["history": "history.html"]]))
+        #expect(!NewTabPage.isReplaced(manifest: ["chrome_url_overrides": ["newtab": ""]]))
+        #expect(!NewTabPage.isReplaced(manifest: ["name": "None"]))
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1653"))
+    func chromesPageStaysWhereTheHomePageDoesNotGo() {
+        #expect(!opens("chrome://newtab/", standalone: true))
+        #expect(!opens("chrome://newtab/", fillsPane: true))
+        #expect(!opens("chrome://newtab/", locked: true))
+    }
+
+    /// The New Tab it was typed for shows the page with Command Bar and Web Page too; an empty window and any other empty
+    /// tab stay as they were (Victor, 12 Dec 2026).
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1653"))
+    func onlyTheTabAskedForShowsThePage() {
+        for opens in [NewTabOpens.commandBar, .webPage] {
+            #expect(HomePage.shows(opens: opens, panes: 1, noTab: false, emptyTab: true, inSplit: false, asked: true))
+            #expect(!HomePage.shows(opens: opens, panes: 1, noTab: false, emptyTab: false, inSplit: false, asked: true))
+            #expect(!HomePage.shows(opens: opens, panes: 1, noTab: false, emptyTab: true, inSplit: true, asked: true))
+            #expect(!HomePage.shows(opens: opens, panes: 0, noTab: true, emptyTab: false, inSplit: false, asked: true))
+            #expect(!HomePage.shows(opens: opens, panes: 1, noTab: false, emptyTab: true, inSplit: false))
+            #expect(HomePage.rowShowsMark(opens: opens, emptyTab: true, customIcon: false, asked: true))
+            #expect(!HomePage.rowShowsMark(opens: opens, emptyTab: true, customIcon: true, asked: true))
+        }
+        // ⌘T there is still Arc's bar.
+        #expect(HomePage.newTab(opens: .commandBar, homeShown: true, forGroup: false) == .bar)
     }
 }
 

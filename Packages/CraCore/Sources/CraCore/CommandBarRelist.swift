@@ -9,8 +9,9 @@
 /// change on the user") and Firefox's address bar (UrlbarView.selectBy, "Freeze results as the user is interacting
 /// with them") do. Only a row that went away (its tab closed, its page deleted from history) leaves; if it was the
 /// selected one, the row that takes its place is. The next keystroke lists afresh.
-/// Before the arrows move, the new answer is listed as it is, and the selection stays on its row if that is still
-/// there (a row the pointer selected), as before.
+/// Before the arrows move, the new answer is listed as it is. A row the pointer selected keeps the selection if it is
+/// still there; the top row's selection is nobody's choice and stays at the top, whichever row that is now: "demo"
+/// completed to demohost by a history row that came in late, above the search, and Return searched (#2957).
 public enum CommandBarRelist {
     /// The row ids to list and the selected index, given the rows listed now (`shown`, `selected` among them), the
     /// rows the new answer lists (`fresh`), whether the arrows moved the selection since the text last changed
@@ -18,8 +19,8 @@ public enum CommandBarRelist {
     public static func rows(shown: [String], selected: Int, fresh: [String], arrowed: Bool,
                             gone: (String) -> Bool = { _ in false }) -> (ids: [String], selected: Int) {
         guard arrowed else {
-            let id = shown.indices.contains(selected) ? shown[selected] : nil
-            return (fresh, fresh.firstIndex { $0 == id } ?? 0)
+            guard selected > 0, shown.indices.contains(selected) else { return (fresh, 0) }
+            return (fresh, fresh.firstIndex(of: shown[selected]) ?? 0)
         }
         let kept = shown.filter { !gone($0) }
         guard shown.indices.contains(selected) else { return (kept, 0) }

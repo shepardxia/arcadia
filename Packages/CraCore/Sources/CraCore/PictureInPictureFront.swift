@@ -16,13 +16,19 @@ import Foundation
 /// an app that comes forward to the Space of its window, whatever window has the keyboard or main by then (probe, 6 Dec
 /// 2026: the overlay key and main within a turn of the activation, the switch still came 0.3 s later), so the press
 /// took the user back to the video's tab with the video still in Picture in Picture. There the press leaves Cra behind.
+/// So does one with a browser window in Stage Manager's strip: macOS put it on the stage in place of the app in use. The
+/// window takes the keyboard all the same, and a pinch goes through the pinch helper (#2400).
+///
+/// When the window goes with Cra still in front for it (Minimize, Close, the page ending it), the app the user was in
+/// comes back in front (#3031). Left to AppKit, the keyboard went to the browser window, which came up over that app.
 public struct PictureInPictureFront: Equatable, Sendable {
     public enum Step: Equatable, Sendable {
         /// Bring Cra forward now, for the window.
         case comeForward
         /// Cra is in front already: the press only gives the window the keyboard, for the playback keys (#886).
         case none
-        /// Cra stays behind: coming forward would take the user to a browser window's Space (#1275).
+        /// Cra stays behind: coming forward would take the user to a browser window's Space (#1275), or a browser window
+        /// out of Stage Manager's strip onto the stage.
         case stayBehind
     }
 
@@ -32,38 +38,57 @@ public struct PictureInPictureFront: Equatable, Sendable {
     /// Cra is coming forward for the window: from the press until the activation has landed.
     public private(set) var comingForward = false
 
+    /// The app the user was in as Cra came forward for the window (FrontmostApps' id), until it has been given back.
+    public private(set) var cameFrom: Int32?
+
+    /// The window has gone and `cameFrom` still has to come back in front.
+    private var windowHasGone = false
+
     public init() {}
 
-    /// On ordinary desktops, honor the existing Mission Control setting without changing it.
-    /// Full-screen windows retain the stricter protection: they previously pulled Cra back even
-    /// after the PiP was made key. An unset preference means macOS's default (switch spaces).
-    public static func preventsPiPActivation(hasWindowOnAnotherSpace: Bool, hasFullscreenWindowOnAnotherSpace: Bool,
-                                             switchesSpaceOnActivation: Bool?, leftButton: Bool) -> Bool {
-        guard hasWindowOnAnotherSpace else { return false }
-        return !leftButton || hasFullscreenWindowOnAnotherSpace || switchesSpaceOnActivation != false
+    /// Whether a press leaves Cra behind: a browser window is on another Space (#1275), or in Stage Manager's strip
+    /// (LittleWindowRaise.inStageManagersStrip). Whatever "When switching to an application, switch to a Space with open
+    /// windows for the application" says (Desktop & Dock, AppleSpacesSwitchOnActivate): with it off, and another app in full
+    /// screen, macOS took the user to the browser window's desktop all the same (macOS 27.0.1, 27 Dec 2026, #2888).
+    public static func preventsPiPActivation(hasWindowOnAnotherSpace: Bool, hasWindowInStageManagersStrip: Bool = false) -> Bool {
+        hasWindowOnAnotherSpace || hasWindowInStageManagersStrip
     }
 
     /// A press on the window (its video or its controls). `browserWindowElsewhere`: one of Cra's browser windows is open
-    /// on another Space.
-    public mutating func pressed(craActive: Bool, browserWindowElsewhere: Bool = false) -> Step {
+    /// on another Space or waits in Stage Manager's strip (preventsPiPActivation). `from`: the app the user is in.
+    public mutating func pressed(craActive: Bool, browserWindowElsewhere: Bool = false, from app: Int32? = nil) -> Step {
         guard !craActive else { return .none }
         guard !browserWindowElsewhere else { return .stayBehind }
         inFrontForWindow = true
         comingForward = true
+        cameFrom = app
+        windowHasGone = false
         return .comeForward
     }
 
-    /// A click or a key in another of Cra's windows: the user is using Cra.
-    public mutating func craUsed() {
-        inFrontForWindow = false
-        comingForward = false
+    /// The window goes, before it is out of sight: the app to bring back in front now, if any. Nil with Cra in use for
+    /// more than the window, and while Cra still comes forward (a click straight on Minimize or Close): the app is in
+    /// front as far as macOS knows, so asking for it then does nothing and Cra lands over it. `returnsNow` has it after.
+    public mutating func windowGoes() -> Int32? {
+        guard inFrontForWindow else { return nil }
+        windowHasGone = true
+        return returnsNow(craActive: !comingForward)
     }
 
-    /// Cra went behind another app.
-    public mutating func craLeft() {
-        inFrontForWindow = false
-        comingForward = false
+    /// The app to bring back in front once Cra has come forward (`craActive`) for a window that has gone meanwhile.
+    /// One answer only.
+    public mutating func returnsNow(craActive: Bool) -> Int32? {
+        guard windowHasGone, craActive, let app = cameFrom else { return nil }
+        windowHasGone = false
+        cameFrom = nil
+        return app
     }
+
+    /// A click or a key in another of Cra's windows: the user is using Cra.
+    public mutating func craUsed() { self = PictureInPictureFront() }
+
+    /// Cra went behind another app.
+    public mutating func craLeft() { self = PictureInPictureFront() }
 
     /// The activation has landed and the window has the keyboard, so it is the focused window by AppKit's own answer.
     public mutating func landed() {

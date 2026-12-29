@@ -7,6 +7,27 @@ struct TabContainerTests {
     let work = TabContainer(name: "Work", color: .orange)
     let bank = TabContainer(name: "Banking", color: .green)
 
+    @Test func aSplitCopyStartsAtTheCurrentPageInItsOwnContainer() {
+        let split = UUID(), previous = UUID()
+        var pin = TabData(url: "https://example.com/home", title: "Mail")
+        pin.url = "https://example.com/inbox"
+        pin.faviconKey = "inbox"
+        pin.containerID = work.id
+        pin.referrerID = UUID()
+        func copy(_ available: [TabContainer]) -> SidebarItem {
+            .splitPane(copying: pin, parent: split, previous: previous, containers: available)
+        }
+        let pane = copy([bank, work])
+        #expect(pane.parentID == split)
+        #expect(pane.tab?.containerID == work.id)
+        #expect(pane.tab?.url == pin.url && pane.tab?.savedURL == pin.url)
+        #expect(pane.tab?.savedTitle == pin.savedTitle && pane.tab?.faviconKey == pin.faviconKey)
+        #expect(pane.tab?.activeTabBeforeCreationID == previous && pane.tab?.referrerID == nil)
+        #expect(copy([bank]).tab?.containerID == nil)
+        pin.containerID = nil
+        #expect(copy([work, bank]).tab?.containerID == nil)
+    }
+
     @Test(.bug("https://github.com/crabrowser/cra/issues/1535"))
     func eachContainerHasItsOwnFolder() {
         #expect(work.directoryName == "Container \(work.id.uuidString)")

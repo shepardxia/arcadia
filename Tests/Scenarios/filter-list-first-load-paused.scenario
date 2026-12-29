@@ -1,0 +1,18 @@
+# Pausing is a session rule. Restoring the persistent matcher alone would block this site's first fetch.
+budget rss=800 stalls50=30
+pace 0.5
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"adAwayEnabled":false,"anudeepEnabled":false,"pausedFilterHosts":["127.0.0.1"],"personalBlockFilters":"/icon-blue.png?wk=fetch$xhr"}
+expect-log network filter revision active:
+cra://open?url=${ORIGIN}/webkit-first-load.html
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"window.firstLoadResult?.then(v=>'initial:'+v)","awaitPromise":true} Cra cdp Runtime.evaluate .*"value":"initial:first:sent"
+expect-log GET /icon-blue\.png\?wk=fetch-image
+expect-log GET /icon-blue\.png\?wk=fetch[ ]
+
+relaunch
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"window.firstLoadResult?.then(v=>'restored:'+v)","awaitPromise":true} Cra cdp Runtime.evaluate .*"value":"restored:first:sent"
+
+# Compare the first fetch with a fresh request once Chromium has confirmed the same rules.
+expect-log network filter revision active: [0-9A-F-]+ \(dynamic rules reused\)
+cra://debug?cdp=Runtime.evaluate&params={"expression":"fetch('/icon-blue.png?wk=fetch-confirmed').then(()=>'confirmed:sent',e=>'confirmed:'+e.name)","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"confirmed:sent"
+expect-log GET /icon-blue\.png\?wk=fetch-confirmed

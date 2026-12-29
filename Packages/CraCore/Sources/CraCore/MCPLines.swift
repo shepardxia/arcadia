@@ -13,6 +13,7 @@ public struct MCPLines {
 
     /// Bytes kept from each end of a skipped line.
     public static let kept = 256
+    private static let newline = Data([10])
     public let limit: Int
     private var pending = Data()
     private var skipping: (head: Data, tail: Data)?
@@ -23,11 +24,14 @@ public struct MCPLines {
 
     /// The messages `data` completes, in order.
     public mutating func feed(_ data: Data) -> [Piece] {
-        pending.append(data)
         var pieces: [Piece] = []
-        while let end = pending.firstIndex(of: 10) {
-            let chunk = Data(pending[pending.startIndex..<end])
-            pending = Data(pending[pending.index(after: end)...])
+        // pending never contains a newline.
+        var start = data.startIndex
+        while let newline = data.range(of: Self.newline, in: start..<data.endIndex) {
+            pending.append(data[start..<newline.lowerBound])
+            let chunk = pending
+            pending = Data()
+            start = newline.upperBound
             if let skipped = skipping {
                 pieces.append(.oversize(head: skipped.head, tail: Data((skipped.tail + chunk).suffix(Self.kept))))
                 skipping = nil
@@ -37,6 +41,7 @@ public struct MCPLines {
                 pieces.append(.oversize(head: Data(chunk.prefix(Self.kept)), tail: Data(chunk.suffix(Self.kept))))
             }
         }
+        if start != data.endIndex { pending.append(data[start...]) }
         if var skipped = skipping {
             skipped.tail = Data((skipped.tail + pending).suffix(Self.kept))
             skipping = skipped

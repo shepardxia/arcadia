@@ -31,6 +31,9 @@ final class SpacesModel: ObservableObject {
     /// Asks the site for its icon when the phone has none (its home page names it).
     var fetchFavicon: (String) -> Void = { _ in }
     var close: () -> Void = {}
+    /// The spaces that are locked now, and a locked one's Unlock (Discussion #929).
+    var locked: () -> Set<UUID> = { [] }
+    var unlock: (UUID) -> Void = { _ in }
     private var iconObserver: NSObjectProtocol?
 
     init() {
@@ -43,7 +46,8 @@ final class SpacesModel: ObservableObject {
 
     var spaces: [MobileSpaces.SpaceView] {
         guard case .spaces(let document) = state else { return [] }
-        return MobileSpaces.spaces(in: document, openFolders: openFolders, moreFolderIcons: SyncedSidebar.moreFolderIcons, newTab: showsNewTab)
+        return MobileSpaces.spaces(in: document, openFolders: openFolders, moreFolderIcons: SyncedSidebar.moreFolderIcons, newTab: showsNewTab,
+                                   locked: locked())
     }
 
     /// Before the sheet shows: what the last read found, so a reopened sheet has its Spaces at
@@ -64,10 +68,29 @@ final class SpacesModel: ObservableObject {
             asksToShare = MobileSyncIntro.showsSharePrompt(hasSpaces: true, seen: sharePromptSeen())
             state = .spaces(document)
             if selected == nil || !spaces.contains(where: { $0.id == selected }) { selected = spaces.first?.id }
-            fetchIcons(MobileSpaces.spaces(in: document, openFolders: Set(document.items.map(\.id))))
+            fetchIcons(in: document)
         case .nothingSynced: state = .nothingSynced
         case .unavailable: state = .unavailable
         }
+    }
+
+    /// The Mac's sidebar was read again behind the sheet, or a space locked or opened.
+    func refresh() {
+        guard case .spaces = state, let document = SyncedSidebar.mac?.shown else { return }
+        state = .spaces(document)
+        if !spaces.contains(where: { $0.id == selected }) { selected = spaces.first?.id }
+        fetchIcons(in: document)
+    }
+
+    /// A tab's long-press menu (#2866): both go to the Mac, and show here at once.
+    func remove(_ tab: UUID) {
+        guard MobileSpaces.canEdit(tab, in: spaces) else { return }
+        SyncedSidebar.removeTab(tab) { [weak self] document in withAnimation(.easeInOut(duration: 0.25)) { self?.state = .spaces(document) } }
+    }
+
+    func rename(_ tab: UUID, to name: String) {
+        guard MobileSpaces.canEdit(tab, in: spaces) else { return }
+        SyncedSidebar.renameTab(tab, to: name) { [weak self] in self?.state = .spaces($0) }
     }
 
     /// "Set up" keeps the prompt behind the how-to sheet (Arc's pushed-back card shows it) until
@@ -82,8 +105,8 @@ final class SpacesModel: ObservableObject {
     }
 
     /// Every tab's icon, folders' contents included, so opening a folder shows them at once.
-    private func fetchIcons(_ spaces: [MobileSpaces.SpaceView]) {
-        for space in spaces {
+    private func fetchIcons(in document: SidebarDocument) {
+        for space in MobileSpaces.spaces(in: document, openFolders: Set(document.items.map(\.id)), locked: locked()) {
             for row in space.rows {
                 if case .tab(let url) = row.kind, favicon(url) == nil { fetchFavicon(url) }
             }
@@ -99,6 +122,9 @@ final class SpacesModel: ObservableObject {
 struct SpacesView: View {
     @ObservedObject var model: SpacesModel
     @Environment(\.colorScheme) private var scheme
+    /// The tab whose name is being edited, and the name as typed.
+    @State private var renamed: UUID?
+    @State private var name = ""
 
     /// Measured on the 440 pt screen: name and close disc centred 40 pt below the sheet's top,
     /// rows 56 pt apart, 21 pt icons at x 29, text at x 61 (MobileSpaces.RowLook, #1744), a folder's rows 21 pt in.
@@ -157,6 +183,13 @@ struct SpacesView: View {
         .animation(.easeInOut(duration: 0.25), value: model.selected)
         .animation(.easeInOut(duration: 0.3), value: model.asksToShare)
         .onAppear { model.load() }
+        .alert(L10n.tr("Rename"), isPresented: Binding(get: { renamed != nil }, set: { if !$0 { renamed = nil } }), presenting: renamed) { tab in
+            TextField(L10n.tr("Name"), text: $name)
+            Button(L10n.tr("Cancel"), role: .cancel) {}
+            Button(L10n.tr("Save")) { model.rename(tab, to: name) }
+        }
+        // The box has the tab's name in it: it goes as the tab's Space locks.
+        .onChange(of: renamed.map { MobileSpaces.canEdit($0, in: spaces) }) { _, can in if can == false { renamed = nil } }
     }
 
     /// `-CraSyncedRowTypeReadout YES`: a hidden `synced-row-type` element says the rows' type and where their icons and
@@ -194,6 +227,7 @@ struct SpacesView: View {
     private func page(_ space: MobileSpaces.SpaceView, palette: Palette) -> some View {
         SpacePage(header: Metrics.header, rowsTop: Metrics.rowsTop, edge: palette.text.opacity(0.12)) {
             VStack(alignment: .leading, spacing: 0) {
+                if space.isLocked { lockedRows(space, palette: palette) }
                 ForEach(space.rows) { row in
                     rowView(row, in: space.id, palette: palette)
                 }
@@ -212,6 +246,25 @@ struct SpacesView: View {
                 .accessibilityValue(LaunchOptions.value("CraSheetColourReadout") == "YES" ? palette.readout : "")
                 .accessibilityIdentifier("space-title")
         }
+    }
+
+    /// In place of a locked Space's rows: a lock and Unlock, a third of the way down as in the Mac's sidebar.
+    private func lockedRows(_ space: MobileSpaces.SpaceView, palette: Palette) -> some View {
+        VStack(spacing: 18) {
+            Image(systemName: "lock.fill").font(.system(size: 26, weight: .medium)).foregroundStyle(palette.text.opacity(0.6))
+                .accessibilityHidden(true)
+            Button { model.unlock(space.id) } label: {
+                Text(L10n.tr("Unlock")).font(.system(size: 17, weight: .medium)).foregroundStyle(palette.text)
+                    .padding(.horizontal, 28).frame(height: 44)
+                    .background(palette.text.opacity(0.12), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.tr("Unlock “\(space.title)”"))
+            .accessibilityIdentifier("space-unlock-\(space.title)")
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 130)
     }
 
     @ViewBuilder private func rowView(_ row: MobileSpaces.Row, in space: UUID, palette: Palette) -> some View {
@@ -243,6 +296,14 @@ struct SpacesView: View {
                 label(row, palette: palette, icon: icon(for: url, palette: palette))
             }
             .buttonStyle(.plain)
+            .contextMenu {
+                if row.isEditable {
+                    Button { name = row.title; renamed = row.id } label: { Label(L10n.tr("Edit…"), systemImage: "pencil") }
+                        .accessibilityIdentifier("space-tab-edit")
+                    Button(role: .destructive) { model.remove(row.id) } label: { Label(L10n.tr("Remove"), systemImage: "trash") }
+                        .accessibilityIdentifier("space-tab-remove")
+                }
+            }
             .accessibilityIdentifier("space-tab-\(row.title)")
         }
     }

@@ -1,0 +1,30 @@
+# On Open folders on cards the group of an extension stays one group over relaunches. The fixture extension groups Gamma as
+# Agent, orange, each time its page loads. Agent renamed Mine and made red in Cra: after a relaunch the extension groups
+# Gamma again, and its new group takes Mine over, in its place in Today, where it once went inside Mine as a second group.
+# The extension's new name and color win: it is Agent, orange, again, and a rename after that reaches the extension with
+# the orange. After a second relaunch it is still the one group (EngineTabGroup.takeOver). Needs an engine with
+# editTabGroup.
+budget rss=900 stalls50=20
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "autoArchiveEnabled": false, "folderCards": true}
+extension ${FIXTURES}/TabGroupEditsExtension
+wait 3
+cra://debug?windowSize=1280x800
+cra://open?url=${PAGE}?n=gamma
+until-log cra://debug?engineGroups=made engine groups made: handler=yes Agent color=orange in=today\[0\] tabs=Fixture gamma$
+cra://debug?renameGroup=Agent&to=Mine
+expect-log GET /page\.html\?n=heard-Mine-orange
+cra://debug?folderMenu=1&label=red&run=Color red
+expect-log GET /page\.html\?n=heard-Mine-red
+
+relaunch
+cra://debug?windowSize=1280x800
+until-log cra://debug?engineGroups=second engine groups second: handler=yes Agent color=orange in=today\[0\] tabs=Fixture gamma$
+cra://debug?renameGroup=Agent&to=Ours
+expect-log GET /page\.html\?n=heard-Ours-orange
+until-log cra://debug?engineGroups=ours engine groups ours: handler=yes Ours color=orange in=today\[0\] tabs=Fixture gamma$
+
+relaunch
+cra://debug?windowSize=1280x800
+until-log cra://debug?engineGroups=third engine groups third: handler=yes Agent color=orange in=today\[0\] tabs=Fixture gamma$
+cra://debug?checkStore=1
+reject-log fault:

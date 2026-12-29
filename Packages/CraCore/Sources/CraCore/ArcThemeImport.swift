@@ -154,8 +154,9 @@ public enum ArcThemeImport {
         if vibrant && appearance != "dark" {
             // Fitted to Arc over white and black backdrops: the top stop is the
             // first base colour nudged toward the second and 30% toward white;
-            // the bottom stop is the base colour pulled 30% toward the overlay's
-            // end colour (or the second base colour) and 20% toward white.
+            // the bottom stop is the second base colour, 20% toward white (#2944:
+            // Arc's captures show it whole). Until then it was the first pulled 30%
+            // toward the second, or toward the overlay's end colour before #1581.
             // Opacity ramps 0.45 → 0.59 (see SpacePalette).
             func rgb(_ c: [String: Any]) -> (Double, Double, Double) { (comp(c, "red"), comp(c, "green"), comp(c, "blue")) }
             func mix(_ a: (Double, Double, Double), _ b: (Double, Double, Double), _ t: Double) -> (Double, Double, Double) {

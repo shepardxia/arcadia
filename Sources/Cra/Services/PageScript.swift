@@ -290,18 +290,29 @@ enum PageScript {
         scan(root);
       };
       const mutations = new MutationObserver(records => {
-        const added = new Set();
-        let removed = false;
+        let first, added, removed = false;
         for (const record of records) {
           if (record.removedNodes.length) removed = true;
-          for (const node of record.addedNodes) if (node instanceof Element && node.isConnected) added.add(node);
+          for (const node of record.addedNodes) {
+            if (!(node instanceof Element) || !node.isConnected) continue;
+            if (added) added.add(node);
+            else if (!first) first = node;
+            else if (node !== first) added = new Set().add(first).add(node);
+          }
         }
-        // Each inserted branch only needs one walk, even when the page built it in place.
-        for (const node of added) {
-          let ancestor = node.parentNode;
-          while (ancestor && !added.has(ancestor)) ancestor = ancestor.parentNode || ancestor.host;
-          if (!ancestor) scan(node);
-        }
+        // Siblings have the same inserted ancestors, even across mutation records.
+        if (added) {
+          let previous, ancestor;
+          for (const node of added) {
+            const parent = node.parentNode;
+            if (previous !== parent) {
+              previous = parent;
+              ancestor = parent;
+              while (ancestor && !added.has(ancestor)) ancestor = ancestor.parentNode || ancestor.host;
+            }
+            if (!ancestor) scan(node);
+          }
+        } else if (first) scan(first);
         if (removed) for (const player of players) if (!onPage(player)) players.delete(player);
         report();
         if (removed) framesRemoved();
@@ -389,6 +400,7 @@ enum PageScript {
       const onInput = e => {
         const t = e.isTrusted && e.composedPath()[0];
         if (!(t instanceof Element)) return;
+        cra.lastInput = performance.now();
         const existing = typedByEl.get(t);
         if (existing) {
           existing.href = location.href;

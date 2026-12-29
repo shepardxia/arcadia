@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Cra History Fixture",
+  "version": "1.0",
+  "description": "Made up for scripts/scenario.sh: its page has chrome.history, as an extension that cleans the history does (GitHub #2934).",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoP5k0mzEevks9O4q9J3srXd3giGms7rlGwYHcdGe0A1Vp8bB/YYmO2+H9XVIpRhsSYFozyomn2sdvhtAuhTArsZP6mE8/kkWXJFfNhXZBcVqWwTgad+CSH65TJ60t1Zbi+X7Is/HW/5SRqwRjHHV/T3u6XnmgF3CzY22IP1Ghl/VJJDTqR91IWYAnxxW8RHp1kKJikzvQz2wKi0rvyUCATGPWDGyMpwaO43PupHRevL3GMj4VaGWqcBixj49ZQsB+JydEiAxZgTbdd8bt7060ik98193L6KKVez8TWd4TmRMakoWNPVFZG2iA4tWxepRM5RLPSZYltgWQOYZLjmnQwIDAQAB",
+  "permissions": ["history"]
+}

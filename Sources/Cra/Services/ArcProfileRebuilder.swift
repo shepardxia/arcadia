@@ -65,6 +65,9 @@ enum ArcProfileRebuilder {
             let profiles = map.extensionProfiles(sources: ext.sourceProfiles, allFolders: all, keepUnmapped: true)
             if let profiles { CraLog.note("rebuild from Arc: extension \(ext.id) for \(profiles.sorted().joined(separator: ", "))") }
             ExtensionStore.scopeImported(folder: ext.id, profiles: profiles)
+            // Default keeps what the extension has there.
+            let moved = Set(map.folders.values).subtracting(["Default"])
+            _ = ExtensionStore.stageData(of: ext, profiles: profiles?.intersection(moved) ?? moved, from: ArcImporter.userData, map: map)
         }
     }
 

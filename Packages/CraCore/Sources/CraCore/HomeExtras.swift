@@ -242,11 +242,11 @@ public enum HomeWhatsNew {
     /// The link that opens the release notes.
     public static let seeLabel = L10n.tr("See What's New")
 
-    /// The version whose line shows: the one Cra just updated to, else the last one noted (HomePageChoices.noteUpdate),
-    /// until it's dismissed; nil for none.
-    public static func version(updatedTo: String?, choices: HomePageChoices) -> String? {
-        guard let v = [updatedTo, choices.whatsNewVersion].compactMap({ $0 }).first(where: { !$0.isEmpty }),
-              v != choices.whatsNewDismissed else { return nil }
+    /// The version whose line shows: the one Cra just updated to, else the last one noted (HomePageChoices.noteUpdate) while
+    /// it is the one `running`, until it's dismissed; nil for none. One noted at an earlier update isn't here any more (#2943).
+    public static func version(running: String, updatedTo: String?, choices: HomePageChoices) -> String? {
+        let noted = choices.whatsNewVersion.flatMap { $0 == running ? $0 : nil }
+        guard let v = [updatedTo, noted].compactMap({ $0 }).first(where: { !$0.isEmpty }), v != choices.whatsNewDismissed else { return nil }
         return v
     }
 }

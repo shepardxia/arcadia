@@ -241,10 +241,14 @@ final class DownloadsTrayView: NSView {
     }
 
     /// For `cra://debug?downloadsTray=…&running=1|cancel` (#1747): the first running, cancelled or failed row's picture
-    /// and ✕; `cancel` first clicks its ✕.
+    /// and ✕; `cancel` first clicks its ✕, `keep` and `discard` a held one's button (#3051).
     func debugLiveRow(_ action: String) -> String {
         guard let r = rows.first(where: \.isLive) else { return "live row=none" }
-        let pressed = action == "cancel" ? (r.debugPressCancel() ? " pressed" : " no cancel") : ""
+        let pressed = switch action {
+        case "cancel": r.debugPressCancel() ? " pressed" : " no cancel"
+        case "keep", "discard": r.debugAnswer(action) ? " pressed" : " no \(action)"
+        default: ""
+        }
         return "live row:\(pressed) \(r.pictureReadout)"
     }
 
@@ -303,6 +307,8 @@ final class DownloadsTrayRowView: NSView, NSDraggingSource {
     /// The Little Window's card (#1928): its ✕ shows only while the pointer is over the row.
     private let cancelOnHover: Bool
     private let cancel = DownloadsTrayCancelButton()
+    /// A held download's Keep and Discard, in the ✕'s place (#3051).
+    private let answers = DownloadHoldAnswersView()
     private let name = NSTextField.sidebarLabel(size: 14)
     private let age = NSTextField.sidebarLabel(size: 12)
     private var downAt: NSPoint?
@@ -352,6 +358,7 @@ final class DownloadsTrayRowView: NSView, NSDraggingSource {
             DownloadHistory.shared.control(l.id, .cancel)
         }
         addSubview(cancel)
+        addSubview(answers)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -382,7 +389,10 @@ final class DownloadsTrayRowView: NSView, NSDraggingSource {
         case .live(let l):
             // Arc's (#1747): running, the Library button's badge; cancelled or failed, nothing.
             name.stringValue = l.name
-            picture = DownloadsTrayRow.picture(finished: false, running: l.running)
+            picture = DownloadsTrayRow.picture(finished: false, running: l.running, held: l.hold != nil)
+            if picture == .typeIcon {
+                image = NSWorkspace.shared.icon(for: UTType(filenameExtension: (l.name as NSString).pathExtension) ?? .data)
+            }
             if picture == .badge { badge.set(progress: DownloadList.progress([l]) ?? 0) }
         }
         badge.isHidden = picture != .badge
@@ -393,7 +403,8 @@ final class DownloadsTrayRowView: NSView, NSDraggingSource {
             cancel.isHidden = !showsCancel
             needsLayout = true
         }
-        if picture != .file {
+        if answers.show(listed.live, dark: colors.isDark) { needsLayout = true }
+        if picture == .badge || picture == .none {
             thumb.layer?.contents = nil
             thumb.layer?.backgroundColor = nil
         } else if let image {
@@ -442,7 +453,7 @@ final class DownloadsTrayRowView: NSView, NSDraggingSource {
     /// has the ✕.
     var pictureReadout: String {
         let picture = !badge.isHidden ? "badge \(Int(badge.side))pt" : thumb.layer?.contents != nil ? "file" : "none"
-        return "picture=\(picture) cancel=\(cancel.isHidden ? "none" : "shown")"
+        return "picture=\(picture) cancel=\(cancel.isHidden ? "none" : "shown")\(answers.debugReadout)"
     }
 
     var isLive: Bool { if case .live? = listed { true } else { false } }
@@ -470,7 +481,7 @@ final class DownloadsTrayRowView: NSView, NSDraggingSource {
 
     /// Everything but its picture, for a row that comes from the Library button.
     func wordsFade(_ animation: CAAnimation?) {
-        for v in [name, age, cancel] as [NSView] {
+        for v in [name, age, cancel, answers] as [NSView] {
             v.layer?.removeAnimation(forKey: "openClose")
             if let animation { v.layer?.add(animation, forKey: "openClose") }
         }
@@ -482,6 +493,9 @@ final class DownloadsTrayRowView: NSView, NSDraggingSource {
         cancel.onPress()
         return true
     }
+
+    /// Scenarios (#3051): Keep or Discard, as a click sends it.
+    func debugAnswer(_ name: String) -> Bool { answers.debugPress(name) }
 
     var fillReadout: String { "\(fill)" }
 
@@ -510,7 +524,10 @@ final class DownloadsTrayRowView: NSView, NSDraggingSource {
         cancel.frame = NSRect(x: card.frame.maxX - DownloadsTrayRow.cancelInset - box, y: (bounds.height - box) / 2, width: box, height: box)
         // HStack(spacing: 13); VStack(spacing: -1) of 17 + 15 with 1 pt on top, centred. The name ends
         // 8 pt inside the hover card, as it starts 8 pt in from the card's thumbnail, or before the ✕.
-        let end = cancel.isHidden ? card.frame.maxX : cancel.frame.minX
+        let answersWidth = answers.width
+        answers.frame = NSRect(x: card.frame.maxX - DownloadsTrayRow.cancelInset - answersWidth, y: (bounds.height - DownloadHoldButtons.height) / 2,
+                               width: answersWidth, height: DownloadHoldButtons.height)
+        let end = !answers.isHidden ? answers.frame.minX : cancel.isHidden ? card.frame.maxX : cancel.frame.minX
         let x = 8 + t + 13, w = max(0, end - 8 - x)
         let top = pad + (t - 32) / 2 + 1
         name.frame = NSRect(x: x - SidebarText.inset, y: top, width: w + 2 * SidebarText.inset, height: 17)

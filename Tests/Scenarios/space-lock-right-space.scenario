@@ -1,0 +1,46 @@
+# promise: #2850
+# A page Cra opens itself unlocks the space it opens in, not the one in front, and a no leaves the window in use as it was.
+# "Personal" is locked; Open Passwords' page is already open in "Studio", which has no lock.
+budget rss=1200 stalls50=60
+arg --host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
+cra://open?url=${PAGE}?n=start
+expect-log GET /page\.html\?n=start
+until-log cra://debug?spaceLock=start space lock start: .* pages 1
+cra://debug?addContainer=Vault&profile=Default
+expect-log add container: Vault
+cra://action/newSpace
+wait 1
+cra://debug?spaceCreation=type:Studio
+cra://debug?spaceCreation=create
+until-log cra://debug?spaceLock=studio space lock studio: Studio without a lock in front
+cra://action/openPasswords
+until-log cra://debug?selectedTab=there selected tab there: chrome://password-manager/passwords$
+cra://action/space1
+until-log cra://debug?spaceLock=personal space lock personal: Personal without a lock in front
+cra://debug?spaceLockDo=lock
+expect-log space lock: asks before it locks
+wait 1
+cra://debug?answerDialog=Lock%20Space
+until-log cra://debug?spaceLock=locked space lock locked: Personal locked in front, sidebar lock, page lock, pages 0
+# Its tab is in Studio, so nothing asks to unlock Personal, and it stays locked.
+cra://debug?spaceLockAnswer=no
+cra://action/openPasswords
+until-log cra://debug?spaceLock=passwords space lock passwords: Studio without a lock in front
+until-log cra://debug?selectedTab=passwords selected tab passwords: chrome://password-manager/passwords$
+cra://action/space1
+until-log cra://debug?spaceLock=still space lock still: Personal locked in front, sidebar lock, page lock
+# Clear Data… on a container asks for Personal from an incognito window. Refused, that window stays the one in use.
+cra://action/newIncognitoWindow
+until-log cra://debug?browserWindows=incognito Cra browser windows incognito: kind=incognito .* active=1
+cra://debug?clearContainerData=Vault
+expect-log clear container data: Vault
+wait 1
+until-log cra://debug?browserWindows=refused Cra browser windows refused: kind=incognito .* active=1
+until-log cra://debug?browserWindows=refused2 Cra browser windows refused2: kind=normal .* active=0
+# Unlocked, the page opens in the normal window.
+cra://debug?spaceLockAnswer=yes
+cra://debug?clearContainerData=Vault
+until-log cra://debug?selectedTab=cleared selected tab cleared: chrome://settings/clearBrowserData
+until-log cra://debug?spaceLock=cleared space lock cleared: Personal open in front, sidebar list, page page
+cra://debug?checkStore=1

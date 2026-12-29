@@ -1,0 +1,7 @@
+#2944  Packages/CraCore/Tests/CraCoreTests/ArcVibrantLightThemeTests.swift::aSavedImportGetsItsSecondColourBack  8f2bfdd2184d
+#2944  Packages/CraCore/Tests/CraCoreTests/ArcVibrantLightThemeTests.swift::otherThemesLoadAsSaved  8635e4cb2a90
+#2944  Packages/CraCore/Tests/CraCoreTests/ArcVibrantLightThemeTests.swift::theColoursFitArcsPixels  d6d7efa2861b
+#2944  Packages/CraCore/Tests/CraCoreTests/ArcVibrantLightThemeTests.swift::theEditorStillFindsArcsDots  13c6e3631175
+#2944  Packages/CraCore/Tests/CraCoreTests/ArcVibrantLightThemeTests.swift::theRepairLandsOnTheFreshImportForEveryPair  3422851b4ef8
+#2944  Packages/CraCore/Tests/CraCoreTests/ArcVibrantLightThemeTests.swift::theSecondColourComesOverWhole  947b00a46a66
+#2944  Tests/Scenarios/space-arc-second-colour.scenario  c52f55f83915

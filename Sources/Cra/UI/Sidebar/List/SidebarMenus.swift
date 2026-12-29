@@ -42,8 +42,7 @@ enum SidebarMenus {
 
     /// The Mac's clipboard, or with CRA_TEST_PASTEBOARD the test copy's own (AppDelegate.pasteboard).
     private static func copy(_ string: String) {
-        AppDelegate.pasteboard.clearContents()
-        AppDelegate.pasteboard.setString(string, forType: .string)
+        CopyURL.put(string, on: AppDelegate.pasteboard)
     }
 
     /// UserDefaults key: "Never show me this again." was ticked on the share warning.
@@ -864,15 +863,16 @@ enum SidebarMenus {
     }
 
     /// A split's menu, from its sidebar row or its favorite tile. `changeIcon` shows the icon picker
-    /// where the split is drawn; a favorite tile has no such row.
+    /// where the split is drawn. A favorite tile gives its own last rows (`favoriteRows`), and its icon and name rows come
+    /// right after Share, both where a page's favorite has them.
     static func split(_ id: UUID, panes: [(id: UUID, title: String)], open: Bool, store: SidebarStore, ui: SidebarUIState,
-                      actions: SidebarActions, window: NSWindow? = nil, changeIcon: (() -> Void)? = nil,
-                      leading: (NSMenu) -> Void = { _ in }) -> NSMenu {
+                      actions: SidebarActions, window: NSWindow? = nil, changeIcon: @escaping () -> Void,
+                      favoriteRows: ((NSMenu) -> Void)? = nil) -> NSMenu {
         let menu = menu()
-        leading(menu)
         let children = panes.map(\.id)
         addShareSplit(to: menu, children: children, store: store, actions: actions, window: window)
         menu.addItem(.separator())
+        if favoriteRows != nil { splitIconAndName(menu, id, store: store, ui: ui, actions: actions, changeIcon: changeIcon) }
         add(menu, L10n.tr("Separate All Tabs")) { store.separateAll(id) }
         // Arc greys it out while the split is closed (no pane to add next to).
         add(menu, action: "addSplitView", L10n.tr("Add Tab…"), enabled: open && children.count < store.splitPaneLimit) {
@@ -891,18 +891,7 @@ enum SidebarMenus {
             paneItems(submenu(menu, c.title), c.id, store: store, ui: ui, actions: actions)
         }
         menu.addItem(.separator())
-        // Arc's way back to the panes from a renamed split or one with an icon.
-        if store.item(id)?.title != nil || store.item(id)?.split?.icon != SpaceIcon.none {
-            add(menu, L10n.tr("Reset Name and Icon")) { store.resetSplitNameAndIcon(id) }
-        }
-        if let changeIcon { add(menu, L10n.tr("Change Icon…")) { changeIcon() } }
-        // A favorite split's tile has no name to edit in place: Arc's Rename Tab… dialog (#1372).
-        if TabRenameDialog.asks(isFavorite: store.isFavorite(id)) {
-            add(menu, L10n.tr("Rename…")) { actions.performAction("renameFavorite:\(id.uuidString)") }
-        } else {
-            add(menu, L10n.tr("Rename…")) { ui.renamingID = id }
-        }
-        menu.addItem(.separator())
+        if favoriteRows == nil { splitIconAndName(menu, id, store: store, ui: ui, actions: actions, changeIcon: changeIcon) }
         add(menu, L10n.tr("Duplicate")) { store.duplicateSplit(id, window: ui.windowID) }
         let spaces = submenu(menu, L10n.tr("Move to"))
         for s in store.orderedSpaces {
@@ -927,7 +916,28 @@ enum SidebarMenus {
             let below = add(menu, L10n.tr("Archive Tabs Below"), enabled: store.hasTodayTabs(below: pane)) { store.archiveTabsBelow(pane, window: ui.windowID) }
             alternate(add(menu, L10n.tr("Archive Tabs Above"), enabled: store.hasTodayTabs(above: pane)) { store.archiveTabsAbove(pane, window: ui.windowID) }, of: below)
         }
+        favoriteRows?(menu)
         return menu
+    }
+
+    /// A split's Reset Name and Icon (named or with an icon), Change Icon… and Rename…, and the line under them. A favorite
+    /// tile has Reset after Change Icon…, where a page's favorite has Use Site Icon.
+    private static func splitIconAndName(_ menu: NSMenu, _ id: UUID, store: SidebarStore, ui: SidebarUIState, actions: SidebarActions,
+                                         changeIcon: @escaping () -> Void) {
+        let favorite = store.isFavorite(id)
+        if favorite { add(menu, L10n.tr("Change Icon…")) { changeIcon() } }
+        // Arc's way back to the panes from a renamed split or one with an icon.
+        if store.item(id)?.title != nil || store.item(id)?.split?.icon != SpaceIcon.none {
+            add(menu, L10n.tr("Reset Name and Icon")) { store.resetSplitNameAndIcon(id) }
+        }
+        if !favorite { add(menu, L10n.tr("Change Icon…")) { changeIcon() } }
+        // A favorite split's tile has no name to edit in place: Arc's Rename Tab… dialog (#1372).
+        if TabRenameDialog.asks(isFavorite: favorite) {
+            add(menu, L10n.tr("Rename…")) { actions.performAction("renameFavorite:\(id.uuidString)") }
+        } else {
+            add(menu, L10n.tr("Rename…")) { ui.renamingID = id }
+        }
+        menu.addItem(.separator())
     }
 
     /// One pane's submenu under "Tab Options" (Arc: childItem(id, …)): Separate from Split View |

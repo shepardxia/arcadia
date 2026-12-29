@@ -45,14 +45,11 @@ extension Space {
         set {
             emoji = newValue.emoji
             symbol = newValue.symbol
-            // Another picture (or none) starts in its own colours; the caller tints it after (SpaceIconTint).
+            // It described the picture that goes; the caller says it again for the new one (SpaceIconImage.setPicture).
             if iconImage != newValue.image { iconImageTinted = nil }
             iconImage = newValue.image
         }
     }
-
-    /// The picture is drawn in the theme's ink, as a symbol is.
-    public var tintsIconImage: Bool { iconImage?.isEmpty == false && iconImageTinted == true }
 
     /// The name as a menu lists it: the emoji first when there is one, so a space with a symbol,
     /// a picture or no icon (a dot in the dock) has no gap in front of its name.
@@ -69,6 +66,32 @@ extension TabCustomIcon {
         case .image: imagePrefix
         case .none: nil
         }
+    }
+
+    /// What a new key for `icon` starts with, a fresh UUID after it: its kind, then the emoji or the symbol's name, so
+    /// Change Icon… can open on what was picked ("custom-symbol-star.fill-<uuid>"). nil for Remove.
+    public static func keyStart(for icon: SpaceIcon) -> String? {
+        switch icon {
+        case .emoji(let emoji): "\(emojiPrefix)\(emoji)-"
+        case .symbol(let name): "\(symbolPrefix)\(name)-"
+        case .image, .none: keyPrefix(for: icon)
+        }
+    }
+
+    /// The emoji or symbol a key was made for (`keyStart`). `.none` for a picture, and for a key from before keys said it.
+    public static func pick(of key: String) -> SpaceIcon {
+        guard let prefix = [emojiPrefix, symbolPrefix].first(where: { key.hasPrefix($0) }),
+              UUID(uuidString: String(key.suffix(36))) != nil else { return .none }
+        let name = key.dropFirst(prefix.count).dropLast(36)
+        guard name.count > 1, name.hasSuffix("-") else { return .none }
+        return prefix == emojiPrefix ? .emoji(String(name.dropLast())) : .symbol(String(name.dropLast()))
+    }
+
+    /// A new key of the same kind and pick as `key`, for a copy of its picture: a group's Duplicate gives its copy a
+    /// picture of its own (TabGroupEdits.Duplicate.icons), so a later pick on either one throws away only its own.
+    public static func copyKey(of key: String) -> String {
+        let start = keyStart(for: pick(of: key)) ?? [emojiPrefix, symbolPrefix].first { key.hasPrefix($0) } ?? imagePrefix
+        return start + UUID().uuidString.lowercased()
     }
 }
 

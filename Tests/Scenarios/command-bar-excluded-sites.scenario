@@ -1,0 +1,47 @@
+# Discussion #1550: hiding a site is not deleting history: the current page can be opened,
+# visited again and still stays out of Cra's suggestions after a restart.
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"searchSuggestions":false}
+seed history.json [{"url":"https://sub.127.0.0.1.example/","title":"Control","lastVisit":"2026-01-01T00:00:00Z","visitCount":10},{"url":"https://127.0.0.1/old","title":"Old excluded visit","lastVisit":"2026-01-01T00:00:00Z","visitCount":10}]
+cra://open?url=${PAGE}?n=excluded-before
+expect-log loaded 127\.0\.0\.1
+cra://commandbar?query=127.0.0.1
+cra://debug?commandBarRows=before-exclusion
+expect-log Cra command bar rows before-exclusion: .*history:https://127\.0\.0\.1/old
+cra://dismiss
+# Never Suggest is in Site Controls ▸ More, before All Site Settings. Once the site is hidden it's ticked, and off.
+cra://debug?urlFieldHover=1
+cra://debug?urlFieldPress=siteControls
+expect-log url field press siteControls: pressed true, site control center shown
+cra://debug?siteControlsPress=More:Never Suggest
+expect-log site controls more menu picked Never Suggest: .*\|-\|Never Suggest\|All Site Settings$
+wait 1
+cra://debug?urlFieldPress=siteControls
+until-log cra://debug?siteControlsPress=More:none site controls more menu: .*\|-\|Never Suggest \(on\)\|All Site Settings$
+cra://dismiss
+cra://commandbar?query=${PAGE}?n=excluded-new-visit
+until-log cra://debug?commandBarRows=direct-address Cra command bar rows direct-address: open=1 .*other:http://127\.0\.0\.1:.*n=excluded-new-visit
+cra://debug?commandBarReturn=direct-address
+until-log cra://debug?selectedTab=direct-address selected tab direct-address: \S+n=excluded-new-visit$
+cra://commandbar?query=127.0.0.1
+cra://debug?commandBarRows=after-visit
+expect-log Cra command bar rows after-visit: open=1 .*other:https?://127\.0\.0\.1.*history:https://sub\.127\.0\.0\.1\.example/
+reject-log Cra command bar rows after-visit: .*(history|tab|archived|topDomain):https?://127\.0\.0\.1
+cra://dismiss
+cra://commandbar
+cra://debug?commandBarRows=recent-after-visit
+expect-log Cra command bar rows recent-after-visit: open=1
+reject-log Cra command bar rows recent-after-visit: .*(history|tab|archived):https?://127\.0\.0\.1
+cra://dismiss
+expect-file history.json 127\.0\.0\.1[^"]*old"
+expect-file settings.json commandBarExcludedSites
+relaunch
+expect-file history.json excluded-new-visit
+cra://commandbar?query=127.0.0.1
+# Use the persistent CraLog readouts after relaunch (NSLog belongs to the first process).
+until-log cra://debug?commandBarTarget=after-restart command bar target after-restart: typed 127\.0\.0\.1
+until-log cra://debug?commandBarIcon=127.0.0.1/old command bar icon 127\.0\.0\.1/old: none in [1-9]
+until-log cra://debug?commandBarIcon=n=excluded-before command bar icon n=excluded-before: none in [1-9]
+until-log cra://debug?commandBarIcon=n=excluded-new-visit command bar icon n=excluded-new-visit: none in [1-9]
+until-log cra://debug?commandBarIcon=sub.127.0.0.1.example command bar icon sub\.127\.0\.0\.1\.example: row=
+expect-file history.json 127\.0\.0\.1[^"]*old"
+cra://dismiss

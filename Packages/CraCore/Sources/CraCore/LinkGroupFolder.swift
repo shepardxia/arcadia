@@ -114,4 +114,19 @@ public enum LinkGroupFolder {
         kept.linkGroupSource = nil
         return kept
     }
+
+    /// `group` as a link group again, once the extension took its group `ended` in it (`EngineTabGroup`) apart: no person
+    /// put that one there. `before` is the group as it was when that one came. Nil when it was no link group, when `ended`
+    /// held nothing any more (its last tab closed), and when it is the person's by now: renamed, out of Today, or with a
+    /// folder in it.
+    public static func released(_ group: SidebarItem, before: SidebarItem, ended: SidebarItem,
+                                item: (UUID) -> SidebarItem?) -> SidebarItem? {
+        guard before.isLinkGroup, !ended.children.isEmpty, group.title == before.title,
+              case .today? = EngineTabGroup.section(of: group, item: item),
+              !group.children.contains(where: { item($0)?.isFolder == true }) else { return nil }
+        var again = group
+        again.linkGroup = true
+        again.linkGroupSource = before.linkGroupSource
+        return again
+    }
 }

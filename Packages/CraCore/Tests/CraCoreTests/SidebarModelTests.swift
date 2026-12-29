@@ -75,6 +75,25 @@ struct SidebarModelTests {
         #expect(try JSONDecoder().decode(SplitData.self, from: old).icon == .none)
     }
 
+    /// A split takes a picture as its icon, as a space does: saved under a key of its own only when set, never beside an
+    /// emoji or a symbol, and dropped alone when it is far past what the app stores or isn't bytes.
+    @Test func aSplitsIconCanBeAPicture() throws {
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 1, 2, 3])
+        var split = SplitData()
+        split.icon = .symbol("star.fill")
+        #expect(try !String(decoding: JSONEncoder().encode(split), as: UTF8.self).contains("iconImage"))
+        split.icon = .image(png)
+        #expect(split.iconImage == png && split.symbol == nil && split.emoji == nil && split.icon == .image(png))
+        #expect(try JSONDecoder().decode(SplitData.self, from: JSONEncoder().encode(split)) == split)
+        split.icon = .emoji("😀")
+        #expect(split.iconImage == nil && split.icon == .emoji("😀"))
+        split.iconImage = Data(count: Space.maxIconImageBytes + 1)
+        #expect(try JSONDecoder().decode(SplitData.self, from: JSONEncoder().encode(split)).icon == .emoji("😀"))
+        let damaged = Data(#"{"orientation":"vertical","widthFactors":[],"iconImage":7}"#.utf8)
+        let read = try JSONDecoder().decode(SplitData.self, from: damaged)
+        #expect(read.icon == .none && read.orientation == .vertical)
+    }
+
     @Test func iconKeyPrefersTheUsersPick() {
         var tab = TabData(url: "https://example.com", title: "E")
         #expect(tab.iconKey == "example.com")

@@ -95,6 +95,7 @@ enum ExtensionPopupWindowTests {
         popoverPageLiesBesideItsMaterial()
         escClosesItsPageWindowWhenThePageLeavesIt()
         hangsUnderItsButtonUntilDragged()
+        keepsAPlaceForTheCornerAndOneForTheButton()
         hangsFromTheWindowCornerWithoutAButton()
         keepsItsPageInTheFrameWhenChromeMovesItMidDrag()
         dragsItsTitleBarWithThePageItself()
@@ -298,12 +299,61 @@ enum ExtensionPopupWindowTests {
         buttonFrame.performClose(nil)
         _ = button
 
-        defaults.set("{107, -14}", forKey: "extensionPopupWindowOffset")
+        defaults.set("{107, -14}", forKey: "extensionPopupWindowCornerOffset")
+        defer { defaults.removeObject(forKey: "extensionPopupWindowCornerOffset") }
         let (moved, movedFrame) = atCorner()
         expect(movedFrame.frame.minX == corner.x + 107 && movedFrame.frame.maxY == corner.y - 14,
-               "a popup at the corner opens as far from it as the user last dragged one")
+               "a popup at the corner opens as far from it as the user last dragged one there")
         movedFrame.performClose(nil)
         _ = moved
+    }
+
+    // promise: #2434
+    /// A popup under a button and one at the window's corner (the Extensions menu, a shortcut, the command bar) each keep the
+    /// place they were dragged to. They shared one, so a popup dragged from its button moved the menu's out over the page
+    /// (baptistechretien, 1.0.6; Victor, 28 Dec: their own place). A place saved before this stays with the button's.
+    @MainActor
+    private static func keepsAPlaceForTheCornerAndOneForTheButton() {
+        let defaults = UserDefaults.standard
+        let keys = ["extensionPopupWindowOffset", "extensionPopupWindowCornerOffset"]
+        for key in keys { defaults.removeObject(forKey: key) }
+        defer { for key in keys { defaults.removeObject(forKey: key) } }
+        guard let screen = NSScreen.main?.visibleFrame else { fatalError("No screen") }
+        let corner = NSPoint(x: screen.minX + 100, y: screen.maxY - 50)
+        let button = NSPoint(x: screen.minX + 700, y: screen.maxY - 50)
+        func cornerPlace() -> NSPoint { ExtensionPopupWindow.placement(anchor: corner, edge: .topLeft, width: 300) }
+        func buttonPlace() -> NSPoint { ExtensionPopupWindow.placement(anchor: button, edge: .topRight, width: 300) }
+
+        defaults.set("{-240, -260}", forKey: "extensionPopupWindowOffset")
+        expect(cornerPlace() == corner, "a popup dragged away from its button leaves the menu's at the window's corner")
+        expect(buttonPlace() == NSPoint(x: button.x - 300 - 240, y: button.y - 260), "the button's popups stay where they were dragged")
+
+        // The user drags the menu's popup by its title bar.
+        var pointer = NSPoint(x: corner.x + 150, y: corner.y - 6), held = true
+        ExtensionPopupWindow.pointer = { pointer }
+        ExtensionPopupWindow.leftButtonDown = { held }
+        defer {
+            ExtensionPopupWindow.pointer = { NSEvent.mouseLocation }
+            ExtensionPopupWindow.leftButtonDown = { NSEvent.pressedMouseButtons & 1 != 0 }
+        }
+        let page = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 314, height: 214),
+                            styleMask: [.borderless], backing: .buffered, defer: false)
+        page.isReleasedWhenClosed = false
+        ExtensionPopupWindow.present(page, anchor: corner, edge: .topLeft)
+        guard let frame = page.parent as? ExtensionPopupWindow else { fatalError("Popup frame missing") }
+        page.orderFront(nil)
+        expect(frame.frame.minX == corner.x && frame.frame.maxY == corner.y, "the menu's popup opens at the window's corner")
+        let start = frame.frame.origin
+        makeCurrent(.leftMouseDragged, at: NSPoint(x: frame.frame.width / 2, y: frame.frame.height - 6), in: frame)
+        NotificationCenter.default.post(name: NSWindow.willMoveNotification, object: frame)
+        makeCurrentAppKitDefined(in: frame)
+        pointer = NSPoint(x: pointer.x + 60, y: pointer.y - 40)
+        frame.setFrameOrigin(NSPoint(x: start.x + 60, y: start.y - 40))
+        held = false
+        NotificationCenter.default.post(name: NSWindow.didMoveNotification, object: page)
+        frame.performClose(nil)
+        expect(cornerPlace() == NSPoint(x: corner.x + 60, y: corner.y - 40), "the next popup from the menu opens where this one was dropped")
+        expect(buttonPlace() == NSPoint(x: button.x - 300 - 240, y: button.y - 260), "and the button's popups don't move with it")
     }
 
     // promise: #634
@@ -1054,7 +1104,8 @@ enum ExtensionPopupWindowTests {
         Thread.sleep(forTimeInterval: 0.06)
         try sample(cold, coldBrowser, height: 258, signature: "stable", startup: "full")
         let resizeDeadline = Date(timeIntervalSinceNow: 1)
-        while cold.frame.height != contentSize && Date() < resizeDeadline {
+        // The window has its full height some ms before the animation ends, and the popup asks for no layout until then.
+        while (cold.frame.height != contentSize || !coldBrowser.hasPending(method)) && Date() < resizeDeadline {
             RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02))
         }
         expect(cold.frame.height == contentSize, "the late controls reach their full size")

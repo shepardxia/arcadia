@@ -5,6 +5,11 @@
 # on by default), where no hook of the window took it; ⇧ opens a new browser window, where it loaded in the window. The
 # decisions are CraCore's (WindowLinkClickTests.aLittleWindowsKeysDoWhatArcsDo); the clicks go through the app's event
 # queue into the newest Little Window, over a link that fills its page.
+# Alone: a test copy is never the active app, so macOS puts a window it raises right behind the active app's front ones.
+# When another copy becomes active between the two Little Windows, the first stays over that copy's windows and the second
+# comes up under them, so the order below never holds (read from the window server's list, 28 Dec 2026). In use the
+# click has already made Cra the active app.
+requires alone the order of its two Little Windows is wrong when another copy becomes the active app between them: failed 3 of 3 beside two other Cras on 28 Dec 2026, passed by itself
 budget rss=1200 stalls50=40
 pace 0.5
 seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": true, "defaultLinkDestination": {"littleWindow": {}}}

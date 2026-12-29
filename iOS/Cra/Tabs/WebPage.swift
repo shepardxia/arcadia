@@ -44,6 +44,8 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
     /// must not keep running off screen. WebKit then gives the popup a null `window.opener`.
     weak var opener: WebPage?
     let webKitOwnsInitialNavigation: Bool
+    /// The page that opened this tab, for as long as the tab hasn't shown one of its own (#2989).
+    private var popupOrigin: MobilePopupOrigin?
     weak var delegate: WebPageDelegate?
     private var observations: [NSKeyValueObservation] = []
     /// Where the finger was on the last drag event, to read how far it has moved since: the bar's
@@ -79,6 +81,8 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
     /// Called when the main frame's document has drawn (`drawnScript`): what a new tab from the search sheet waits
     /// for under its cover (`MobileSheetLeave`).
     var onDrawn: (() -> Void)?
+    /// What the page does itself with the touch now on it (`MobilePageTouch`, #3013); cleared as the next one comes down.
+    var touchClaim: MobilePageTouch.Claim = []
     /// Whether the page has drawn once (`drawnScript`, or loaded, for a document no script runs in, such as a PDF).
     /// From then on the view is opaque, so WebKit paints the page's canvas as Safari does: white for a page that sets
     /// no colours and doesn't opt into dark, dark for one that does. See-through, a plain page's black text sat on the
@@ -107,6 +111,39 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
             webView.evaluateJavaScript(darkWebsites ? MobileDarkWebsites.script : MobileDarkWebsites.offScript)
         }
     }
+    /// Its space is locked (Discussion #929): video and sound pause and stay so until it opens, where what was paused stays
+    /// paused. A page in a call goes on until the call ends.
+    var isLocked = false {
+        didSet {
+            guard isLocked != oldValue else { return }
+            if isLocked {
+                quietUnlessInCall()
+            } else {
+                callWatch = []
+                webView.setAllMediaPlaybackSuspended(false)
+            }
+        }
+    }
+    private var callWatch: [NSKeyValueObservation] = []
+    /// Puts the question the page has on screen away (`closeDialog`).
+    var openDialog: (() -> Void)?
+
+    private func quietUnlessInCall() {
+        guard isLocked else { return }
+        guard webView.cameraCaptureState == .none, webView.microphoneCaptureState == .none else {
+            if callWatch.isEmpty {
+                callWatch = [webView.observe(\.cameraCaptureState) { [weak self] _, _ in self?.quietUnlessInCall() },
+                             webView.observe(\.microphoneCaptureState) { [weak self] _, _ in self?.quietUnlessInCall() }]
+            }
+            return
+        }
+        callWatch = []
+        webView.pauseAllMediaPlayback()
+        // Picture in Picture and full screen would go on showing it.
+        webView.closeAllMediaPresentations()
+        webView.setAllMediaPlaybackSuspended(true)
+    }
+
     /// The page showing is drawn dark by Dark Websites: the colours read from its style are drawn turned round
     /// (`MobileDarkWebsites.drawn`).
     private(set) var isDrawnDark = false
@@ -139,6 +176,20 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
             }
         }
     }
+    /// The room the page is shown in: the window, or its part beside the Duo's rail. The bar's own travel doesn't change
+    /// it. Where a side got shorter the page is told its size again once that has settled (`MobilePageRoom`).
+    var room: CGSize? {
+        didSet {
+            guard MobilePageRoom.tellsSizeAgain(from: oldValue, to: room ?? .zero) else { return }
+            sizeTeller?.cancel()
+            let teller = DispatchWorkItem { [weak self] in
+                self?.webView.evaluateJavaScript(MobilePageRoom.script, in: nil, in: .defaultClient)
+            }
+            sizeTeller = teller
+            DispatchQueue.main.asyncAfter(deadline: .now() + MobilePageRoom.settles, execute: teller)
+        }
+    }
+    private var sizeTeller: DispatchWorkItem?
     /// The colours the page shows under the bar and under the status icons, as hex, where no
     /// status band shows (`MobilePageColor`); nil elsewhere, or with nothing opaque there.
     private(set) var shownUnderBar: String?
@@ -182,6 +233,7 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
             appLinks = opener.appLinks
             wantsDesktopSite = opener.wantsDesktopSite
             darkWebsites = opener.darkWebsites
+            popupOrigin = MobilePopupOrigin(opener: opener.webView.url?.absoluteString, options: opener.blockingOptions)
         }
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -198,6 +250,7 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
         controller.add(WeakScriptHandler(self), name: "craBlocked")
         controller.add(WeakScriptHandler(self), name: "craDrawn")
         controller.add(WeakScriptHandler(self), name: MobileDarkWebsites.messageName)
+        controller.add(WeakScriptHandler(self), contentWorld: .defaultClient, name: MobilePageTouch.messageName)
         installScripts()
         observations = [
             webView.observe(\.title) { [weak self] _, _ in self?.changed() },
@@ -238,6 +291,8 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
         controller.removeAllUserScripts()
         controller.addUserScript(WKUserScript(source: Self.failedRequestScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         controller.addUserScript(WKUserScript(source: Self.drawnScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        controller.addUserScript(WKUserScript(source: MobilePageTouch.script, injectionTime: .atDocumentStart, forMainFrameOnly: false,
+                                              in: .defaultClient))
         if darkWebsites {
             controller.addUserScript(WKUserScript(source: MobileDarkWebsites.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
@@ -282,12 +337,19 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
         }
     }
 
+    /// What is blocked on the page now showing; nil while the tab shows its site without blockers.
+    private var blockingOptions: MobileSiteOptions? { unblockedSite == nil ? siteOptions(webView.url?.host) : nil }
+
+    /// Whether this page may not open a tab at `url` (`MobilePopups`, #2989).
+    private func stopsPopup(at url: URL?) -> Bool {
+        PopupLists.shared.popups.stops(url?.absoluteString, openedBy: webView.url?.absoluteString, with: blockingOptions)
+    }
+
     /// Hides what the added block lists find by its text or surroundings (#2641) on the page that just committed, now
     /// and as it changes.
     private func runProceduralHiding() {
         let host = webView.url?.host
-        let options = unblockedSite == nil ? siteOptions(host) : nil
-        guard let script = ContentBlocker.shared.proceduralScript(for: host, with: options) else { return }
+        guard let script = ContentBlocker.shared.proceduralScript(for: host, with: blockingOptions) else { return }
         webView.evaluateJavaScript(script, in: nil, in: PageRuleScripts.world)
     }
 
@@ -336,6 +398,11 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
             onDrawn?()
             return
         }
+        if message.name == MobilePageTouch.messageName {
+            let claim = MobilePageTouch.claim(message: message.body)
+            guard let delay = LaunchOptions.touchClaimDelay else { return touchClaim.formUnion(claim) }
+            return DispatchQueue.main.asyncAfter(deadline: .now() + delay) { self.touchClaim.formUnion(claim) }
+        }
         if message.name == MobileDarkWebsites.messageName {
             // Past the page's ends (pulled down, or a page shorter than the screen) the colour is the page's
             // new one, not the white WebKit takes from the page's own background.
@@ -367,7 +434,13 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
 
     /// The page as a picture, for the tab stack and the tab cards, `height` tall: the whole page
     /// view, the part under the bar too, so a tab that grows into the page has its bottom from the
-    /// first frame.
+    /// first frame. `within` is for a picture someone waits for: without one after that many seconds, `done` gets nil.
+    /// WebKit never answers for a page whose process hangs (#2864).
+    func takeSnapshot(height: CGFloat, within seconds: TimeInterval, _ done: @escaping (UIImage?) -> Void) {
+        let wait = MobileAnswerInTime(within: seconds, done)
+        takeSnapshot(height: height) { wait.answer($0) }
+    }
+
     func takeSnapshot(height: CGFloat, _ done: @escaping (UIImage?) -> Void) {
         // A web view that is hidden, or under a hidden page, snapshots black. That black picture
         // would then be the tab's preview until the next capture, so keep the last good one.
@@ -384,6 +457,7 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
         // A page laid out above the bar has a view shorter than a tab's picture: the picture
         // keeps the tab's shape, the strip the bar covers in the page's own background.
         let fill: UIColor = webView.underPageBackgroundColor ?? .systemBackground
+        guard !LaunchOptions.hangsServices else { return }
         webView.takeSnapshot(with: configuration) { image, _ in
             guard let image, shown > 0, height > shown + 0.5 else { return done(image) }
             let format = UIGraphicsImageRendererFormat()
@@ -473,6 +547,15 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         preferences.preferredContentMode = wantsDesktopSite ? .desktop : .mobile
+        // A tab that opened blank or at a redirect and now goes to an ad: it closes, and its opener shows again (#2989).
+        if navigationAction.targetFrame?.isMainFrame == true,
+           popupOrigin?.mayNotGo(to: navigationAction.request.url?.absoluteString, by: PopupLists.shared.popups) == true {
+            popupOrigin = nil
+            decisionHandler(.cancel, preferences)
+            // Once WebKit has its answer: closing takes the web view away.
+            DispatchQueue.main.async { self.delegate?.webPageDidClose(self) }
+            return
+        }
         if navigationAction.shouldPerformDownload {
             return decisionHandler(.download, preferences)
         }
@@ -539,6 +622,7 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if MobilePopupOrigin.isPage(webView.url?.absoluteString) { popupOrigin = nil }
         blockedCount = 0
         countedHosts = []
         isTranslated = false
@@ -564,6 +648,7 @@ final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate, UIScrollViewD
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if stopsPopup(at: navigationAction.request.url) { return nil }
         return delegate?.webPage(self, createPopupWith: configuration, request: navigationAction.request)
     }
 

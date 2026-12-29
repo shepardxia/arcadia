@@ -327,6 +327,24 @@ extension PictureInPictureLayout {
         return size == now ? nil : size
     }
 
+    /// Chromium's own smallest Picture in Picture window (`VideoOverlayWindowViews`). Cra's is smaller, as Arc's
+    /// (`sizeLimits`).
+    static let chromiumMinimum = CGSize(width: 284, height: 160)
+
+    /// Chromium makes a window smaller than its own smallest as large as that when the video's size changes (a stream
+    /// switching quality, the next video). Given the size Cra last gave the window (`was`) and the one Chromium just gave
+    /// it (`now`), this is the size to put back on `display`: `was`'s width in the video's shape, inside Cra's limits
+    /// (#534). Nil when Chromium's size stands: the window wasn't that small, or didn't grow to just that.
+    public static func undoingChromiumMinimum(was: CGSize, now: CGSize, on display: Display) -> CGSize? {
+        guard was.width > 0, was.height > 0, now.height > 0, now.width > was.width + 1 else { return nil }
+        let least = chromiumMinimum
+        let small = was.width < least.width || was.height < least.height
+        let atLeast = abs(now.width - least.width) <= 1 || abs(now.height - least.height) <= 1
+        guard small, atLeast else { return nil }
+        let aspect = now.width / now.height
+        return clamp(width: was.width, aspect: aspect, limits: sizeLimits(aspect: aspect, screen: display.frame, visible: display.visible))
+    }
+
     static func distance(_ p: CGPoint, _ r: CGRect) -> CGFloat {
         hypot(max(r.minX - p.x, 0, p.x - r.maxX), max(r.minY - p.y, 0, p.y - r.maxY))
     }

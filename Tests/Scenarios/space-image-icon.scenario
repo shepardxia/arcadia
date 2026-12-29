@@ -1,5 +1,5 @@
-# A picture as a space's icon (PR #395, not in Arc): the dock draws it faded while its space is
-# closed and in its own colours while it is open, the header and the Spaces page draw it, and it
+# A picture as a space's icon (PR #395, not in Arc): the dock draws it in two shades of the
+# theme's ink while its space is closed (#2014) and in its own colours while it is open, the header and the Spaces page draw it, and it
 # is still there after a relaunch.
 budget rss=600 stalls50=10
 seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "autoArchiveEnabled": false}

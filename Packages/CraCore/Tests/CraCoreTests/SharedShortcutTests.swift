@@ -46,4 +46,26 @@ struct SharedShortcutTests {
             #expect(SharedShortcut.bypassesMenuBar(chosen: chosen, matching: matching) == bypasses)
         }
     }
+
+    /// Keys the user gave a command (`own`) run it before a command listed earlier that has them by default.
+    @Test(arguments: [
+        (["addRightSplit", "recentTab"], ["recentTab"], "recentTab", true),
+        // Both have the keys by default, or the user gave them to both: the first command stays.
+        (["addRightSplit", "recentTab"], [], "addRightSplit", false),
+        (["addRightSplit", "recentTab"], ["addRightSplit", "recentTab"], "addRightSplit", false),
+        (["addRightSplit", "recentTab"], ["addRightSplit"], "addRightSplit", false),
+        // New Group with Tab has no default, so its keys are always the user's: picked rows decide for it, as before.
+        (["findNext", "newGroupWithTab"], ["newGroupWithTab"], "findNext", false),
+        (["closeTab", "newGroupWithTab"], ["newGroupWithTab"], "closeTab", false),
+        (["findNext", "newGroupWithTab", "recentTab"], ["newGroupWithTab", "recentTab"], "recentTab", true),
+    ] as [([String], Set<String>, String, Bool)])
+    func theUsersOwnKeysComeBeforeADefault(matching: [String], own: Set<String>, expected: String, bypasses: Bool) {
+        #expect(SharedShortcut.pick(from: matching, own: own, context: .init()) == expected)
+        #expect(SharedShortcut.bypassesMenuBar(chosen: expected, matching: matching) == bypasses)
+    }
+
+    @Test func pickedRowsStillGroupOnASharedFindKey() {
+        #expect(SharedShortcut.pick(from: ["findNext", "newGroupWithTab"], own: ["newGroupWithTab"],
+                                    context: .init(canGroupPickedRows: true)) == "newGroupWithTab")
+    }
 }

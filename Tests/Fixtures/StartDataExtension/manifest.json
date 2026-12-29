@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Cra Start Data Fixture",
+  "version": "1.0",
+  "description": "Made up for scripts/scenario.sh: reads its data as the browser starts and keeps what it got, as Tampermonkey does with its scripts (GitHub #3064).",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2Owg6EiyZ1TcLi5bwzGJm8e2eWU6qca30TSLqEABhOfLzanuRsQ3leJFdFq2DMCOzw59BI5IG2/7MvxZur5Q4ZfiuY5PukOfiCxjjbCGk42xhmdYKmMZ/wBz7U+YhklvpmLkySvziSTjBpEwErMwySIBVBL0He/TuncUS4DgvlEd/BkJrYMBJKQEqYWcM9hrooNTr9BZEf31eTtgKuLxMRZNqlYnxSuyl+UO8K1Qa3pW+yUDGo65Y1/eihLDMrRKXygcl5uwoFZ3EsxSTTl65c1m4BnljVF6LpXqyGaVKGzqiIaAi7HoqQ4FOyaNAi/YiQkIwbrJv3MGuvL57W1ScwIDAQAB",
+  "permissions": [
+    "storage"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "options_page": "options.html"
+}

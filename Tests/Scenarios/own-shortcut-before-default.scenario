@@ -1,0 +1,25 @@
+# Next Recent Tab set to ⇧⌘↑, the keys Add Right Split has by default. The user's own choice wins: from a page, which
+# is where Cra takes Add Right Split's keys before the page, ⇧⌘↑ goes to the last tab and adds no pane. Previous
+# Recent Tab is left alone, so ⇧⌘↓ still adds a pane below.
+budget rss=900 stalls50=40
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "splitStacks": true}
+seed keybindings.json {"recentTab": [{"key": "\uf700", "modifiers": 1179648}]}
+cra://debug?windowSize=1400x900
+cra://open?url=${PAGE}?n=1
+expect-log GET /page\.html\?n=1 HTTP/1\.1. 200
+wait 1
+cra://open?url=${PAGE}?n=2
+# The keys go to this page: a key sent before its first load is lost.
+expect-log GET /page\.html\?n=2 HTTP/1\.1. 200
+wait 2
+cra://debug?key=%EF%9C%80,126,11665408&page=1
+wait 1
+cra://debug?modifierFlags=0
+wait 1
+cra://debug?split=own
+expect-log split own: panes=none selected=\S*n=1
+
+cra://debug?key=%EF%9C%81,125,11665408&page=1
+wait 1
+cra://debug?paneFrames=default
+expect-log pane frames default: vertical 0,0,(\d+)x\d+ \| 0,\d+,\1x\d+ columns=

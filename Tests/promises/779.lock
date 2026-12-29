@@ -7,4 +7,5 @@
 #779   Packages/CraCore/Tests/CraCoreTests/SuggestionDeletionTests.swift::theSelectionStaysOnItsLine  355481657bdd
 #779   Packages/CraCore/Tests/CraCoreTests/SuggestionDeletionTests.swift::theShortcutIsOptionCommandDelete  c07ecb28e8b7
 #779   Tests/Scenarios/command-bar-delete-archived.scenario  cdc21bb97d9d
+#779   Tests/Scenarios/command-bar-delete-keeps-archived.scenario  296f7fd7d3bf
 #779   Tests/Scenarios/command-bar-delete-suggestion.scenario  f8182b8185ac

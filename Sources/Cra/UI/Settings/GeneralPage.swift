@@ -117,7 +117,7 @@ struct GeneralPage: View {
                                   detail: "When Cra opens, it starts on a new tab instead of the tab you used last.",
                                   isOn: $store.settings.startOnNewTab)
             }
-            if let error { SettingsFootnote(error).foregroundStyle(.red) }
+            if let error { SettingsFootnote(error: error) }
         }
         .onAppear { system.refreshSoon() }
     }

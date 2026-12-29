@@ -52,18 +52,25 @@ Launch arguments put the app in a state for a screenshot or a test:
 | `-CraSearch NO` | Launches without the search sheet |
 | `-CraOpenTo spaces` or `search` | App Settings ▸ Open To for this launch: `spaces` opens on the Mac's Spaces when they are on the phone |
 | `-CraShortcut <type>` | Starts as the home-screen quick action of that type would (`change-icon`, `voice-search`, `search`) |
+| `-CraTouchClaimDelay 0.25` | A page's answer that a touch is its own comes this many seconds late, as from a game busy drawing |
 | `-CraFakeModel YES` | Canned answers in place of the on-device model |
 | `-CraSummarize YES` | Summarizes the first page once it has loaded |
 | `-CraSyncDir <folder>` or `demo` | The folder the Mac's sidebar syncs into, or a made-up sidebar |
+| `-CraCloudZone <folder>` | A folder standing in for the CloudKit zone a Mac syncs through (docs/sync-cloudkit.md, #2814) |
 | `-CraHoldConnecting YES` | Keeps the Spaces sheet on "Connecting", for a screenshot |
 | `-CraDemoSpaces <n>` | With `-CraSyncDir demo`, n more empty Spaces, more than the icon bar fits (#885) |
 | `-CraHoldPill YES` | Keeps the New Tab pill pressed in, as under a finger |
 | `-CraSyncDelay <seconds>` | Makes each read of the synced sidebar take that long |
+| `-CraSpaceLockAnswer yes`, `no` or `noPasscode` | Answers the Face ID or passcode prompt of a locked space (#929), only with `-CraDataDir`; `no,yes` answers the first one no and the rest yes |
+| `-CraSpaceLockSpeed <n>` | Runs the locked spaces' 15 minutes n times as fast |
 | `-CraFakeVoice <text>` | What voice search hears instead of the microphone |
+| `-CraClosesWindow YES` | Closes the window when Cra leaves the screen and opens a new one when it comes back, as iOS can, for UI tests |
 | `-CraShowVoice YES` | Holds the voice overlay up, for a screenshot |
 | `-CraOnboarding YES` | Shows onboarding on a test's data folder |
 | `-CraCountHaptics YES` | Counts each haptic tick in its control's accessibility value and a hidden `haptic-count` element, for UI tests; pull to refresh has no control, so it only adds to the total |
+| `-CraTraceLogo YES` | Lists, in the empty home logo's accessibility value, the angle of every frame it moved, in radians, for UI tests |
 | `-CraTraceNewTabDrawer YES` | Keeps the new tab drawer's rise, field morph, material, side-button state and plus visibility in hidden `new-tab-drawer-trace` and `new-tab-drawer-drag-trace` elements, for UI tests |
+| `-CraReadCardPictures YES` | Each card of the tab row says in its accessibility value whether it holds its page's picture, for UI tests |
 | `-CraTracePrivateDisk YES` | Lists, in a hidden `private-disk-trace` element, every file written since launch that names an open incognito tab's id or site, and whether its icon and picture are in memory, for UI tests |
 
 Writing a UI test (`iOS/CraUITests`): pages are `data:` addresses passed with `-CraOpenURL`, so

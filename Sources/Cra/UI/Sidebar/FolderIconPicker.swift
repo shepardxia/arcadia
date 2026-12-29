@@ -9,7 +9,6 @@ struct FolderIconPicker: View {
     let current: FolderIconPick?
     let onPick: (FolderIconPick?) -> Void
     @State private var query = ""
-    @FocusState private var searchFocused: Bool
 
     static let size = NSSize(width: 272, height: 272)
 
@@ -40,7 +39,7 @@ struct FolderIconPicker: View {
             }
             .frame(height: 18)
             .padding(.top, 13.5)
-            SpaceSymbolGrid(current: current?.pickerID, query: $query, searchFocused: $searchFocused,
+            SpaceSymbolGrid(current: current?.pickerID, query: $query,
                             suggestions: FolderIconPick.pickerSuggestions, artwork: Self.artwork) { id in
                 if let pick = FolderIconPick(pickerID: id) { onPick(pick) }
             }
@@ -48,7 +47,6 @@ struct FolderIconPicker: View {
         .foregroundStyle(.primary)
         .frame(width: Self.size.width, height: Self.size.height)
         .background(IconPickerEscapeWatch(searchText: query, clearSearch: { query = "" }))
-        .onAppear { searchFocused = true }
     }
 
     /// Arc's glyphs are the folder's own artwork; every other cell is an SF Symbol.

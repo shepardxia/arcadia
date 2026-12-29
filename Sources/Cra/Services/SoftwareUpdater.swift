@@ -89,10 +89,17 @@ final class SoftwareUpdater: NSObject {
 
     @ObservationIgnored private var inactiveSince: Date?
 
+    /// The open pages are being asked whether they want to stay (UpdateRestartHold), and when one last did.
+    @ObservationIgnored private var askingPages = false
+    @ObservationIgnored private var pageHeldAt: Date?
+    /// What the automatic restart last said it waits for.
+    @ObservationIgnored private var waitingFor: String?
+
     /// The last release Sparkle offered, so a staged copy of it can be found (showReady has no item).
     private(set) var offeredRelease: Release?
 
-    @ObservationIgnored private lazy var prewarmer = UpdatePrewarmer(clock: app?.composition.clock ?? LiveScheduler.shared)
+    /// Runs a staged update once while it waits (UpdatePrewarm); AppDelegate stops it as Cra quits.
+    @ObservationIgnored private(set) lazy var prewarmer = UpdatePrewarmer(clock: app?.composition.clock ?? LiveScheduler.shared)
 
     // MARK: Cra.app replaced while it runs
 
@@ -149,7 +156,17 @@ extension SoftwareUpdater {
         case failed(String)
     }
 
-    func debugUpdated(_ v: String?) { updatedTo = v }
+    func debugUpdated(_ v: String?) {
+        updatedTo = v
+        noteUpdateOnHomePage()
+    }
+
+    /// The home page's What's New line stays for the version Cra updated to until dismissed, past this launch and past the
+    /// card. Noted as Cra starts: the card can be closed before a home page ever shows (#2943).
+    private func noteUpdateOnHomePage() {
+        guard let updated = updatedTo, let store = app?.store, store.settings.homePage.whatsNewVersion != updated else { return }
+        store.settings.homePage.noteUpdate(to: updated)
+    }
 
     /// Shows the "An update is ready!" banner for `version` (screenshots, cra://debug?bannerReady=).
     func debugReady(_ version: String?) { readyRelease = version.map { Release(version: $0, build: $0) } }
@@ -221,24 +238,31 @@ extension SoftwareUpdater {
     /// Shortens every wait of the automatic restart to this many seconds, for testing.
     private var quickRestart: TimeInterval? { ProcessInfo.processInfo.environment["CRA_UPDATE_IDLE_SECONDS"].flatMap(TimeInterval.init) }
 
-    func prepareLaunchFlags() {
+    /// Reads what the launch before this one noted: an update it was about to start (UpdateMarker), and that the restart was
+    /// automatic. The arguments are the tests'.
+    func prepareLaunchFlags(environment: [String: String] = ProcessInfo.processInfo.environment, defaults d: UserDefaults = .standard,
+                            bundleID: String? = Bundle.main.bundleIdentifier,
+                            version: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                            build: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) {
         guard !launchFlagsPrepared else { return }
         launchFlagsPrepared = true
-        let d = UserDefaults.standard
-        launchedByAutoUpdate = d.bool(forKey: Keys.autoRelaunch)
-            || ProcessInfo.processInfo.environment["CRA_TEST_AUTO_UPDATE_LAUNCH"] == "1"
-        d.removeObject(forKey: Keys.autoRelaunch)
-        if let build = d.string(forKey: Keys.pendingBuild) {
-            d.removeObject(forKey: Keys.pendingBuild)
-            if build == Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
-                updatedTo = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        if UpdateMarker.isOurs(dataFolder: environment["CRA_DATA_DIR"], bundleID: bundleID) {
+            launchedByAutoUpdate = d.bool(forKey: Keys.autoRelaunch)
+            d.removeObject(forKey: Keys.autoRelaunch)
+            if UpdateMarker.isFirstLaunch(noted: d.string(forKey: Keys.pendingBuild), running: build) {
+                d.removeObject(forKey: Keys.pendingBuild)
+                updatedTo = version
             }
         }
+        if environment["CRA_TEST_AUTO_UPDATE_LAUNCH"] == "1" { launchedByAutoUpdate = true }
+        // Scenarios: a launch as the first one after an update.
+        if environment["CRA_TEST_UPDATED_LAUNCH"] == "1" { updatedTo = version }
     }
 
     func start(app: AppDelegate) {
         self.app = app
         prepareLaunchFlags()
+        noteUpdateOnHomePage()
         watchInstalledBundle(clock: app.composition.clock)
         // Dev builds carry no feed (scripts/build.sh drops SUFeedURL outside releases), so they
         // never replace themselves with a release.
@@ -430,8 +454,7 @@ extension SoftwareUpdater {
     /// The updated banner's "Star on GitHub" row (in Arc's referral row's place). Once clicked
     /// it doesn't come back on later updates.
     func openRepository() {
-        app?.store.settings.answerStarRow()
-        openCardRow(.star)
+        openCardRow(.star) { [weak self] in self?.app?.store.settings.answerStarRow() }
     }
 
     /// The updated banner's "What's new" row. The card stays so Sponsor Cra is still there
@@ -443,19 +466,24 @@ extension SoftwareUpdater {
     /// A card row's page in a new tab, through Air Traffic Control (#1334): a route to a space opens it there and
     /// the window goes along, as for a URL typed in ⌘T; otherwise the space in use, where a redirect to a routed
     /// address (the site's go/ links on to GitHub) moves it as it moves a link from another app.
-    private func openCardRow(_ row: UpdatedCardRow) {
+    /// That space is unlocked first (#2850); refused, nothing opens and `opened` doesn't run.
+    private func openCardRow(_ row: UpdatedCardRow, opened: @escaping @MainActor () -> Void = {}) {
         guard let app else { return }
         let store = app.store
-        if let space = row.routedSpace(store.settings), store.space(space) != nil, !store.isStandalone(space: space) {
-            let window = app.useNormalWindow(forSpace: space)
-            store.createTab(url: row.url, in: space, select: true, window: window.windowID)
-            CraLog.note("updated card link: \(row.url) opens in its route's space \(store.space(space)?.title ?? "?")")
-        } else {
-            let window = app.useNormalWindow()
-            let tab = store.createTab(url: row.url, select: true, window: window.windowID)
-            window.browsers.beginRedirectRouting(for: tab.id, space: store.focusedSpaceID(window: window.windowID))
+        let routed = row.routedSpace(store.settings).flatMap { store.space($0) != nil && !store.isStandalone(space: $0) ? $0 : nil }
+        app.unlockSpace(routed ?? app.normalWindow.focusedSpaceID) {
+            if let space = routed {
+                let window = app.useNormalWindow(forSpace: space)
+                store.createTab(url: row.url, in: space, select: true, window: window.windowID)
+                CraLog.note("updated card link: \(row.url) opens in its route's space \(store.space(space)?.title ?? "?")")
+            } else {
+                let window = app.useNormalWindow()
+                let tab = store.createTab(url: row.url, select: true, window: window.windowID)
+                window.browsers.beginRedirectRouting(for: tab.id, space: store.focusedSpaceID(window: window.windowID))
+            }
+            opened()
+            app.main.showWindow(nil)
         }
-        app.main.showWindow(nil)
     }
 
     func openDownloadPage() {
@@ -494,6 +522,21 @@ extension SoftwareUpdater {
             phase = .idle
             offeredRelease = nil
             window?.close()
+        }
+    }
+
+    /// `cra://debug?updaterPlace=<label>&step=checking|offer|show|close|drag|read`: the updater window's place, one step at
+    /// a time (#2749). The first two set what it shows, and the last two are the window's own (its `debugPlace`).
+    func debugPlace(_ step: String, label: String) {
+        switch step {
+        case "checking": phase = .checking
+        case "offer":
+            var release = Release(version: "9.9.9", build: "999999999999")
+            release.notesHTML = "<ul><li>One change</li></ul>"
+            phase = .found(release, downloaded: false)
+        case "show": showWindow()
+        case "close": window?.close()
+        default: window?.debugPlace(step, label: label)
         }
     }
 
@@ -555,19 +598,61 @@ extension SoftwareUpdater {
         }
     }
 
-    private func considerAutoRestart() {
-        guard automaticallyUpdates, installNow != nil, let app else { return }
+    private var restartsByItselfNow: Bool {
+        guard automaticallyUpdates, installNow != nil else { return false }
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
         let background = inactiveSince.map { Date().timeIntervalSince($0) } ?? 0
         let q = quickRestart
-        guard (background >= q ?? 600 && idle >= q ?? 120) || idle >= q ?? 1800 else { return }
-        if let reason = app.autoUpdateBlocker() ?? (Self.holdsPowerAssertion ? "a page is playing media" : nil) {
-            NSLog("Cra: automatic update waits: %@", reason)
-            return
+        return (background >= q ?? 600 && idle >= q ?? 120) || idle >= q ?? 1800
+    }
+
+    private func considerAutoRestart() {
+        guard restartsByItselfNow, let app else { return }
+        if let reason = restartBlocker(app) { return noteWaiting(reason) }
+        guard !askingPages, UpdateRestartHold.asksPages(heldAt: pageHeldAt, now: app.composition.clock.now) else { return }
+        askPages(app) { [weak self] reason in
+            // The person may have come back, or a download started, while the pages answered.
+            guard let self, restartsByItselfNow else { return }
+            if let reason = reason ?? restartBlocker(app) { return noteWaiting(reason) }
+            NSLog("Cra: restarting to install the downloaded update")
+            CraLog.note("updater: nobody is here, restarting into \(readyRelease?.version ?? "the update")")
+            if ownsUpdateMarker { UserDefaults.standard.set(true, forKey: Keys.autoRelaunch) }
+            installAndRelaunch()
         }
-        NSLog("Cra: restarting to install the downloaded update")
-        UserDefaults.standard.set(true, forKey: Keys.autoRelaunch)
-        installAndRelaunch()
+    }
+
+    /// Why the automatic restart waits, as far as Cra knows without asking the pages.
+    private func restartBlocker(_ app: AppDelegate, media: Bool = true) -> String? {
+        if let reason = app.autoUpdateBlocker() { return reason }
+        if media, Self.holdsPowerAssertion { return "a page is playing media" }
+        if UpdateRestartHold.downloadsSettling(lastEnded: DownloadHistory.shared.lastEnded, now: app.composition.clock.now) { return "a download just ended" }
+        return nil
+    }
+
+    private func askPages(_ app: AppDelegate, answer: @escaping @MainActor (String?) -> Void) {
+        askingPages = true
+        app.pageWantsToStay { [weak self] stays in
+            guard let self else { return }
+            askingPages = false
+            pageHeldAt = stays ? app.composition.clock.now : nil
+            answer(stays ? "a page has unsaved work" : nil)
+        }
+    }
+
+    /// Each reason once in cra.log, so a diagnostics report says why an update waited, not every minute.
+    private func noteWaiting(_ reason: String) {
+        NSLog("Cra: automatic update waits: %@", reason)
+        guard reason != waitingFor else { return }
+        waitingFor = reason
+        CraLog.note("updater: the automatic restart waits: \(reason)")
+    }
+
+    /// cra://debug?restartHold=<label>: what the automatic restart would wait for now, the pages asked too (#2909).
+    /// Without the media check: a scripted Cra keeps the Mac awake itself (HitchMonitor), which reads as media.
+    func debugRestartHold(_ label: String) {
+        guard let app = NSApp.delegate as? AppDelegate else { return }
+        if let reason = restartBlocker(app, media: false) { return CraLog.note("restart hold \(label): \(reason)") }
+        askPages(app) { CraLog.note("restart hold \(label): \($0 ?? "none")") }
     }
 
     /// Chromium holds a power assertion while a page plays audio or video and while a
@@ -593,14 +678,24 @@ extension SoftwareUpdater: SPUUpdaterDelegate {
         readyRelease = Release(item)
         foundRelease = nil
         bannerDismissed = false
-        UserDefaults.standard.set(item.versionString, forKey: Keys.pendingBuild)
+        noteUpdate(to: item)
         scheduleAutoRestart()
         prewarmer.staged(build: item.versionString)
         return true
     }
 
     func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
+        noteUpdate(to: item)
+    }
+
+    /// For the updated Cra's first launch (prepareLaunchFlags).
+    private func noteUpdate(to item: SUAppcastItem) {
+        guard ownsUpdateMarker else { return }
         UserDefaults.standard.set(item.versionString, forKey: Keys.pendingBuild)
+    }
+
+    private var ownsUpdateMarker: Bool {
+        UpdateMarker.isOurs(dataFolder: ProcessInfo.processInfo.environment["CRA_DATA_DIR"], bundleID: Bundle.main.bundleIdentifier)
     }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {

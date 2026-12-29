@@ -22,7 +22,7 @@ extension BrowserViewController {
     }
 
     private func keyCommandEffect(_ command: MobileKeyCommands.Command) -> MobileKeyCommands.Effect? {
-        MobileKeyCommands.effect(of: command, searching: isSearching, hasPage: shownPage != nil && switcher == nil,
+        MobileKeyCommands.effect(of: command, searching: isSearching, hasPage: shownPage != nil && switcher == nil && !shownPageIsLocked,
                                  covered: presentedViewController != nil || menuHost != nil || summaryHost != nil)
     }
 

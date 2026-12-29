@@ -1,0 +1,40 @@
+# Settings ▸ Links ▸ "Group links you ⌘-click" with Open folders on cards on: an extension that groups a tab of a ⌘-click
+# group (Claude in Chrome, while it works) makes its group inside it, and once it ungroups that tab the ⌘-click group goes
+# by itself again when a tab closes and one is left. It did not: it stayed around that tab, and then empty. Group 1: Claude
+# groups l1, the row's ✕ closes l2, and Claude ungroups l1; ⇧⌘T brings l2 back into Group 1, and the ✕ on l2 then takes
+# Group 1 too. Group 2: Claude groups and ungroups both its tabs, and it goes when one of them closes.
+# cra://debug?engineGroup= sends the app a group as the engine's handler does. The decision is CraCore's
+# (LinkGroupFolderTests aGroupAnExtensionsGroupLeftIsALinkGroupAgain), the store's half in StoreTests'
+# aCommandClickGroupGoesAgainAfterAnExtensionsGroup.
+budget rss=700 stalls50=15
+port 47169
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "autoArchiveEnabled": false, "groupCommandClickedLinks": true, "folderCards": true}
+seed windows.json {"expandedFolders":["F0000000-0000-0000-0000-000000000001","F0000000-0000-0000-0000-000000000002"]}
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Home","emoji":"🏠","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-12-04T08:00:00Z"}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-12-04T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-12-04T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":["F0000000-0000-0000-0000-000000000001","F0000000-0000-0000-0000-000000000002","E0000000-0000-0000-0000-000000000007"],"isUnread":false,"createdAt":"2026-12-04T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"F0000000-0000-0000-0000-000000000001","parentID":"C0000000-0000-0000-0000-000000000013","title":"Group 1","children":["E0000000-0000-0000-0000-000000000002","E0000000-0000-0000-0000-000000000003"],"isUnread":false,"createdAt":"2026-12-04T08:00:00Z","data":{"folder":{}},"linkGroup":true},{"id":"E0000000-0000-0000-0000-000000000002","parentID":"F0000000-0000-0000-0000-000000000001","children":[],"isUnread":false,"createdAt":"2026-12-04T08:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:47169/page.html?n=l1","savedTitle":"Fixture l1"}}}},{"id":"E0000000-0000-0000-0000-000000000003","parentID":"F0000000-0000-0000-0000-000000000001","children":[],"isUnread":false,"createdAt":"2026-12-04T08:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:47169/page.html?n=l2","savedTitle":"Fixture l2"}}}},{"id":"F0000000-0000-0000-0000-000000000002","parentID":"C0000000-0000-0000-0000-000000000013","title":"Group 2","children":["E0000000-0000-0000-0000-000000000005","E0000000-0000-0000-0000-000000000006"],"isUnread":false,"createdAt":"2026-12-04T08:00:00Z","data":{"folder":{}},"linkGroup":true},{"id":"E0000000-0000-0000-0000-000000000005","parentID":"F0000000-0000-0000-0000-000000000002","children":[],"isUnread":false,"createdAt":"2026-12-04T08:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:47169/page.html?n=source","savedTitle":"Fixture source"}}}},{"id":"E0000000-0000-0000-0000-000000000006","parentID":"F0000000-0000-0000-0000-000000000002","children":[],"isUnread":false,"createdAt":"2026-12-04T08:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:47169/page.html?n=link","savedTitle":"Fixture link"}}}},{"id":"E0000000-0000-0000-0000-000000000007","parentID":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-12-04T08:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:47169/page.html?n=loose","savedTitle":"Fixture loose"}}}}]}
+wait 3
+until-log cra://debug?todayOrder=before today order before: Group 1\{\S+n=l1 , \S+n=l2\} \| Group 2\{\S+n=source , \S+n=link\} \| \S+n=loose$
+
+# Its page loads: a tab that leaves the engine's group with its page open was ungrouped by the extension.
+cra://debug?selectTab=n=l1
+wait 2 # nothing tells when the page is in the engine
+cra://debug?engineGroup=g1&title=Claude&color=8&tabs=n=l1
+until-log cra://debug?todayOrder=grouped1 today order grouped1: Group 1\{Claude\{\S+n=l1\} , \S+n=l2\} \| Group 2\{\S+n=source , \S+n=link\} \| \S+n=loose$
+cra://debug?closeRow=n=l2
+until-log cra://debug?todayOrder=held1 today order held1: Group 1\{Claude\{\S+n=l1\}\} \| Group 2\{\S+n=source , \S+n=link\} \| \S+n=loose$
+cra://debug?engineGroup=g1&tabs=
+until-log cra://debug?todayOrder=ungrouped1 today order ungrouped1: Group 1\{\S+n=l1\} \| Group 2\{\S+n=source , \S+n=link\} \| \S+n=loose$
+cra://action/reopenClosedTab
+until-log cra://debug?todayOrder=reopened1 today order reopened1: Group 1\{\S+n=l1 , \S+n=l2\} \| Group 2\{\S+n=source , \S+n=link\} \| \S+n=loose$
+cra://debug?closeRow=n=l2
+until-log cra://debug?todayOrder=gone1 today order gone1: \S+n=l1 \| Group 2\{\S+n=source , \S+n=link\} \| \S+n=loose$
+
+cra://debug?selectTab=n=source
+wait 2 # nothing tells when the page is in the engine
+cra://debug?engineGroup=g2&title=Claude&color=8&tabs=n=source,n=link
+until-log cra://debug?todayOrder=grouped2 today order grouped2: \S+n=l1 \| Group 2\{Claude\{\S+n=source , \S+n=link\}\} \| \S+n=loose$
+cra://debug?engineGroup=g2&tabs=
+until-log cra://debug?todayOrder=ungrouped2 today order ungrouped2: \S+n=l1 \| Group 2\{\S+n=source , \S+n=link\} \| \S+n=loose$
+cra://debug?closeRow=n=link
+until-log cra://debug?todayOrder=gone2 today order gone2: \S+n=l1 \| \S+n=source \| \S+n=loose$
+
+cra://debug?checkStore=1

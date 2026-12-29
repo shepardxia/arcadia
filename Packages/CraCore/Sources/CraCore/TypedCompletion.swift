@@ -28,14 +28,17 @@ public enum TypedCompletion {
 
     /// The page an inline completion of `query` leads with, and the text it completes to: of the sites
     /// whose name starts with the query, the one typed most across its pages, and on it the shortest
-    /// address typed (the more typed of two as short). nil when nothing on such a site was typed.
-    public static func lead(for query: String, pages: [Page]) -> (url: String, completion: String)? {
+    /// address typed (the more typed of two as short). nil when nothing on such a site was typed. A site the person
+    /// excluded (Discussion #1550) never leads; only the sites the query names are checked, as this runs on every key.
+    public static func lead(for query: String, pages: [Page],
+                            excluding exclusions: CommandBarExclusions = CommandBarExclusions(sites: [])) -> (url: String, completion: String)? {
         let q = query.lowercased()
         let www = q.hasPrefix("www.")
         let name = www ? String(q.dropFirst(4)) : q
         guard !name.isEmpty, !name.contains(" "), !name.contains("/") else { return nil }
         var typed: [String: Int] = [:]
         for p in pages where p.typedCount > 0 && p.site.hasPrefix(name) { typed[p.site, default: 0] += p.typedCount }
+        if !exclusions.isEmpty { typed = typed.filter { !exclusions.excludesSite($0.key) } }
         guard let site = typed.max(by: { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key })?.key else { return nil }
         let best = pages.filter { $0.site == site && $0.typedCount > 0 }.min { a, b in
             if a.address.count != b.address.count { return a.address.count < b.address.count }
@@ -46,6 +49,15 @@ public enum TypedCompletion {
         let completion = (www ? "www." : "") + best.address
         guard completion.count > q.count, completion.hasPrefix(q) else { return nil }
         return (best.url, completion)
+    }
+
+    /// Whether Return on the text the bar completed to runs the row that completed it, on top of the list, instead of
+    /// asking the bar again for that text. An open tab does: Return switches to it. So does a page on a one-word host:
+    /// "demohost" on its own is a search (#2344), so asking again searched the name the bar had completed from history,
+    /// and the page's own address has its scheme too (#2957), which "demohost:8080" typed has not (#3039). Any other
+    /// address opens as typed.
+    public static func returnRunsRow(completion: String, openTab: Bool) -> Bool {
+        openTab || !TypedURL.looksLikeURL(completion) || TypedURL.isOneWordHostWithPort(completion)
     }
 
     /// The history address an entry in the bar is counted under: a bare host gets the "/" its page

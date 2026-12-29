@@ -132,9 +132,31 @@ extension AppDelegate {
                 if let l = DownloadHistory.shared.live.last { DownloadHistory.shared.hide(.live(l)) }
                 return true
             }
+            // keep, discard: the held download's answers (#3051), as its menu sends them.
+            if v == "keep" || v == "discard" {
+                if let l = DownloadHistory.shared.live.last(where: { $0.hold != nil }) {
+                    DownloadHistory.shared.answer(l, v == "keep" ? .keep : .discard)
+                }
+                return true
+            }
             let actions: [String: CraDownloadControl] = ["pause": .pause, "resume": .resume, "cancel": .cancel]
             if let action = actions[v], let l = DownloadHistory.shared.live.last(where: \.running) {
                 DownloadHistory.shared.control(l.id, action)
+            }
+            return true
+        }
+        // heldDownload=insecure|dangerous|blocked[&name=<file>][&target=little] (#3051): a report on a held download, as the
+        // engine sends one, to the front window or the newest Little Window. No file and no Chromium download stand
+        // behind it: for how its row looks and what it holds up, on any engine.
+        if let v = dict["heldDownload"] {
+            let holds: [String: CraDownloadHold] = ["insecure": .insecure, "dangerous": .dangerous, "blocked": .blocked]
+            guard let hold = holds[v] else { return false }
+            let info = DebugHeldDownload(hold, name: dict["name"] ?? "held.zip")
+            if dict["target"] == "little" {
+                guard let w = littleWindows.last, let browser = w.browser else { CraLog.note("held download: no Little Window"); return true }
+                w.browser(browser, didUpdateDownload: info)
+            } else {
+                main.browserManager(download: info, incognito: main.isIncognito)
             }
             return true
         }
@@ -319,13 +341,15 @@ extension AppDelegate {
             let rows = DownloadHistory.shared.live.map { DownloadRow.subtitle($0.row, now: Date(), host: $0.host) }
             // &hosts=1 (#1747): where each listed download came from, as the bridge reported its address.
             let hosts = DownloadHistory.shared.live.map { $0.host ?? "none" }
+            // &partials=1 (#3051): how many unfinished files Chromium has in the Downloads folder.
+            let partials = (try? FileManager.default.contentsOfDirectory(atPath: DownloadsFolder.current.path))?.filter { $0.hasSuffix(".crdownload") }
             let progress = DownloadHistory.shared.progress().map { String(format: "%.3f", $0) } ?? "none"
             // finished: downloads reported finished in this launch, across windows (an old one from the
             // profile's history must not be one).
             let finished = mainWindows.reduce(0) { $0 + $1.finishedDownloadCount }
             // bin: the file over the Library button, and what its edge takes (#491).
             let bin = (main.sidebarUI.libraryAnchor as? LibraryButtonView)?.binReadout ?? "none"
-            CraLog.note("download state \(label): running=\(DownloadHistory.shared.hasRunningDownloads) progress=\(progress) rows=\(rows) bin=\(bin) finished=\(finished)\(dict["hosts"] == "1" ? " hosts=\(hosts)" : "")")
+            CraLog.note("download state \(label): running=\(DownloadHistory.shared.hasRunningDownloads) progress=\(progress) rows=\(rows) bin=\(bin) finished=\(finished)\(dict["hosts"] == "1" ? " hosts=\(hosts)" : "")\(dict["partials"] == "1" ? " partials=\(partials.map { "\($0.count)" } ?? "unread")" : "")")
             return true
         }
         // What the guards a running download holds would do now: ⌘Q's question, the automatic update
@@ -334,6 +358,8 @@ extension AppDelegate {
         // updaterRelaunch=<button>: Install and Relaunch clicked in the updater window and <button> of its
         // question clicked, see SoftwareUpdater.debugRelaunchClick (X, 17 Nov 2026).
         if let button = dict["updaterRelaunch"] { SoftwareUpdater.shared.debugRelaunchClick(answer: button); return true }
+        // updaterPlace=<label>&step=…: where the updater window opens and stays, see SoftwareUpdater.debugPlace (#2749).
+        if let label = dict["updaterPlace"] { SoftwareUpdater.shared.debugPlace(dict["step"] ?? "read", label: label); return true }
         // updaterOffer=<label>&phase=offer|checking: the updater window's size in that state (#1890).
         if let label = dict["updaterOffer"] {
             SoftwareUpdater.shared.debugUpdaterWindow(label: label, offer: dict["phase"] != "checking"); return true
@@ -345,6 +371,7 @@ extension AppDelegate {
             CraLog.note("download guards \(label): quit=\(quit) autoUpdate=\(autoUpdateBlocker() ?? "none") installAndRelaunch=\(relaunch)")
             return true
         }
+        if let label = dict["restartHold"] { SoftwareUpdater.shared.debugRestartHold(label); return true }
         // quitPrompt=<label>: what each way of quitting asks first, and the setting (#1999). ⌘Q and Cra ▸ Quit ask
         // "Quit Cra?" while Warn before quitting is on; a quit Apple Event and the menu bar item's Quit don't.
         if let label = dict["quitPrompt"] {
@@ -378,8 +405,10 @@ extension AppDelegate {
         // refused the framework to dies). A whole copy must come out warm with its files kept, the others with their
         // files swapped for fresh ones, as a staged update macOS refused is before Sparkle installs it
         // (crash-update-relaunch-library-denied).
+        // prewarmCopy=slow: its first helper takes a minute to start, on the updater's own warm-up, for a quit in the
+        // middle of it (crash-update-warm-up-quit).
         if let kind = dict["prewarmCopy"] {
-            debugPrewarmCopy(emptyFramework: kind == "refused", failingHelper: kind == "helper-failed", label: kind)
+            debugPrewarmCopy(emptyFramework: kind == "refused", failingHelper: kind == "helper-failed", slowHelper: kind == "slow", label: kind)
             return true
         }
         // Settings ▸ Privacy sharing now, not in 30 s or tomorrow (only with CRA_SHARING_ENDPOINT
@@ -393,6 +422,7 @@ extension AppDelegate {
             if v == "on" { store.settings.setSharesToImproveCra(true) }
             if v == "card-share" { SharingCard.answer(share: true) }
             if v == "card-close" { SharingCard.answer(share: false) }
+            if v == "card-sent" { SharingCard.openWhatsSent() }
             if v == "off" { store.settings.setSharesToImproveCra(false) }
             if v == "send-on" { store.settings.sendAnonymousData = true }
             if v == "send-off" { store.settings.sendAnonymousData = false }
@@ -400,6 +430,8 @@ extension AppDelegate {
         }
         // Settings ▸ Privacy ▸ Fingerprinting protection on or off, as its switch sets it.
         if let v = dict["fingerprinting"] { store.settings.fingerprintingProtection = v == "on"; return true }
+        // Settings ▸ Privacy ▸ Show the verification code bar on or off, as its switch sets it (#2564).
+        if let v = dict["verificationCodeBar"] { store.settings.showVerificationCodeBar = v == "on"; return true }
         // Settings ▸ Privacy without the pointer (#507): blockLists=<address,…>|none sets the added
         // block lists, blockAds=on|off both offline sources.
         if let url = dict["toggleSiteFilters"], let host = AppSettings.filterHost(url) {
@@ -437,6 +469,15 @@ extension AppDelegate {
         if let v = dict["personalFilters"] {
             store.settings.personalBlockFilters = v == "none" ? nil : v.replacingOccurrences(of: "\\n", with: "\n")
             store.settings.personalFiltersEnabled = v != "none"
+            return true
+        }
+        // documentStartScript=<js>|none: replaces Chromium's raw document-start script for a scenario (#2995).
+        // isolated=<js> runs after Cra's own script in the isolated world.
+        if let script = dict["documentStartScript"], ProcessInfo.processInfo.environment["CRA_COMMAND_FILE"] != nil {
+            CraEngineRuntime.setDocumentStartScript(script == "none" ? PageScript.mainWorld : script,
+                                                    isolatedScript: PageScript.isolatedWorld + "\n" + (dict["isolated"] ?? ""),
+                                                    world: PageScript.world)
+            CraLog.note("document start script: \(script == "none" ? 0 : script.utf8.count) bytes")
             return true
         }
         // blockFilters=<label>: the Block lists sheet's My filters, "block filters <label>: pane=privacy sheet=1 editing=1 keys=1
@@ -705,14 +746,16 @@ extension AppDelegate {
         // card ("state" only logs), then its cards: "Cra nowPlaying[<label>] <host> playing=… prev=… next=… video=… pip=…".
         if let op = dict["nowPlaying"], let np = main.browsers.nowPlaying {
             let label = dict["label"].map { "[\($0)]" } ?? ""
+            let slack: CGFloat = store.settings.nowPlayingStyle == .island ? 8 : 0  // playerTitleInk
             // mic and camera: the call card's buttons (#1054).
             let actions: [String: NowPlaying.Action] = ["toggle": .togglePlayback, "next": .next, "previous": .previous,
                                                        "pip": .pictureInPicture, "dismiss": .dismiss, "mic": .call(.microphone),
                                                        "camera": .call(.camera)]
             if let action = actions[op], let id = np.entries.last?.id { main.browsers.performNowPlaying(id, action) }
-            // open and fold: the stack as a hover opens and folds it.
-            if op == "open" || op == "fold" {
-                (main.shell.sidebarHost as? SidebarView)?.debugSetPlayerOpen(op == "open")
+            // open and fold: the stack as a hover opens and folds it. volume: the front card's volume button (#2878).
+            if op == "open" || op == "fold" || op == "volume" {
+                let sidebar = main.shell.sidebarHost as? SidebarView
+                if op == "volume" { sidebar?.debugPressPlayerVolume() } else { sidebar?.debugSetPlayerOpen(op == "open") }
                 // sample=<seconds>: the title rows again that long after, partway through: "… title alpha=… drop=… at=<ms>ms".
                 // A second command can't: the command file is read every 0.15 s, so both can run before a frame (#1818).
                 if let s = dict["sample"].flatMap(Double.init) {
@@ -728,8 +771,9 @@ extension AppDelegate {
                         for t in sidebar?.debugPlayerTitles ?? [] {
                             NSLog("Cra nowPlaying%@ title %@ at=%dms", label, t, ms)
                         }
+                        if let c = sidebar?.debugPlayerContents { NSLog("Cra nowPlaying%@ %@ at=%dms", label, c, ms) }
                         if let picture, let window {
-                            for line in Self.playerTitleInk(texts, picture: picture, window: window) {
+                            for line in Self.playerTitleInk(texts, picture: picture, window: window, slack: slack) {
                                 NSLog("Cra nowPlaying%@ title %@ at=%dms", label, line, ms)
                             }
                         }
@@ -765,7 +809,7 @@ extension AppDelegate {
             // for state: an open or a fold waits for the picture, and sample= reads its own.
             if op == "state", let sidebar = main.shell.sidebarHost as? SidebarView, let picture = WindowPicture.image(main.window),
                let window = main.window {
-                for line in Self.playerTitleInk(sidebar.debugPlayerTitleTexts, picture: picture, window: window) {
+                for line in Self.playerTitleInk(sidebar.debugPlayerTitleTexts, picture: picture, window: window, slack: 0) {
                     NSLog("Cra nowPlaying%@ title %@", label, line)
                 }
             }
@@ -800,6 +844,12 @@ extension AppDelegate {
         // pasteboard=<label>: "pasteboard <label>: <text>", what the CRA_TEST_PASTEBOARD board holds (#1758).
         if let label = dict["pasteboard"], ProcessInfo.processInfo.environment["CRA_TEST_PASTEBOARD"] != nil {
             CraLog.note("pasteboard \(label): \(Self.pasteboard.string(forType: .string) ?? "nothing")")
+            return true
+        }
+        // pasteboardURL=<label>: "pasteboard url <label>: <url>|none", what an app that takes only links would paste.
+        if let label = dict["pasteboardURL"], ProcessInfo.processInfo.environment["CRA_TEST_PASTEBOARD"] != nil {
+            let url = (Self.pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL])?.first
+            CraLog.note("pasteboard url \(label): \(url?.absoluteString ?? "none")")
             return true
         }
         // pasteboardImage=<label>: "pasteboard image <label>: <w>x<h>" for an image on the CRA_TEST_PASTEBOARD board,
@@ -1636,6 +1686,12 @@ extension AppDelegate {
                         "recording=\(ShortcutRecorder.current?.recording?.action ?? "-") drawn=\(ShortcutsDetailProbe.chips["captureFullPage"] ?? "-") marked=\(marked.isEmpty ? "-" : marked.joined(separator: ","))")
             return true
         }
+        // shortcutNames=<label>: Settings ▸ Shortcuts' list width, whether any command's name was drawn, and those cut off (#2871).
+        if let label = dict["shortcutNames"] {
+            let cut = ShortcutsDetailProbe.cutNames
+            CraLog.note("shortcut names \(label): list=\(Int(ShortcutsDetailProbe.list)) drawn=\(ShortcutsDetailProbe.names.isEmpty ? "none" : "some") cut=\(cut.isEmpty ? "-" : cut.joined(separator: ","))")
+            return true
+        }
         // shortcutRings=<label>: how many rings have left the chip that records now, 0 with none recording (#2156).
         if let label = dict["shortcutRings"] {
             CraLog.note("shortcut rings \(label): \(ShortcutsDetailProbe.rings)")
@@ -1808,21 +1864,24 @@ extension AppDelegate {
 
     /// For the prewarmCopy hook: clones the running app into a temporary folder, empties its Cra Framework or makes its
     /// renderer helper a program that exits 1, or neither, warms it up as a staged update and logs how that ended.
-    private func debugPrewarmCopy(emptyFramework: Bool, failingHelper: Bool, label: String) {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cra-prewarm-\(label)-\(getpid())")
+    private func debugPrewarmCopy(emptyFramework: Bool, failingHelper: Bool, slowHelper: Bool, label: String) {
+        // A slow one is left behind by the quit it is for: in the data folder, which goes with the scenario.
+        let dir = (slowHelper ? AppPaths.supportDir : FileManager.default.temporaryDirectory).appendingPathComponent("cra-prewarm-\(label)-\(getpid())")
         let copy = dir.appendingPathComponent(Bundle.main.bundleURL.lastPathComponent).path
         let framework = copy + "/Contents/Frameworks/Cra Framework.framework/Cra Framework"
         try? FileManager.default.removeItem(at: dir)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         guard clonefile(Bundle.main.bundlePath, copy, UInt32(CLONE_NOFOLLOW)) == 0,
               !emptyFramework || (try? Data().write(to: URL(fileURLWithPath: framework).resolvingSymlinksInPath())) != nil,
-              !failingHelper || Self.debugBreakHelper(inCopy: copy) else {
+              !failingHelper || Self.debugReplaceHelper(inCopy: copy, "Cra Helper (Aperitif Renderer)", script: "exit 1"),
+              !slowHelper || Self.debugReplaceHelper(inCopy: copy, "Cra Helper (Alerts)",
+                                                     script: "echo $$ > '\(AppPaths.supportDir.path)/slow-helper'; exec sleep 60") else {
             CraLog.note("prewarm \(label) copy: couldn't make the copy")
             return
         }
         let real = URL(fileURLWithPath: framework).resolvingSymlinksInPath().path
         let before = StagedUpdateFiles.fileNumber(real)
-        let prewarmer = UpdatePrewarmer(clock: LiveScheduler.shared)
+        let prewarmer = slowHelper ? SoftwareUpdater.shared.prewarmer : UpdatePrewarmer(clock: LiveScheduler.shared)
         prewarmer.prewarm(copy) { outcome, renewed in
             let fresh = StagedUpdateFiles.fileNumber(real).map { $0 != before } ?? false
             CraLog.note("prewarm \(label) copy: outcome=\(outcome.rawValue) renewed=\(renewed) fresh files=\(fresh)")
@@ -1831,13 +1890,12 @@ extension AppDelegate {
         }
     }
 
-    /// The copy's renderer helper becomes a script that exits 1: a helper that doesn't end warm, without a crash report.
-    private static func debugBreakHelper(inCopy copy: String) -> Bool {
-        let name = "Cra Helper (Aperitif Renderer)"
+    /// The copy's helper `name` becomes a shell script: one that doesn't end warm, without a crash report, or a slow one.
+    private static func debugReplaceHelper(inCopy copy: String, _ name: String, script: String) -> Bool {
         let exe = copy + "/Contents/Frameworks/Cra Framework.framework/Versions/Current/Helpers/\(name).app/Contents/MacOS/\(name)"
         let fm = FileManager.default
         guard fm.fileExists(atPath: exe), (try? fm.removeItem(atPath: exe)) != nil else { return false }
-        return fm.createFile(atPath: exe, contents: Data("#!/bin/sh\nexit 1\n".utf8), attributes: [.posixPermissions: 0o755])
+        return fm.createFile(atPath: exe, contents: Data("#!/bin/sh\n\(script)\n".utf8), attributes: [.posixPermissions: 0o755])
     }
 
     /// A quit question as the scenario readouts name it.
@@ -1851,11 +1909,39 @@ extension AppDelegate {
 
     /// The player cards' titles as the window server shows them (#1818): "ink=<0…1> alpha=<row> lit=<ink per alpha>",
     /// lit "-" while the row is under half lit or too little of it shows to tell. A title drawn reads 0.4 to 0.9 (the
-    /// picture can be a frame ahead of the opacity read, which a 70 ms fade outruns); one that isn't drawn reads 0.
-    static func playerTitleInk(_ texts: [(rect: CGRect, alpha: Double)], picture: CGImage, window: NSWindow) -> [String] {
-        zip(texts, WindowPicture.ink(in: texts.map(\.rect), of: picture, window: window)).map { text, ink in
+    /// picture can be a frame ahead of the opacity read, which a 70 ms fade outruns); one that isn't drawn reads 0. The
+    /// artwork player's rides far enough that a picture a frame or two ahead has it up to 4 pt on: it is looked for
+    /// `slack` points either way, short of the line under it (8, and one not drawn reads under 0.2, #2878).
+    static func playerTitleInk(_ texts: [(rect: CGRect, alpha: Double)], picture: CGImage, window: NSWindow, slack: CGFloat) -> [String] {
+        texts.map { text in
+            let near = stride(from: -slack, through: slack, by: 1).map { text.rect.offsetBy(dx: 0, dy: $0) }
+            let ink = WindowPicture.ink(in: near, of: picture, window: window).max() ?? 0
             let lit = text.alpha >= 0.5 && text.rect.height >= 4 ? String(format: "%.2f", ink / text.alpha) : "-"
             return String(format: "ink=%.2f alpha=%.2f lit=%@", ink, text.alpha, lit)
         }
+    }
+}
+
+/// A held download no engine sent, for `cra://debug?heldDownload=` (#3051): it carries its own `hold`, which an engine
+/// built before the state doesn't have.
+private final class DebugHeldDownload: CraDownloadInfo {
+    private static var next: UInt32 = 4_000_000_000
+    private var reason = CraDownloadHold.none
+    override var hold: CraDownloadHold {
+        get { reason }
+        set { reason = newValue }
+    }
+
+    @MainActor
+    convenience init(_ hold: CraDownloadHold, name: String) {
+        self.init()
+        Self.next += 1
+        reason = hold
+        identifier = Self.next
+        url = "http://downloads.example/\(name)"
+        fullPath = NSTemporaryDirectory() + "cra-held/" + name
+        suggestedName = name
+        (receivedBytes, totalBytes, percent) = (4_200_000, 4_200_000, 100)
+        state = .held
     }
 }

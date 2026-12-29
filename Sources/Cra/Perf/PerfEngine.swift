@@ -235,7 +235,7 @@ enum PerfEngine {
         }
         let update = { [weak app] in
             guard let app else { return }
-            let now = (NSApp.isActive, app.mainWindows.contains { $0.window?.occlusionState.contains(.visible) == true })
+            let now = (NSApp.isActive, !NSApp.isHidden && app.mainWindows.contains { $0.window?.occlusionState.contains(.visible) == true })
             guard last.map({ $0 != now }) ?? true else { return }
             last = now
             Perf.app(active: now.0, onScreen: now.1)
@@ -244,6 +244,7 @@ enum PerfEngine {
         let center = NotificationCenter.default
         let marks: [(Notification.Name, String?)] = [
             (NSApplication.didBecomeActiveNotification, "app-active"), (NSApplication.didResignActiveNotification, "app-inactive"),
+            (NSApplication.didHideNotification, "app-hide"), (NSApplication.didUnhideNotification, "app-unhide"),
             (NSWindow.willEnterFullScreenNotification, "fullscreen-enter"), (NSWindow.willExitFullScreenNotification, "fullscreen-exit"),
             (NSWindow.didChangeOcclusionStateNotification, nil),
         ]

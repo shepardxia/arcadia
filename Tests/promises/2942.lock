@@ -1,0 +1,4 @@
+#2942  Tests/Scenarios/little-window-default-container.scenario  9d89d2c876ab
+#2942  Tests/Scenarios/split-pane-default-container.scenario  8360ab00ddf6
+#2942  Tests/StoreTests.swift::aLittleWindowsPageFromNothingOpensInTheSpacesDefaultContainer  e3ef8b85c5ef
+#2942  Tests/StoreTests.swift::aSplitsNewPaneOpensInTheSpacesDefaultContainer  a01d1034a76b

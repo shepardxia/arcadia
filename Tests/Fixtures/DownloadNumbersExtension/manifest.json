@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Cra Download Numbers Fixture",
+  "version": "1.0",
+  "description": "Made up for scripts/scenario.sh: a page with chrome.downloads, for the numbers an extension sees in each profile (GitHub #3052).",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxi5XkVgTQz4tSR1oOWniXwyalGarvsMRmwqiMHdlk1y0ICpicMB6dWJfgP2b4MKrSBXxi6TLFcZRWWdQd57QSn1T0+rnuEWjz2V+Yt2HoXjqwGh/yJflzZSoEwAOSNI3eUZZA65+MNXRn14nlt70FP2mnV81W3HWMuhLtuqyPG6OyxSSRWrr9MvmVHjp2NpMpcCAoaJVcSmW5u5Tplb4zvL+7EcjH0XFvDrIEFjtYISUAnDVjJgblUQAkIRNqiGfDK6OlzKnr+fvHODobbxJQ4LP34ODan2+7tFN4SL398HkEPgusUrBwlBeOr8NwTJgMwQptMqrtbN/SfDVDS+4vwIDAQAB",
+  "permissions": ["downloads"]
+}

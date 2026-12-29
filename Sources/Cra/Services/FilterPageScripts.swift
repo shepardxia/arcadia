@@ -23,19 +23,21 @@ enum FilterPageScripts {
     /// before the lists are read again.
     nonisolated static var keptURL: URL { BlockLists.folder.appendingPathComponent("page-scriptlets.json") }
 
+    nonisolated static var kept: String? { try? String(contentsOf: keptURL, encoding: .utf8) }
+
+    nonisolated private static var webKitURL: URL { BlockLists.folder.appendingPathComponent("webkit-page-scriptlets.json") }
+    nonisolated static var keptWebKit: String? { try? String(contentsOf: webKitURL, encoding: .utf8) }
+    private static let writer = DispatchQueue(label: "dk.kildahl.cra.page-scriptlets", qos: .utility)
+
     private static var installed: String?
     private static var installedInChromium: String?
 
     /// PageScript's page-world script with the scriptlets in use: what WebKit pages run (WebKitBrowser).
     private(set) static var mainWorld = PageScript.mainWorld
 
-    /// PageScript's scripts, with the scriptlets of `table` (ScriptletTable.json; nil: the copy kept from the last
-    /// run). Unchanged scripts aren't installed again. `inChromium` false: Chromium pages get none of the scriptlets,
-    /// because uBlock Origin blocks there (AdBlocker).
-    static func install(table json: String?, inChromium: Bool) {
-        let table = json ?? (try? String(contentsOf: keptURL, encoding: .utf8)) ?? ""
-        let runs = !scriptlets.isEmpty && table.hasPrefix("{") && table != "{}"
+    private static func script(_ table: String) -> String {
         let main: String
+        let runs = !scriptlets.isEmpty && table.hasPrefix("{") && table != "{}"
         if runs {
             // Host gate for targeted tables (up to 24 host keys, no global rules) so non-matching frames skip
             // running the 43 KB scriptlets runtime (and JavaScriptCore skips compiling it).
@@ -47,11 +49,27 @@ enum FilterPageScripts {
         } else {
             main = PageScript.mainWorld
         }
+        return main
+    }
+
+    /// Normally the engines share a table. Only a selection over Chromium's limit
+    /// needs a separate WebKit table. Keep both for the first load after restart.
+    static func install(table json: String?, inChromium: Bool, webKitTable: String? = nil) {
+        let table = json ?? kept ?? ""
+        let extra = json == nil ? keptWebKit : webKitTable
         if let json {
-            let url = keptURL
-            DispatchQueue.global(qos: .utility).async { try? json.write(to: url, atomically: true, encoding: .utf8) }
+            writer.async {
+                try? json.write(to: keptURL, atomically: true, encoding: .utf8)
+                if let extra {
+                    try? extra.write(to: webKitURL, atomically: true, encoding: .utf8)
+                } else {
+                    try? FileManager.default.removeItem(at: webKitURL)
+                }
+            }
         }
-        let chromium = inChromium ? main : PageScript.mainWorld
+        let shared = script(table)
+        let main = extra.map(script) ?? shared
+        let chromium = inChromium ? shared : PageScript.mainWorld
         guard main != installed || chromium != installedInChromium else { return }
         if chromium != installedInChromium {
             installedInChromium = chromium
@@ -62,7 +80,7 @@ enum FilterPageScripts {
             mainWorld = main
             WebKitContentBlocking.shared.scriptsChanged()
         }
-        if json != nil { CraLog.note("filter page scripts: scriptlets \(runs ? "on" : "off"), \(table.utf8.count / 1024) KB") }
+        if json != nil { CraLog.note("filter page scripts: scriptlets \(shared == PageScript.mainWorld ? "off" : "on"), \(table.utf8.count / 1024) KB") }
     }
 
     /// The expression that runs the procedural selectors of a page's host in Cra's world (an empty list takes back

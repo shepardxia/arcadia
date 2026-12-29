@@ -1,0 +1,39 @@
+requires screen
+# Settings ▸ Privacy ▸ "Show the verification code bar" (on by default, #2564): off, a one-time-code field brings up no
+# "Verification code" bar and Edit ▸ AutoFill Verification Code… still fills it. The switch works on a page that is
+# already open, both ways. The bar with the switch on: autofill-verification-code. Needs Cra in front, as that one does.
+# promise: #2564
+pace 0.4
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showVerificationCodeBar": false}
+cra://open?url=https://example.com/
+wait 4
+cra://debug?activate=1
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(i=>(i.autocomplete='one-time-code',i.id='otp',document.body.append(i),i.focus(),'otp placed'))(document.createElement('input'))"}
+expect-log "value":"otp placed"
+# The time is the test: no bar may come.
+wait 1.5
+cra://debug?toastShown=off
+expect-log toast shown off: no
+cra://debug?menuPress=Edit/AutoFill Verification Code…
+until-log cra://debug?windowState=sheet window state sheet: main0 .* sheet=1 
+cra://debug?verificationSheet=012345
+expect-log verification sheet: field=1
+wait 1.5
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'otp='+document.getElementById('otp').value"}
+expect-log "value":"otp=012345"
+# On, then off again while the page waits for a code field: the next one brings up nothing.
+cra://debug?verificationCodeBar=on
+wait 1
+cra://debug?verificationCodeBar=off
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(i=>(i.autocomplete='one-time-code',i.id='otp2',document.body.append(i),i.focus(),'otp2 placed'))(document.createElement('input'))"}
+expect-log "value":"otp2 placed"
+# The time is the test: no bar may come.
+wait 1.5
+cra://debug?toastShown=again
+expect-log toast shown again: no
+# On: the page already open offers it, with no reload.
+cra://debug?verificationCodeBar=on
+until-log cra://debug?toastShown=on toast shown on: yes 'Verification code'
+reject-log fault:

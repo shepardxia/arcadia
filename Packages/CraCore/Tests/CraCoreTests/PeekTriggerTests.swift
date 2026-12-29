@@ -112,6 +112,18 @@ struct PeekTriggerTests {
         #expect(!PeekTrigger.leavesPeek("javascript:alert(1)", shiftClick: false, newTab: true))
     }
 
+    /// Autotask's Forward window, opened with window.open from a ticket in a Peek, came to its tab without its opener,
+    /// so it couldn't close itself and an empty tab stayed.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3020")) func aWindowThePeeksPageHoldsOnToKeepsItsPageInTheTab() {
+        #expect(PeekTrigger.keepsOpenedPage(Self.other, keysDecide: false))
+        #expect(PeekTrigger.keepsOpenedPage(Self.same, keysDecide: false))
+        // The click's keys ask for a window or a split: that opens the address itself.
+        #expect(!PeekTrigger.keepsOpenedPage(Self.other, keysDecide: true))
+        // Filled in by a script: a pop-up window, as before.
+        #expect(!PeekTrigger.keepsOpenedPage("about:blank", keysDecide: false))
+        #expect(!PeekTrigger.keepsOpenedPage("cra://settings", keysDecide: false))
+    }
+
     /// A pinned Reddit tab's comment picture (target=_blank to preview.redd.it) peeked the comment again: the Peek
     /// loaded the picture's address afresh, with no referrer, and Reddit sends such a request to the comment.
     @Test(.bug("https://github.com/crabrowser/cra/issues/1545"))

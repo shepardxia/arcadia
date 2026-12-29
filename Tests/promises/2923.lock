@@ -1,0 +1,3 @@
+#2923  Packages/CraCore/Tests/CraCoreTests/CornerRoundnessTests.swift::arcFitsEverywhere  4512ae57a234
+#2923  Packages/CraCore/Tests/CraCoreTests/CornerRoundnessTests.swift::everyCornerFitsItsShape  283ecbf257a0
+#2923  Tests/Scenarios/corner-roundness-every-shape.scenario  aaef5d669e08

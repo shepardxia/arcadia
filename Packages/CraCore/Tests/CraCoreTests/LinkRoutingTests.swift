@@ -332,4 +332,42 @@ struct LinkRoutingTests {
             }
         }
     }
+
+    /// Another app's link to a locked space opens in a Little Window, whether a route or the space in use sends it there.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2850"))
+    func anotherAppsLinkStaysOutsideTheLock() {
+        let home = UUID(), work = UUID(), gone = UUID()
+        func opens(_ d: LinkDestination, locked: Set<UUID>) -> LinkDestination {
+            d.outsideLock(inUse: home, exists: { $0 != gone }, isLocked: locked.contains)
+        }
+        #expect(opens(.mostRecentSpace, locked: [home]) == .littleWindowInUse)
+        #expect(opens(.space(work), locked: [work]) == .littleWindow(space: work), "Open in still names the route's space")
+        #expect(opens(.space(gone), locked: [home]) == .littleWindowInUse, "a route's space that is gone gives way to the one in use")
+        // Only the lock of the space it goes to counts.
+        #expect(opens(.space(work), locked: [home]) == .space(work))
+        #expect(opens(.mostRecentSpace, locked: [work]) == .mostRecentSpace)
+        for d in [LinkDestination.mostRecentSpace, .space(work), .space(gone), .littleWindowInUse, .littleWindow(space: work)] {
+            #expect(opens(d, locked: []) == d)
+        }
+        #expect(opens(.littleWindow(space: work), locked: [home, work]) == .littleWindow(space: work))
+    }
+
+    /// The same for one that gets to the locked space's route by a redirect. A tab opened in Cra moves as before.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2850"))
+    func anotherAppsRedirectStaysOutsideTheLock() {
+        let home = UUID(), work = UUID()
+        let routes = [LinkRoute(match: .contains, text: "work.example", destination: .space(work))]
+        let now = Date(timeIntervalSince1970: 3_000)
+        func decide(_ state: inout LinkRedirectState, inFront: Bool = true, locked: Bool = true) -> LinkRedirectDecision {
+            LinkRedirectRouting.decision(for: "https://work.example/", currentSpaceID: home, isStandalone: false, isPinnedOrFavorite: false,
+                                         inSplit: false, isInFront: inFront, state: &state, routes: routes, spaceAvailable: { _ in true },
+                                         isLocked: { $0 == work && locked }, now: now)
+        }
+        var front = LinkRedirectState(fromOtherApp: true), behind = front, open = front, own = LinkRedirectState()
+        #expect(decide(&front) == .littleWindow(space: work, inFront: true))
+        #expect(!front.isTransient, "it goes once")
+        #expect(decide(&behind, inFront: false) == .littleWindow(space: work, inFront: false))
+        #expect(decide(&open, locked: false) == .moveTab(toSpace: work, follow: true))
+        #expect(decide(&own) == .moveTab(toSpace: work, follow: true))
+    }
 }

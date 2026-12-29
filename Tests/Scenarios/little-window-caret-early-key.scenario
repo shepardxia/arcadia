@@ -1,0 +1,31 @@
+# promise: #3060
+# A Little Window takes the keyboard before Cra is the app in front. On the click that brings Cra forward, AppKit tells
+# it "you are key" while the window itself still answers that it isn't, so Chromium doesn't believe it; a second telling,
+# once Cra is in front, doesn't always come. The page then got every key and thought it had no focus: no text cursor in a
+# Trello card. littleKeyNews=once keeps the second telling from the page, as when AppKit leaves it out: Cra tells the window itself.
+requires screen
+# Cra has to come to the front to have a key window.
+env CRA_TEST_BACKGROUND=0
+budget rss=900 stalls50=40
+pace 0.5
+cra://open?url=${PAGE}?n=main
+wait 2
+cra://debug?activate=1
+wait 1
+cover at 40,40,500,300
+cra://debug?littleKeyNews=once
+cra://debug?externalURL=${PAGE}?n=little
+wait 2
+cra://debug?littleFrame=640,400,700,500
+wait 1
+cra://debug?yieldTo=${COVER}
+wait 1.5
+cra://debug?target=little&cdp=Runtime.evaluate&params={"expression":"'away focus='+document.hasFocus()","returnByValue":true}
+expect-log "value":"away focus=false"
+click little-page
+wait 1.5
+cra://debug?littleKeys=back
+expect-log little keys back: to page key=1 width=700$
+cra://debug?target=little&cdp=Runtime.evaluate&params={"expression":"'back focus='+document.hasFocus()","returnByValue":true}
+expect-log "value":"back focus=true"
+reject-log fault:

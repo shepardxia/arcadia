@@ -15,6 +15,9 @@ final class LinkMenuView: UIView {
     /// The menu on screen, so a second press replaces it rather than stacking another.
     private static weak var shown: LinkMenuView?
 
+    /// Takes the menu on screen away at once: the space of the page it is over locked, and it shows a link's address.
+    static func dropShown() { shown?.removeFromSuperview() }
+
     /// Puts the menu up over `window` for `url`, by `link` (the link's box, in the window's coordinates).
     @discardableResult
     static func show(in window: UIWindow, url: URL, items: [MobileLinkMenu.Item], link: CGRect,

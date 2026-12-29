@@ -1,0 +1,76 @@
+# promise: #2928
+# A link opened from Gmail goes through https://www.google.com/url?q=…, which only sends the page on. ⌘T offered that
+# address beside the page it led to. Chromium keeps every address of such a chain in the profile's history and marks the
+# one it ended on, the only one chrome://history lists; an address that answered with an error it hides from the omnibox.
+# The same goes for what a site's name completes to: "youtu" became a pasted youtu.be link.
+# Here, each opened as a tab: a server's 302; a page whose script moves on, whose own load has ended by then because the
+# next page answers late (one that sends its referrer, one that doesn't, one in WebKit); a 302 typed in ⌘T; and a 404.
+# ⌘T has the pages they led to and a page opened for itself, and none of the addresses on the way.
+budget rss=900 stalls50=40
+pace 0.3
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "searchSuggestions": false}
+cra://open?url=${PAGE}?n=zqvisited
+expect-log loaded 127\.0\.0\.1
+wait 1
+cra://action/closeTab
+cra://open?url=${ORIGIN}/redirect?to=/page.html?n=zqserverend%26by=zqserverhop
+until-log cra://debug?historyEntries=zqserverend history entries zqserverend: http://[^/ ]+/page\.html\?n=zqserverend
+cra://open?url=${ORIGIN}/hop.html?to=/page.html?n=zqscriptend%2526delay=1.5%26by=zqscripthop
+until-log cra://debug?historyEntries=zqscriptend history entries zqscriptend: http://[^/ ]+/page\.html\?n=zqscriptend
+cra://open?url=${ORIGIN}/hop.html?to=/page.html?n=zqquietend%2526delay=1.5%26quiet=1%26by=zqquiethop
+until-log cra://debug?historyEntries=zqquietend history entries zqquietend: http://[^/ ]+/page\.html\?n=zqquietend
+cra://open?url=${WEBKIT}/hop.html?to=/page.html?n=zqkitend%2526delay=1.5%26by=zqkithop
+until-log cra://debug?historyEntries=zqkitend history entries zqkitend: http://[^/ ]+/page\.html\?n=zqkitend
+cra://commandbar?query=${ORIGIN}/redirect?to=/page.html?n=zqtypedend%26by=zqtypedhop
+wait 1
+cra://debug?commandBarReturn=typed
+until-log cra://debug?historyEntries=zqtypedend history entries zqtypedend: http://[^/ ]+/page\.html\?n=zqtypedend
+cra://open?url=${ORIGIN}/zqmissing.html
+expect-log loaded 127\.0\.0\.1 \(HTTP 404\)
+cra://action/closeTab
+# The tab in front is never in ⌘T's rows.
+cra://open?url=${PAGE}?n=front
+wait 1
+
+# Cra's own history: the page a script sent on has no visit left, and an error never had one.
+cra://debug?historyEntries=zqscripthop
+expect-log history entries zqscripthop: none
+cra://debug?historyEntries=zqquiethop
+expect-log history entries zqquiethop: none
+cra://debug?historyEntries=zqkithop
+expect-log history entries zqkithop: none
+cra://debug?historyEntries=zqmissing
+expect-log history entries zqmissing: none
+
+# The profile's Chromium history, as ⌘T searches it.
+cra://debug?chromiumHistory=zqserverhop
+expect-log chromium history zqserverhop: none
+cra://debug?chromiumHistory=zqscripthop
+expect-log chromium history zqscripthop: none
+cra://debug?chromiumHistory=zqquiethop
+expect-log chromium history zqquiethop: none
+cra://debug?chromiumHistory=zqtypedhop
+expect-log chromium history zqtypedhop: none
+cra://debug?chromiumHistory=zqserverend
+expect-log chromium history zqserverend: \S*/page\.html\?n=zqserverend ⟨Fixture zqserverend⟩ visits=1$
+
+# And the bar itself.
+cra://commandbar?query=zqserver
+until-log cra://debug?commandBarRows=server Cra command bar rows server: .* tab:\S*/page\.html\?n=zqserverend completion
+cra://dismiss
+cra://commandbar?query=zqscript
+until-log cra://debug?commandBarRows=script Cra command bar rows script: .* tab:\S*/page\.html\?n=zqscriptend\S* completion
+cra://dismiss
+cra://commandbar?query=zqtyped
+until-log cra://debug?commandBarRows=typed Cra command bar rows typed: .* tab:\S*/page\.html\?n=zqtypedend completion
+cra://dismiss
+# The only address typed on this site sent the page on, so the site's name doesn't complete to it.
+# (The tab closed on the 404 is listed here, as every archived tab is.)
+cra://commandbar?query=127.0.0
+until-log cra://debug?commandBarRows=site Cra command bar rows site: .*/page\.html\?n=
+cra://dismiss
+cra://commandbar?query=zqvisited
+until-log cra://debug?commandBarRows=visited Cra command bar rows visited: .*(history|archived):\S*/page\.html\?n=zqvisited
+cra://dismiss
+reject-log Cra command bar rows (server|script|typed|visited): .*(history|archived):\S*(/redirect|/hop\.html|/zqmissing)
+reject-log Cra command bar rows site: .*(history:\S*(/redirect|/hop\.html|/zqmissing)|completion=\S*(/redirect|/hop\.html))

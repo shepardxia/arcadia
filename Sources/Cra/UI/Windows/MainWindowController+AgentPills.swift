@@ -443,7 +443,8 @@ extension MainWindowController {
         case .none: break
         case .load(let url):
             if selectedTabID != id { store.selectTab(id, window: windowID) }
-            loadInSelectedTab(url)
+            if !opensTypedNewTab(url, fillsSelected: true) { loadInSelectedTab(url) }
+        case .newTab(let url) where opensTypedNewTab(url, fillsSelected: false): break
         case .newTab(let url): store.createTab(url: url, window: windowID)
         }
     }

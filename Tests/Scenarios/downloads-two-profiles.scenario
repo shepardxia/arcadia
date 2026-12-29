@@ -1,0 +1,62 @@
+# promise: #3052
+# Downloads in two profiles stay apart. Chromium numbers them per profile, so Personal (on Default) and Random (on the
+# profile Hobbies) each have a download 1, and Cra took the second for the first: it was never recorded as finished, and
+# Pause or Cancel could reach the other profile's. The engine gives each download an id of its own while Cra runs.
+# Needs an engine newer than -39, the first with #3052's bridge change.
+# Each "wait 1" lets the page its click or script runs in commit.
+home
+budget rss=900 stalls50=20
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001","A0000000-0000-0000-0000-000000000002"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Personal","emoji":"🏠","favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-11-06T08:00:00Z","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]}},{"id":"A0000000-0000-0000-0000-000000000002","title":"Random","emoji":"🎲","favoritesContainerID":"C0000000-0000-0000-0000-000000000021","pinnedContainerID":"C0000000-0000-0000-0000-000000000022","todayContainerID":"C0000000-0000-0000-0000-000000000023","createdAt":"2026-11-06T08:00:00Z","profileID":"B0000000-0000-0000-0000-000000000001","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]}}],"profiles":[{"id":"B0000000-0000-0000-0000-000000000001","name":"Hobbies"}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000021","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000022","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000023","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}}]}
+extension ${FIXTURES}/DownloadNumbersExtension
+
+# The history: a file saved in each profile, both recorded.
+cra://open?url=${PAGE}?n=one&space=A0000000-0000-0000-0000-000000000001
+expect-log GET /page.html\?n=one HTTP
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(a=>(a.href='/pack.zip',a.download='first.zip',document.body.append(a),a.click(),'clicked first'))(document.createElement('a'))","userGesture":true}
+until-log cra://debug?downloadState=first download state first: running=false .* finished=1$
+cra://open?url=${PAGE}?n=two&space=A0000000-0000-0000-0000-000000000002
+expect-log GET /page.html\?n=two HTTP
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(a=>(a.href='/pack.zip',a.download='second.zip',document.body.append(a),a.click(),'clicked second'))(document.createElement('a'))","userGesture":true}
+expect-file home/Downloads/second.zip .
+until-log cra://debug?downloadState=second download state second: running=false .* finished=2$
+cra://debug?libraryDownloads=both
+expect-log library downloads both: .*first\.zip
+expect-log library downloads both: .*second\.zip
+
+# One running in each: the newest, Random's, is paused, and Personal's carries on to its end.
+cra://open?url=${PAGE}?n=three&space=A0000000-0000-0000-0000-000000000001
+expect-log GET /page.html\?n=three HTTP
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(a=>(a.href='${TRICKLE}/named/three.bin',document.body.append(a),a.click(),'clicked three'))(document.createElement('a'))","userGesture":true}
+until-log cra://debug?downloadState=three download state three: running=true .* rows=\["0\.1/10\.0 MB[^"]*"\]
+cra://open?url=${PAGE}?n=four&space=A0000000-0000-0000-0000-000000000002
+expect-log GET /page.html\?n=four HTTP
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(a=>(a.href='${TRICKLE}/named/four.bin',document.body.append(a),a.click(),'clicked four'))(document.createElement('a'))","userGesture":true}
+until-log cra://debug?downloadState=four download state four: running=true .* rows=\["0\.1/10\.0 MB[^"]*", "0\.1/10\.0 MB[^"]*"\]
+cra://debug?download=pause
+expect-log download control: pause
+until-log cra://debug?downloadState=paused download state paused: running=true .* rows=\["0\.1/10\.0 MB[^"]*", "Paused"\]
+# Extensions still see Chromium's own numbers, 1 and 2 in both profiles.
+cra://open?url=chrome-extension://fhmemloiedndhckimbkipjcfhdaamlia/page.html&space=A0000000-0000-0000-0000-000000000001
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"chrome.downloads.search({}).then(l=>'personal: '+l.map(d=>d.id+' '+d.filename.split('/').pop()+' '+d.state+(d.paused?' paused':'')).sort().join(', '))","awaitPromise":true}
+expect-log "value":"personal: 1 first\.zip complete, 2 three\.bin in_progress"
+cra://open?url=chrome-extension://fhmemloiedndhckimbkipjcfhdaamlia/page.html&space=A0000000-0000-0000-0000-000000000002
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"chrome.downloads.search({}).then(l=>'random: '+l.map(d=>d.id+' '+d.filename.split('/').pop()+' '+d.state+(d.paused?' paused':'')).sort().join(', '))","awaitPromise":true}
+expect-log "value":"random: 1 second\.zip complete, 2 four\.bin in_progress paused"
+cra://debug?cdp=Runtime.evaluate&params={"expression":"fetch('${TRICKLE}/finish/three.bin',{mode:'no-cors'}).then(()=>'finished three')","awaitPromise":true}
+until-log cra://debug?downloadState=carried download state carried: running=true .* rows=\["Paused"\] .* finished=3$
+expect-file home/Downloads/three.bin .
+
+# Cancelled, then erased by its number in its own profile: the same download to Cra, so its row goes.
+cra://debug?download=cancel
+until-log cra://debug?downloadState=cancelled download state cancelled: running=false .* rows=\["Cancelled"\]
+cra://debug?cdp=Runtime.evaluate&params={"expression":"chrome.downloads.erase({id:2}).then(l=>'erased '+l)","awaitPromise":true}
+expect-log "value":"erased 2"
+expect-log Download [0-9]+ removed from Chrome's list
+until-log cra://debug?downloadState=erased download state erased: running=false progress=none rows=\[\]

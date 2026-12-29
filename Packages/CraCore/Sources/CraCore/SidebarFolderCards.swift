@@ -30,6 +30,7 @@ public enum SidebarFolderCards {
             self.first = first; self.last = last; self.level = level; self.bottomPads = bottomPads
         }
 
+        /// The card's corner at Arc's roundness. What the sidebar draws follows Corners: `TabSize.cardCorner(level:)`.
         public var cornerRadius: CGFloat { SidebarFolderCards.cornerRadius(level: level) }
     }
 

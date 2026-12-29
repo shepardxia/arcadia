@@ -20,9 +20,11 @@ enum CommandBarIndexTests {
         setenv("CRA_DATA_DIR", data.path, 1)
 
         indexReusedAcrossOpensAndSliceInvalidation()
+        typedAddressThatWasNoPageIsNotListed()
         prepareIndexCoalescesAndEvictDropsCache()
         cachedHistoryURLSetAndTopKNarrowing()
         localResultCacheAvoidsRescanOnAsyncCallbacks()
+        archivedTabKeepsItsDisplayTitleAndAddress()
         deleteArchivedTabAndQuickActions()
         searchEnginesCachedKeywordsDoesNotBlock()
         scopeHintReflectsSpaceTriggerSetting()
@@ -34,8 +36,10 @@ enum CommandBarIndexTests {
         siteSearchSeedWaitsForTheRows()
         actionsListsEveryCommand()
         arcsWordsFindCommands()
+        lockCommandsFollowTheSpace()
         searchTabsHoldsMoreThanItShows()
         changedSiteShortcutHoldsOnceSeeded()
+        editedAddressListsItsPages()
         print("Command bar index: \(checks) checks passed")
     }
 
@@ -45,6 +49,38 @@ enum CommandBarIndexTests {
             exit(1)
         }
         checks += 1
+    }
+
+    // promise: #2928
+    /// A link wrapper pasted in the bar is counted as typed before it loads, and only sent the page on: ⌘T doesn't list
+    /// it, nor completes a site's name to it. Once it was a page of its own it does both. A site's own address still
+    /// completes wherever it leads, without a row of its own otherwise.
+    @MainActor
+    private static func typedAddressThatWasNoPageIsNotListed() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let bindings = KeyBindingRegistry()
+        let engine = SuggestionEngine(store: store, bindings: bindings)
+        let hop = "https://wrapper.test/url?q=https://github.com/crabrowser/cra"
+        func listed(_ query: String) -> [String] {
+            engine.beginSession(spaceShown: nil, prepareAsync: false)
+            defer { engine.endSession() }
+            return engine.suggestions(for: query, mode: .newTab, currentTabID: nil).items.filter { $0.kind == .history }.compactMap(\.url)
+        }
+        store.recordTyped(url: hop, profile: nil)
+        store.recordTyped(url: "https://shorty.test", profile: nil)
+        check(!listed("crabrowser").contains(hop), "a typed address that only sent the page on isn't listed")
+        check(listed("shorty").contains("https://shorty.test/"), "a site's own address completes its name")
+        check(!listed("horty").contains("https://shorty.test/"), "and has no row otherwise")
+        // Video links pasted in the bar: each led to a watch page.
+        for id in ["a", "b", "c"] {
+            store.recordTyped(url: "https://youtu.be/\(id)", profile: nil)
+            store.recordVisit(url: "https://www.youtube.com/watch?v=\(id)", title: "Video \(id)", profile: nil)
+        }
+        let rows = listed("youtu")
+        check(!rows.contains { $0.contains("youtu.be") }, "the links that led to videos aren't offered (got \(rows))")
+        check(rows.contains("https://www.youtube.com/watch?v=c"), "the videos are (got \(rows))")
+        store.recordVisit(url: hop, title: "Redirect Notice", profile: nil)
+        check(listed("crabrowser").contains(hop), "the address is listed once it was a page")
     }
 
     @MainActor
@@ -227,6 +263,63 @@ enum CommandBarIndexTests {
         check(engine.localScoreCount == 2, "tab mutation invalidates local result cache (got \(engine.localScoreCount))")
         check(afterMutation.items.contains { $0.url == "https://github.com/crabrowser/cra" }, "new tab appears after invalidation")
         engine.endSession()
+    }
+
+    /// ⌘L on a search page, one letter deleted: the other pages the address begins are listed. The field's https://
+    /// matched no page. The page being edited stays out, as the reporter wants it (#2927).
+    // promise: #2927
+    @MainActor
+    private static func editedAddressListsItsPages() {
+        let app = AppComposition(clock: ManualScheduler()), store = app.store
+        let bindings = KeyBindingRegistry()
+        let engine = SuggestionEngine(store: store, bindings: bindings)
+        let space = store.orderedSpaces[0].id
+        let page = "https://duckduckgo.com/?q=test"
+        for words in ["test", "tesla", "other"] { store.recordVisit(url: "https://duckduckgo.com/?q=" + words, title: words + " at DuckDuckGo", profile: nil) }
+        let tab = store.createTab(url: page, title: "test at DuckDuckGo", in: space, select: true)
+        func listed(_ typed: String, _ mode: CommandBarMode = .editURL) -> [String] {
+            engine.beginSession(spaceShown: nil, prepareAsync: false)
+            defer { engine.endSession() }
+            return engine.suggestions(for: typed, mode: mode, currentTabID: tab.id).items.filter { $0.kind == .history }.compactMap(\.url)
+        }
+        check(Set(listed("https://duckduckgo.com/?q=tes")) == ["https://duckduckgo.com/?q=tesla"], "the edited page's neighbour is listed, the page itself isn't")
+        check(Set(listed("duckduckgo.com/?q=tes")) == ["https://duckduckgo.com/?q=tesla"], "without https:// too")
+        check(listed(page).isEmpty, "untouched, the page isn't listed under itself")
+        check(listed("https://duckduckgo.com/?q=tes", .newTab) == ["https://duckduckgo.com/?q=tesla"], "a new tab's bar lists the same")
+        // Typed letter by letter, the hits of the letters before don't hide the neighbour.
+        engine.beginSession(spaceShown: nil, prepareAsync: false)
+        var last: [String] = []
+        for n in 1...page.count - 1 {
+            last = engine.suggestions(for: String(page.prefix(n)), mode: .editURL, currentTabID: tab.id).items.compactMap(\.url)
+        }
+        engine.endSession()
+        check(last.contains("https://duckduckgo.com/?q=tesla") && !last.contains(page), "typed letter by letter it is the same")
+        // Another tab on the same page: the bar offers to switch to it, once.
+        let other = store.createTab(url: page, title: "test at DuckDuckGo", in: space, select: false)
+        engine.beginSession(spaceShown: nil, prepareAsync: false)
+        let rows = engine.suggestions(for: "https://duckduckgo.com/?q=tes", mode: .editURL, currentTabID: tab.id).items.filter { $0.url == page }
+        engine.endSession()
+        check(rows.map(\.tabID) == [other.id], "one row, the other tab")
+        withExtendedLifetime((app, bindings)) {}
+    }
+
+    @MainActor
+    private static func archivedTabKeepsItsDisplayTitleAndAddress() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let url = "https://archived-index.example/a/long/path"
+        let tab = store.createTab(url: url, title: "Original", customTitle: "Équipe – Atelier", select: false)
+        store.setFaviconKey(tab.id, "archived-icon")
+        store.archiveTab(tab.id, reason: .manual)
+        let bindings = KeyBindingRegistry()
+        let engine = SuggestionEngine(store: store, bindings: bindings)
+        engine.beginSession(spaceShown: nil, prepareAsync: false)
+        defer { engine.endSession(); withExtendedLifetime(bindings) {} }
+        for query in ["a", "at", "atelier", "équipe", "https://archived-index.example/a/long"] {
+            let rows = engine.suggestions(for: query, mode: .newTab, currentTabID: nil).items
+            let row = rows.first { $0.kind == .archived(tab.id) }
+            check(row?.title == "Équipe – Atelier" && row?.url == url && row?.faviconKey == "archived-icon",
+                  "the archived result keeps its custom title, full URL and icon for \(query)")
+        }
     }
 
     @MainActor
@@ -449,7 +542,8 @@ enum CommandBarIndexTests {
         check(!opens() && store.isAddress(typed, profile: work), "entered in another profile, it opens only there")
         store.recordTyped(url: "http://" + typed, profile: store.profileID(space: home))
         check(opens() && engine.isAddress(typed), "entered in this profile, it opens")
-        store.clearHistory(.allTime)
+        store.clearHistory(.allTime, profilePath: nil)
+        store.clearHistory(.allTime, profilePath: store.profilePath(profile: work))
         check(!opens() && !store.isAddress(typed, profile: work), "clearing history forgets the host")
         engine.endSession()
         withExtendedLifetime(bindings) {}
@@ -578,10 +672,36 @@ enum CommandBarIndexTests {
         let engine = SuggestionEngine(store: store, bindings: bindings)
         func ids(_ query: String) -> [String] { engine.suggestions(forActionsMatching: query, currentTabID: nil).items.map(\.id) }
         let all = Set(ids(""))
-        let expected = bindings.actions.filter { $0.inCommandBar && $0.id != "newTab" && $0.id != "editURL" && TabGroupEdits.offers(action: $0.id, cards: false) }
+        let expected = bindings.actions.filter { $0.inCommandBar && $0.id != "newTab" && $0.id != "editURL" && TabGroupEdits.offers(action: $0.id, cards: false)
+            && SpaceLockCommand.offers($0.id, state: .off, standalone: false) }
         let missing = expected.filter { !all.contains("cmd:\($0.id)") }.map(\.id).filter { $0 != PageWatchCommand.id }
         check(missing.isEmpty && expected.count > 60, "Actions lists every command (missing \(missing))")
         check(ids("split").count > 5, "and every one the text names")
+    }
+
+    // promise: #929
+    /// Typing "lock" offers what the space in front can do (Discussion #929), in the bar and in Actions.
+    @MainActor
+    private static func lockCommandsFollowTheSpace() {
+        let store = AppComposition(clock: ManualScheduler()).store
+        let bindings = KeyBindingRegistry()
+        let engine = SuggestionEngine(store: store, bindings: bindings)
+        let space = store.focusedSpaceID
+        func titles() -> [String] {
+            let bar = engine.suggestions(for: "lock", mode: .newTab, currentTabID: nil).items
+            let actions = engine.suggestions(forActionsMatching: "lock", currentTabID: nil).items
+            let ids = ["cmd:\(SpaceLockCommand.toggle)", "cmd:\(SpaceLockCommand.remove)"]
+            let rows = [bar, actions].map { list in ids.compactMap { id in list.first { $0.id == id }?.title } }
+            check(rows[0] == rows[1], "the bar and Actions offer the same lock commands (\(rows))")
+            return rows[0]
+        }
+        check(titles() == ["Lock Space…"], "a space without a lock offers one (\(titles()))")
+        store.setLocked(true, forSpace: space)
+        check(titles() == ["Unlock Space…", "Remove Space Lock…"], "a locked one offers to open it (\(titles()))")
+        store.unlock(space: space)
+        check(titles() == ["Lock Space Now", "Remove Space Lock"], "an open one locks at once (\(titles()))")
+        store.setLocked(false, forSpace: space)
+        check(titles() == ["Lock Space…"], "and with the lock gone it's as before (\(titles()))")
     }
 
     // promise: #2590

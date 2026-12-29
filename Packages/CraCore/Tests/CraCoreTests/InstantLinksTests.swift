@@ -306,6 +306,51 @@ struct InstantLinksTests {
         #expect(InstantLinks.results(fromJSON: json, limit: 5).links.map(\.absoluteString) == ["https://example.com/b?x=1"])
     }
 
+    @Test func googleResultsUseURLWhenQIsEmptyOrMissing() {
+        let json = """
+        {"links": [
+          "https://www.google.com/url?sa=t&q=&url=https%3A%2F%2Fexample.org%2FA%2520B%3Fx%3D1%26y%3D2%23top&ved=abc",
+          "https://google.co.uk/url?url=http%3A%2F%2Fexample.com%2Fb%2520c%2F%5B1%5D",
+          "https://example.org/A%20B?x=1&y=2#top",
+          "https://example.net/c",
+          "https://example.net/d"
+        ]}
+        """
+        let links = InstantLinks.results(fromJSON: json, limit: 3).links
+        #expect(links.map(\.absoluteString) == ["https://example.org/A%20B?x=1&y=2#top", "http://example.com/b%20c/%5B1%5D", "https://example.net/c"])
+    }
+
+    @Test func googleWrappersKeepTheirFirstDestination() {
+        let json = """
+        {"links": [
+          "https://www.google.com/url?url=https://example.com/other&q=https://example.com/a&q=https://example.com/later",
+          "https://www.google.com/goto?q=https://example.com/other&url=https://example.com/b&url=https://example.com/later"
+        ]}
+        """
+        let links = InstantLinks.results(fromJSON: json, limit: 2).links
+        #expect(links.map(\.absoluteString) == ["https://example.com/a", "https://example.com/b"])
+    }
+
+    @Test func googleResultsSkipAnAmbiguousOrUnusableFallback() {
+        let json = """
+        {"links": [
+          "https://www.google.com/url?q=invalid&url=https://example.org/",
+          "https://www.google.com/url?q&url=https://example.org/",
+          "https://www.google.com/url?q=&q=https://example.com/&url=https://example.org/",
+          "https://www.google.com/url?url=https://example.org/&url=https://example.com/",
+          "https://www.google.com/url?url=javascript%3Aalert(1)",
+          "https://www.google.com/url?url=%2Frelative",
+          "https://www.google.com/url?url=https://example.org:99999/",
+          "https://www.google.com/url?url=https://accounts.google.com/signin",
+          "https://www.google.com/url?url=http://127.0.0.1/",
+          "https://www.google.com/url?url=https://user@example.org/",
+          "https://accounts.google.com/url?url=https://example.org/",
+          "https://google.com.example.org/url?url=https://example.org/"
+        ]}
+        """
+        #expect(InstantLinks.results(fromJSON: json, limit: 10).links.isEmpty)
+    }
+
     @Test func directAndWrappedResultsKeepTheSameEscapes() {
         let json = #"{"links":["https://example.org/A%20B/[1]","https://google.com/url?q=https%3A%2F%2Fexample.org%2FA%2520B%2F%5B1%5D"]}"#
         let results = InstantLinks.results(fromJSON: json, limit: 2)

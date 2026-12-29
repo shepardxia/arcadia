@@ -1,0 +1,50 @@
+# The ✕ on the row of the last tab of a group an extension made (Settings ▸ Tabs ▸ "Open folders on cards"): the group
+# goes with it, and one ⇧⌘T brings back both, in the group's place, with its name and color, as after ⌘W.
+# cra://debug?engineGroup= sends the app a group as the engine's tab group handler does, and its close, so this runs on
+# any engine. The tab came back loose at the top of Today, without the group. The second time ⇧⌘T comes before the
+# engine tells that its group closed: that late word takes nothing apart. The record is CraCore's (ReopenClosedGroupTests).
+budget rss=700 stalls50=15
+port 47165
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "autoArchiveEnabled": false, "tabHeight": 32, "tabTextSize": 12, "folderCards": true}
+seed windows.json {"expandedFolders":["F0000000-0000-0000-0000-000000000001"]}
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Home","emoji":"🏠","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-11-06T08:00:00Z"}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":["F0000000-0000-0000-0000-000000000001"],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":["E0000000-0000-0000-0000-000000000002","E0000000-0000-0000-0000-000000000003","E0000000-0000-0000-0000-000000000004"],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"F0000000-0000-0000-0000-000000000001","parentID":"C0000000-0000-0000-0000-000000000012","title":"Project","children":["E0000000-0000-0000-0000-000000000001"],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"folder":{}}},{"id":"E0000000-0000-0000-0000-000000000001","parentID":"F0000000-0000-0000-0000-000000000001","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:47165/page.html?n=overview","savedTitle":"Fixture overview"}}}},{"id":"E0000000-0000-0000-0000-000000000002","parentID":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:47165/page.html?n=alpha","savedTitle":"Fixture alpha"}}}},{"id":"E0000000-0000-0000-0000-000000000003","parentID":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:47165/page.html?n=beta","savedTitle":"Fixture beta"}}}},{"id":"E0000000-0000-0000-0000-000000000004","parentID":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:47165/page.html?n=gamma","savedTitle":"Fixture gamma"}}}}]}
+wait 3
+cra://debug?windowSize=1280x800
+
+# Beta's page loads: Research, orange, in Beta's place, second in Today.
+cra://debug?selectTab=n=beta
+wait 2
+expect-log GET /page\.html\?n=beta
+cra://debug?selectTab=n=alpha
+wait 1
+cra://debug?engineGroup=g1&title=Research&color=8&tabs=n=beta
+until-log cra://debug?engineGroups=made engine groups made: handler=(yes|no) Research color=orange in=today\[1\] tabs=Fixture beta$
+
+# The ✕ on Beta's row, and the engine closes its group: Research goes.
+cra://debug?closeRow=n=beta
+until-log cra://debug?groupRows=empty group rows empty: Project d0, Fixture overview d1, Fixture alpha d0, Research d0, Fixture gamma d0$
+cra://debug?engineGroup=g1&tabs=
+until-log cra://debug?groupRows=gone group rows gone: Project d0, Fixture overview d1, Fixture alpha d0, Fixture gamma d0$
+
+# One ⇧⌘T: Research back in its place, orange, with Beta.
+cra://action/reopenClosedTab
+until-log cra://debug?groupRows=back group rows back: Project d0, Fixture overview d1, Fixture alpha d0, Research d0, Fixture beta d1, Fixture gamma d0$
+until-log cra://debug?groupColors=back group colors back: .*Research card=orange
+
+# The extension takes Gamma in a group of its own, and the ✕ closes it: ⇧⌘T first, and the engine's word after it.
+cra://debug?selectTab=n=gamma
+wait 2
+expect-log GET /page\.html\?n=gamma
+cra://debug?engineGroup=g2&title=Agent&color=4&tabs=n=gamma
+until-log cra://debug?engineGroups=second engine groups second: handler=(yes|no) Agent color=green in=today\[2\] tabs=Fixture gamma$
+cra://debug?closeRow=n=gamma
+until-log cra://debug?groupRows=empty2 group rows empty2: Project d0, Fixture overview d1, Fixture alpha d0, Research d0, Fixture beta d1, Agent d0$
+cra://action/reopenClosedTab
+until-log cra://debug?groupRows=back2 group rows back2: Project d0, Fixture overview d1, Fixture alpha d0, Research d0, Fixture beta d1, Agent d0, Fixture gamma d1$
+cra://debug?engineGroup=g2&tabs=
+expect-log engine group g2: 0 tabs$
+wait 1   # nothing may change
+cra://debug?groupRows=late
+expect-log group rows late: Project d0, Fixture overview d1, Fixture alpha d0, Research d0, Fixture beta d1, Agent d0, Fixture gamma d1$
+cra://debug?checkStore=1
+reject-log fault:

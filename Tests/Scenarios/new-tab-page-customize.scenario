@@ -1,0 +1,26 @@
+# promise: crash-new-tab-page-customize
+# Customize Chrome on Chrome's own New Tab page (chrome://new-tab-page) opens Chrome's side panel, which Cra doesn't show.
+# Chrome looks for that panel on the active tab of its hidden window. A pop-up Cra had stopped (an ad's, by the lists'
+# $popup rules) left a blank page active there, which has no such panel, and the press then stopped Cra on Chrome's check
+# that there is one (a 1.0.4 crash report). A stopped pop-up now leaves the page active, for extensions too, and Chrome's
+# check is gone.
+# No & in a script: it ends the cra:// query.
+port 47251
+arg --host-resolver-rules=MAP popads.example 127.0.0.1, MAP *.popads.example 127.0.0.1
+pace 0.5
+cra://open?url=${PAGE}?n=first
+expect-log GET /page\.html\?n=first
+cra://debug?personalFilters=%7C%7Cpopads.example%5E%24popup
+expect-log block lists: .*rules in use from 3,
+cra://open?url=chrome://new-tab-page/
+expect-log loaded new-tab-page
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"globalThis.b=document.querySelector('ntp-app').shadowRoot.querySelector('ntp-customize-buttons').shadowRoot.querySelector('cr-button'),window.open('http://ads.popads.example:47251/page.html?probe=ad'),'found '+b.id","userGesture":true}
+expect-log "value":"found customizeButton"
+expect-log pop-up to ads\.popads\.example stopped by a \$popup rule
+wait 1.5
+cra://debug?cdp=Runtime.evaluate&params={"expression":"b.click(),'clicked'"}
+expect-log "value":"clicked"
+wait 2
+cra://open?url=${PAGE}?n=after
+expect-log GET /page\.html\?n=after

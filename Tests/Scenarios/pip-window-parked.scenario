@@ -28,6 +28,8 @@ reject-log enters Picture in Picture
 cra://debug?coverWindow=park
 expect-log cover window: parked at .*, this window not key
 expect-log window out of sight: on screen but off the displays, covered
+# Where it is, for a report of a window gone from the display with nobody moving it (#2888).
+expect-log window coverage look \d+ detail: window -?\d+,\d+ \d+x\d+, left in sight: none
 expect-log enters Picture in Picture
 wait 2
 reject-log leaves Picture in Picture

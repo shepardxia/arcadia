@@ -1,0 +1,18 @@
+# promise: #3008
+# The print preview of a page's own Print button takes its size from the page: Chrome's 660 pt on a page with the room
+# for it. Chrome asked its Browser's window, which is a never-seen 1 pt strip in Cra, so the preview was always 455 pt
+# high (Chrome's 480 at the least, less its border): the top of the first sheet and a few settings, on a page with room
+# for all of it. cra-print-preview-size.patch asks for the page. page-print-button checks only that it can be seen.
+budget rss=900 stalls50=30
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
+cra://debug?windowSize=1200x800
+cra://open?url=${ORIGIN}/dialogs.html?n=print-size
+expect-log GET /dialogs.html\?n=print-size
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(setTimeout(()=>{print();said.push('printed')},0),'print asked')","userGesture":true}
+expect-log "value":"print asked"
+wait 4
+cra://debug?pageDialogs=size
+expect-log page dialog size: chrome [89][0-9]{2}x6[0-9]{2} at=page front=1
+reject-log fault:

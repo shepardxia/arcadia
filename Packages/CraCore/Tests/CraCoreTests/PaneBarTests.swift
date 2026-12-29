@@ -12,6 +12,19 @@ struct PaneBarTests {
         #expect(PaneBar.developerHeight > PaneBar.height)
     }
 
+    @Test func aSplitButtonGetsOnlyOneActionPerClickSequence() {
+        var click = PaneBar.SplitButtonClick()
+        func keeps(_ count: Int) -> Bool { click.keepsPress(clickCount: count) }
+
+        #expect(!keeps(1))
+        click.performed()
+        #expect(keeps(2))
+        #expect(keeps(3))
+        // A fresh gesture gets through, including both clicks on Back or the empty toolbar.
+        #expect(!keeps(1))
+        #expect(!keeps(2))
+    }
+
     @Test(.bug("https://github.com/crabrowser/cra/issues/2711"))
     func onlyASplitPanesBarExcludesTitlebarWindowDrag() {
         #expect(PaneBar.excludesTitlebarWindowDrag(inSplit: true))

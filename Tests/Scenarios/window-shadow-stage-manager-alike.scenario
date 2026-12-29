@@ -1,0 +1,21 @@
+# promise: #2887
+# window-shadow-stage-manager for a strip that slid out from the display's edge: its thumbnail is shrunk alike both ways, as
+# Mission Control shrinks a window (904 x 586 listed as 146 x 95 on macOS 27.0.1). stageListed plays the size the window
+# server lists, with Stage Manager on, and Cra decides from it.
+budget rss=900 stalls50=40
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "translucentSidebar": true}
+cra://open?url=${PAGE}?n=stagealike
+expect-log loaded 127\.0\.0\.1
+cra://debug?windowSize=1000x700
+wait 1
+until-log cra://debug?drawnShadow=before drawn shadow before: system=false drawn=(active|inactive) visible=true below=true
+cra://debug?stageListed=0.162x0.162
+expect-log window shadow: out in Stage Manager's strip
+cra://debug?drawnShadow=strip
+expect-log drawn shadow strip: system=(true|false) drawn=(none|active|inactive)( visible=false)?
+cra://debug?stageListed=real
+cra://debug?drawnShadow=out
+expect-log drawn shadow out: system=true drawn=none window=\d+ shadowWindow=0$
+until-log cra://debug?drawnShadow=landed drawn shadow landed: system=false drawn=(active|inactive) visible=true below=true
+expect-log window shadow: [1-9]\.\d+ s after Stage Manager's strip, drawn=yes
+reject-log fault:

@@ -1,0 +1,38 @@
+# A Picture in Picture window pinched smaller than Chromium's own smallest (284 × 160; Cra goes down to 224 × 126, as Arc)
+# grew to it when the video changed size: a stream switching quality, the next video. It keeps the width it was given, in
+# the video's shape, both ways and for a square video (#534). Tucked away at the screen's edge: pip-tuck-resolution.
+# promise: #534
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
+
+cra://open?url=file://${FIXTURES}/Pages/video.html
+expect-log loaded file:
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(v=>{v.loop=true;return v.play().then(()=>v.requestPictureInPicture()).then(w=>{window.pip=w;return 'pip:open'})})(document.getElementById('v'))","awaitPromise":true,"userGesture":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"pip:open"
+wait 1
+cra://debug?pipSize=0.1
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"window.before=pip.width;'small:'+(pip.width<284)"} Cra cdp Runtime.evaluate .*"value":"small:true"
+
+cra://debug?cdp=Runtime.evaluate&params={"expression":"c.width=1280;c.height=720;new Promise(r=>{const t=setInterval(()=>{if(v.videoWidth===1280){if(v.videoHeight===720){clearInterval(t);r('video: 1280x720')}}},50)})","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"video: 1280x720"
+wait 2   # Chromium sizes the window for the new size: the readout below would pass before that too
+cra://debug?pip=at-1280x720
+expect-log Cra pip at-1280x720: windows=1 .* onScreen=1 tucked=-
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'1280x720 grew by '+(pip.width-before)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"1280x720 grew by 0"
+
+cra://debug?cdp=Runtime.evaluate&params={"expression":"c.width=640;c.height=360;new Promise(r=>{const t=setInterval(()=>{if(v.videoWidth===640){if(v.videoHeight===360){clearInterval(t);r('video: 640x360')}}},50)})","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"video: 640x360"
+wait 2   # Chromium sizes the window for the new size: the readout below would pass before that too
+cra://debug?pip=at-640x360
+expect-log Cra pip at-640x360: windows=1 .* onScreen=1 tucked=-
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'640x360 grew by '+(pip.width-before)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"640x360 grew by 0"
+
+cra://debug?cdp=Runtime.evaluate&params={"expression":"c.width=720;c.height=720;new Promise(r=>{const t=setInterval(()=>{if(v.videoWidth===720){if(v.videoHeight===720){clearInterval(t);r('video: 720x720')}}},50)})","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"video: 720x720"
+wait 2   # Chromium sizes the window for the new size: the readout below would pass before that too
+cra://debug?pip=at-720x720
+expect-log Cra pip at-720x720: windows=1 .* onScreen=1 tucked=-
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'720x720 grew by '+(pip.width-before)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"720x720 grew by 0"

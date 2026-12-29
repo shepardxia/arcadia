@@ -1,0 +1,5 @@
+#2909  Packages/CraCore/Tests/CraCoreTests/UpdateRestartHoldTests.swift::aDownloadThatJustEndedMayHaveANextOne  c1f750af8216
+#2909  Packages/CraCore/Tests/CraCoreTests/UpdateRestartHoldTests.swift::onlyAPageThatWouldAskToStayHoldsTheRestart  3bc5ada3f180
+#2909  Tests/BrowserManagerLifecycleTests.swift::updateRestartAsksCase  3a90a90c0854
+#2909  Tests/IdleTimersPrefsTests.swift::testAutomaticRestartWaitsForPagesAndDownloads  4583bca13c36
+#2909  Tests/Scenarios/update-restart-asks-pages.scenario  7ccd20bfa1c0

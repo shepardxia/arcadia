@@ -56,6 +56,9 @@ final class AppDialog {
     /// Arc's sheet in the app's appearance, read when its window is made: dark in Dark mode, light in Light (#990).
     private(set) var palette = DialogPalette.dark
 
+    /// The card's width: `width`, or wider when a translation's buttons need more room than its margins leave them.
+    private(set) var cardWidth: CGFloat
+
     private var presentedWindow: DialogPanel?
 
     private var completion: ((NSApplication.ModalResponse) -> Void)?
@@ -82,6 +85,7 @@ final class AppDialog {
         self.list = list
         self.messageSpacing = messageSpacing
         self.width = width
+        cardWidth = width
         self.buttonSpacing = buttonSpacing
         self.buttonOutset = buttonOutset
         self.older = older
@@ -222,6 +226,10 @@ extension AppDialog {
         if let window = presentedWindow { return window }
         result = .abort
         palette = DialogPalette(dark: NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) != .aqua)
+            .tinted(by: DialogSpaceColor.over(parent))
+        // Arc's own Quit row is a few points wider than its card's usual margins leave it, and its card stays 450 pt.
+        let row = NSHostingView(rootView: AppDialogButtonRow(dialog: self)).fittingSize.width + 2 * (inset - buttonOutset)
+        cardWidth = row > width + 6 ? row.rounded(.up) : width
         let window = DialogPanel(over: parent, content: AppDialogView(dialog: self))
         window.title = title
         window.onDismiss = { [self] in
@@ -271,14 +279,14 @@ private struct AppDialogView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            DialogScrollContent(width: dialog.width - 2 * dialog.inset, maximumHeight: max(140, (NSScreen.main?.visibleFrame.height ?? 800) - 250)) {
+            DialogScrollContent(width: dialog.cardWidth - 2 * dialog.inset, maximumHeight: max(140, (NSScreen.main?.visibleFrame.height ?? 800) - 250)) {
                 details
             }
             if dialog.input != nil {
                 DialogInputField(
                     text: Binding(get: { dialog.input ?? "" }, set: { dialog.input = $0 }),
                     placeholder: dialog.placeholder,
-                    width: dialog.width - 2 * dialog.inset,
+                    width: dialog.cardWidth - 2 * dialog.inset,
                     ink: NSColor(dialog.palette.fieldText)
                 )
                 .frame(height: 37)
@@ -286,20 +294,14 @@ private struct AppDialogView: View {
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(dialog.palette.fieldEdge), lineWidth: 1))
                 .padding(.top, dialog.inputSpacing)
             }
-            // Arc's extra choice ("Quit, and don’t ask again") sits at the card's left edge, the rest at its right.
-            HStack(spacing: 7) {
-                buttons(dialog.actions.leadingOrder)
-                Spacer(minLength: 0)
-                buttons(dialog.actions.trailingOrder)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, -dialog.buttonOutset)
-            .padding(.top, dialog.buttonSpacing)
+            AppDialogButtonRow(dialog: dialog)
+                .padding(.horizontal, -dialog.buttonOutset)
+                .padding(.top, dialog.buttonSpacing)
         }
         .padding(.horizontal, dialog.inset)
         .padding(.top, dialog.top)
         .padding(.bottom, 28)
-        .frame(width: dialog.width)
+        .frame(width: dialog.cardWidth)
         .fixedSize(horizontal: false, vertical: true)
         .modifier(DialogSurface(cornerRadius: 16))
         .environment(\.dialogPalette, dialog.palette)
@@ -388,6 +390,20 @@ private struct AppDialogView: View {
         case .application: return 18
         case .mark: return 17.5
         }
+    }
+}
+
+/// Arc's extra choice ("Quit, and don’t ask again") sits at the card's left edge, the rest at its right.
+private struct AppDialogButtonRow: View {
+    let dialog: AppDialog
+
+    var body: some View {
+        HStack(spacing: 7) {
+            buttons(dialog.actions.leadingOrder)
+            Spacer(minLength: 0)
+            buttons(dialog.actions.trailingOrder)
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func buttons(_ order: [Int]) -> some View {
@@ -514,12 +530,15 @@ struct DialogCheckbox: View {
     let title: String
     @Binding var isOn: Bool
     var palette = DialogPalette.dark
+    private var tick: Color {
+        palette.tint == nil ? Color(.displayP3, red: 0x39 / 255, green: 0x7C / 255, blue: 0xF7 / 255) : Color(palette.accentFill)
+    }
 
     var body: some View {
         Button { isOn.toggle() } label: {
             HStack(spacing: 13) {
                 RoundedRectangle(cornerRadius: 4)
-                    .fill(isOn ? Color(.displayP3, red: 0x39 / 255, green: 0x7C / 255, blue: 0xF7 / 255) : Color(palette.checkboxFill))
+                    .fill(isOn ? tick : Color(palette.checkboxFill))
                     .frame(width: 16, height: 16)
                     .overlay {
                         if isOn {

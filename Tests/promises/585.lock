@@ -5,5 +5,5 @@
 #585   Packages/CraCore/Tests/CraCoreTests/WebKitPictureInPictureTests.swift::askedForItAWebKitTabTogglesPictureInPicture  a5e004a3ef37
 #585   Tests/BrowserManagerLifecycleTests.swift::webKitPictureInPictureBackToTabCase  4c48bae6117d
 #585   Tests/BrowserManagerLifecycleTests.swift::webKitPictureInPictureCase  1ae4fde18740
-#585   Tests/Scenarios/webkit-picture-in-picture.scenario  cb6ed6b0b8b9
+#585   Tests/Scenarios/webkit-picture-in-picture.scenario  b39f320685ad
 #585   Tests/Scenarios/webkit-pip-opted-out.scenario  dfaa5069ce4f

@@ -1,0 +1,5 @@
+#3056  Packages/CraCore/Tests/CraCoreTests/SidebarNavigationGlassTests.swift::darkThemesFillTheButtonsLikeTheField  83108db9979d
+#3056  Packages/CraCore/Tests/CraCoreTests/SidebarNavigationGlassTests.swift::fullScreenKeepsTheToggleAndReload  2fc7ae846a4e
+#3056  Packages/CraCore/Tests/CraCoreTests/SidebarNavigationGlassTests.swift::theDeveloperMenuStillNeedsItsRoomInFullScreen  a6cef3d39b04
+#3056  Tests/Scenarios/sidebar-glass-buttons-dark.scenario  a2b257687cab
+#3056  Tests/Scenarios/sidebar-glass-buttons-fullscreen.scenario  295389f6e83f

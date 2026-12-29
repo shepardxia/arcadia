@@ -1,0 +1,35 @@
+# promise: #3030
+# The window's buttons work in a window that fills the screen. Cra starts the drag itself there, on a press in the
+# sidebar's empty title row (1.0.7), and took one on the red, yellow or green button for it as well: they stand over that
+# row, in AppKit's title bar, so the row was what it found under them, and the button did nothing.
+budget rss=1200 stalls50=60
+pace 0.4
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
+cra://open?url=${PAGE}?n=first
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://action/newWindow
+wait 1
+cra://open?url=${PAGE}?n=second
+wait 1
+cra://action/newWindow
+wait 1
+cra://open?url=${PAGE}?n=third
+wait 1
+
+# Docked: the middle of the red button.
+cra://debug?stripDoubleClick=docked
+until-log cra://debug?windowsHeld=three windows held three: [0-9]+ in memory, 3 open$
+expect-log strip double click docked: zoomed=1 grew=1 fills=1
+cra://debug?clickAt=20,24
+until-log cra://debug?windowsHeld=two windows held two: [0-9]+ in memory, 2 open$
+
+# The sidebar slid out in the window left in front, its buttons in its top row.
+cra://debug?stripDoubleClick=floating
+expect-log strip double click floating: zoomed=1 grew=1 fills=1
+cra://action/toggleSidebar
+wait 1
+cra://debug?floatingSidebar=hold
+wait 1
+cra://debug?clickAt=25,29
+until-log cra://debug?windowsHeld=one windows held one: [0-9]+ in memory, 1 open$
+reject-log fault:

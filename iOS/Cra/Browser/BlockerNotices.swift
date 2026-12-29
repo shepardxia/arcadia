@@ -184,7 +184,7 @@ extension BrowserViewController {
     /// Stopped requests are reported by the page's script and can come in after WebKit says the
     /// page finished, so the tip is also considered at every change of a loaded page.
     private func considerBlockTip(_ page: WebPage, incognito: Bool) {
-        guard blockTip == nil, fixPill == nil, menuHost == nil, !isSearching, switcher == nil, !page.isLoading,
+        guard blockTip == nil, fixPill == nil, menuHost == nil, !isSearching, switcher == nil, !shownPageIsLocked, !page.isLoading,
               MobileBlockerNotices.showsTip(blocked: page.blockedCount, alreadyShown: settings.value.hasSeenBlockTip, isIncognito: incognito)
         else { return }
         settings.update { $0.hasSeenBlockTip = true }

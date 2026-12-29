@@ -72,8 +72,8 @@ final class DownloadHistory {
     /// Hide from Arc on a screenshot: it stays off the list and Library ▸ Media.
     @ObservationIgnored var hideMedia: (String) -> Void = { _ in }
 
-    /// When a download last stopped running (finished, failed or cancelled), for the bin.
-    @ObservationIgnored private var lastEnded: Date?
+    /// When a download last stopped running (finished, failed or cancelled), for the bin and an update's restart (#2909).
+    @ObservationIgnored private(set) var lastEnded: Date?
     @ObservationIgnored private var bins: [UUID: () -> Void] = [:]
     @ObservationIgnored private var binCheck: ScheduledWork?
     @ObservationIgnored private var waitingOnPause: UInt32?
@@ -162,9 +162,10 @@ extension DownloadHistory {
 
     /// Chromium's report on a download: running ones update their row, a finished one leaves for
     /// `add(path:)`, a failed or cancelled one stays listed for this session.
+    /// A held one (`hold`, #3051) has stopped running too, until it is kept.
     func report(id: UInt32, name: String, path: String, received: Int64, total: Int64, percent: Int,
-                complete: Bool, cancelled: Bool, failed: Bool, paused: Bool = false, incognito: Bool = false, url: String = "",
-                profile: String? = nil, now: Date = Date()) {
+                complete: Bool, cancelled: Bool, failed: Bool, paused: Bool = false, hold: DownloadHold? = nil,
+                incognito: Bool = false, url: String = "", profile: String? = nil, now: Date = Date()) {
         defer {
             if paused && !complete && !cancelled && !failed {
                 if let binCheck {
@@ -179,7 +180,7 @@ extension DownloadHistory {
             live.removeAll { $0.id == id }
             return
         }
-        if (failed || cancelled), live.first(where: { $0.id == id })?.running ?? true { lastEnded = now }
+        if failed || cancelled || hold != nil, live.first(where: { $0.id == id })?.running ?? true { lastEnded = now }
         var l = live.first { $0.id == id } ?? Live(id: id, name: name, path: path, started: now, received: received, total: total,
                                                     percent: percent, updated: now)
         l.incognito = incognito
@@ -195,8 +196,8 @@ extension DownloadHistory {
             (l.sampleBytes, l.sampleAt) = (received, now)
         }
         l.updated = now
-        // Paused or resumed: the wait for bytes starts again.
-        if received != l.received || (paused && !failed && !cancelled) != l.paused { l.moved = now }
+        // Paused, resumed or kept: the wait for bytes starts again.
+        if received != l.received || hold != l.hold || (paused && !failed && !cancelled) != l.paused { l.moved = now }
         l.name = name
         if !path.isEmpty { l.path = path }
         l.received = received
@@ -205,8 +206,9 @@ extension DownloadHistory {
         l.failed = failed
         l.cancelled = cancelled
         l.paused = paused && !failed && !cancelled
-        // A paused download has no speed; it starts measuring again when it resumes.
-        if l.paused { (l.bytesPerSecond, l.sampleAt) = (nil, .distantPast) }
+        l.hold = failed || cancelled ? nil : hold
+        // A paused or held download has no speed; it starts measuring again when it resumes.
+        if l.paused || l.hold != nil { (l.bytesPerSecond, l.sampleAt) = (nil, .distantPast) }
         if let i = live.firstIndex(where: { $0.id == id }) { live[i] = l } else { live.append(l) }
     }
 
@@ -226,7 +228,14 @@ extension DownloadHistory {
             CraLog.note("download control: no download in progress by that id")
             return
         }
-        CraLog.note("download control: \(["pause", "resume", "cancel"][action.rawValue])")
+        CraLog.note("download control: \(["pause", "resume", "cancel", "keep", "discard"][action.rawValue])")
+    }
+
+    /// Keep or Discard on a held download's row (#3051), only for the reason the row showed: once a dangerous file is
+    /// kept it may still be held as insecure, and that is another question.
+    func answer(_ shown: Live, _ answer: DownloadHold.Answer) {
+        guard let hold = shown.hold, live.first(where: { $0.id == shown.id })?.hold == hold else { return }
+        control(shown.id, answer == .keep ? .keep : .discard)
     }
 
     /// Posted with the hidden row (`object`), for the bin over each window's Library button (#1172).

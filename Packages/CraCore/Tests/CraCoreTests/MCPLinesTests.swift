@@ -19,6 +19,27 @@ struct MCPLinesTests {
         #expect(text(lines.feed(Data(":2}\n\n".utf8))) == ["{\"b\":2}", ""])
     }
 
+    @Test func aSlicedReadCanFinishOneLineAndStartAnother() {
+        var lines = MCPLines(limit: 4096)
+        let block = Data(repeating: 97, count: 4096)
+        #expect(lines.feed(block).isEmpty)
+        let slice = Data("skip\n\n\nok\npart".utf8).dropFirst(5)
+        #expect(lines.feed(slice) == [.line(block), .line(Data()), .line(Data("ok".utf8))])
+        #expect(lines.feed(Data("ial\n".utf8)) == [.line(Data("partial".utf8))])
+    }
+
+    @Test func anOversizeLineKeepsBothEndsAtEverySplit() {
+        let head = Data(repeating: 97, count: MCPLines.kept)
+        let tail = Data((0..<MCPLines.kept).map { UInt8(65 + $0 % 26) })
+        let wire = head + Data([99]) + tail + Data("\nok\n".utf8)
+        for split in 0...wire.count {
+            var lines = MCPLines(limit: head.count)
+            var pieces = lines.feed(wire[..<split])
+            pieces += lines.feed(wire[split...])
+            #expect(pieces == [.oversize(head: head, tail: tail), .line(Data("ok".utf8))])
+        }
+    }
+
     @Test func anOversizeLineIsSkippedAndTheNextOneReads() {
         var lines = MCPLines(limit: 100)
         let big = #"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"text":""# + String(repeating: "x", count: 300) + #""}}"#

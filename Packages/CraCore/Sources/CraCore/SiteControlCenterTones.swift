@@ -3,7 +3,7 @@ import Foundation
 /// The Site Control Center's colours that follow the space on a light popover, from the reporter's Arc screenshot
 /// (4 Dec 2026, Arc's default theme over arc.net, #1215). Cra drew the switch circles near-black (on) and grey (off)
 /// with dark glyphs, and the action buttons with a hairline that barely showed. The dark popover keeps the colours
-/// measured in Arc 1.170 (SiteControlCenterColors).
+/// measured in Arc 1.170 (SiteControlCenterColors), besides the ones that let it through.
 public enum SiteControlCenterTones {
     /// A setting that's on, and a pinned extension's badge: the theme colour's shaded tone, from Arc's primary palette
     /// (#2D4AFC in the screenshot). Its glyph is cut out of it, showing the popover through. Nil without a theme colour.
@@ -22,4 +22,10 @@ public enum SiteControlCenterTones {
     /// again. Cra had them opaque, the pill darker than the popover.
     public static let darkFooterWhite: Double = 0.04
     public static let darkFooterHoverWhite: Double = 0.08
+
+    /// A setting that's off, and a setting's second line ("Off", "Allowed"), on a dark popover: white at these
+    /// opacities, so both stay lighter than the popover when a white page behind turns it mid-grey (75 to 126 and 94 to
+    /// 140; 75 to 159 and 86 to 169 in two Arc captures, #723 and #1769). Cra's were solid greys that sank into it (#2918).
+    public static let darkOffWhite: Double = 0.28
+    public static let darkSubtitleWhite: Double = 0.47
 }

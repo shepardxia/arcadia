@@ -1,0 +1,90 @@
+# promise: #2953
+# Display sleep hides shown pages in tabs and Peeks on macOS 27+ (where Chromium starts with MacOcclusionForceShutoff),
+# prevents #848's health check from un-hiding a sleeping Little Window, resumes drawing on wake, restores keyboard focus
+# to the page when nothing else took it, and leaves focus alone when another control took it while displays slept.
+requires screen
+env CRA_TEST_BACKGROUND=0
+budget rss=900 stalls50=60
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "peekInEveryTab": true}
+
+cra://open?url=${PAGE}?n=under
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"window.__f=0;(function t(){window.__f++;requestAnimationFrame(t)})();const i=document.createElement('input');i.id='t';document.body.appendChild(i);i.focus();'tab ready'","returnByValue":true}
+expect-log "value":"tab ready"
+cra://debug?activate=1
+wait 0.5
+cra://debug?key=a,0,0&target=key
+wait 0.4
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'typed before '+document.getElementById('t').value","returnByValue":true}
+expect-log "value":"typed before a"
+
+# 1. Sleep and wake restore drawing and keyboard focus without a refocus click.
+cra://debug?displaysAsleep=1
+expect-log pages hidden as displays sleep: 1 of 1 on screen
+cra://debug?cdp=Runtime.evaluate&params={"expression":"window.__a=window.__f;'tab sleep '+document.visibilityState","returnByValue":true}
+expect-log "value":"tab sleep hidden"
+wait 1.5
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'tab frames asleep '+(window.__f-window.__a)","returnByValue":true}
+expect-log "value":"tab frames asleep 0"
+cra://debug?displaysAsleep=0
+expect-log pages shown as displays wake: 1 of 1 on screen
+wait 1.2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"window.__a=window.__f;'tab wake '+document.visibilityState","returnByValue":true}
+expect-log "value":"tab wake visible"
+wait 1.5
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'tab frames wake '+(window.__f-window.__a)","returnByValue":true}
+expect-log "value":"tab frames wake [1-9][0-9]+"
+cra://debug?key=b,11,0&target=key
+wait 0.4
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'typed after '+document.getElementById('t').value","returnByValue":true}
+expect-log "value":"typed after ab"
+
+# 2. A Peek opened while displays sleep stays hidden (#848 health check must not unhide it) and wakes cleanly.
+cra://debug?displaysAsleep=1
+expect-log pages hidden as displays sleep: 1 of 1 on screen
+cra://debug?cdp=Runtime.evaluate&params={"expression":"String(!!window.open('${PAGE}?n=peek'))","userGesture":true}
+expect-log peek: from
+wait 1.8
+reject-log little window page not drawing
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'peek sleep '+document.visibilityState","returnByValue":true}&target=little
+expect-log "value":"peek sleep hidden"
+cra://debug?displaysAsleep=0
+expect-log pages shown as displays wake: 1 of 1 on screen
+wait 1.2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'peek wake '+document.visibilityState","returnByValue":true}&target=little
+expect-log "value":"peek wake visible"
+cra://debug?key=%1B,53,0&target=key
+wait 0.5
+
+# 3. If another control takes focus while displays sleep (⌘F find bar), waking must not steal focus back.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"document.getElementById('t').focus();'refocused'","returnByValue":true}
+expect-log "value":"refocused"
+cra://debug?displaysAsleep=1
+expect-log pages hidden as displays sleep: 1 of 1 on screen
+cra://debug?key=f,3,1048576&target=key
+wait 0.4
+cra://debug?displaysAsleep=0
+expect-log pages shown as displays wake: 1 of 1 on screen
+wait 0.8
+cra://debug?key=c,8,0&target=key
+wait 0.4
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'typed no steal '+document.getElementById('t').value","returnByValue":true}
+expect-log "value":"typed no steal ab"
+
+# 4. An audible video keeps playing while displays sleep (only drawing stops, matching ⌘H and background tabs).
+cra://open?url=${ORIGIN}/sound-video.html
+expect-log loaded 127\.0\.0\.1
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"unmute()","userGesture":true,"awaitPromise":true}
+expect-log "value":"unmuted"
+cra://debug?displaysAsleep=1
+expect-log pages hidden as displays sleep: 1 of 1 on screen
+cra://debug?cdp=Runtime.evaluate&params={"expression":"window.__t0=document.getElementById('v').currentTime;'video sleep '+document.visibilityState","returnByValue":true}
+expect-log "value":"video sleep hidden"
+wait 1.5
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'video advancing '+(!v.paused)+':'+(v.currentTime>window.__t0)","returnByValue":true}
+expect-log "value":"video advancing true:true"
+cra://debug?displaysAsleep=0
+expect-log pages shown as displays wake: 1 of 1 on screen

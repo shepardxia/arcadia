@@ -1,0 +1,31 @@
+# promise: #607
+# Stage Manager on, a Little Window opened over another app, and that app in use again: a click on the Little Window
+# brings Cra forward for it alone. Cra's browser window stays in the strip rather than taking that app's place on the stage.
+requires screen
+env CRA_TEST_BACKGROUND=0
+budget rss=900 stalls50=60
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "defaultLinkDestination": {"littleWindow": {}}}
+cra://debug?windowSize=1000x700
+cra://open?url=${PAGE}?n=main
+wait 2
+cra://debug?activate=1
+wait 1
+cover stage
+stage on
+cra://debug?yieldTo=${COVER}
+until-log cra://debug?stage=away stage away: main=strip
+
+cra://debug?linkOnComingForward=1
+cover link
+cra://debug?externalURL=${PAGE}?n=little
+until-log cra://debug?stage=link stage link: main=strip little=stage littleKey=1
+# Clear of `cover`, which is where the browser window was.
+cra://debug?littleFrame=1200,80,600,560
+wait 1
+cra://debug?yieldTo=${COVER}
+until-log cra://debug?stage=left stage left: main=strip little=stage littleKey=0
+click little-page
+wait 2
+cra://debug?stage=clicked
+expect-log stage clicked: main=strip little=stage littleKey=1

@@ -1,0 +1,20 @@
+# promise: #2976
+# An input method may ask a text field which glyph or font the character at the caret has. In an empty field, or with
+# the caret after the last character, there is none: AppKit raised an exception for the glyph and Cra quit while
+# someone typed Chinese with Doubao (#2976). The Command Bar answers, with and without marked text, and Cra keeps running.
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"searchSuggestions":false}
+cra://open?url=${PAGE}
+expect-log loaded 127\.0\.0\.1
+cra://commandbar
+wait 1
+cra://debug?commandBarAsk=glyph
+expect-log command bar ask glyph at 0: answered, no glyph
+cra://debug?commandBarAsk=font
+expect-log command bar ask font at 0: answered, a font
+cra://debug?commandBarMark=さわ
+expect-log command bar mark: query="さわ" field="さわ" marked=1$
+cra://debug?commandBarAsk=glyph
+expect-log command bar ask glyph at 2: answered, no glyph
+cra://open?url=${PAGE}?n=after
+expect-log GET /page\.html\?n=after
+reject-log fault:

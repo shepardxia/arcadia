@@ -86,6 +86,23 @@ public struct TabSize: Equatable, Sendable {
     /// A tab's fill's continuous corner: Arc 1.177's 12 pt on its 36 pt fill (`CellSelectionStateView`, PR #1690), a
     /// third of the fill at every height, so 9 at 32 and 8 at 28, times the roundness: a capsule at twice Arc's.
     public var tabFillCorner: CGFloat { roundness.radius(arc: (rowHeight - 2 * Self.fillInset) / 3, side: rowHeight - 2 * Self.fillInset) }
+    /// `rowCorner` on a row's fill (New Tab's, a group's), which is `fillInset` shorter than the row at each end: never past
+    /// half the fill, so a row at twice Arc's is a capsule like the tabs next to it (#2923).
+    public var rowFillCorner: CGFloat { min(rowCorner, ((rowHeight - 2 * Self.fillInset) / 2).rounded(.down)) }
+    /// An open folder's card `level` cards deep (SidebarFolderCards), never past half of what it is at its shortest, its
+    /// folder's row and a pad on each side, so it runs parallel to the capsules on it (#2923).
+    public func cardCorner(level: Int) -> CGFloat {
+        min(SidebarFolderCards.cornerRadius(level: level, roundness: roundness), ((rowHeight + 2 * SidebarFolderCards.pad) / 2).rounded(.down))
+    }
+    /// The box a closed group with a color, or one under the pointer, draws in its row's place: an open group's card's
+    /// corner, never past half of the box. It is a card one row tall without the card's pads, and with the card's own
+    /// corner it came out pointed (#3076).
+    public func boxCorner(level: Int, height: CGFloat) -> CGFloat {
+        min(cardCorner(level: level), (max(0, height) / 2).rounded(.down))
+    }
+    /// `tileCorner` on a tile drawn at `size`: never past half its shorter side. A tile in a narrow sidebar is narrower than
+    /// it is tall, and a corner held to its height alone came out pointed (#2923).
+    public func tileCorner(on size: CGSize) -> CGFloat { min(tileCorner, (max(0, min(size.width, size.height)) / 2).rounded(.down)) }
     /// A favorite tile's continuous corner: Arc 1.177's 12 pt on every tile (FavoriteTileMetrics), times the roundness,
     /// never past half the tile.
     public var tileCorner: CGFloat { roundness.radius(arc: Self.arcTileCorner, side: tileHeight) }

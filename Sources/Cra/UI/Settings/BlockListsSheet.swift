@@ -104,8 +104,8 @@ private struct BlockListRows: View {
                     if adding { addListRow }
                 }
             }
-            if let failure = lists.networkFailure { SettingsFootnote(failure).foregroundStyle(.red) }
-            if let error { SettingsFootnote(error).foregroundStyle(.red) }
+            if let failure = lists.networkFailure { SettingsFootnote(error: failure) }
+            if let error { SettingsFootnote(error: error) }
             SettingsFootnote("Lists update by themselves from their hosts. Filtering stays on this Mac.")
             SettingsHeader("Custom filters").padding(.top, 14)
             SettingsFeatureCard {

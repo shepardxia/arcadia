@@ -1,0 +1,60 @@
+# promise: #2890
+# A link middle-clicked on a page in Safari's engine opens in a tab behind the page, as on Chromium's and as a ⌘-click, not
+# in the page's own tab: WebKit counts the buttons its own way (WebKitMouseButton), so Cra took the click for a plain one.
+# A plain click still loads there, and a target=_blank link middle-clicked opens behind the page too. A posted click reaches
+# a WebKit page only in front (tab-group-link-end-webkit), so Cra comes to the front.
+requires screen
+env CRA_TEST_BACKGROUND=0
+budget rss=1200 stalls50=40
+pace 0.5
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"showToolbar":false,"autoArchiveEnabled":false}
+cra://debug?windowSize=1200x800
+cra://debug?activate=1
+wait 1
+
+# Chromium's engine.
+cra://open?url=${PAGE}?n=chromium
+expect-log n=chromium HTTP
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(a=>(a.href='${PAGE}?n=chromebehind',a.textContent='link',a.style.cssText='position:fixed;inset:0;z-index:9;background:pink',document.body.append(a),'placed chromebehind'))(document.createElement('a'))"}
+expect-log Cra cdp Runtime.evaluate .*"value":"placed chromebehind"
+cra://debug?clickAt=760,400&button=middle
+expect-log n=chromebehind HTTP
+until-log cra://debug?selectedTab=chromium selected tab chromium: \S+n=chromium$
+
+# Safari's engine.
+cra://open?url=${WEBKIT}/page.html?n=webkit
+expect-log n=webkit HTTP
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'engine '.concat('userAgentData' in navigator ? 'chromium' : 'webkit')"}
+expect-log Cra cdp Runtime.evaluate .*"value":"engine webkit"
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(a=>(a.href='${WEBKIT}/page.html?n=behind',a.textContent='link',a.style.cssText='position:fixed;inset:0;z-index:9;background:pink',document.body.append(a),'placed behind'))(document.createElement('a'))"}
+expect-log Cra cdp Runtime.evaluate .*"value":"placed behind"
+cra://debug?clickAt=760,400&button=middle
+expect-log n=behind HTTP
+until-log cra://debug?selectedTab=behind selected tab behind: \S+n=webkit$
+
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(a=>(a.href='${WEBKIT}/page.html?n=blank',a.target='_blank',a.textContent='link',a.style.cssText='position:fixed;inset:0;z-index:10;background:pink',document.body.append(a),'placed blank'))(document.createElement('a'))"}
+expect-log Cra cdp Runtime.evaluate .*"value":"placed blank"
+cra://debug?clickAt=760,400&button=middle
+expect-log n=blank HTTP
+until-log cra://debug?selectedTab=blank selected tab blank: \S+n=webkit$
+
+# A plain click loads in the page's own tab.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(a=>(a.href='${WEBKIT}/page.html?n=plain',a.textContent='link',a.style.cssText='position:fixed;inset:0;z-index:11;background:pink',document.body.append(a),'placed plain'))(document.createElement('a'))"}
+expect-log Cra cdp Runtime.evaluate .*"value":"placed plain"
+cra://debug?clickAt=760,400
+expect-log n=plain HTTP
+until-log cra://debug?selectedTab=plain selected tab plain: \S+n=plain$
+
+# Reader is a page of Safari's engine over the article: the same click there opens behind the page as well.
+cra://open?url=${ORIGIN}/reader-article.html
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://debug?key=r,15,1572864
+until-log cra://debug?reader=open reader open: offered=1 open=1 shown=1
+until-log cra://debug?readerEval=place&js=(a=>(a.href='${PAGE}?n=reader',a.textContent='link',a.style.cssText='position:fixed;inset:0;z-index:9;background:pink',document.body.append(a),document.links.length>0))(document.createElement('a')) reader eval place: (true|1)
+cra://debug?clickAt=760,400&button=middle
+expect-log reader link: new tab behind
+until-log cra://debug?selectedTab=reader selected tab reader: \S+reader-article\.html$
+reject-log fault:

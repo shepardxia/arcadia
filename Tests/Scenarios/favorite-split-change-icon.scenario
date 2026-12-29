@@ -1,0 +1,31 @@
+# Change Icon… on a favorite that is a Split View: its menu had Rename… and Reset Name and Icon but not this row, and
+# the tile drew the panes' icons even when the split had an icon of its own. The picker is the one the split's row
+# opens; the tile then shows the picked icon alone, and Reset Name and Icon gives the panes' icons back.
+# The icon and name rows are right after Share and Remove from Favorites is last, where a page's favorite has them.
+# The count in "favorites icons" is how many icons the tile draws.
+budget rss=800 stalls50=20
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false}
+
+cra://open?url=${PAGE}?n=left
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://action/addSplitView
+cra://navigate?url=${PAGE}?n=right
+wait 1
+cra://action/favoriteTab
+until-log cra://debug?favoritesIcons=panes favorites icons panes: pixels=2/2 off=
+cra://debug?favoriteMenu=1&label=split
+expect-log favorite menu split: Share Split View…\|──\|Change Icon…\|Rename…\|──\|Separate All Tabs\|.*\|──\|Duplicate\|.*\|Remove from Favorites$
+
+# An emoji.
+cra://debug?favoriteMenu=1&label=pick&run=Change%20Icon%E2%80%A6
+until-log cra://debug?iconPicker=open icon picker open: shown search=$
+cra://debug?emojiTones=pick&click=%F0%9F%8F%A0
+until-log cra://debug?iconPicker=picked icon picker picked: closed$
+until-log cra://debug?favoritesIcons=emoji favorites icons emoji: pixels=1/1 off=
+cra://debug?favoriteMenu=1&label=emoji
+expect-log favorite menu emoji: Share Split View…\|──\|Change Icon…\|Reset Name and Icon\|Rename…\|──\|Separate All Tabs
+
+# Back to the panes.
+cra://debug?favoriteMenu=1&label=reset&run=Reset%20Name%20and%20Icon
+until-log cra://debug?favoritesIcons=reset favorites icons reset: pixels=2/2 off=
+reject-log fault:

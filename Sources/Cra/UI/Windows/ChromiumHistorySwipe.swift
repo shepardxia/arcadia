@@ -9,7 +9,8 @@ import ObjectiveC
 /// (GitHub #370). Arc's Chromium asks the app when the page can't go back
 /// (WebContentsUIDelegate::CanExternallyNavigate, then WillExternallyNavigate); here the same two
 /// methods ask the tab's window then, and BackToReferrer.swipeBack decides; over a Little Window's
-/// page, LittleWindowBack does and the window closes (#495). Forward stays Chromium's.
+/// page, LittleWindowBack does and the window closes (#495). On an ordinary page only a pause
+/// with two fingers still down hands the gesture to the existing history menu (#2773).
 @MainActor
 enum ChromiumHistorySwipe {
     private typealias CanIMP = @convention(c) (AnyObject, Selector, Int32, NSWindow?) -> Bool
@@ -50,6 +51,66 @@ enum ChromiumHistorySwipe {
         }
         method_setImplementation(can, imp_implementationWithBlock(canBlock))
         method_setImplementation(go, imp_implementationWithBlock(goBlock))
+        installHold()
+    }
+
+    /// Only HistorySwiper's trackpad path shows this arrow. Chromium still decides whether
+    /// the page consumed the scroll and whether lifting now would navigate. Leave its short
+    /// swipe (including Back to a referrer) alone until the menu actually has rows to show.
+    private static func installHold() {
+        typealias Show = @convention(c) (AnyObject, Selector, Int32) -> Void
+        typealias Process = @convention(c) (AnyObject, Selector, NSEvent) -> Bool
+        typealias Ready = @convention(c) (AnyObject, Selector) -> Bool
+        let show = NSSelectorFromString("showHistoryOverlay:")
+        let process = NSSelectorFromString("processTouchEventForHistorySwiping:")
+        let progress = NSSelectorFromString("updateProgressBar")
+        let delegate = NSSelectorFromString("delegate")
+        guard let cls = NSClassFromString("HistorySwiper"),
+              let arrow = class_getInstanceMethod(cls, show), let touch = class_getInstanceMethod(cls, process),
+              let bar = class_getInstanceMethod(cls, progress), class_getInstanceMethod(cls, HistorySwipeMenu.cancel) != nil,
+              class_getInstanceMethod(cls, HistorySwipeMenu.removeArrow) != nil,
+              class_getInstanceMethod(cls, delegate) != nil else {
+            CraLog.note("history swipe: Chromium's HistorySwiper has changed, holding a swipe doesn't open the history")
+            return
+        }
+        let originalShow = unsafeBitCast(method_getImplementation(arrow), to: Show.self)
+        let originalProcess = unsafeBitCast(method_getImplementation(touch), to: Process.self)
+        let ready = unsafeBitCast(method_getImplementation(bar), to: Ready.self)
+        let showBlock: @convention(block) (NSObject, Int32) -> Void = { swiper, direction in
+            originalShow(swiper, show, direction)
+            MainActor.assumeIsolated {
+                guard let owner = swiper.perform(delegate)?.takeUnretainedValue(),
+                      let page = historyView(of: owner) else { return }
+                HistorySwipeMenu.begin(over: page, swiper: swiper, direction: direction == backwards ? .back : .forward)
+            }
+        }
+        let processBlock: @convention(block) (NSObject, NSEvent) -> Bool = { swiper, event in
+            MainActor.assumeIsolated {
+                guard let swipe = HistorySwipeMenu.current, swipe.swiper === swiper else {
+                    return originalProcess(swiper, process, event)
+                }
+                let touches = event.touches(matching: .any, in: nil)
+                // AppKit can report the two lifts separately. The first ends the gesture.
+                let lifted = touches.contains { $0.phase == .ended }
+                let interrupted = touches.count > 2 || touches.contains { $0.phase == .cancelled || $0.phase == .began }
+                if lifted || interrupted || touches.count != 2 {
+                    swipe.finish(pick: lifted && !interrupted)
+                    return originalProcess(swiper, process, event)
+                }
+                let center = touches.reduce(CGPoint.zero) { point, touch in
+                    CGPoint(x: point.x + touch.normalizedPosition.x / 2, y: point.y + touch.normalizedPosition.y / 2)
+                }
+                if swipe.isTracking {
+                    swipe.move(to: center)
+                    return true
+                }
+                let consumed = originalProcess(swiper, process, event)
+                swipe.observe(center, ready: consumed && ready(swiper, progress))
+                return consumed
+            }
+        }
+        method_setImplementation(arrow, imp_implementationWithBlock(showBlock))
+        method_setImplementation(touch, imp_implementationWithBlock(processBlock))
     }
 
     /// A floating sidebar drawn in CraWindow shares the page's window-server hit region.

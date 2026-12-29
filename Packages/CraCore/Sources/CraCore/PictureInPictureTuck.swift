@@ -4,7 +4,7 @@ import CoreGraphics
 /// video playing on (#2680). Behind a setting that's off by default (`AppSettings.pictureInPictureTucksAway`): Arc's
 /// code has an `offscreen` stash, but its window always came back from a drag, into the nearest corner (#332).
 ///
-/// Dragged well past the edge, the window tucks away there. A click on the strip, or a drag of it into the screen, brings
+/// Dragged well past the edge, with the mouse or two fingers, the window tucks away there. A click on the strip, or a drag of it into the screen, brings
 /// the window back where it was, at the size it had. AppKit screen coordinates (y up).
 public struct PictureInPictureTuck: Equatable, Sendable {
     public enum Side: String, Equatable, Sendable { case left, right }
@@ -37,6 +37,24 @@ public struct PictureInPictureTuck: Equatable, Sendable {
         self.init(side, at: frame.midY - size.height / 2, home: start, size: size, on: d, displays: displays)
     }
 
+    /// Two fingers let go of the window: tucked away by the mouse drag's rule, held still or not. Still moving at `velocity`
+    /// they flick it, which goes to a corner instead unless it went past the edge it was heading for. Their pointer stops at
+    /// the Dock (`PictureInPictureThrow`), so against a Dock at that side the window counts as pushed against the edge.
+    public init?(lifting swipe: PictureInPictureThrow, velocity: CGVector?, from: PictureInPictureLayout.Display? = nil,
+                 displays: [PictureInPictureLayout.Display]) {
+        if let velocity, abs(velocity.dy) > abs(velocity.dx) { return nil }
+        var frame = swipe.frame
+        var pointer = swipe.pointer.map { CGPoint(x: swipe.frame.minX + $0.dx, y: swipe.frame.minY + $0.dy) }
+        if let p = pointer, let d = displays.first(where: { $0.visible.contains(p) }) {
+            let dock = p.x >= d.visible.maxX - Self.push ? d.frame.maxX - d.visible.maxX
+                : p.x <= d.visible.minX + Self.push ? d.frame.minX - d.visible.minX : 0
+            frame = frame.offsetBy(dx: dock, dy: 0)
+            pointer = CGPoint(x: p.x + dock, y: p.y)
+        }
+        self.init(dropping: frame, start: swipe.startFrame, from: from, pointer: pointer, displays: displays)
+        if let velocity, (velocity.dx > 0) != (side == .right) { return nil }
+    }
+
     private init?(_ side: Side, at y: CGFloat, home: CGRect, size: CGSize, on d: PictureInPictureLayout.Display, displays: [PictureInPictureLayout.Display]) {
         // Measured from the visible frame, so a Dock on that side doesn't cover the strip.
         let x = side == .right ? d.visible.maxX - Self.strip : d.visible.minX + Self.strip - size.width
@@ -62,6 +80,14 @@ public struct PictureInPictureTuck: Equatable, Sendable {
         return PictureInPictureLayout.fit(CGRect(x: x, y: tucked.minY, width: size.width, height: size.height), into: d.visible)
     }
 
+    /// Whether the window keeps its size and place when a window manager sets them through accessibility: tucked away,
+    /// while the mouse moves it, or on its way to where Cra sends it. Rectangle sizes any window dragged to the screen's
+    /// edge as the button is let go, before or after Cra hears of it: tucked away it came back that large, and bound for a
+    /// corner (#332) it ended up larger and mostly off the screen.
+    public static func keepsItsFrame(tuckedAway: Bool, moving: Bool, landing: Bool) -> Bool {
+        tuckedAway || moving || landing
+    }
+
     public enum Outcome: Equatable, Sendable {
         /// Tucked away (again, or on the other side).
         case tucked(PictureInPictureTuck)
@@ -74,6 +100,8 @@ public struct PictureInPictureTuck: Equatable, Sendable {
     /// The strip was dragged and the window let go at `frame`. Pulled in by a strip's width it comes back; less, or along
     /// the edge, and it stays tucked away.
     public func dropped(at frame: CGRect, pointer: CGPoint?, displays: [PictureInPictureLayout.Display]) -> Outcome {
+        // Chromium may have sized it during the drag: it keeps its width, in the video's shape, as in `resized(to:)` (#534).
+        let frame = CGRect(origin: frame.origin, size: kept(frame.size))
         if let other = Self(dropping: frame, start: home, pointer: pointer, displays: displays), other.side != side { return .tucked(other) }
         if PictureInPictureLayout.landing(afterDropping: frame, displays: displays) == nil { return .free }
         let pulled = side == .right ? self.frame.minX - frame.minX : frame.minX - self.frame.minX
@@ -89,5 +117,16 @@ public struct PictureInPictureTuck: Equatable, Sendable {
         let size = PictureInPictureLayout.size(size, movedFrom: nil, onto: d)
         if let again = Self(side, at: frame.minY, home: home, size: size, on: d, displays: displays) { return .tucked(again) }
         return .back(Self.back(to: home, size: size, side: side, beside: frame, on: d, displays: displays))
+    }
+
+    /// Chromium sized the window again while it's tucked away, now `size`: the video's size changed. It keeps its width in
+    /// the video's shape, as a new video does: Chromium makes it no smaller than its own smallest, larger than Arc's (#534).
+    public func resized(to size: CGSize, displays: [PictureInPictureLayout.Display]) -> Outcome {
+        settled(size: kept(size), displays: displays)
+    }
+
+    /// The tucked-away window's width in the shape of `size`, the video's size as Chromium gave it.
+    private func kept(_ size: CGSize) -> CGSize {
+        CGSize(width: frame.width, height: (frame.width * size.height / max(size.width, 1)).rounded())
     }
 }

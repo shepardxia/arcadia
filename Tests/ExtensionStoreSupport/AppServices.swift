@@ -28,6 +28,14 @@ enum NativeMessagingHosts {
     }
 }
 
+/// The app's spare pages: the store only drops a resting container's (#3000).
+@MainActor
+final class SparePages {
+    static let shared = SparePages()
+    var dropped: [String?] = []
+    func drop(profilePath: String?) { dropped.append(profilePath) }
+}
+
 enum CraLog {
     static func note(_ message: String) {}
 }

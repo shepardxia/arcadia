@@ -788,10 +788,21 @@ final class ShinyToast {
     /// 40 % on a dark toast or a white one from 40 % to 20 % on a light one, a black outline at 30 %.
     static func colors(_ theme: SpaceTheme) -> Colors { colors(ToastTones(colors: theme.shown.colors)) }
 
+    /// Little Arc's own toast (#3059: in the space's hue with that setting on).
+    static func colors(_ t: LittleFixedTones) -> Colors { (.clear, color(t.toastTop), color(t.toastBottom), color(t.toastEdge), .white) }
+
+    private static func color(_ c: RGB, _ alpha: Double = 1) -> NSColor { NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: alpha) }
+
+    /// The gradient's top as "#RRGGBB", for scenarios.
+    var debugFill: String {
+        guard isShown, let c = colors?.top.usingColorSpace(.sRGB) else { return "none" }
+        let channels = [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
+        return String(format: "#%02X%02X%02X", channels[0], channels[1], channels[2])
+    }
+
     static func colors(_ tones: ToastTones) -> Colors {
-        func color(_ c: RGB, _ alpha: Double = 1) -> NSColor { NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: alpha) }
-        return (color(tones.layer.color, tones.layer.opacity), color(tones.sheen, tones.sheenTop), color(tones.sheen, tones.sheenBottom),
-                color(.black, ToastTones.outlineOpacity), color(tones.text))
+        (color(tones.layer.color, tones.layer.opacity), color(tones.sheen, tones.sheenTop), color(tones.sheen, tones.sheenBottom),
+         color(.black, ToastTones.outlineOpacity), color(tones.text))
     }
 }
 

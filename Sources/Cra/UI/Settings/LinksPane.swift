@@ -37,6 +37,11 @@ struct LinksPane: View {
                                           detail: "The toolbar slides in when the pointer reaches the top.",
                                           isOn: $store.settings.autoHideLittleWindowToolbar) { SettingsArt.autoHideLittleWindowToolbar }
                         SettingsCardDivider()
+                        // Discussion #1806, not in Arc, whose Little Arc is the same in every space (LittleChromeTint).
+                        SettingsSwitchRow("Little Window in the space’s color",
+                                          detail: "The toolbar takes the color of the space it opens into.",
+                                          isOn: $store.settings.littleWindowInSpaceColor) { SettingsArt.littleWindowInSpaceColor }
+                        SettingsCardDivider()
                         // Arc: "Archive Little Arcs after:" 1 hour, 6 hours (default), 12 hours.
                         // Its picture, not text among the card's pictures (Victor, 11 Dec 2026).
                         SettingsFeatureRow("Archive Little Windows after",

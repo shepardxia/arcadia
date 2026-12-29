@@ -8,6 +8,32 @@ import SwiftUI
 extension AppDelegate {
     /// True when one of its commands took the URL, false to go on to the next part.
     func debugURL6(_ u: URL, _ dict: [String: String]) -> Bool {
+        // spaceLock=<label>[&window=<n>] (#929): "space lock <label>: Private locked in front, sidebar lock, page lock, pages 0,
+        // agents 1, players 0, little 0 of 1, title Private": the space in front, what stands in the sidebar and on the page, how
+        // many of the space's pages show, how many tabs agents reach, player cards, Little Windows on screen, window title.
+        if let label = dict["spaceLock"] {
+            CraLog.note("space lock \(label): \(debugSpaceLock(debugWindow(dict)))")
+            return true
+        }
+        // spaceLockAnswer=yes|no|noPassword|failed: what the Touch ID prompt answers, in a copy started with CRA_DATA_DIR only.
+        if let answer = dict["spaceLockAnswer"] {
+            SpaceLockPrompt.testAnswer = SpaceLockPrompt.TestAnswer(rawValue: answer)
+            return true
+        }
+        // spaceLockDo=lock|lockNow|remove|press|pagePress[&window=<n>]: Lock Space (its dialog), Lock Space Now and Remove Space Lock on the
+        // space in front; the Unlock button in the sidebar or on the page pressed.
+        if let what = dict["spaceLockDo"] {
+            let w = debugWindow(dict), id = w.focusedSpaceID
+            switch what {
+            case "lock": if let s = store.space(id) { lockSpace(s, over: w.window) }
+            case "lockNow": store.lock(space: id)
+            case "remove": removeSpaceLock(id)
+            case "press": w.debugLockViews.first { $0 !== w.lockedPage }?.debugPress()
+            case "pagePress": w.lockedPage?.debugPress()
+            default: return false
+            }
+            return true
+        }
         // sidebarWidth=<points>[&window=<n>]: that window's sidebar as wide as a drag of its edge leaves it, inside Arc's
         // range (SidebarWidth): "sidebar width: 164 pt". The card for old tabs stacks its buttons on a narrow one (#2362).
         if let points = dict["sidebarWidth"].flatMap(Double.init) {
@@ -163,6 +189,60 @@ extension AppDelegate {
             TestGesture.click(at: w.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY)), in: w)
             return true
         }
+        // The real buttons under the pointer, not a call to movePinned: all three pin surfaces route the same drag.
+        if dict["dragPin"] != nil || dict["pinOrder"] != nil || dict["pinKey"] != nil || dict["pinAX"] != nil, let w = main.window, let root = w.contentView {
+            root.layoutSubtreeIfNeeded()
+            func pins(in view: NSView) -> [ToolbarGlyphButton] {
+                guard !view.isHiddenOrHasHiddenAncestor, !view.shownRect.isEmpty else { return [] }
+                if let b = view as? ToolbarGlyphButton, b.pinIdentity?() != nil { return [b] }
+                return view.subviews.flatMap { pins(in: $0) }
+            }
+            let buttons = pins(in: root)
+            func point(_ b: ToolbarGlyphButton) -> NSPoint {
+                b.convert(NSPoint(x: b.bounds.midX, y: b.bounds.midY), to: nil)
+            }
+            if let pair = dict["dragPin"]?.split(separator: ",").map(String.init), (2...3).contains(pair.count),
+               let source = buttons.first(where: { $0.pinIdentity?()?.id == pair[0] }) {
+                let from = point(source)
+                let target = buttons.first { $0.superview === source.superview && $0.pinIdentity?()?.id == pair[1] }
+                if pair[1] == "cancel" || target != nil {
+                    var to = target.map(point) ?? NSPoint(x: root.bounds.midX, y: root.bounds.midY)
+                    if pair.count == 3, pair[2] == "gap", let target, let parent = target.superview,
+                       let neighbor = buttons.filter({ $0.superview === parent && $0 !== target
+                           && abs($0.frame.midY - target.frame.midY) < 1 && $0.frame.midX < target.frame.midX })
+                           .max(by: { $0.frame.midX < $1.frame.midX }) {
+                        let gap = target.frame.minX - neighbor.frame.maxX
+                        if gap > 0 {
+                            to = parent.convert(NSPoint(x: target.frame.minX - gap / 4, y: target.frame.midY), to: nil)
+                        } else { CraLog.note("pin drag: missing gap") }
+                    } else if pair.count == 3 { CraLog.note("pin drag: missing gap") }
+                    TestGesture.drag(from: from, by: NSPoint(x: to.x - from.x, y: to.y - from.y), steps: 12, in: w)
+                } else { CraLog.note("pin drag: missing target") }
+            } else if let pair = dict["pinKey"]?.split(separator: ",").map(String.init), pair.count == 2,
+                      let source = buttons.first(where: { $0.pinIdentity?()?.id == pair[0] }),
+                      let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.option],
+                                                  timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: w.windowNumber, context: nil,
+                                                  characters: pair[1] == "left" ? "\u{F702}" : "\u{F703}",
+                                                  charactersIgnoringModifiers: pair[1] == "left" ? "\u{F702}" : "\u{F703}",
+                                                  isARepeat: false, keyCode: pair[1] == "left" ? 123 : 124) {
+                source.keyDown(with: event)
+            } else if let pair = dict["pinAX"]?.split(separator: ",").map(String.init), pair.count == 2,
+                      let source = buttons.first(where: { $0.pinIdentity?()?.id == pair[0] }) {
+                let name = L10n.tr(pair[1] == "left" ? "Move Left" : "Move Right")
+                let action = source.accessibilityCustomActions()?.first { $0.name == name }
+                let moved = action?.handler?() ?? false
+                CraLog.note("pin AX \(pair[1]): \(moved ? "moved" : "unavailable") label=\(source.accessibilityLabel() ?? "")")
+            } else if let label = dict["pinOrder"] {
+                let shown = buttons.sorted {
+                    let a = point($0), b = point($1)
+                    return abs(a.y - b.y) < 1 ? a.x < b.x : a.y > b.y
+                }.compactMap { $0.pinIdentity?()?.id }
+                let saved = ExtensionStore.shared.pinnedIDs(inProfile: main.profileDirectoryName)
+                CraLog.note("pin order \(label): shown=\(shown.joined(separator: ",")) saved=\(saved.joined(separator: ","))")
+            } else { CraLog.note("pin drag: missing source") }
+            return true
+        }
         if let id = dict["extensionAction"] { main.runExtensionAction(id); return true }
         // extensionsMenuPick=<id>: the extension's row in the menu bar's Extensions menu, picked (#2434).
         if let id = dict["extensionsMenuPick"] {
@@ -211,16 +291,17 @@ extension AppDelegate {
             return true
         }
         // floatingSidebarPiP=<label> (#1844): for 3 s, every 50 ms, whether another app's window at the system Picture in
-        // Picture window's level is over the floating sidebar's panel where they meet. "floating sidebar pip <label>:
-        // samples=<n> seen=<with that window up> covered=<with it over the sidebar> level=<the panel's, highest>".
+        // Picture window's level is over the floating sidebar where they meet: its panel, or the window it is drawn in
+        // (FloatingSidebarController.drawnIn). "floating sidebar pip <label>: samples=<n> seen=<with that window up>
+        // covered=<with it over the sidebar> level=<that window's, highest>".
         if let label = dict["floatingSidebarPiP"] {
             let pid = Int(ProcessInfo.processInfo.processIdentifier)
             var samples = 0, seen = 0, covered = 0, level = Int.min
             func sample() {
-                guard let panel = main.floatingSidebar?.panelWindow, panel.windowNumber > 0 else { return }
+                guard let (drawn, frame) = main.floatingSidebar?.drawnIn, drawn.windowNumber > 0 else { return }
                 samples += 1
-                level = max(level, panel.level.rawValue)
-                let n = CGWindowID(panel.windowNumber)
+                level = max(level, drawn.level.rawValue)
+                let n = CGWindowID(drawn.windowNumber)
                 func bounds(_ w: [String: Any]) -> CGRect? {
                     (w[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
                 }
@@ -229,7 +310,8 @@ extension AppDelegate {
                 }
                 let all = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
                 if all.contains(where: isSystemPiP) { seen += 1 }
-                let own = (CGWindowListCopyWindowInfo(.optionIncludingWindow, n) as? [[String: Any]])?.first.flatMap(bounds) ?? .zero
+                // The window server counts from the top of the first screen.
+                let own = CGRect(x: frame.minX, y: (NSScreen.screens.first?.frame.maxY ?? 0) - frame.maxY, width: frame.width, height: frame.height)
                 let above = CGWindowListCopyWindowInfo(.optionOnScreenAboveWindow, n) as? [[String: Any]] ?? []
                 if above.contains(where: { isSystemPiP($0) && (bounds($0)?.intersects(own) ?? false) }) { covered += 1 }
             }
@@ -298,6 +380,10 @@ extension AppDelegate {
         if dict["floatingSidebar"] == "retitle" { main.floatingSidebar?.debugRetitle(); return true }
         // floatingSidebar=pressZoom: its green button pressed, as a click does (#1175).
         if dict["floatingSidebar"] == "pressZoom" { main.floatingSidebar?.trafficLights?.debugPressZoom(); return true }
+        // unusedKeys=<label>: how many key presses reached the end of a window's views with nothing taking them, where
+        // macOS plays its alert sound, since the readout before (#2809). The first one starts the count. The sound
+        // stays off from then on, for whoever is at the Mac.
+        if let label = dict["unusedKeys"] { CraLog.note("unused keys \(label): \(UnusedKeyCount.take())") }
         // floatingSidebar=cancelOperation: Esc as AppKit gives it to the sidebar's panel when the panel has the keyboard
         // (after a click in it), cancelOperation: then keyDown:; a test copy behind other apps never has a key window (#1938).
         if dict["floatingSidebar"] == "cancelOperation", let panel = main.floatingSidebar?.panelWindow {
@@ -330,6 +416,10 @@ extension AppDelegate {
         // hidden or not: "floating panels <label>: live=<n> visible=<n>" (#1927: a closed window's stayed alive).
         if let label = dict["floatingPanels"] {
             let panels = NSApp.windows.filter { $0 is FloatingSidebarPanelBase }
+            // AppKit keeps the last event's window until the next event, and a copy in the background gets none: one that
+            // means nothing, for the next readout.
+            if let event = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
+                                              windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) { NSApp.postEvent(event, atStart: false) }
             NSLog("Cra floating panels %@: live=%ld visible=%ld", label, panels.count, panels.filter(\.isVisible).count)
             return true
         }
@@ -1212,6 +1302,13 @@ extension AppDelegate {
             CraLog.note("tab mute \(label): \(rows.isEmpty ? "none" : rows.joined(separator: ", "))")
             return true
         }
+        // screenRefresh=<seconds>|off: every display says that is its shortest refresh interval, as a display with a broken
+        // description might, and Chromium reads its displays again: "screen refresh: <seconds>" (#3048).
+        if let value = dict["screenRefresh"] {
+            DebugScreenRefresh.set(Double(value))
+            CraLog.note("screen refresh: \(NSScreen.main?.minimumRefreshInterval ?? 0)")
+            return true
+        }
         // pickedCopy=<c2,s3…>[&label=]: rows ⌘/⇧-clicked, then ⇧⌘C typed; see testPickedCopy (#322).
         if let clicks = dict["pickedCopy"] {
             main.testPickedCopy(clicks: clicks, label: dict["label"] ?? clicks)
@@ -1568,6 +1665,52 @@ enum PageScrollCount {
             original(view, sel, event)
         }
         method_setImplementation(method, imp_implementationWithBlock(block))
+    }
+}
+
+/// Counts the key presses no view of a window took, which AppKit answers with the alert sound (NSResponder.noResponder(for:)).
+@MainActor
+private enum UnusedKeyCount {
+    private static var count = 0
+    private static var installed = false
+
+    static func take() -> Int {
+        install()
+        defer { count = 0 }
+        return count
+    }
+
+    private static func install() {
+        let sel = #selector(NSResponder.noResponder(for:))
+        guard !installed, let method = class_getInstanceMethod(NSWindow.self, sel) else { return }
+        installed = true
+        let original = unsafeBitCast(method_getImplementation(method), to: (@convention(c) (AnyObject, Selector, Selector) -> Void).self)
+        let block: @convention(block) (AnyObject, Selector) -> Void = { responder, event in
+            guard event == #selector(NSResponder.keyDown(with:)) else { return original(responder, sel, event) }
+            MainActor.assumeIsolated { count += 1 }
+        }
+        method_setImplementation(method, imp_implementationWithBlock(block))
+    }
+}
+
+/// The shortest refresh interval macOS gives for a display, replaced for cra://debug?screenRefresh= (#3048).
+@MainActor
+enum DebugScreenRefresh {
+    private typealias IntervalIMP = @convention(c) (AnyObject, Selector) -> TimeInterval
+    nonisolated(unsafe) private static var interval: TimeInterval?
+    private static var replaced = false
+
+    /// nil gives the displays their own interval back.
+    static func set(_ seconds: TimeInterval?) {
+        interval = seconds
+        let sel = #selector(getter: NSScreen.minimumRefreshInterval)
+        if !replaced, let method = class_getInstanceMethod(NSScreen.self, sel) {
+            replaced = true
+            let original = unsafeBitCast(method_getImplementation(method), to: IntervalIMP.self)
+            let block: @convention(block) (AnyObject) -> TimeInterval = { interval ?? original($0, sel) }
+            method_setImplementation(method, imp_implementationWithBlock(block))
+        }
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
     }
 }
 

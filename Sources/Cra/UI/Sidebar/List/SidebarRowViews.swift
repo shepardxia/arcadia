@@ -453,7 +453,7 @@ extension NSView {
 }
 
 /// SidebarIconButton for AppKit rows: a glyph with a rounded hover fill and an Arc tooltip.
-final class SidebarGlyphButton: NSView {
+final class SidebarGlyphButton: NSView, SidebarGlassButton {
     var action: () -> Void
     let size: NSSize
     private let glyph = NSImageView()
@@ -495,12 +495,21 @@ final class SidebarGlyphButton: NSView {
     private let hold = ButtonHold()
     /// The hover fill, on a layer of its own so a press shrinks it (#1750).
     private var pressFill: SidebarPressFill!
+
+    /// The hover stops inside the glass rim. Neighbours in a capsule share an edge.
+    weak var pressGlass: SidebarControlGlass?
+    var glassHover: SidebarPressFill.GlassPart? { didSet { if glassHover != oldValue { needsLayout = true } } }
     /// A pane can fit the hover fill inside its highlight in the button's local coordinates.
     var hoverFillFrame: NSRect? { didSet { if hoverFillFrame != oldValue { needsLayout = true } } }
     /// Back and Forward push their arrow the way it points while held (#1750).
     var pressKind = SidebarButtonPress.Kind.other
     /// The address field scales its hover fill and glyph about the same centre.
     var scalesOnPress = false
+    /// The hover fill's corner at Arc's roundness; Settings ▸ Design ▸ Sidebar ▸ Tab size ▸ Corners scales it (#2923).
+    var corner: CGFloat = 7 { didSet { if corner != oldValue { needsLayout = true } } }
+    private static let all = NSHashTable<SidebarGlyphButton>.weakObjects()
+    /// Corners changed: a button keeps its size, so nothing else lays it out again.
+    static func densityChanged() { for b in all.allObjects { b.needsLayout = true } }
 
     init(symbol: String, size: CGFloat, height: CGFloat? = nil, iconSize: CGFloat, weight: NSFont.Weight = .medium, help: String,
          optionHelp: String? = nil, colors: SidebarColors, hoverFade: SidebarHoverFade? = nil, action: @escaping () -> Void) {
@@ -510,8 +519,8 @@ final class SidebarGlyphButton: NSView {
         self.action = action
         super.init(frame: NSRect(origin: .zero, size: self.size))
         wantsLayer = true
-        layer?.cornerRadius = 7
         layer?.cornerCurve = .continuous
+        Self.all.add(self)
         pressFill = SidebarPressFill(in: self)
         glyph.animations = [#keyPath(NSImageView.contentTintColor): CABasicAnimation()]
         glyph.image = SidebarSymbols.image(symbol, size: iconSize, weight: weight)
@@ -729,7 +738,7 @@ final class SidebarGlyphButton: NSView {
     private func setPressed(_ on: Bool, animated: Bool = true) {
         let on = on && enabled
         guard on != pressFill.pressed else { return }
-        pressFill.press(on, animated: animated && window != nil, scaling: scalesOnPress ? layer : nil)
+        pressFill.press(on, animated: animated && window != nil, scaling: scalesOnPress ? layer : nil, glass: pressGlass)
         // The glyph's ink fades to its held tone and back over the fill's time.
         let animateInk = animated && window != nil && !ReduceMotion.isOn
         // A crossfade would show two copies of a moving arrow. Animate its tint instead.
@@ -788,9 +797,17 @@ final class SidebarGlyphButton: NSView {
 
     override func layout() {
         super.layout()
-        // The fill takes the corners the button is given (7 pt, or the dock's 6).
-        pressFill.place(in: hoverFillFrame ?? bounds, corner: layer?.cornerRadius ?? 7)
-        glyph.frame = bounds.offsetBy(dx: 0, dy: isFlipped ? glyphDrop : -glyphDrop)
+        var glyphShift: CGFloat = 0
+        if let glassHover {
+            glyphShift = pressFill.placeOnGlass(in: bounds, part: glassHover)
+        } else {
+            // The fill takes the corners the button is given, times Corners.
+            let fill = hoverFillFrame ?? bounds
+            let radius = CraMetrics.roundness.radius(arc: corner, side: min(fill.width, fill.height))
+            if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+            pressFill.place(in: fill, corner: radius)
+        }
+        glyph.frame = bounds.offsetBy(dx: glyphShift, dy: isFlipped ? glyphDrop : -glyphDrop)
         // The centre on a whole point of the window: a dragged sidebar width is fractional.
         let mid = convert(CGPoint(x: bounds.midX, y: bounds.midY - (isFlipped ? -glyphDrop : glyphDrop)), to: nil)
         let centre = convert(CGPoint(x: mid.x.rounded(), y: mid.y.rounded()), from: nil)
@@ -1361,7 +1378,7 @@ class SidebarRowView: NSView {
     /// Arc starts a nested row's fill after its indent, so the gutter by a folder's tabs stays
     /// empty (GitHub #139). The fill, shadow, drop badge and focus ring all follow it.
     var fillLeading: CGFloat { 0 }
-    var fillCorner: CGFloat { CraMetrics.rowCorner }
+    var fillCorner: CGFloat { CraMetrics.rowFillCorner }
     var fillRect: CGRect {
         CGRect(x: fillLeading, y: Self.fillInset, width: max(0, bounds.width - fillLeading), height: max(0, bounds.height - 2 * Self.fillInset))
     }
@@ -1474,8 +1491,9 @@ class SidebarRowView: NSView {
         f.size.height += decor.growBox
         return f
     }
-    /// The fill layer is drawn as the box.
-    private var boxed = false
+    /// How many cards deep the box the fill layer is drawn as is; nil while it draws the fill.
+    private var boxedLevel: Int?
+    private var boxed: Bool { boxedLevel != nil }
     /// cra://debug?groupHeaders=: the box is drawn, read from the layer.
     var drawsBox: Bool { fillLayer.borderWidth > 0 }
     /// cra://debug?groupColors=: the box's fill while it is drawn, read from the layer.
@@ -1540,13 +1558,13 @@ class SidebarRowView: NSView {
                 list?.hideGlowSpill(for: self)
                 glowFadeSpans = SelectedTabGlowFade()
                 glowFadeState = nil
-                fillLayer.cornerRadius = SidebarFolderCards.cornerRadius(level: level, roundness: CraMetrics.roundness)
+                fillLayer.cornerRadius = CraMetrics.boxCorner(level: level, height: fillFrame.height)
             } else {
                 fillLayer.borderWidth = 0
                 fillLayer.cornerRadius = fillCorner
             }
             CATransaction.commit()
-            boxed = level != nil
+            boxedLevel = level
         }
         if !boxed { fillLayer.backgroundColor = fill.cgColor }
     }
@@ -1898,7 +1916,7 @@ class SidebarRowView: NSView {
     override func layout() {
         super.layout()
         fillLayer.frame = fillFrame
-        if !boxed { fillLayer.cornerRadius = fillCorner }
+        fillLayer.cornerRadius = boxedLevel.map { CraMetrics.boxCorner(level: $0, height: fillFrame.height) } ?? fillCorner
         selectionGlass?.fit(to: fillRect)
         if (shadowLayer?.shadowOpacity ?? 0) > 0 || hairlineLayer?.isHidden == false { placeShadow() }
         if let keyRingLayer {
@@ -2100,7 +2118,7 @@ private final class DropBadgeView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = CraMetrics.rowCorner
+        layer?.cornerRadius = CraMetrics.rowFillCorner
         layer?.cornerCurve = .continuous
         layer?.borderWidth = 1.5
         pill.wantsLayer = true
@@ -2203,6 +2221,8 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
     private(set) var model: TabRowModel?
     private let favicon = SidebarFaviconView.tabRow()
     private let titleLabel = NSTextField.sidebarLabel(size: CraMetrics.titleSize)
+    /// Scenarios (cra://debug?spacesCardInk=): the name's colour as drawn.
+    var debugTitleInk: NSColor? { titleLabel.textColor }
     private let subtitleLabel = NSTextField.sidebarLabel(size: 11)
     private var renameField: NSTextField?
     private var accessories: [NSView] = []
@@ -2750,12 +2770,8 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
     }
 
     /// Arc's recording dot (RecordingDot): before the favicon, pulsing. Made once per row and shown or hidden.
-    private lazy var captureDot: NSView = {
-        let d = CGFloat(RecordingDot.diameter)
-        let dot = NSView(frame: NSRect(x: 0, y: 0, width: d, height: d))
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = d / 2
-        dot.layer?.backgroundColor = NSColor.systemRed.cgColor
+    private lazy var captureDot: RecordingDotView = {
+        let dot = RecordingDotView()
         _ = ArcTooltipAnchorView.attach(to: dot, help: L10n.tr("This tab is using your camera or microphone"))
         addSubview(dot)
         return dot
@@ -2767,30 +2783,12 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
 
     var recordingDotReadout: String {
         guard showsCaptureDot else { return "dot=0 icon=\(Int(favicon.frame.minX))" }
-        let pulsing = captureDot.layer?.animation(forKey: "pulse") != nil
-        return "dot=1 x=\(Int(captureDot.frame.minX)) w=\(Int(captureDot.frame.width)) icon=\(Int(favicon.frame.minX)) pulse=\(pulsing ? 1 : 0)"
-    }
-
-    /// Arc's pulse: the red toward white and back, forever; still under Reduce Motion.
-    private func syncCapturePulse() {
-        guard let layer = captureDot.layer else { return }
-        let pulse = showsCaptureDot && window != nil && !ReduceMotion.isOn
-        guard pulse != (layer.animation(forKey: "pulse") != nil) else { return }
-        guard pulse else { layer.removeAnimation(forKey: "pulse"); return }
-        let red = NSColor.systemRed
-        let a = CABasicAnimation(keyPath: "backgroundColor")
-        a.fromValue = red.cgColor
-        a.toValue = (red.blended(withFraction: CGFloat(RecordingDot.pulseWhite), of: .white) ?? red).cgColor
-        a.duration = RecordingDot.pulseHalfPeriod
-        a.autoreverses = true
-        a.repeatAsAmbient()
-        a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        layer.add(a, forKey: "pulse")
+        return "dot=1 x=\(Int(captureDot.frame.minX)) w=\(Int(captureDot.frame.width)) icon=\(Int(favicon.frame.minX)) pulse=\(captureDot.isPulsing ? 1 : 0)"
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if showsCaptureDot { syncCapturePulse() }
+        if showsCaptureDot { captureDot.syncPulse() }
     }
     /// Arc 1.171: a playing or muted tab shows a speaker between the favicon and the title (17.5 pt
     /// wide, 8 pt before the title, in the glyph tone); clicking it mutes or unmutes the tab
@@ -2885,7 +2883,7 @@ final class TabRowView: SidebarRowView, ArcTooltipTarget, NSTextFieldDelegate {
             captureDot.isHidden = !m.capturing
             needsLayout = true
         }
-        if showsCaptureDot { syncCapturePulse() }
+        if showsCaptureDot { captureDot.syncPulse() }
         if soundControl.sync(in: self, audible: m.audible, muted: m.muted, editing: m.editing, make: { [weak self] in
             SidebarGlyphButton(symbol: Self.soundSymbol, size: Self.closeSize, iconSize: 13,
                                help: L10n.tr("Mute Tab"), colors: self?.colors ?? SidebarColors(), hoverFade: .tabRowButton) { [weak self] in
@@ -3684,7 +3682,7 @@ struct SplitRowModel: Equatable {
     var glassOpacity: CGFloat?
     var focusRing: Bool
     var cells: [Cell]
-    /// Arc's Change Icon… on a split (#600): its emoji or glyph, shown where the pane count goes.
+    /// Arc's Change Icon… on a split (#600): its emoji, glyph or picture, shown where the pane count goes.
     var icon: NSImage? = nil
     /// Below 1, a renamed split's icon (or count) and name are drawn faded: none of its pages is loaded (#2549).
     var fade: Double = 1
@@ -4124,7 +4122,7 @@ final class SplitCellView: NSView, ArcTooltipTarget {
             // The keys held through the click, as the row's own clicks read them.
             self?.pressButton(option: (NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags).contains(.option))
         }
-        b.layer?.cornerRadius = SplitRowMetrics.paneButtonRadius
+        b.corner = SplitRowMetrics.paneButtonRadius
         addSubview(b)
         close = b
         b.alignCloseMarkWithFill()
@@ -4212,7 +4210,7 @@ final class SplitCellView: NSView, ArcTooltipTarget {
         CATransaction.setDisableActions(true)
         let fill = bounds.insetBy(dx: 0, dy: SplitRowMetrics.pillInset)
         pill.frame = backingAlignedRect(fill, options: .alignAllEdgesNearest)
-        pill.cornerRadius = min(SplitRowMetrics.pillRadius, fill.width / 2)
+        pill.cornerRadius = CraMetrics.roundness.radius(arc: SplitRowMetrics.pillRadius, side: min(fill.width, fill.height))
         CATransaction.commit()
         let fx = SplitRowMetrics.favicon
         favicon.frame = NSRect(x: fx, y: (h - CraMetrics.favicon) / 2, width: CraMetrics.favicon, height: CraMetrics.favicon)

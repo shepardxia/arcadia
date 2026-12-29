@@ -1,8 +1,10 @@
 #1918  Packages/CraCore/Tests/CraCoreTests/LiveFolderModelTests.swift::aNotionTabIsOnItsPageWhateverTitleTheAddressHas  947b1d9fb475
-#1918  Packages/CraCore/Tests/CraCoreTests/LiveFolderPluginTests.swift::aBundledPluginsOlderFoldersGetItsNewSites  bbb82b45dd8a
+#1918  Packages/CraCore/Tests/CraCoreTests/LiveFolderPluginTests.swift::aBundledPluginsOlderFoldersGetItsNewSites  e53592a4c092
 #1918  Packages/CraCore/Tests/CraCoreTests/LiveFolderPluginTests.swift::onlyABundledPluginMayPostAndOnlyToAddressesItNames  b48254c0972a
 #1918  Tests/LiveFolderPluginProcessTests.swift::posts  24196fd668ce
-#1918  Tests/LiveFolderProviderTests.swift::documentsFolder  88e6663374ba
-#1918  Tests/LiveFolderProviderTests.swift::documentsNotion  225a9710c7ce
+#1918  Tests/LiveFolderProviderTests.swift::documentsFolder  0ae437d23185
+#1918  Tests/LiveFolderProviderTests.swift::documentsLimits  a85779e6e18b
+#1918  Tests/LiveFolderProviderTests.swift::documentsNotion  e97c1e5de21d
+#1918  Tests/Scenarios/live-folder-documents-limits.scenario  1f9b5c073e53
 #1918  Tests/Scenarios/live-folder-documents.scenario  eb39d80b372c
 #1918  Tests/Scenarios/live-folder-post.scenario  c79a2f0555f4

@@ -9,6 +9,27 @@ enum DialogTheme {
     static let body = Color(DialogPalette.dark.body)
 }
 
+/// The space's colour for a dialog over a window, nil while Settings ▸ Design ▸ Command Bar ▸ "Dialogs in the space’s color" is
+/// off (Discussion #1571). The app sets it at launch (AppDelegate.dialogColor), so a dialog needs no store.
+@MainActor
+enum DialogSpaceColor {
+    static var over: (NSWindow?) -> RGB? = { _ in nil }
+}
+
+extension DialogPalette {
+    /// `shade(_:)` for a colour written as hex.
+    func shade(_ hex: String) -> Color {
+        guard tint != nil, let c = HexColor.components(hex) else { return Color(hex: hex) }
+        return Color(shade(RGB(c.r, c.g, c.b)))
+    }
+
+    /// `shade(_:)` for an AppKit view's colour, 0...255 a channel.
+    func shade(red: Double, green: Double, blue: Double) -> NSColor {
+        let c = shade(RGB(red / 255, green / 255, blue / 255))
+        return NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1)
+    }
+}
+
 extension EnvironmentValues {
     /// The colours a dialog's card and buttons draw in: Arc's dark sheet unless the dialog sets the light one (#990).
     @Entry var dialogPalette = DialogPalette.dark
@@ -95,34 +116,34 @@ struct DialogButton: View {
     private var bareKey: Bool { colors?.badge == .clear }
 
     private var labelColor: Color {
-        colors?.label ?? (accent || destructive ? .white : primary ? (enabled ? Color(hex: "#EBEBEF") : Color(hex: "#5B5C7F"))
+        colors?.label ?? (accent || destructive ? .white : primary ? (enabled ? palette.shade("#EBEBEF") : palette.shade("#5B5C7F"))
                           : Color(enabled ? palette.label : palette.labelDisabled))
     }
     private var keyColor: Color {
-        colors?.key ?? (destructive ? .white : accent ? Color(hex: "#EDEDFF")
-                        : primary ? (enabled ? Color(hex: "#B7B7DD") : Color(hex: "#5F6193"))
+        colors?.key ?? (destructive ? .white : accent ? palette.shade("#EDEDFF")
+                        : primary ? (enabled ? palette.shade("#B7B7DD") : palette.shade("#5F6193"))
                         : Color(enabled ? palette.secondaryKey : palette.secondaryKeyDisabled))
     }
     private var badgeFill: Color {
         colors?.badge ?? (destructive ? Color(hex: "#F74C31") : accent ? Color(palette.accentBadge)
-                          : primary ? Color(hex: enabled ? "#4E4C9A" : "#222469") : Color(palette.secondaryBadge))
+                          : primary ? palette.shade(enabled ? "#4E4C9A" : "#222469") : Color(palette.secondaryBadge))
     }
     private var badgeEdge: Color {
-        colors != nil ? .clear : destructive ? Color(hex: "#FA624C") : accent ? Color(hex: "#6B71FE") : .clear
+        colors != nil ? .clear : destructive ? Color(hex: "#FA624C") : accent ? palette.shade("#6B71FE") : .clear
     }
     private var fillColor: Color {
         colors?.fill ?? (destructive ? Color(palette.destructiveFill) : accent ? Color(palette.accentFill)
-                         : primary ? Color(hex: enabled ? "#3B3C8F" : "#1C1D4C") : Color(palette.secondaryFill))
+                         : primary ? palette.shade(enabled ? "#3B3C8F" : "#1C1D4C") : Color(palette.secondaryFill))
     }
     private var edgeColor: Color {
         colors?.edge ?? (destructive ? Color(palette.destructiveFill) : accent ? Color(palette.accentEdge)
-                         : primary ? (enabled ? Color(hex: "#6362A9") : .clear) : Color(palette.secondaryEdge))
+                         : primary ? (enabled ? palette.shade("#6362A9") : .clear) : Color(palette.secondaryEdge))
     }
     // Arc's default buttons sit on a darker lip, ~1.5 pt below: blue for Quit and Save, a dark red for Delete (#41232A in
     // Arc 1.172.1's Delete Space sheet). In Light mode the white ones have a grey lip too (#E2E2E2, #990).
     private var lipColor: Color {
         colors != nil ? .clear
-            : style == .accent ? (accent ? Color(palette.accentLip) : Color(hex: "#1D2259"))
+            : style == .accent ? (accent ? Color(palette.accentLip) : palette.shade("#1D2259"))
             : destructive ? Color(palette.destructiveLip)
             : style == .secondary ? palette.secondaryLip.map { Color($0) } ?? .clear : .clear
     }
@@ -341,7 +362,8 @@ final class DialogPanel: NSPanel, SidebarAskedSheet {
     static func present<Content: View>(over parent: NSWindow, _ content: (@escaping () -> Void) -> Content) -> Bool {
         guard host(for: parent).attachedSheet == nil else { return false }
         var panel: DialogPanel?
-        let window = DialogPanel(over: parent, content: content { panel?.close() })
+        let window = DialogPanel(over: parent, content: content { panel?.close() }
+            .environment(\.dialogPalette, DialogPalette.dark.tinted(by: DialogSpaceColor.over(parent))))
         panel = window
         window.onDismiss = { panel = nil }
         window.show()

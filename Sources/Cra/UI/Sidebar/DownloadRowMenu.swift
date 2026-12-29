@@ -27,6 +27,8 @@ enum DownloadRowMenu {
                     case (.pause, .live(let l)): history.control(l.id, .pause)
                     case (.resume, .live(let l)): history.control(l.id, .resume)
                     case (.cancel, .live(let l)): history.control(l.id, .cancel)
+                    case (.keep, .live(let l)): history.answer(l, .keep)
+                    case (.discard, .live(let l)): history.answer(l, .discard)
                     case (.hide, _): history.hide(row)
                     case (.moveToTrash, .finished(let e)): history.moveToTrash(e)
                     default: break

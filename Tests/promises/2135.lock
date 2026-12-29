@@ -3,5 +3,7 @@
 #2135  Packages/CraCore/Tests/CraCoreTests/ShortcutPriorityTests.swift::defaultsAreArcs  c5304e0952fc
 #2135  Packages/CraCore/Tests/CraCoreTests/ShortcutPriorityTests.swift::useBothLateAnswerTakesTheToastAway  ee6bf5700d2e
 #2135  Packages/CraCore/Tests/CraCoreTests/ShortcutPriorityTests.swift::useBothOffersWithinAFifthOfASecond  c7095151d5ed
+#2135  Packages/CraCore/Tests/CraCoreTests/ShortcutPriorityTests.swift::useBothToastIsInCrasLanguage  ee6f64515e83
 #2135  Packages/CraCore/Tests/CraCoreTests/ShortcutPriorityTests.swift::useBothToastSaysItLikeArc  a862af69feff
 #2135  Tests/Scenarios/shortcut-layout-and-use-both-toast.scenario  566673abb294
+#2135  Tests/Scenarios/use-both-toast-other-language.scenario  d5118ab21e2d

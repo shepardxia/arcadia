@@ -10,17 +10,18 @@ cra://open?url=${PAGE}?n=first
 expect-log loaded 127\.0\.0\.1
 cra://debug?activate=1
 cra://debug?powerSavingChoice=off
-# The server answers late, so window 1's pill pulses through the whole scenario.
-cra://navigate?url=${PAGE}?delay=12
+# The server answers late, so window 1 loads through the whole scenario. Its bar pulses, and 3 s in widens into the
+# sweeping track (#942): either is a bar that moves.
+cra://navigate?url=${PAGE}?delay=40
 wait 1
 cra://debug?animations=front
-expect-log animations front: .*CraWindow/LoadingIndicatorView \[pulse\]
+expect-log animations front: .*CraWindow/LoadingIndicatorView \[[^]]+\]
 cra://action/newWindow
 wait 2
 cra://debug?frontWindow=behind
 expect-log front window behind: main1 of 2
 cra://debug?animations=behind
-expect-log animations behind: .*CraWindow/LoadingIndicatorView \[pulse\]
+expect-log animations behind: .*CraWindow/LoadingIndicatorView \[[^]]+\]
 cra://debug?powerSavingChoice=always
 wait 1
 cra://debug?animations=saving
@@ -34,4 +35,4 @@ wait 1
 cra://debug?frontWindow=back
 expect-log front window back: main0 of 2
 cra://debug?animations=back
-expect-log animations back: .*CraWindow/LoadingIndicatorView \[pulse\]
+expect-log animations back: .*CraWindow/LoadingIndicatorView \[[^]]+\]

@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html><head><meta name="user-login" content="mona"><title>Pull requests</title></head><body>
+<div class="table-list-header-toggle states">
+  <a href="/pulls?q=open" class="btn-link selected">2 Open</a>
+  <a href="/pulls?q=closed" class="btn-link">12 Closed</a>
+</div>
+<div id="issue_1" class="Box-row js-navigation-item js-issue-row ">
+  <svg class="octicon octicon-git-pull-request color-fg-open"></svg>
+  <a class="h4" data-hovercard-type="repository" href="/acme/rocket">acme/rocket</a>
+  <a id="issue_1_link" class="h4 js-navigation-open markdown-title" data-hovercard-type="pull_request" href="/acme/rocket/pull/1">Add a launch button</a>
+  <span class="opened-by">#1 opened <relative-time datetime="2026-11-06T12:00:00Z">2026-11-06</relative-time> by
+    <a data-hovercard-type="user" href="/pulls?q=author%3Amona">mona</a></span>
+</div>
+<div id="issue_2" class="Box-row js-navigation-item js-issue-row ">
+  <svg class="octicon octicon-git-pull-request color-fg-open"></svg>
+  <a class="h4" data-hovercard-type="repository" href="/acme/moon">acme/moon</a>
+  <a id="issue_2_link" class="h4 js-navigation-open markdown-title" data-hovercard-type="pull_request" href="/acme/moon/pull/2">Land softly</a>
+  <span class="opened-by">#2 opened <relative-time datetime="2026-11-07T12:00:00Z">2026-11-07</relative-time> by
+    <a data-hovercard-type="user" href="/pulls?q=author%3Aocto">octo</a></span>
+</div>
+</body></html>

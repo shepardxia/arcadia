@@ -133,6 +133,19 @@ struct SidebarSpringTests {
         #expect(prefs.folders(in: window) == FolderState())
     }
 
+    /// A drag opens a folder and a tab in it, and ends after a swipe to another space.
+    @Test func aFolderThatClosesAgainKeepsItsOwnSpacesOpenTabInSight() {
+        let window = UUID(), home = UUID(), work = UUID(), folder = UUID(), open = UUID(), hidden = UUID(), elsewhere = UUID()
+        let inside = [hidden, open]
+        var prefs = WindowPrefs(windows: [WindowSession(id: window, focusedSpaceID: work, selectedTabPerSpace: [home: open, work: elsewhere],
+                                                        folders: FolderState(expandedFolders: [folder]))])
+        #expect(prefs.openTab(in: window, space: work, isInside: inside.contains) == nil)
+        #expect(prefs.openTab(in: UUID(), space: home, isInside: inside.contains) == nil)
+        prefs.closeAgain(.init(folder: folder, inSight: []), in: window, tabGroup: false,
+                         openTab: prefs.openTab(in: window, space: home, isInside: inside.contains), tabsInside: inside)
+        #expect(prefs.folders(in: window) == FolderState(peekedFolders: [folder: [open]]))
+    }
+
     /// The window of the drag goes away before the drag ends; the same folder is open in another window.
     @Test(.bug("https://github.com/crabrowser/cra/issues/2320"))
     func aWindowThatIsGoneClosesNoFolderInAnother() {

@@ -44,6 +44,20 @@ import Testing
         #expect(!Scriptlets.runs(["trusted-prevent-dom-bypass"], trusted: true))
     }
 
+    /// The player asks for doubleclick's ad_status.js and notes whether it ran. Cra's lists block it, so YouTube gets
+    /// what it sets, as uBlock Origin's stand-in gives it.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2667"))
+    func theBlockedAdStatusScriptHasAStandIn() {
+        let call = ["script-stand-in", "https://static.doubleclick.net/instream/ad_status.js", "google_ad_status", "1"]
+        var table = ScriptletTable()
+        table.add(lines: StandardYouTubeRules.standIns(blocking: true), trusted: false)
+        #expect(table.calls(for: "www.youtube.com") == [call])
+        #expect(table.calls(for: "www.youtube-nocookie.com") == [call])
+        #expect(table.calls(for: "www.example.com").isEmpty)
+        // Nothing is blocked while ad blocking is off, so the page's own script answers.
+        #expect(StandardYouTubeRules.standIns(blocking: false).isEmpty)
+    }
+
     @Test func onlyRulesForYouTubesOwnSitesRun() {
         let text = """
         ! Lines in uBlock filters' forms.

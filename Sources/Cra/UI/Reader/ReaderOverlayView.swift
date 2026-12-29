@@ -147,7 +147,7 @@ final class ReaderOverlayView: NSView, WKNavigationDelegate, WKUIDelegate {
         }
         // Only the article's own page loads in here: a link goes to the tab, and nothing else navigates.
         if let url = action.request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-            let newTab = action.modifierFlags.contains(.command) || action.buttonNumber == 2
+            let newTab = action.modifierFlags.contains(.command) || WebKitMouseButton.isMiddle(action.buttonNumber)
             onLink(url, newTab)
         }
         decisionHandler(.cancel)

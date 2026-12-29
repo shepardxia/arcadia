@@ -1,0 +1,18 @@
+# promise: #1653
+# Quitting with the New Tab open that chrome://newtab was typed for (new-tab-address-home-page): it doesn't come back as a
+# blank tab, which it would be with New tab opens ▸ Command Bar, and the page's tab does.
+budget rss=700 stalls50=20
+budget perfcpu=0.2   # the relaunched Cra's recorder, as in web-app-launch-app-window
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "searchSuggestions": false}
+cra://open?url=${PAGE}?n=one
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://commandbar?query=chrome://newtab
+wait 1
+cra://debug?commandBarReturn=typed
+until-log cra://debug?homePage=typed home page typed: shown=1 on=newtab
+cra://debug?browserWindows=typed
+expect-log browser windows typed: kind=normal listed=1 tabs=2
+relaunch
+until-log cra://debug?browserWindows=relaunched browser windows relaunched: kind=normal listed=1 tabs=1
+cra://debug?homePage=relaunched
+expect-log home page relaunched: shown=0 bar=0

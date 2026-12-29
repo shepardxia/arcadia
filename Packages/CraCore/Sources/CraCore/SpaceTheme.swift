@@ -287,6 +287,31 @@ public struct SpaceTheme: Codable, Equatable {
         wheel = (try? c.decodeIfPresent(SpaceThemeWheel.self, forKey: .wheel)) ?? nil
         extendedColors = try? c.decodeIfPresent([[Double]].self, forKey: .extendedColors)
         lightTranslucency = try? c.decodeIfPresent(Bool.self, forKey: .lightTranslucency)
+        // A light see-through import saved before #2944 gets its second colour back. The editor's own themes have a `key`.
+        if vibrant, !solid, key == nil, appearance != "dark",
+           let stops = Self.repairedStops(Array(colors.prefix(2)), accent: accent) {
+            colors = stops + colors.dropFirst(2)
+        }
+    }
+
+    /// The two base stops Cra saved for a light see-through import until #2944, with the second colour back in the bottom
+    /// one, or nil when they aren't such stops. The old bottom stop was (first·0.7 + second·0.3), 20 % toward white, and
+    /// `accent` is the first colour as Arc has it, so the second follows from the two, give or take 2/255.
+    /// The top stop says whether they are: it has to be the one those two colours make. A theme repaired, imported since,
+    /// or holding an overlay (before #1581) has another one. Two colours too close to tell the recipes apart by it stay.
+    static func repairedStops(_ stops: [String], accent: String?) -> [String]? {
+        guard stops.count == 2, let first = accent.flatMap(HexColor.components), let top = HexColor.components(stops[0]),
+              let bottom = HexColor.components(stops[1]) else { return nil }
+        let a = [first.r, first.g, first.b]
+        let second = zip([bottom.r, bottom.g, bottom.b], a).map { (($0 - 0.2) / 0.8 - $1 * 0.7) / 0.3 }
+        let slack = 4.0 / 255
+        guard second.allSatisfy({ $0 > -slack && $0 < 1 + slack }) else { return nil }
+        let b = second.map { max(0, min(1, $0)) }
+        guard zip(a, b).contains(where: { abs($0 - $1) > 32.0 / 255 }) else { return nil }
+        let made = zip(a, b).map { ($0 * 0.85 + $1 * 0.15) * 0.7 + 0.3 }
+        guard zip(made, [top.r, top.g, top.b]).allSatisfy({ abs($0 - $1) <= 1.2 / 255 }) else { return nil }
+        let end = b.map { Int((($0 * 0.8 + 0.2) * 255).rounded()) }
+        return [stops[0], String(format: "#%02X%02X%02X", end[0], end[1], end[2])]
     }
 
     var variant: Variant {
@@ -380,8 +405,11 @@ public struct SpaceTheme: Codable, Equatable {
         light: SpaceTheme(colors: ["#DCEBFF", "#F2F7FF"], intensity: 0.55, noise: 0.1, appearance: "light"),
         dark: SpaceTheme(colors: ["#1E1F24", "#2C2E36"], intensity: 0.9, noise: 0.14, appearance: "dark"))
 
-    /// Incognito windows: near-black with a cool violet cast, so they never pass for a space.
-    public static let incognito = SpaceTheme(colors: ["#141318", "#2B2638"], intensity: 0.9, noise: 0.14, appearance: "dark")
+    /// Incognito windows: Arc's flat #0E0F13, no gradient and no grain (Arc for Mac in full screen, a screenshot in #1702; its
+    /// empty card, #26272A, is that colour under Arc's 10 % veil). Arc for Windows has #181A1C (a recording of 22 Sep 2024,
+    /// youtube.com/watch?v=Msu6zwpzsCc). Intensity 1 draws the colour as it is. It is there twice, as the editor writes one
+    /// colour: a lone one gets a lighter second stop when drawn (SpaceTheme.palette).
+    public static let incognito = SpaceTheme(colors: ["#0E0F13", "#0E0F13"], intensity: 1, noise: 0, appearance: "dark")
 
     /// Arc 1.171 over solid white and black backdrops (31 Oct 2026, nine colours, sRGB after undoing
     /// the display's P3): a one-colour theme shows α·colour + (1 − α)·(66 + 0.52·backdrop) while

@@ -1,0 +1,50 @@
+# Change Icon… on a page's favorite and on a split's opens the same picker, on the icon the favorite has (follow-up to
+# #2911). A split's had no Image tab, and a page's never showed its own icon: with the same symbol on both, the split's
+# Icon tab opened on All Symbols at that symbol and the page's picker on the Emoji tab. The third favorite is a split
+# whose icon is a picture, drawn alone in its tile. Emoji | Icon | Image fills the picker's width beside
+# the trash button; the third tab is there to pick on both.
+budget rss=800 stalls50=20
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false}
+seed sidebar.json {"version": 1, "spaceOrder": ["A0000000-0000-0000-0000-000000000001"], "spaces": [{"id": "A0000000-0000-0000-0000-000000000001", "title": "Home", "emoji": "\ud83c\udfe0", "theme": {"colors": ["#8389FF", "#8389FF"], "intensity": 0.5, "noise": 0, "appearance": "light", "accent": "#8389FF", "solid": true, "key": ["#8389FF"]}, "favoritesContainerID": "C0000000-0000-0000-0000-000000000011", "pinnedContainerID": "C0000000-0000-0000-0000-000000000012", "todayContainerID": "C0000000-0000-0000-0000-000000000013", "createdAt": "2026-11-06T08:00:00Z"}], "items": [{"id": "C0000000-0000-0000-0000-000000000011", "children": ["F0000000-0000-0000-0000-000000000101", "F0000000-0000-0000-0000-000000000102", "F0000000-0000-0000-0000-000000000103"], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"favorites": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000012", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"pinned": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000013", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"today": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "F0000000-0000-0000-0000-000000000101", "parentID": "C0000000-0000-0000-0000-000000000011", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"tab": {"_0": {"url": "http://127.0.0.1/page.html?n=page", "savedURL": "http://127.0.0.1/page.html?n=page", "savedTitle": "page"}}}}, {"id": "F0000000-0000-0000-0000-000000000102", "parentID": "C0000000-0000-0000-0000-000000000011", "children": ["F0000000-0000-0000-0000-000000000201", "F0000000-0000-0000-0000-000000000202"], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"split": {"_0": {"symbol": "envelope.open.fill"}}}}, {"id": "F0000000-0000-0000-0000-000000000201", "parentID": "F0000000-0000-0000-0000-000000000102", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"tab": {"_0": {"url": "http://127.0.0.1/page.html?n=s1", "savedURL": "http://127.0.0.1/page.html?n=s1", "savedTitle": "s1"}}}}, {"id": "F0000000-0000-0000-0000-000000000202", "parentID": "F0000000-0000-0000-0000-000000000102", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"tab": {"_0": {"url": "http://127.0.0.1/page.html?n=s2", "savedURL": "http://127.0.0.1/page.html?n=s2", "savedTitle": "s2"}}}}, {"id": "F0000000-0000-0000-0000-000000000103", "parentID": "C0000000-0000-0000-0000-000000000011", "children": ["F0000000-0000-0000-0000-000000000203", "F0000000-0000-0000-0000-000000000204"], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"split": {"_0": {"iconImage": "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAAw0lEQVR42u3RQQ0AMAgEMOScHPwHL0MHSx9V0JrkXZae00qAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBAgQIECAAAECBPwQsIxO4LE/3IEoAAAAAElFTkSuQmCC"}}}}, {"id": "F0000000-0000-0000-0000-000000000203", "parentID": "F0000000-0000-0000-0000-000000000103", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"tab": {"_0": {"url": "http://127.0.0.1/page.html?n=p1", "savedURL": "http://127.0.0.1/page.html?n=p1", "savedTitle": "p1"}}}}, {"id": "F0000000-0000-0000-0000-000000000204", "parentID": "F0000000-0000-0000-0000-000000000103", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"tab": {"_0": {"url": "http://127.0.0.1/page.html?n=p2", "savedURL": "http://127.0.0.1/page.html?n=p2", "savedTitle": "p2"}}}}]}
+wait 1
+cra://debug?tabIcon=symbol:envelope.open.fill&tab=F0000000-0000-0000-0000-000000000101
+expect-log tab icon symbol:envelope\.open\.fill: key=custom-symbol- dark=\S+ image=1$
+
+# Both splits draw one icon, not their two panes', and so does the page.
+until-log cra://debug?favoritesIcons=seeded favorites icons seeded: pixels=\d/3 off=
+
+# The page's favorite, then the split with the same symbol.
+cra://debug?favoriteMenu=1&label=page&run=Change%20Icon%E2%80%A6
+until-log cra://debug?symbolPicker=page symbol picker page: scope=all search= count=\d+ first=
+cra://debug?spaceIconPick=page
+expect-log space icon pick page: envelope\.open\.fill space=
+cra://debug?iconPickerSize=page
+expect-log icon picker size page: popover=272x272 picker=272x272 tabs=1[0-2]-22[4-6]$
+cra://debug?iconPickerTab=2
+expect-log icon picker tab 2: picked$
+until-log cra://debug?iconPickerStage=page icon picker stage page: drop$
+cra://debug?key=%1B,53,0
+until-log cra://debug?iconPicker=page-closed icon picker page-closed: closed$
+
+cra://debug?favoriteMenu=2&label=split&run=Change%20Icon%E2%80%A6
+until-log cra://debug?symbolPicker=split symbol picker split: scope=all search= count=\d+ first=
+cra://debug?spaceIconPick=split
+expect-log space icon pick split: envelope\.open\.fill space=
+cra://debug?iconPickerSize=split
+expect-log icon picker size split: popover=272x272 picker=272x272 tabs=1[0-2]-22[4-6]$
+cra://debug?iconPickerTab=2
+expect-log icon picker tab 2: picked$
+until-log cra://debug?iconPickerStage=split icon picker stage split: drop$
+cra://debug?key=%1B,53,0
+until-log cra://debug?iconPicker=split-closed icon picker split-closed: closed$
+
+# The third opens on its picture, shown once: only a space's icon has a Closed and an Open look (#3028).
+cra://debug?favoriteMenu=3&label=picture&run=Change%20Icon%E2%80%A6
+until-log cra://debug?iconPickerStage=own icon picker stage own: picture$
+cra://debug?key=%1B,53,0
+until-log cra://debug?iconPicker=own-closed icon picker own-closed: closed$
+
+# A picture is an icon like the others: Reset Name and Icon is there, and gives the panes' icons back.
+cra://debug?favoriteMenu=3&label=picture&run=Reset%20Name%20and%20Icon
+until-log cra://debug?favoritesIcons=reset favorites icons reset: pixels=\d/4 off=
+reject-log fault:

@@ -17,6 +17,26 @@ final class SidebarPressFill {
         host.layer?.insertSublayer(layer, at: 0)
     }
 
+    enum GlassPart { case single, left, right }
+
+    /// Keep a rim around each side of a split capsule. Single buttons fill their circle.
+    @discardableResult
+    func placeOnGlass(in bounds: CGRect, part: GlassPart = .single) -> CGFloat {
+        var highlight = bounds
+        if part != .single {
+            let inset: CGFloat = 4
+            highlight = bounds.insetBy(dx: 0, dy: inset)
+            highlight.size.width -= inset
+            if part == .left { highlight.origin.x += inset }
+        }
+        // The narrow Reload menu gets a circle centred on its chevron.
+        let height = min(highlight.width, highlight.height)
+        highlight.origin.y = bounds.midY - height / 2
+        highlight.size.height = height
+        place(in: highlight, corner: height / 2)
+        return highlight.midX - bounds.midX
+    }
+
     /// Over the host's whole bounds, with its corners.
     func place(in bounds: CGRect, corner: CGFloat) {
         var fill = bounds
@@ -33,11 +53,13 @@ final class SidebarPressFill {
         CATransaction.commit()
     }
 
-    /// Held (`on`) or let go: the fill shrinks to SidebarButtonPress.fillScale or grows back, from wherever it is now.
-    func press(_ on: Bool, animated: Bool = true, scaling target: CALayer? = nil) {
+    /// Glass controls scale together. The classic controls shrink their fill or the whole button (#1750).
+    func press(_ on: Bool, animated: Bool = true, scaling target: CALayer? = nil, glass: SidebarControlGlass? = nil) {
         guard on != pressed else { return }
         pressed = on
-        if let target {
+        if let glass {
+            glass.setPressed(on, animated: animated)
+        } else if let target {
             Self.scaleButton(target, pressed: on, animated: animated)
         } else {
             Self.move(layer, keyPath: "transform.scale", to: SidebarButtonPress.scale(pressed: on), animated: animated)
@@ -49,14 +71,16 @@ final class SidebarPressFill {
         scaleButton(layer, to: CGFloat(SidebarButtonPress.scale(pressed: pressed)), animated: animated)
     }
 
-    static func scaleButton(_ layer: CALayer, to scale: CGFloat, animated: Bool) {
-        let x = (0.5 - layer.anchorPoint.x) * layer.bounds.width
+    static func scaleButton(_ layer: CALayer, to scale: CGFloat, animated: Bool, centreOffset: CGFloat = 0,
+                            spring: CASpringAnimation? = nil) {
+        let x = (0.5 - layer.anchorPoint.x) * layer.bounds.width + centreOffset
         let y = (0.5 - layer.anchorPoint.y) * layer.bounds.height
         let target = CATransform3DMakeAffineTransform(
             CGAffineTransform(translationX: x * (1 - scale), y: y * (1 - scale)).scaledBy(x: scale, y: scale))
         guard !CATransform3DEqualToTransform(layer.transform, target) else { return }
         let shown = layer.presentation()?.transform ?? layer.transform
-        animate(layer, keyPath: "transform", from: NSValue(caTransform3D: shown), to: NSValue(caTransform3D: target), animated: animated)
+        animate(layer, keyPath: "transform", from: NSValue(caTransform3D: shown), to: NSValue(caTransform3D: target),
+                animated: animated, spring: spring)
     }
 
     /// Sets a transform's scale or translation, easing there from what shows now.
@@ -82,6 +106,9 @@ final class SidebarPressFill {
         }
         CATransaction.commit()
     }
+
+    /// Scenarios (cra://debug?boxCorners=<label>, #3076): the fill's corner over its shorter side, "<r>/<side>".
+    var debugCorner: String { String(format: "%.0f/%.0f", layer.cornerRadius, min(layer.bounds.width, layer.bounds.height)) }
 
     /// Scenarios (#1750): the effective fill scale, whether the fill or the whole button shrinks.
     var debugScale: String {

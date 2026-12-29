@@ -1,0 +1,6 @@
+#2903  Packages/CraCore/Tests/CraCoreTests/MCPPeerDeletedBridgeTests.swift::aBrokenBlobIsNoSignature  af4e23679c81
+#2903  Packages/CraCore/Tests/CraCoreTests/MCPPeerDeletedBridgeTests.swift::anythingShortOfThatStaysUnknown  d49199f777b3
+#2903  Packages/CraCore/Tests/CraCoreTests/MCPPeerDeletedBridgeTests.swift::theBridgeOfADeletedCraIsCrasOwn  7b6cb04502aa
+#2903  Packages/CraCore/Tests/CraCoreTests/MCPPeerDeletedBridgeTests.swift::theSignatureIsReadFromTheBlob  91ddd665177b
+#2903  Tests/MCPPeerTests.swift::deletedBridge  37d0db79a65e
+#2903  Tests/MCPPeerTests.swift::signatureChecks  1172961762c9

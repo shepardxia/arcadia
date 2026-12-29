@@ -1,0 +1,32 @@
+# A Little Window opens while a download runs: from File ▸ New Little Window, from its shortcut as pressed in any app,
+# and for a link clicked in another app (#2904, reported on 1.0.5 as not opening until the download was over; not
+# reproduced on main, 27 Dec 2026). ${TRICKLE} keeps the download running throughout.
+# promise: #2904
+home
+budget rss=900 stalls50=40
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "defaultLinkDestination": {"littleWindow": {}}}
+pace 0.5
+
+cra://open?url=${PAGE}?n=main
+expect-log loaded 127\.0\.0\.1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(a=>(a.href='${TRICKLE}/trickle.bin',document.body.append(a),a.click(),'clicked'))(document.createElement('a'))","userGesture":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"clicked"
+until-log cra://debug?downloadState=started download state started: running=true
+
+cra://action/newLittleWindow
+until-log cra://debug?littleShown=menu little shown menu: windows=1
+cra://action/closeLittleWindows
+until-log cra://debug?littleShown=menu-closed little shown menu-closed: windows=0
+
+cra://debug?globalHotkey=press
+until-log cra://debug?littleShown=shortcut little shown shortcut: windows=1
+cra://action/closeLittleWindows
+until-log cra://debug?littleShown=shortcut-closed little shown shortcut-closed: windows=0
+
+cra://debug?externalURL=${PAGE}?n=little
+until-log cra://debug?littleShown=link little shown link: windows=1
+cra://debug?downloadState=still
+expect-log download state still: running=true
+cra://action/closeLittleWindows
+cra://debug?download=cancel
+until-log cra://debug?downloadState=cancelled download state cancelled: running=false

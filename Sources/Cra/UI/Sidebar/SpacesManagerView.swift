@@ -217,6 +217,8 @@ private final class SpaceManagerCard: NSView, NSTextFieldDelegate {
     private let symbol = NSImageView()
     private let title = NSTextField.sidebarLabel(size: 13, weight: .semibold)
     private let list: SpaceListView
+    /// Only while the space is locked.
+    private var lockView: LockedSpaceView?
     private lazy var brush: SidebarGlyphButton = SidebarGlyphButton(
         symbol: "paintbrush.pointed.fill", size: 30, height: 30, iconSize: 12, help: L10n.tr("Edit Theme Color"), colors: colors) { [weak self] in
         guard let self, let s = self.store.space(self.spaceID) else { return }
@@ -272,11 +274,27 @@ private final class SpaceManagerCard: NSView, NSTextFieldDelegate {
     private func sync() {
         withObservationTracking {
             guard let s = store.space(spaceID) else { return }
-            emoji.stringValue = s.emoji
-            symbol.image = SpaceIconImage.glyph(for: s, points: 13)
-            title.stringValue = s.title
             background.palette = s.theme.palette
             colors = SidebarColors(s.theme.palette)
+            emoji.stringValue = s.emoji
+            symbol.image = SpaceIconImage.glyph(for: s, points: 13, ink: colors.textSecondary, dark: colors.isDark)
+            title.stringValue = s.title
+            let locked = store.isLocked(space: spaceID)
+            list.isHidden = locked
+            if locked {
+                let shown = lockView ?? LockedSpaceView(.sidebar) { [weak self] in
+                    guard let self else { return }
+                    actions.unlockSpace(spaceID)
+                }
+                if lockView == nil {
+                    addSubview(shown)
+                    lockView = shown
+                }
+                shown.show(space: s.title, light: !colors.isDark)
+            } else if let shown = lockView {
+                shown.removeFromSuperview()
+                lockView = nil
+            }
         } onChange: { [weak self] in
             Task { @MainActor in self?.sync() }
         }
@@ -341,6 +359,7 @@ private final class SpaceManagerCard: NSView, NSTextFieldDelegate {
         renameField?.frame = title.frame
         // The first pinned row is centred 64 pt down: rows are 41 pt, 3 pt into the list.
         list.frame = NSRect(x: 0, y: 40.5, width: w, height: max(0, h - 40.5 - 42))
+        lockView?.frame = list.frame
         move.frame = NSRect(x: 8, y: h - 36, width: 28, height: 28)
         more.frame = NSRect(origin: NSPoint(x: w - 37, y: h - 37), size: more.size)
     }
@@ -452,6 +471,14 @@ private final class SpaceManagerCard: NSView, NSTextFieldDelegate {
     }
     func debugHoverIcon() { header.pointerHoverChecked(true) }
     var debugLook: String { "field=\(renameField == nil ? 0 : 1) dash=\(iconBox.debugDashShown ? 1 : 0)" }
+    /// For `cra://debug?spacesCardInk=`: whether the space's name and its first tab's are drawn light or dark.
+    var debugInk: String {
+        let tone = { (c: NSColor?) -> String in
+            guard let c = c?.usingColorSpace(.sRGB) else { return "none" }
+            return 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent > 0.5 ? "light" : "dark"
+        }
+        return "\(title.stringValue) name=\(tone(title.textColor)) tab=\(tone(list.debugTabInk))"
+    }
 }
 
 extension SpacesManagerView {
@@ -460,6 +487,12 @@ extension SpacesManagerView {
     static func debugFirstCard(in window: NSWindow?) -> (point: (String) -> NSPoint?, hoverIcon: () -> Void, look: () -> String)? {
         guard let card = ViewSnapshot.find("SpaceManagerCard", in: window) as? SpaceManagerCard else { return nil }
         return ({ card.debugPoint($0) }, { card.debugHoverIcon() }, { card.debugLook })
+    }
+
+    /// `cra://debug?spacesCardInk=`: every card's names as drawn, in the cards' order.
+    static func debugInks(in window: NSWindow?) -> String? {
+        guard let view = ViewSnapshot.find("SpacesManagerView", in: window) as? SpacesManagerView else { return nil }
+        return view.order.compactMap { view.cards[$0]?.debugInk }.joined(separator: ", ")
     }
 }
 

@@ -27,8 +27,10 @@ public enum CookieBanners {
     public static let css: String = {
         let hide = ":is(" + selectors.joined(separator: ", ") + "):not(dialog:modal *)"
             + " { display: none !important; visibility: hidden !important; }"
-        let unlock = "html.sp-message-open, body.didomi-popup-open, body.cmplz-blocked-content, body.cky-modal-open, "
-            + "body.onetrust-consent-sdk-open { overflow: auto !important; position: static !important; pointer-events: auto !important; }"
+        // `:root` makes each outweigh the manager's own rule: on the iPhone this stylesheet is the page's and comes first,
+        // so Didomi's later `body.didomi-popup-open { overflow: hidden !important }` won (cinema-arvor.fr, #2998).
+        let unlock = "html.sp-message-open:root, :root body.didomi-popup-open, :root body.cmplz-blocked-content, "
+            + ":root body.cky-modal-open, :root body.onetrust-consent-sdk-open { overflow: auto !important; position: static !important; pointer-events: auto !important; }"
         // Sourcepoint can fix the body as well as the root while its message is open.
         let sourcepointBody = "html.sp-message-open:has([id^=sp_message_container]) > body"
             + " { overflow: auto !important; position: static !important; }"

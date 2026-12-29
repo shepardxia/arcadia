@@ -8,7 +8,10 @@
      session, a title with a playing mark ("▶︎ Plain Song") and an og:image (the same picture), which the island
      uses for its line and artwork. playLive() is a YouTube live stream: a finite element (YouTube's rewind window)
      under a shown .ytp-live-badge, which the island reports live. playOutside() plays the track from an element it
-     never adds to the page, as some music sites do: in Chromium the island has a title but no length to read (#1666). -->
+     never adds to the page, as some music sites do: in Chromium the island has a title but no length to read (#1666).
+     playJoined() is YouTube Music with Premium (#2878): the next song is appended to the same element, whose clock and
+     length go on over both, and only the page's own slider says where the song is. Slow Tides is the element's first
+     70 s, Low Water the 50 s after it; it starts at 66 s. -->
 <body>
 <script>
   // A mono 8 kHz 16-bit WAV of `seconds` of the tone.
@@ -66,6 +69,27 @@
     song = new Audio(wav(120));
     await song.play();
     return 'outside:' + (song.paused ? 'paused' : 'playing');
+  }
+  async function playJoined() {
+    const host = document.createElement('ytmusic-player-bar'), bar = document.createElement('div');
+    bar.id = 'progress-bar';
+    host.append(bar);
+    document.body.append(host);
+    song = document.createElement('audio');
+    song.src = wav(120);
+    document.body.append(song);
+    let title = '';
+    const tell = () => {
+      const second = song.currentTime >= 70, now = second ? 'Low Water' : 'Slow Tides';
+      bar.setAttribute('aria-valuemax', second ? 50 : 70);
+      bar.setAttribute('aria-valuenow', Math.floor(song.currentTime - (second ? 70 : 0)));
+      if (now !== title) navigator.mediaSession.metadata = new MediaMetadata({ title: title = now, artist: 'Harbour Lights' });
+    };
+    song.addEventListener('timeupdate', tell);
+    song.currentTime = 66;
+    tell();
+    await song.play();
+    return 'joined:' + (song.paused ? 'paused' : 'playing');
   }
   function where() { return 'at:' + Math.round(song.currentTime); }
 </script>

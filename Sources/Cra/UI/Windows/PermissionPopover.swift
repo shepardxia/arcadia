@@ -94,7 +94,7 @@ final class PermissionPopover: NSObject, NSPopoverDelegate {
         self.completion = completion
         page = view
         pageRect = rect
-        let card = PermissionCardView(title: title, actions: actions.buttons) { [weak self] index in self?.finish(index) }
+        let card = PermissionCardView(title: title, actions: actions.buttons, tint: DialogSpaceColor.over(window)) { [weak self] index in self?.finish(index) }
         self.card = card
         let p = PermissionCardPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isOpaque = false
@@ -234,10 +234,12 @@ final class PermissionCardView: NSView {
     private(set) var buttons: [PermissionCardButton] = []
     private weak var cancelButton: PermissionCardButton?
 
-    init(title: String, actions: [DialogAction], press: @escaping (Int) -> Void) {
+    /// `tint`: the space's colour, with "Dialogs in the space’s color" on (DialogTint, Discussion #1571).
+    init(title: String, actions: [DialogAction], tint: RGB? = nil, press: @escaping (Int) -> Void) {
+        let palette = DialogPalette.dark.tinted(by: tint)
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = NSColor(srgbRed: 5 / 255, green: 6 / 255, blue: 39 / 255, alpha: 1).cgColor
+        layer?.backgroundColor = palette.shade(red: 5, green: 6, blue: 39).cgColor
         layer?.cornerRadius = 10
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = false
@@ -248,12 +250,12 @@ final class PermissionCardView: NSView {
         appearance = NSAppearance(named: .darkAqua)
 
         badge.wantsLayer = true
-        badge.layer?.backgroundColor = NSColor(srgbRed: 9 / 255, green: 13 / 255, blue: 79 / 255, alpha: 1).cgColor
+        badge.layer?.backgroundColor = palette.shade(red: 9, green: 13, blue: 79).cgColor
         badge.layer?.cornerRadius = 4
         badge.layer?.cornerCurve = .continuous
         glyph.image = NSImage(systemSymbolName: "info", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 11, weight: .bold))
-        glyph.contentTintColor = NSColor(srgbRed: 236 / 255, green: 237 / 255, blue: 1, alpha: 1)
+        glyph.contentTintColor = palette.shade(red: 236, green: 237, blue: 255)
         glyph.imageAlignment = .alignCenter
         badge.addSubview(glyph)
 
@@ -280,7 +282,7 @@ final class PermissionCardView: NSView {
         // Arc: the cancel button first, then the one that allows.
         let order = actions.indices.sorted { (actions[$0].role == .cancel ? 0 : 1) < (actions[$1].role == .cancel ? 0 : 1) }
         buttons = order.map { i in
-            let b = PermissionCardButton(title: actions[i].title, prominent: actions[i].role != .cancel)
+            let b = PermissionCardButton(title: actions[i].title, prominent: actions[i].role != .cancel, palette: palette)
             b.action = { press(i) }
             if actions[i].role == .cancel { cancelButton = b }
             return b
@@ -343,11 +345,13 @@ final class PermissionCardButton: NSView {
     private let lip = NSView()
     private let label = NSTextField(labelWithString: "")
     private let prominent: Bool
+    private let palette: DialogPalette
     private var hovering = false { didSet { refresh() } }
     private var pressed = false { didSet { refresh() } }
 
-    init(title: String, prominent: Bool) {
+    init(title: String, prominent: Bool, palette: DialogPalette = .dark) {
         self.prominent = prominent
+        self.palette = palette
         super.init(frame: .zero)
         wantsLayer = true
         for v in [lip, face] {
@@ -373,11 +377,11 @@ final class PermissionCardButton: NSView {
     var title: String { label.stringValue }
 
     private func refresh() {
-        let lipColor = prominent ? NSColor(srgbRed: 35 / 255, green: 36 / 255, blue: 65 / 255, alpha: 1)
-                                 : NSColor(srgbRed: 42 / 255, green: 43 / 255, blue: 71 / 255, alpha: 1)
+        let lipColor = prominent ? palette.shade(red: 35, green: 36, blue: 65)
+                                 : palette.shade(red: 42, green: 43, blue: 71)
         lip.layer?.backgroundColor = lipColor.cgColor
-        let base = prominent ? NSColor(srgbRed: 67 / 255, green: 75 / 255, blue: 223 / 255, alpha: 1)
-                             : NSColor(srgbRed: 5 / 255, green: 6 / 255, blue: 39 / 255, alpha: 1)
+        let base = prominent ? palette.shade(red: 67, green: 75, blue: 223)
+                             : palette.shade(red: 5, green: 6, blue: 39)
         let ink: NSColor = prominent ? .black : .white
         let fraction: CGFloat = pressed ? 0.15 : hovering ? 0.1 : 0
         face.layer?.backgroundColor = (base.blended(withFraction: fraction, of: ink) ?? base).cgColor

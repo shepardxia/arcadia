@@ -1,0 +1,23 @@
+# promise: #2979
+# Translucent sidebar (SidebarGlass): a space with three colours is as thin a glass as one with two. The third colour is
+# drawn over the other two from the top down, and until #2979 (arudei-dev) it covered the glass with them, 90 % of it at
+# the bottom, so the theme editor's moon gave a light sidebar with white text on it. `covers` is the share of the glass
+# under the colours at the top and the bottom, as the layers and their mask draw them.
+budget rss=700 stalls50=10
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "translucentSidebar": true}
+seed sidebar.json {"version": 1, "spaceOrder": ["A0000000-0000-0000-0000-000000000001", "A0000000-0000-0000-0000-000000000002"], "spaces": [{"id": "A0000000-0000-0000-0000-000000000001", "title": "Home", "emoji": "\ud83c\udfe0", "theme": {"colors": ["#96CBF2", "#EE9CA0", "#ECE998"], "key": ["#96CBF2", "#EE9CA0", "#ECE998"], "wheel": "complimentary", "accent": "#96CBF2", "intensity": 0.9, "noise": 0.05, "appearance": "dark", "vibrant": true}, "favoritesContainerID": "C0000000-0000-0000-0000-000000000011", "pinnedContainerID": "C0000000-0000-0000-0000-000000000012", "todayContainerID": "C0000000-0000-0000-0000-000000000013", "createdAt": "2026-11-06T08:00:00Z"}, {"id": "A0000000-0000-0000-0000-000000000002", "title": "Work", "emoji": "\ud83d\udcbc", "theme": {"colors": ["#96CBF2", "#EE9CA0"], "key": ["#96CBF2", "#EE9CA0"], "wheel": "complimentary", "accent": "#96CBF2", "intensity": 0.9, "noise": 0.05, "appearance": "dark", "vibrant": true}, "favoritesContainerID": "C0000000-0000-0000-0000-000000000021", "pinnedContainerID": "C0000000-0000-0000-0000-000000000022", "todayContainerID": "C0000000-0000-0000-0000-000000000023", "createdAt": "2026-11-06T08:00:00Z"}], "items": [{"id": "C0000000-0000-0000-0000-000000000011", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"favorites": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000012", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"pinned": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000013", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"today": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000021", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"favorites": {"spaceID": "A0000000-0000-0000-0000-000000000002"}}}}}, {"id": "C0000000-0000-0000-0000-000000000022", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"pinned": {"spaceID": "A0000000-0000-0000-0000-000000000002"}}}}}, {"id": "C0000000-0000-0000-0000-000000000023", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"today": {"spaceID": "A0000000-0000-0000-0000-000000000002"}}}}}]}
+cra://debug?windowSize=1280x800
+wait 2
+cra://debug?spaceGradient=three
+expect-log space gradient three covers 0\.41-0\.41$
+# Half way to the space with two colours, and on it: no mask left, the same glass.
+cra://debug?spaceGradient=half&backdropProgress=0.5&hold=1
+cra://debug?spaceGradient=halfway
+expect-log space gradient halfway covers 0\.41-0\.(3[5-9]|4\d)$
+cra://debug?spaceGradient=two&backdropProgress=1&hold=1
+cra://debug?spaceGradient=onTwo
+expect-log space gradient onTwo covers 0\.41-0\.41$
+cra://debug?spaceGradient=back&backdropProgress=0&hold=1
+cra://debug?spaceGradient=backOnThree
+expect-log space gradient backOnThree covers 0\.41-0\.41$
+reject-log fault:

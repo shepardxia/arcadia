@@ -192,6 +192,13 @@ final class PictureInPictureControlsView: NSView {
         button.onClick()
     }
 
+    /// The middle of the Minimize or Close button, in the window, for `click pip minimize|close`.
+    func debugMiddle(_ name: String) -> NSPoint? {
+        layoutSubtreeIfNeeded()
+        guard let button = ["minimize": minimizeButton, "close": closeButton][name] else { return nil }
+        return button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+    }
+
     override func layout() {
         super.layout()
         CATransaction.begin(); CATransaction.setDisableActions(true)

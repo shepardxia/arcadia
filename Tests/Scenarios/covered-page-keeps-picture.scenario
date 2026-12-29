@@ -1,0 +1,42 @@
+# promise: #3040
+# A page whose window is only out of sight keeps its picture. Chromium hides a page about a second after its window goes
+# to another Space or is covered, and Cra's pages, each with a compositor of its own, were then emptied to one pixel as
+# if their tab had been left: the page was white when its Space came back, for over half a second after ten minutes away
+# (cra-occluded-page-picture.patch). The colours are the window's own, read at the page's centre (cra://debug?pageColours=):
+# they show what a covered window will show when it comes back. The page is a #0D1117 block (10151D on screen) on white:
+# behind an emptied page is its own background colour, so a page of one colour looks the same with its picture gone.
+# Needs the screen: a background test copy reports every window visible, so a cover changes nothing there.
+requires screen
+env CRA_TEST_BACKGROUND=0
+budget rss=900 stalls50=40 perfcpu=0.2   # as much on an engine without the fix: a short run, a colour probe each frame
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "websiteAppearance": "light"}
+
+cra://open?url=${PAGE}?n=covered
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://debug?activate=1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"document.documentElement.style.background=document.body.style.background='white';document.body.innerHTML='<div id=block style=position:fixed;inset:20px;background:rgb(13,17,23)></div>';'painted'","returnByValue":true}
+expect-log "value":"painted"
+wait 1
+until-log cra://debug?pageColours=start&seconds=0.3 Cra page colours start: 10151Dx[0-9]+$
+
+# Covered: Chromium hides the page after a second, and it was emptied a second later.
+cra://debug?coverWindow=other
+expect-log cover window: other, this window not key
+wait 5
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'covered: '+document.visibilityState","returnByValue":true}
+expect-log "value":"covered: hidden"
+cra://debug?pageColours=covered&seconds=1
+wait 2
+expect-log Cra page colours covered: 10151Dx[0-9]+$
+
+# In sight again: the same picture from the first frame, and the page draws again.
+cra://debug?pageColours=back&seconds=3
+cra://debug?coverWindow=off
+wait 4
+expect-log Cra page colours back: 10151Dx[0-9]+$
+cra://debug?cdp=Runtime.evaluate&params={"expression":"block.style.background='rgb(242,242,242)';'back: '+document.visibilityState","returnByValue":true}
+expect-log "value":"back: visible"
+until-log cra://debug?pageColours=drawn&seconds=0.3 Cra page colours drawn: F[0-9A-F]F[0-9A-F]F[0-9A-F]x[0-9]+$
+reject-log fault:

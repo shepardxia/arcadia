@@ -1,0 +1,21 @@
+# promise: #3056
+# On a dark theme macOS' own glass (regular) draws the Tinted buttons darker than the sidebar, or not at all on black.
+# There they wear the address field's glass (clear) over its fill, and the fill keeps to the glass as Forward joins Back.
+requires macos 26 Navigation glass uses NSGlassEffectView.
+budget rss=900 stalls50=35
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"showToolbar":false,"disabledDefaultDeveloperHosts":["127.0.0.1"],"liquidGlassSidebarControls":true,"liquidGlassSidebarButtons":true,"glassStyle":"tinted"}
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001","A0000000-0000-0000-0000-000000000002"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Dark","emoji":"🌙","theme":{"colors":["#0D0D0D","#0D0D0D"],"intensity":0.5,"noise":0,"appearance":"dark","accent":"#0D0D0D","solid":true,"key":["#0D0D0D"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-11-06T08:00:00Z"},{"id":"A0000000-0000-0000-0000-000000000002","title":"Light","emoji":"☀️","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000021","pinnedContainerID":"C0000000-0000-0000-0000-000000000022","todayContainerID":"C0000000-0000-0000-0000-000000000023","createdAt":"2026-11-06T08:00:00Z"}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000021","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000022","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000023","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}}]}
+cra://debug?windowSize=1200x800
+cra://debug?sidebarWidth=328
+cra://debug?reduceTransparency=off
+cra://open?url=${PAGE}?n=one
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+until-log cra://debug?titleRow=dark&material=1 dark.controls:.*glass=36x36@clear.filled,36x36@clear.filled,36x36@clear.filled.supported
+cra://debug?cdp=Runtime.evaluate&params={"expression":"location.href='${PAGE}?n=two'","userGesture":true}
+until-log cra://debug?back=second back.second:.selected=\S+n=two.back=1
+cra://debug?buttonPress=back
+until-log cra://debug?back=first back.first:.selected=\S+n=one.back=0
+until-log cra://debug?titleRow=paired&material=1 paired.controls:.*glass=36x36@clear.filled,72x36@clear.filled,36x36@clear.filled.supported
+cra://debug?sidebarWidth=280
+until-log cra://debug?titleRow=shrunk&material=1 shrunk.controls:.*glass=36x36@clear.filled,72x36@clear.filled,36x36@clear.filled.supported
+reject-log fault:

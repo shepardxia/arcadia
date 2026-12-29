@@ -11,19 +11,19 @@
 # Signing the update uses the "cra" key in the login keychain (see docs/release.md).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ROOT="$PWD"
-DIR="$ROOT/build/update-test"
+# Outside ~/Documents: a new app reading its own files there waits for macOS's privacy question before it starts.
+DIR="${TMPDIR:-/tmp}"; DIR="${DIR%/}/cra-update-test"
 DOMAIN=dk.kildahl.cra.updatetest
 PORT=8889
 MODE="${1:-auto}"
 
 stop() {
-  pkill -f "$DIR/run/CraTest.app/Contents/MacOS/CraTest" 2>/dev/null || true
+  pkill -f "cra-update-test/run/CraTest.app/Contents/MacOS/CraTest" 2>/dev/null || true
   [ -f "$DIR/server.pid" ] && kill "$(cat "$DIR/server.pid")" 2>/dev/null || true
   rm -f "$DIR/server.pid"
 }
 
-# A renamed copy: executable and helpers become CraTest*, so it is its own app.
+# A renamed copy with its own bundle id, so it is its own app. The helpers stay as they are, inside Cra Framework.
 make_copy() {  # make_copy <Cra.app> <out dir> [idle seconds]
   local src="$1" out="$2" idle="${3:-}" app pb=/usr/libexec/PlistBuddy
   rm -rf "$out/CraTest.app" && mkdir -p "$out"
@@ -34,17 +34,6 @@ make_copy() {  # make_copy <Cra.app> <out dir> [idle seconds]
       -c "Add :LSEnvironment dict" -c "Add :LSEnvironment:CRA_DATA_DIR string $DIR/data" \
       -c "Add :LSEnvironment:CRA_UPDATE_FEED string http://127.0.0.1:$PORT/appcast.xml" "$app/Contents/Info.plist"
   [ -n "$idle" ] && $pb -c "Add :LSEnvironment:CRA_UPDATE_IDLE_SECONDS string $idle" "$app/Contents/Info.plist"
-  for h in "$app"/Contents/Frameworks/Cra\ Helper*.app; do
-    local name new
-    name="$(basename "$h" .app)"
-    new="CraTest${name#Cra}"
-    mv "$h/Contents/MacOS/$name" "$h/Contents/MacOS/$new"
-    $pb -c "Set :CFBundleExecutable $new" -c "Set :CFBundleName $new" "$h/Contents/Info.plist"
-    mv "$h" "$app/Contents/Frameworks/$new.app"
-    local ent
-    ent="$(scripts/helper-entitlements.sh "$app/Contents/Frameworks/$new.app")"
-    codesign --force --sign - ${ent:+--entitlements "$ent"} "$app/Contents/Frameworks/$new.app" 2>/dev/null
-  done
   codesign --force --sign - --entitlements resources/Cra.entitlements "$app" 2>/dev/null
 }
 

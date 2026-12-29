@@ -16,9 +16,12 @@ public enum TypedDestination: Equatable, Sendable {
     /// `loadsInSelectedTab`: ⌘L or an empty pane, and the tab may take another host. `route`: the space a route
     /// sends the address to, if it is another space that exists and the window isn't standalone. `group`: the group
     /// whose + row opened the bar, if it still exists; the person asked for a tab there, so an empty pane in front
-    /// doesn't take the address, while a route still does, as it does for every new tab.
-    public static func of(loadsInSelectedTab: Bool, route: UUID?, focused: UUID, group: UUID? = nil) -> TypedDestination {
-        if loadsInSelectedTab && group == nil { return .selectedTab }
+    /// doesn't take the address, while a route still does, as it does for every new tab. `onHomePage`: the tab in front is
+    /// the empty New Tab ⌘T made with New tab opens ▸ Home Page. It is a new tab like any other, not a pane someone asked
+    /// to fill, so a route to another space takes the address (#3024); without one the New Tab does.
+    public static func of(loadsInSelectedTab: Bool, route: UUID?, focused: UUID, group: UUID? = nil,
+                          onHomePage: Bool = false) -> TypedDestination {
+        if loadsInSelectedTab && group == nil && !(onHomePage && route != nil && route != focused) { return .selectedTab }
         if let route, route != focused { return .routed(space: route) }
         if let group { return .group(group) }
         return .newTab

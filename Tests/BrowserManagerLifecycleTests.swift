@@ -418,6 +418,7 @@ enum BrowserManagerLifecycleTests {
                && observer.fullscreenChanges.isEmpty,
                "a tab closed or moved away closes its video's Space, and the browser window is left as it was")
         page.close()
+        closingVideoInItsOwnSpaceCase()
 
         // Off, as in Arc: the browser window takes the page full screen.
         store.settings.fullscreenVideosOwnSpace = false
@@ -431,11 +432,55 @@ enum BrowserManagerLifecycleTests {
         manager.closeAll()
     }
 
+    /// ⌘W on the tab of a video in its own Space: the page is asked first (#944), and Chrome takes it out of its full
+    /// screen on the way out. It came back into its tab for a moment before the tab went; now its Space closes with it.
+    /// "Leave site?" and Cancel still bring it home. The scenario half is fullscreen-video-own-space.
+    @MainActor
+    private static func closingVideoInItsOwnSpaceCase() {
+        for (name, asks) in [("a page that lets go", false), ("a page that asks", true)] {
+            let store = SidebarStore()
+            let manager = BrowserManager(store: store, favicons: FaviconCache(), container: NSView())
+            let observer = Observer()
+            manager.delegate = observer
+            store.settings.fullscreenVideosOwnSpace = true
+            let id = store.createTab(url: "https://example.test/video").id
+            manager.show(id, focus: false)
+            let page = manager.runtime(for: id)!.browser
+            manager.browser(page, didChangeFullscreen: true)
+            var outcome: PageCloseAsk.Outcome?
+            _ = manager.askBeforeClosing(id) { outcome = $0 }
+            manager.browser(page, didChangeFullscreen: false)
+            expect(observer.videoSpaces.map(\.opens) == [true], "\(name): out of full screen while it closes, it isn't brought into its tab")
+            if asks {
+                page.devToolsEventHandler?("Page.javascriptDialogOpening", #"{"type":"beforeunload"}"#)
+                expect(observer.videoSpaces.map(\.opens) == [true, false] && observer.videoSpaces.last?.pageStays == true,
+                       "\(name): it comes back into its tab under \"Leave site?\"")
+                page.devToolsEventHandler?("Page.javascriptDialogClosed", #"{"result":false}"#)
+                expect(outcome == .stayed && observer.videoSpaces.count == 2, "\(name): Cancel keeps it there, brought home once")
+                manager.browser(page, didChangeFullscreen: true)
+                manager.browser(page, didChangeFullscreen: false)
+                expect(observer.videoSpaces.last?.pageStays == true && observer.videoSpaces.count == 4,
+                       "\(name): kept, its next full screen comes home as ever")
+            } else {
+                page.finishClose()
+                expect(outcome == .closed && observer.videoSpaces.map(\.opens) == [true, false]
+                       && observer.videoSpaces.last?.pageStays == false, "\(name): its Space closes with its tab")
+                expect(page.exitFullscreenRequests == 0, "\(name): a page already out isn't asked out of full screen again")
+            }
+            expect(observer.fullscreenChanges.isEmpty, "\(name): the browser window is left as it was")
+            manager.closeAll()
+        }
+    }
+
     @MainActor
     static func main() async {
+        // Isolate lifecycle tests from the host Mac's real display sleep state.
+        DisplaySleepMonitor.shared.setForTests(false)
         reuseExistingTabsCase()
         commandPeriodFromPageCase()
         mainDocumentLoadingCase()
+        historyVisitCase()
+        await quitHistoryCase()
         fullscreenVideoOwnSpaceCase()
         downloadSourceAdoptionCase()
         downloadOpenedByAddressCase()
@@ -443,6 +488,7 @@ enum BrowserManagerLifecycleTests {
         askedPageCloseCase()
         fullscreenTabLeftCase()
         await sparePagesCase()
+        restoringPausedSiteCase()
         duplicatePageCase()
         await tabFaviconsCase()
         sameFaviconStoresNothingCase()
@@ -570,6 +616,7 @@ enum BrowserManagerLifecycleTests {
         recentTabsCase()
         recentTabsOverAllWindowsCase()
         sleptPagesBudgetCase()
+        sleptPagesCaptureReadsCase()
         timerAsksSixteenCase()
         freezingVoteCase()
         await freezingErrorCase()
@@ -588,6 +635,7 @@ enum BrowserManagerLifecycleTests {
         await discardedPageLoadCase()
         await discardedPageColoursCase()
         await sleepCountsCase()
+        await updateRestartAsksCase()
         shortTimerCase()
         recentlyAudibleCase()
         soundStartsCase()
@@ -603,6 +651,7 @@ enum BrowserManagerLifecycleTests {
         devToolsPickerKeysCase()
         extensionTabActivationCase()
         await translationCase()
+        await translationMenuCase()
         await beforeUnloadCase()
         nowPlayingCase()
         await visibleVideoPlaybackCase()
@@ -610,11 +659,17 @@ enum BrowserManagerLifecycleTests {
         await nowPlayingResumeWithinHoldCase()
         musicNotesPauseWithinHoldCase()
         await nowPlayingPictureInPictureCase()
+        nowPlayingStaysBetweenSongsCase()
         nowPlayingSkipsPictureInPictureCase()
         nowPlayingSkipsUncontrollableSoundCase()
         nowPlayingFollowsMediaSessionCase()
         await nowPlayingIslandReadsMediaCase()
         await nowPlayingIslandPausesWhileHiddenOrOccludedCase()
+        await nowPlayingIslandPausesWhileSidebarHiddenCase()
+        await displaySleepHidesPagesAndPausesPollCase()
+        await displaySleepMonitorTransitionsCase()
+        await hiddenPageFocusMemoryCase()
+        await observerBagRemovesFromOwnCenterCase()
         await playerArtworkCacheCase()
         await leaveVideoTabPictureInPictureCase()
         await returnTakesBackUnheardPictureInPictureCase()
@@ -626,9 +681,11 @@ enum BrowserManagerLifecycleTests {
         await splitCopySleepsPinnedTabCase()
         await coveredWindowPictureInPictureCase()
         autoPiPCandidateCase()
+        minimizedVideoCase()
         await userPictureInPictureStaysOnReturnCase()
         pictureInPictureMinimizeCase()
         pictureInPictureMinimizeSilentCase()
+        lockedSpacePagesCase()
         pictureInPictureBackToTabSpaceCase()
         await agentCallFocusCase()
         agentFocusAcrossWindowsCase()
@@ -683,7 +740,9 @@ enum BrowserManagerLifecycleTests {
         findCorrelationCase()
         findAfterLoadCase()
         findBarLeavesWithThePageCase()
+        findBarComesBackWhereItWasCase()
         await linkAndRedirectSpaceRoutingCase()
+        await redirectToALockedSpaceCase()
         await linkTabLeftBehindCase()
         blockedPopupsFromSharedFavoriteCase()
         popUpPeekAskCase()
@@ -782,6 +841,46 @@ enum BrowserManagerLifecycleTests {
         let otherPage = manager.ensureRuntime(for: other)!.browser
         manager.browser(otherPage, didChangeURL: "https://example.test/elsewhere")
         expect(observer.findPagesLeft == [tab, tab, other], "every tab is reported; the window closes the bar only over its own")
+        manager.closeAll()
+    }
+
+    @MainActor
+    private static func findBarComesBackWhereItWasCase() {
+        let store = SidebarStore()
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: NSView())
+        let tab = store.createTab(url: "https://example.test/find").id
+        let other = store.createTab(url: "https://example.test/other").id
+        for change in 0..<5 {
+            manager.show(tab, focus: false)
+            let browser = manager.visibleRuntime!.browser
+            manager.find("link", forward: true)
+            let request = manager.findState.request!
+            manager.browser(browser, didFindMatches: 3, activeMatch: 2, generation: request.id, quote: false, identifier: 1, finalUpdate: true)
+            // The window parks the search, then shows the other tab, then opens the bar again on the way back.
+            manager.parkFinding()
+            manager.show(other, focus: false)
+            expect(manager.findState.request == nil, "the other tab has no search of the first one's")
+            switch change {
+            case 1: manager.browser(browser, didFindMatches: 5, activeMatch: 2, generation: request.id, quote: false, identifier: 2, finalUpdate: true)
+            case 2: browser.navigationStarts += 1; browser.navigate(to: "https://example.test/next")
+            case 3: manager.unload(tab)
+            case 4: expect(!manager.resumeFinding("link"), "the bar opened over the other tab searches there")
+            default: break
+            }
+            manager.show(tab, focus: false)
+            let resumed = manager.resumeFinding("link")
+            if change < 2 {
+                expect(resumed && manager.findState.request == request && manager.findState.activeMatch == 2,
+                       "back on the tab the bar is on the match it left (\(change))")
+                expect(manager.findState.count == (change == 1 ? 5 : 3), "with the count the page ended on meanwhile (\(change))")
+                manager.find("link", forward: true)
+                expect(manager.findState.request == request, "and the next match goes on from there")
+            } else {
+                expect(!resumed && manager.findState.request == nil,
+                       "another page, a tab that slept or a search in another tab starts afresh (\(change))")
+            }
+            manager.stopFinding(true)
+        }
         manager.closeAll()
     }
 
@@ -2591,6 +2690,83 @@ enum BrowserManagerLifecycleTests {
         manager.closeAll()
     }
 
+    /// Quit waits for fresh input in each pane independently. An unresponsive page cannot hold the window open.
+    @MainActor
+    private static func quitHistoryCase() async {
+        let clock = ManualScheduler()
+        let store = SidebarStore()
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: NSView(), clock: clock)
+        func tab(_ name: String, incognito: Bool = false) -> TabRuntime {
+            let id = store.createTab(url: "https://example.test/\(name)").id
+            if incognito { store.incognitoItems.insert(id) }
+            return manager.ensureRuntime(for: id)!
+        }
+        let idle = tab("idle"), edited = tab("edited"), silent = tab("silent"), late = tab("late")
+        let secret = tab("private", incognito: true), background = tab("background"), justHidden = tab("leaving")
+        let panes = [idle, edited, silent, late]
+        let pages = (panes + [secret, background, justHidden]).map(\.browser)
+        manager.show(background.tabID, focus: false)
+        manager.show(justHidden.tabID, focus: false)
+        clock.advance(by: 2)
+        manager.show((panes + [secret]).map(\.tabID), focused: idle.tabID, focus: false)
+        for page in pages { page.replies.removeAll() }
+
+        var saves = 0
+        manager.saveAllHistory { saves += 1 }
+        expect(secret.browser.replies.isEmpty, "an incognito pane is neither probed nor saved")
+        expect(background.browser.hasPending("Cra.getHistory") && !background.browser.hasPending(isolatedProbe), "a background page saves without running script")
+        expect(justHidden.browser.hasPending(isolatedProbe), "a pane just switched away from can still have a pending edit")
+        justHidden.browser.reply(to: isolatedProbe, with: #"{"result":{"type":"string","value":"150"}}"#)
+        expect(panes.allSatisfy { $0.browser.hasPending(isolatedProbe) && !$0.browser.hasPending("Cra.getHistory") },
+               "each visible pane gets to report how recently it was edited before its history is read")
+        idle.browser.reply(to: isolatedProbe, with: idleReply)
+        edited.browser.reply(to: isolatedProbe, with: #"{"result":{"type":"string","value":"500"}}"#)
+        await drainMainQueue()
+        expect(idle.browser.hasPending("Cra.getHistory"), "a page without edits saves immediately")
+        clock.advance(by: 0.4)
+        expect(!edited.browser.hasPending("Cra.getHistory") && !justHidden.browser.hasPending("Cra.getHistory"),
+               "a recent edit still has time to reach the browser, even when the pane just left the screen")
+        clock.advance(by: 0.3)
+        expect(edited.browser.hasPending("Cra.getHistory"), "the page waits only for the rest of the sync interval")
+
+        late.browser.reply(to: isolatedProbe, with: #"{"result":{"type":"string","value":"10"}}"#)
+        await drainMainQueue()
+        clock.advance(by: 0.6)
+        expect(silent.browser.hasPending("Cra.getHistory"), "a silent renderer falls back to the browser's history")
+        expect(late.browser.hasPending("Cra.getHistory"), "a slow reply cannot push the read past the original deadline")
+        for page in pages where !page.isIncognito { page.reply(to: "Cra.getHistory", with: nil) }
+        silent.browser.reply(to: isolatedProbe, with: idleReply)
+        await drainMainQueue()
+        clock.advance(by: 1)
+        expect(saves == 1 && pages.allSatisfy { !$0.hasPending("Cra.getHistory") }, "late replies never save or complete twice")
+        manager.closeAll()
+    }
+
+    // promise: #2928
+    /// A tab's page that sent it on, or that answered with an error, leaves no visit; the page it went to does.
+    @MainActor
+    private static func historyVisitCase() {
+        let store = SidebarStore()
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: NSView())
+        let hop = "https://wrapper.test/url?q=article", article = "https://example.test/article-2928"
+        let browser = manager.ensureRuntime(for: store.createTab(url: hop).id)!.browser
+        manager.browser(browser, didFinishLoadingURL: hop, title: "", statusCode: 200)
+        expect(store.visits == [hop], "set up: the wrapper's load ended before it sent the tab on")
+        manager.browser(browser, pageSentOnFromURL: hop)
+        expect(store.visits.isEmpty, "a page that sent the tab on is no visit")
+        manager.browser(browser, didFinishLoadingURL: article, title: "Article", statusCode: 200)
+        expect(store.visits == [article], "the page it went to is")
+        manager.browser(browser, pageSentOnFromURL: hop)
+        expect(store.visits == [article], "one sent on before its load ended takes no other page's visit")
+        manager.browser(browser, didFinishLoadingURL: article, title: "Not found", statusCode: 404)
+        expect(store.visits == [article], "an error adds none to a page visited before")
+        manager.browser(browser, pageSentOnFromURL: article)
+        expect(store.visits == [article], "and an error page sent on takes back no earlier visit")
+        manager.browser(browser, didFinishLoadingURL: hop, title: "Error", statusCode: 503)
+        expect(store.visits == [article], "an address that only answered with an error isn't one")
+        manager.closeAll()
+    }
+
     // promise: #1155
     @MainActor
     private static func mainDocumentLoadingCase() {
@@ -3176,6 +3352,28 @@ enum BrowserManagerLifecycleTests {
         manager.closeAll()
     }
 
+    @MainActor
+    private static func sleptPagesCaptureReadsCase() {
+        let store = SidebarStore()
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: NSView())
+        let pages = (0..<4).map { manager.ensureRuntime(for: store.createTab(url: "https://example.test/idle\($0)").id)! }
+        for rt in pages.prefix(2) {
+            rt.hiddenAt = .distantPast
+            rt.discarded = true
+        }
+        func reads() -> [Int] { pages.map { $0.browser.mediaCaptureReads } }
+        let before = reads()
+        expect(manager.closeSleptPages(budget: 2) == 0 && reads() == before,
+               "two slept pages fit the budget even with two live pages in the same window")
+        pages[2].hiddenAt = .distantPast
+        pages[2].discarded = true
+        pages[0].browser.isCapturingMedia = true
+        expect(manager.closeSleptPages(budget: 2) == 0 && reads()[0] > before[0],
+               "past the budget a recording page still stays")
+        expect(reads()[3] == before[3], "the budget pass skips the live page's capture state")
+        manager.closeAll()
+    }
+
     // promise: #136
     /// Like Arc, the 10 tabs used last keep their pages however long they have been hidden (#136).
     @MainActor
@@ -3339,6 +3537,33 @@ enum BrowserManagerLifecycleTests {
         manager.sleepIdleTabs(TabSleepPolicy(hiddenFor: 60))
         expect(runtime.browser.replies.contains { $0.method == isolatedProbe }, "a refused page is probed again after the back-off")
         manager.closeAll()
+    }
+
+    @MainActor
+    private static func restoringPausedSiteCase() {
+        SparePages.shared.dropAll()
+        let store = SidebarStore()
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: NSView(), clock: ManualScheduler())
+        let url = "https://paused.example/article"
+        BlockLists.shared.pausedURL = url
+        ChromiumFilterLists.restoringRules = true
+        defer {
+            ChromiumFilterLists.restoringRules = false
+            ChromiumFilterLists.pending = []
+            BlockLists.shared.pausedURL = nil
+            manager.closeAll()
+            SparePages.shared.dropAll()
+        }
+        let tab = store.createTab(url: url).id
+        let waiting = manager.ensureRuntime(for: tab)!.browser
+        let normal = manager.ensureRuntime(for: store.createTab(url: "https://other.example/").id)!.browser
+        expect(waiting.isSpare && waiting.takenURL == nil, "a paused page waits without sending its first request")
+        expect(!normal.isSpare && ChromiumFilterLists.pending.count == 1, "an ordinary page does not wait for a pause")
+        let closed = manager.ensureRuntime(for: store.createTab(url: url).id)!.browser
+        closed.finishClose()
+        ChromiumFilterLists.pending.forEach { $0() }
+        expect(waiting.takenURL == url, "the same paused page starts when its exception is ready")
+        expect(closed.takenURL == nil, "a tab closed while waiting does not start a load")
     }
 
     /// Pages made ahead (SparePages): a tab that needs a page takes its profile's spare, made
@@ -4281,6 +4506,34 @@ enum BrowserManagerLifecycleTests {
         manager.closeAll()
     }
 
+    /// The page menu's translate row on a translated page reads "Use Original" and goes back (#2895). The press does what
+    /// the row said when the menu opened, and translates where nobody asked for a title (an older engine).
+    // promise: #2895
+    @MainActor
+    private static func translationMenuCase() async {
+        let store = SidebarStore()
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: NSView())
+        let observer = Observer()
+        manager.delegate = observer
+        let id = store.createTab(url: "https://lenta.test/menu").id
+        manager.show(id, focus: false)
+        let rt = manager.runtime(for: id)!
+        let original = #"{"url":"https://lenta.test/menu","source":"ru","current":"ru","target":"en","available":true}"#
+        let translated = #"{"url":"https://lenta.test/menu","source":"ru","current":"en","target":"en","available":true,"translated":true}"#
+        expect(manager.browserPageTranslationMenuTitle(rt.browser) == nil, "a page with no translate state keeps Chromium's row")
+        manager.browser(rt.browser, didChangeTranslateState: original)
+        expect(manager.browserPageTranslationMenuTitle(rt.browser) == nil, "a page in its own language keeps Translate to <language>")
+        manager.browser(rt.browser, didChangeTranslateState: translated)
+        expect(manager.browserPageTranslationMenuTitle(rt.browser) == "Use Original", "a translated page's row reads Use Original")
+        manager.browserRequestsPageTranslation(rt.browser)
+        rt.browser.reply(to: "Cra.revertTranslation", with: original)
+        await drainMainQueue()
+        expect(rt.translation?.translated == false && observer.translationToasts == ["Translated back to Russian"],
+               "Use Original goes back to the page's language, with Arc's toast")
+        expect(manager.browserPageTranslationMenuTitle(rt.browser) == nil, "the row is Chromium's again after going back")
+        manager.closeAll()
+    }
+
     /// Developer Tools' own shortcut typed in undocked DevTools closes them (#2414): their window is known as DevTools'.
     // promise: #2414
     @MainActor
@@ -4400,6 +4653,36 @@ enum BrowserManagerLifecycleTests {
         runtime.browser.reply(to: "Runtime.evaluate", with: #"{"result":{"type":"string","value":"beforeunload"}}"#)
         await drainMainQueue()
         expect(manager.runtime(for: id) != nil, "a page with its own onbeforeunload stays awake")
+        manager.closeAll()
+    }
+
+    // promise: #2909
+    /// An automatic update's restart asks each live page whether it wants to stay; one that never answers can't hold it.
+    @MainActor
+    private static func updateRestartAsksCase() async {
+        let clock = ManualScheduler()
+        let store = SidebarStore()
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: NSView(), clock: clock)
+        let page = manager.ensureRuntime(for: store.createTab(url: "https://example.test/transfer").id)!
+        let asleep = manager.ensureRuntime(for: store.createTab(url: "https://example.test/asleep").id)!
+        asleep.discarded = true
+        expect(manager.pagesToAskBeforeRestart.map(\.tabID) == [page.tabID], "a discarded page isn't asked")
+        var answers: [Bool] = []
+        func ask() { BrowserManager.wantsToStay(page, clock: clock) { answers.append($0) } }
+        ask()
+        page.browser.reply(to: "Runtime.evaluate", with: #"{"result":{"type":"string","value":"stay"}}"#)
+        await drainMainQueue()
+        expect(answers == [true], "a page with a transfer of its own holds the restart")
+        ask()
+        page.browser.reply(to: "Runtime.evaluate", with: #"{"result":{"type":"string","value":""}}"#)
+        await drainMainQueue()
+        expect(answers == [true, false], "a page that lets go doesn't")
+        ask()
+        clock.advance(by: UpdateRestartHold.answerTimeout)
+        expect(answers == [true, false, false], "a hung page doesn't hold it for good")
+        page.browser.reply(to: "Runtime.evaluate", with: #"{"result":{"type":"string","value":"stay"}}"#)
+        await drainMainQueue()
+        expect(answers.count == 3, "its late answer is not a second one")
         manager.closeAll()
     }
 
@@ -4561,6 +4844,400 @@ enum BrowserManagerLifecycleTests {
         }
         await drainMainQueue()
         manager.closeAll()
+    }
+
+    // promise: #2962
+    @MainActor
+    private static func nowPlayingIslandPausesWhileSidebarHiddenCase() async {
+        let store = SidebarStore()
+        let clock = ManualScheduler()
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: NSView(), clock: clock)
+        let np = NowPlaying()
+        manager.nowPlaying = np
+        let a = store.createTab(url: "https://example.test/music").id
+        let b = store.createTab(url: "https://example.test/other").id
+        let ra = manager.ensureRuntime(for: a)!
+        _ = manager.ensureRuntime(for: b)
+        ra.browser.isAudible = true
+        manager.browser(ra.browser, didChangeAudible: true)
+        manager.show(b, focus: false)
+        store.settings.nowPlayingStyle = .island
+        let world = "\(PageScript.world):Runtime.evaluate"
+        func drain() async {
+            while ra.browser.hasPending(world) { ra.browser.reply(to: world, with: nil) }
+            await drainMainQueue()
+        }
+        manager.performNowPlaying(a, .refreshMedia)
+        await drain()
+
+        // Collapsing the sidebar cancels the 2 s poll and skips direct refresh calls.
+        manager.sidebarVisibilityChanged(visible: false)
+        manager.sidebarVisibilityChanged(visible: false) // idempotent
+        manager.performNowPlaying(a, .refreshMedia)
+        clock.advance(by: 6)
+        expect(!ra.browser.hasPending(world), "island media poll pauses while sidebar is hidden")
+
+        // Revealing the sidebar refreshes immediately and resumes the 2 s poll.
+        manager.sidebarVisibilityChanged(visible: true)
+        expect(ra.browser.hasPending(world), "showing sidebar refreshes island media immediately")
+        await drain()
+        clock.advance(by: 2)
+        expect(ra.browser.hasPending(world), "2 s island poll runs again after sidebar shows")
+        await drain()
+
+        // Overlapping pause reasons: revealing sidebar while occluded keeps polling paused.
+        manager.windowOcclusionChanged(occluded: true)
+        manager.sidebarVisibilityChanged(visible: false)
+        manager.sidebarVisibilityChanged(visible: true)
+        clock.advance(by: 6)
+        expect(!ra.browser.hasPending(world), "showing sidebar while occluded keeps poll paused")
+        manager.windowOcclusionChanged(occluded: false)
+        expect(ra.browser.hasPending(world), "clearing final occlusion reason refreshes immediately")
+        await drain()
+
+        // Overlapping pause reasons: revealing sidebar while app is hidden keeps polling paused.
+        NotificationCenter.default.post(name: NSApplication.didHideNotification, object: NSApp)
+        manager.sidebarVisibilityChanged(visible: false)
+        manager.sidebarVisibilityChanged(visible: true)
+        clock.advance(by: 6)
+        expect(!ra.browser.hasPending(world), "showing sidebar while app is hidden keeps poll paused")
+        NotificationCenter.default.post(name: NSApplication.willUnhideNotification, object: NSApp)
+        expect(ra.browser.hasPending(world), "unhiding refreshes when sidebar is visible")
+        await drain()
+
+        // Compact Arc artwork read also skips JS eval and beginRead while sidebar is hidden.
+        store.settings.nowPlayingStyle = .arc
+        store.settings.nowPlayingArtworkGradient = true
+        _ = np.compactArtwork.show([a])
+        manager.sidebarVisibilityChanged(visible: false)
+        manager.performNowPlaying(a, .refreshMedia)
+        expect(!ra.browser.hasPending(world), "compact artwork read skips JS eval while sidebar is hidden")
+        manager.sidebarVisibilityChanged(visible: true)
+        expect(ra.browser.hasPending(world), "showing sidebar triggers compact artwork read without leaked token")
+        await drain()
+        manager.closeAll()
+    }
+
+    // promise: #2953
+    @MainActor
+    private static func displaySleepHidesPagesAndPausesPollCase() async {
+        defer { DisplaySleepMonitor.shared.setForTests(false) }
+
+        let store = SidebarStore()
+        store.settings.fullscreenVideosOwnSpace = true
+        let clock = ManualScheduler()
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: NSView(), clock: clock)
+        let observer = Observer()
+        manager.delegate = observer
+        let np = NowPlaying()
+        manager.nowPlaying = np
+        let shownTab = store.createTab(url: "https://example.test/shown", select: true).id
+        let videoTab = store.createTab(url: "https://example.test/video", select: false).id
+        let musicTab = store.createTab(url: "https://example.test/music", select: false).id
+        manager.show(videoTab, focus: false)
+        let rtVideo = manager.runtime(for: videoTab)!
+        manager.browser(rtVideo.browser, didChangeFullscreen: true)
+        manager.show(shownTab, focus: false)
+        let rtShown = manager.runtime(for: shownTab)!
+        expect(observer.videoSpaces.map(\.opens) == [true] && !rtVideo.browser.containerView.isHidden,
+               "video Space opens visible before display sleep")
+        let rtMusic = manager.ensureRuntime(for: musicTab)!
+        rtMusic.browser.isAudible = true
+        manager.browser(rtMusic.browser, didChangeAudible: true)
+        store.settings.nowPlayingStyle = .island
+        manager.performNowPlaying(musicTab, .refreshMedia)
+        while rtMusic.browser.hasPending("\(PageScript.world):Runtime.evaluate") {
+            rtMusic.browser.reply(to: "\(PageScript.world):Runtime.evaluate", with: nil)
+        }
+        await drainMainQueue()
+
+        // Sleep hides shown page view (and any video Space tab) and pauses the 2 s media poll.
+        DisplaySleepMonitor.shared.setForTests(true)
+        await drainMainQueue()
+        expect(manager.pagesHiddenForDisplaySleep && rtShown.browser.containerView.isHidden && rtVideo.browser.containerView.isHidden,
+               "display sleep hides the shown page's view and any video Space tab")
+        clock.advance(by: 6)
+        expect(!rtMusic.browser.hasPending("\(PageScript.world):Runtime.evaluate"),
+               "island media poll pauses while displays sleep")
+
+        // Waking restores the page view and refreshes media.
+        DisplaySleepMonitor.shared.setForTests(false)
+        await drainMainQueue()
+        expect(!manager.pagesHiddenForDisplaySleep && !rtShown.browser.containerView.isHidden && !rtVideo.browser.containerView.isHidden,
+               "display wake shows the page's view and video Space tab again")
+        expect(rtMusic.browser.hasPending("\(PageScript.world):Runtime.evaluate"),
+               "display wake refreshes island media immediately")
+        while rtMusic.browser.hasPending("\(PageScript.world):Runtime.evaluate") {
+            rtMusic.browser.reply(to: "\(PageScript.world):Runtime.evaluate", with: nil)
+        }
+        await drainMainQueue()
+
+        // Composed state: app hidden + display sleep stays hidden until both clear.
+        NotificationCenter.default.post(name: NSApplication.didHideNotification, object: NSApp)
+        DisplaySleepMonitor.shared.setForTests(true)
+        await drainMainQueue()
+        DisplaySleepMonitor.shared.setForTests(false)
+        await drainMainQueue()
+        expect(manager.pagesHiddenWithApp && !manager.pagesHiddenForDisplaySleep && rtShown.browser.containerView.isHidden,
+               "display wake keeps page hidden while Cra itself is hidden")
+        DisplaySleepMonitor.shared.setForTests(true)
+        await drainMainQueue()
+        NotificationCenter.default.post(name: NSApplication.willUnhideNotification, object: NSApp)
+        await drainMainQueue()
+        expect(!manager.pagesHiddenWithApp && manager.pagesHiddenForDisplaySleep && rtShown.browser.containerView.isHidden,
+               "unhiding Cra keeps page hidden while displays are still asleep")
+        DisplaySleepMonitor.shared.setForTests(false)
+        await drainMainQueue()
+        expect(!rtShown.browser.containerView.isHidden,
+               "clearing both app hide and display sleep restores the page view")
+        manager.closeAll()
+
+        // Cold start while displays are already asleep starts hidden, and repeated unoccluded callback recovers wake.
+        DisplaySleepMonitor.shared.setForTests(true)
+        let coldStore = SidebarStore()
+        let coldManager = BrowserManager(store: coldStore, favicons: FaviconCache(), container: NSView())
+        let coldTab = coldStore.createTab(url: "https://example.test/cold", select: true).id
+        let agentTab = coldStore.createTab(url: "https://example.test/agent", select: false).id
+        let rtAgent = coldManager.ensureRuntime(for: agentTab)!
+        expect(rtAgent.browser.startedHidden == false && !coldManager.browserStartsHidden(rtAgent.browser),
+               "an agent tab opened while displays sleep still starts shown (#552)")
+        coldManager.show(coldTab, focus: false)
+        let rtCold = coldManager.runtime(for: coldTab)!
+        expect(rtCold.browser.startedHidden == true && coldManager.browserStartsHidden(rtCold.browser),
+               "a foreground tab shown while displays sleep starts hidden synchronously and asynchronously")
+        expect(coldManager.pagesHiddenForDisplaySleep && rtCold.browser.containerView.isHidden,
+               "a tab shown while displays are already asleep starts hidden")
+        // Also verify while Cra is hidden (⌘H).
+        DisplaySleepMonitor.shared.setForTests(false)
+        await drainMainQueue()
+        NotificationCenter.default.post(name: NSApplication.didHideNotification, object: NSApp)
+        await drainMainQueue()
+        let agentHiddenTab = coldStore.createTab(url: "https://example.test/agent-hidden", select: false).id
+        let rtAgentHidden = coldManager.ensureRuntime(for: agentHiddenTab)!
+        expect(rtAgentHidden.browser.startedHidden == false && !coldManager.browserStartsHidden(rtAgentHidden.browser),
+               "an agent tab opened while Cra is hidden still starts shown (#552)")
+        let frontHiddenTab = coldStore.createTab(url: "https://example.test/front-hidden", select: true).id
+        coldManager.show(frontHiddenTab, focus: false)
+        let rtFrontHidden = coldManager.runtime(for: frontHiddenTab)!
+        expect(rtFrontHidden.browser.startedHidden == true && coldManager.browserStartsHidden(rtFrontHidden.browser),
+               "a foreground tab shown while Cra is hidden starts hidden")
+        NotificationCenter.default.post(name: NSApplication.willUnhideNotification, object: NSApp)
+        await drainMainQueue()
+        // Clear override using a hardware stub that reports awake, then trigger repeated unoccluded check.
+        DisplaySleepMonitor.shared.setForTests(true)
+        await drainMainQueue()
+        let originalReader = DisplaySleepMonitor.shared.readHardwareState
+        DisplaySleepMonitor.shared.readHardwareState = { .awake }
+        defer { DisplaySleepMonitor.shared.readHardwareState = originalReader }
+        DisplaySleepMonitor.shared.setForTests(nil)
+        await drainMainQueue()
+        expect(!coldManager.pagesHiddenForDisplaySleep && !rtFrontHidden.browser.containerView.isHidden,
+               "clearing test override re-reads online displays and restores visibility")
+        coldManager.closeAll()
+    }
+
+    // promise: #2953
+    @MainActor
+    private static func displaySleepMonitorTransitionsCase() async {
+        let ws = NotificationCenter()
+        let app = NotificationCenter()
+        let out = NotificationCenter()
+        let clock = ManualScheduler()
+        var hardware: AppHiddenPages.DisplaySleepState = .awake
+        let monitor = DisplaySleepMonitor(workspaceCenter: ws, appCenter: app, notificationCenter: out,
+                                          clock: clock, readHardwareState: { hardware })
+        expect(!monitor.isAsleep, "awake hardware starts awake")
+
+        // Simulate macOS 27.0.1 delivering screensDidSleepNotification while CoreGraphics still reports awake.
+        ws.post(name: NSWorkspace.screensDidSleepNotification, object: ws)
+        await drainMainQueue()
+        expect(monitor.isAsleep, "screensDidSleep latches asleep immediately despite CoreGraphics flag lag")
+
+        // Premature recheck during the settle window keeps asleep latched.
+        clock.advance(by: 0.5)
+        app.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+        await drainMainQueue()
+        expect(monitor.isAsleep, "premature recheck before settle window preserves display sleep")
+
+        // If hardware flips to asleep before settle completes, confirmation keeps it asleep.
+        hardware = .asleep
+        clock.advance(by: DisplaySleepMonitor.sleepSettleDelay)
+        expect(monitor.isAsleep, "settled confirmation keeps asleep when online displays report asleep")
+
+        // Unknown reading on recheck after settle preserves latched asleep.
+        hardware = .unknown
+        app.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        await drainMainQueue()
+        expect(monitor.isAsleep, "unknown online display reading preserves latched display sleep")
+
+        // Confirmed awake reading on recheck after settle clears asleep.
+        hardware = .awake
+        app.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+        await drainMainQueue()
+        expect(!monitor.isAsleep, "screen parameter change with awake online display clears display sleep")
+
+        // Spurious sleep notification where an online display stays awake self-heals when settle expires.
+        ws.post(name: NSWorkspace.screensDidSleepNotification, object: ws)
+        await drainMainQueue()
+        expect(monitor.isAsleep, "sleep notification latches asleep before settle check")
+        clock.advance(by: DisplaySleepMonitor.sleepSettleDelay)
+        expect(!monitor.isAsleep, "spurious sleep with an online display still awake self-heals after settle delay")
+
+        // screensDidWakeNotification clears asleep immediately even before settle expires.
+        ws.post(name: NSWorkspace.screensDidSleepNotification, object: ws)
+        await drainMainQueue()
+        clock.advance(by: 0.1)
+        ws.post(name: NSWorkspace.screensDidWakeNotification, object: ws)
+        await drainMainQueue()
+        expect(!monitor.isAsleep, "screensDidWake clears display sleep immediately before settle delay")
+
+        // Repeated windowOcclusionChanged(occluded: false) on BrowserManager also runs wake recheck.
+        let originalReader = DisplaySleepMonitor.shared.readHardwareState
+        defer { DisplaySleepMonitor.shared.readHardwareState = originalReader; DisplaySleepMonitor.shared.setForTests(false) }
+        var sharedState: AppHiddenPages.DisplaySleepState = .asleep
+        DisplaySleepMonitor.shared.readHardwareState = { sharedState }
+        DisplaySleepMonitor.shared.setForTests(nil)
+        let store = SidebarStore()
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: NSView())
+        let tab = store.createTab(url: "https://example.test/recheck", select: true).id
+        manager.show(tab, focus: false)
+        expect(manager.pagesHiddenForDisplaySleep, "manager seeds latched display sleep")
+        sharedState = .awake
+        manager.windowOcclusionChanged(occluded: false)
+        await drainMainQueue()
+        expect(!manager.pagesHiddenForDisplaySleep, "repeated unoccluded callback clears missed display wake")
+        manager.closeAll()
+    }
+
+    // promise: #2953
+    @MainActor
+    private static func hiddenPageFocusMemoryCase() async {
+        final class TestWindow: NSWindow {
+            var fakeKey = true
+            override var isKeyWindow: Bool { fakeKey }
+        }
+        let memory = HiddenPageFocusMemory()
+        let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+                                styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let field = NSTextField(frame: NSRect(x: 20, y: 20, width: 120, height: 24))
+        let other = NSTextField(frame: NSRect(x: 20, y: 60, width: 120, height: 24))
+        root.addSubview(field)
+        window.contentView?.addSubview(root)
+        window.contentView?.addSubview(other)
+
+        // Key window: hiding captures responder, overlapping hide keeps record, showing restores synchronously.
+        expect(window.makeFirstResponder(field), "field takes focus")
+        let initialResponder = window.firstResponder
+        expect(initialResponder === field || (initialResponder as? NSView)?.isDescendant(of: field) == true,
+               "field or its editor is first responder")
+        memory.hidePageView(root)
+        memory.hidePageView(root)
+        expect(root.isHidden, "root hides")
+        memory.showPageView(root)
+        let restored = window.firstResponder
+        expect(!root.isHidden && (restored === field || (restored as? NSView)?.isDescendant(of: field) == true),
+               "showing a key window restores the remembered page responder")
+
+        // Non-key window: restore waits until didBecomeKeyNotification fires on that same window.
+        window.fakeKey = true
+        _ = window.makeFirstResponder(field)
+        memory.hidePageView(root)
+        window.fakeKey = false
+        memory.showPageView(root)
+        expect(window.firstResponder !== field && (window.firstResponder as? NSView)?.isDescendant(of: field) != true,
+               "non-key wake defers focus restoration")
+        window.fakeKey = true
+        memory.duringBecomeKey(in: window) {
+            memory.noteFocusMutation(in: window)
+        }
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        let deferred = window.firstResponder
+        expect(deferred === field || (deferred as? NSView)?.isDescendant(of: field) == true,
+               "becoming key restores deferred page focus")
+
+        // External focus mutation (e.g. chrome click) cancels restore so wake never steals focus.
+        _ = window.makeFirstResponder(field)
+        memory.hidePageView(root)
+        memory.noteFocusMutation(in: window)
+        memory.showPageView(root)
+        expect(window.firstResponder !== field && (window.firstResponder as? NSView)?.isDescendant(of: field) != true,
+               "external focus mutation cancels pending wake restoration")
+
+        // Explicit invalidate(pageRoot:) also cancels restore (tab switch / park / close).
+        _ = window.makeFirstResponder(field)
+        memory.hidePageView(root)
+        memory.invalidate(pageRoot: root)
+        memory.showPageView(root)
+        expect(window.firstResponder !== field && (window.firstResponder as? NSView)?.isDescendant(of: field) != true,
+               "invalidating pageRoot cancels pending wake restoration")
+
+        // Key-before-wake: becoming key while still hidden keeps the entry until showPageView runs.
+        window.fakeKey = true
+        _ = window.makeFirstResponder(field)
+        memory.hidePageView(root)
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        memory.showPageView(root)
+        let keyBeforeWake = window.firstResponder
+        expect(keyBeforeWake === field || (keyBeforeWake as? NSView)?.isDescendant(of: field) == true,
+               "key-before-wake retains the entry until the page is shown")
+
+        // Pulse preserves the remembered focus entry while hidden.
+        _ = window.makeFirstResponder(field)
+        memory.hidePageView(root)
+        memory.pulseHiddenView(root)
+        memory.showPageView(root)
+        let afterPulse = window.firstResponder
+        expect(afterPulse === field || (afterPulse as? NSView)?.isDescendant(of: field) == true,
+               "pulsing a hidden view preserves wake focus restoration")
+
+        // Two-pane split with autorecalculatesKeyViewLoop: hiding pane A advances AppKit focus to pane B;
+        // hiding pane B must keep pane A's record and only update fallbackResponder.
+        let splitWin = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 300),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+        splitWin.isReleasedWhenClosed = false
+        splitWin.autorecalculatesKeyViewLoop = true
+        let paneA = NSView(frame: NSRect(x: 0, y: 0, width: 250, height: 300))
+        let paneB = NSView(frame: NSRect(x: 250, y: 0, width: 250, height: 300))
+        let fieldA = NSTextField(frame: NSRect(x: 10, y: 20, width: 120, height: 24))
+        let fieldB = NSTextField(frame: NSRect(x: 10, y: 20, width: 120, height: 24))
+        paneA.addSubview(fieldA)
+        paneB.addSubview(fieldB)
+        splitWin.contentView?.addSubview(paneA)
+        splitWin.contentView?.addSubview(paneB)
+        splitWin.recalculateKeyViewLoop()
+        expect(splitWin.makeFirstResponder(fieldA), "pane A takes focus")
+        memory.hidePageView(paneA)
+        memory.hidePageView(paneB)
+        memory.showPageView(paneA)
+        memory.showPageView(paneB)
+        let splitRestored = splitWin.firstResponder
+        expect(splitRestored === fieldA || (splitRestored as? NSView)?.isDescendant(of: fieldA) == true,
+               "waking a two-pane split restores focus to pane A rather than overwriting with pane B")
+        splitWin.close()
+        window.close()
+    }
+
+    // promise: #2953
+    @MainActor
+    private static func observerBagRemovesFromOwnCenterCase() async {
+        let customCenter = NotificationCenter()
+        let name = Notification.Name("CraTestObserverBagCustomCenter")
+        var defaultHits = 0
+        var customHits = 0
+        var bag: ObserverBag? = ObserverBag()
+        let aliveBefore = ObserverBag.alive
+        bag?.observe(name, queue: nil) { _ in defaultHits += 1 }
+        bag?.observe(name, center: customCenter, queue: nil) { _ in customHits += 1 }
+        NotificationCenter.default.post(name: name, object: nil)
+        customCenter.post(name: name, object: nil)
+        expect(defaultHits == 1 && customHits == 1, "ObserverBag delivers notifications from each registered center")
+        bag = nil
+        expect(ObserverBag.alive == aliveBefore - 1, "ObserverBag releases cleanly")
+        NotificationCenter.default.post(name: name, object: nil)
+        customCenter.post(name: name, object: nil)
+        expect(defaultHits == 1 && customHits == 1, "ObserverBag removes each token from its own NotificationCenter")
     }
 
     /// A compact card needs only colours. Switching to the artwork player for the same track also needs a thumbnail.
@@ -4831,6 +5508,33 @@ enum BrowserManagerLifecycleTests {
         expect(card() == nil, "a track that ended leaves the player 2.5 s later, a ding or not")
         manager.browser(ra.browser, didChangeMediaSessionState: .inactive, controllable: false)
         expect(np.entries.isEmpty, "the ding's end makes no card")
+        manager.closeAll()
+    }
+
+    // promise: #2878
+    /// A music site changes its own address for the next song in the quiet between two: its session plays on, so the card
+    /// stays. Paused, or once its session has ended, a page that goes to a new address takes its card along.
+    @MainActor
+    private static func nowPlayingStaysBetweenSongsCase() {
+        let clock = ManualScheduler()
+        let store = SidebarStore()
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: NSView(), clock: clock)
+        let np = NowPlaying()
+        manager.nowPlaying = np
+        let a = store.createTab(url: "https://music.example.test/watch?v=1").id, b = store.createTab(url: "https://example.test/other").id
+        let ra = manager.ensureRuntime(for: a)!
+        manager.show(b, focus: false)
+        ra.browser.reportsMediaSession = true
+        manager.browser(ra.browser, didChangeMediaSessionState: .active, controllable: true)
+        manager.browser(ra.browser, didChangeAudible: true)
+        manager.browser(ra.browser, didChangeAudible: false)
+        clock.advance(by: 5)
+        manager.browser(ra.browser, didChangeURL: "https://music.example.test/watch?v=2")
+        expect(np.shown.map(\.id) == [a] && np.entries.first?.playing == true, "the next song's address in the quiet between two keeps the card")
+
+        manager.browser(ra.browser, didChangeMediaSessionState: .suspended, controllable: true)
+        manager.browser(ra.browser, didChangeURL: "https://music.example.test/library")
+        expect(np.entries.isEmpty, "a paused page that goes to a new address leaves the player")
         manager.closeAll()
     }
 
@@ -5728,6 +6432,61 @@ enum BrowserManagerLifecycleTests {
         manager.closeAll()
     }
 
+    // promise: #2863
+    @MainActor
+    private static func minimizedVideoCase() {
+        let store = SidebarStore()
+        store.settings.autoPictureInPicture = true
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: NSView())
+        let video = store.createTab(url: "https://video.example.test/watch").id
+        let other = store.createTab(url: "https://example.test/doc").id
+        manager.show(video, focus: false)
+        let rt = manager.runtime(for: video)!
+        let page = rt.browser
+        page.isAudible = true
+        func enter() {
+            page.isInPictureInPicture = true
+            manager.browser(page, didChangePictureInPicture: true)
+        }
+        func left() { manager.browser(page, didChangePictureInPicture: false) }
+
+        manager.windowMinimizedChanged(true)
+        expect(manager.hasAutoPiPCandidate, "a minimized window's video goes to automatic PiP as shipped")
+        store.settings.autoPictureInPictureOnMinimize = false
+        expect(!manager.hasAutoPiPCandidate, "switched off, no window coverage checks for the minimized video")
+        store.settings.autoPictureInPictureOnMinimize = true
+        expect(manager.hasAutoPiPCandidate, "the switch opts a minimized video back into automatic PiP")
+        store.settings.autoPictureInPictureOnMinimize = false
+        page.isCapturingMedia = true
+        expect(manager.hasAutoPiPCandidate, "a call can still follow the user")
+        page.isCapturingMedia = false
+        manager.windowVisibilityChanged(covered: true)
+        expect(!page.hasPending("Runtime.evaluate"), "a late coverage check cannot open PiP")
+        manager.windowVisibilityChanged(covered: false)
+        manager.windowMinimizedChanged(false)
+        expect(manager.hasAutoPiPCandidate, "restored windows can pop out again")
+
+        manager.show(other, focus: false)
+        enter()
+        expect(page.isInPictureInPicture, "switching tabs still opens automatic PiP")
+        manager.windowMinimizedChanged(true)
+        expect(!page.isInPictureInPicture && page.pictureInPictureCloses == 0, "an automatic video from the previous tab keeps playing")
+        left()
+        manager.windowMinimizedChanged(false)
+        manager.show(video, focus: false)
+        manager.windowVisibilityChanged(covered: true)
+        manager.windowMinimizedChanged(true)
+        enter()
+        expect(!page.isInPictureInPicture && page.pictureInPictureCloses == 0, "a late automatic entry goes back without pausing")
+        left()
+        enter()
+        expect(page.isInPictureInPicture, "a manual pop-out stays up")
+        manager.windowMinimizedChanged(false)
+        manager.windowMinimizedChanged(true)
+        expect(page.isInPictureInPicture, "minimizing keeps a manual pop-out")
+        manager.closeAll()
+    }
+
     /// Window coverage rechecks only run when a visible tab is eligible for automatic Picture in Picture.
     @MainActor
     private static func autoPiPCandidateCase() {
@@ -5895,6 +6654,56 @@ enum BrowserManagerLifecycleTests {
         manager.browser(ra.browser, didChangePictureInPicture: false)
         expect(np.shown.map(\.id) == [a], "a minimized video without a card gets one in the sidebar player")
         expect(np.shown.first?.hasVideo == true, "its card has the Picture in Picture button to bring it back")
+        manager.closeAll()
+    }
+
+    // promise: #929
+    /// A locked space's tab (Discussion #929): nobody puts its page on screen, its video leaves Picture in Picture and can't
+    /// go back in, its player card is hidden, and its page's Save password? is answered Not Now instead of shown.
+    @MainActor
+    private static func lockedSpacePagesCase() {
+        let store = SidebarStore()
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: NSView())
+        let np = NowPlaying()
+        manager.nowPlaying = np
+        let secret = store.createTab(url: "https://example.test/secret").id
+        let other = store.createTab(url: "https://example.test/other").id
+        let rs = manager.ensureRuntime(for: secret)!
+        rs.browser.isInPictureInPicture = true
+        manager.browser(rs.browser, didChangePictureInPicture: true)
+        np.entries = [.init(id: secret, playing: true, hasVideo: true)]
+        store.lockedItems = [secret]
+        np.locked = [secret]
+        manager.quietForLock(secret)
+        expect(!rs.browser.isInPictureInPicture, "its video leaves Picture in Picture as the space locks")
+        expect(np.shown.isEmpty, "its player card is hidden")
+        expect(rs.browser.audioMuted, "and the page is muted, which takes its title out of macOS's media controls")
+        manager.show(secret, focus: true)
+        expect(manager.visibleTabIDs.isEmpty, "a page of a locked space isn't put on screen")
+        manager.show([secret, other], focused: secret, focus: false)
+        expect(manager.visibleTabIDs == [other], "nor beside one that may show")
+        rs.browser.isInPictureInPicture = true
+        manager.browser(rs.browser, didChangePictureInPicture: true)
+        expect(!rs.browser.isInPictureInPicture, "a Picture in Picture asked for before the lock closes as it opens")
+        rs.browser.setAudioMuted(false)
+        rs.browser.isCapturingMedia = true
+        manager.quietForLock(secret)
+        expect(!rs.browser.audioMuted, "a call goes on while its space is locked")
+        rs.browser.isCapturingMedia = false
+        manager.browser(rs.browser, didChangeMediaCapture: false)
+        expect(rs.browser.audioMuted, "and its page goes quiet once the call ends")
+        manager.endLockQuiet()
+        expect(rs.browser.audioMuted, "another space opening leaves it quiet")
+        store.lockedItems = []
+        np.locked = []
+        manager.endLockQuiet()
+        expect(!rs.browser.audioMuted, "unlocked, it has its sound back")
+        store.setMuted(secret, true)
+        manager.quietForLock(secret)
+        manager.endLockQuiet()
+        expect(rs.browser.audioMuted, "unless the tab was muted by hand")
+        manager.show(secret, focus: false)
+        expect(manager.visibleTabIDs == [secret], "unlocked, its page shows again")
         manager.closeAll()
     }
 
@@ -7370,6 +8179,48 @@ enum BrowserManagerLifecycleTests {
         manager.closeAll()
     }
 
+    // promise: #2850
+    /// Another app's link that redirects to an address routed to a locked space goes to a Little Window, in front when its tab
+    /// was: the tab doesn't move behind the lock. With the space unlocked it moves there, as before.
+    @MainActor
+    private static func redirectToALockedSpaceCase() async {
+        let clock = ManualScheduler()
+        let store = SidebarStore()
+        let home = UUID(), work = UUID()
+        store.spaces = [home, work]
+        store.focusedSpace = home
+        store.settings.linkRoutes = [LinkRoute(match: .contains, text: "work.example", destination: .space(work))]
+        let manager = BrowserManager(store: store, favicons: FaviconCache(), container: NSView(), clock: clock)
+        let observer = Observer()
+        manager.delegate = observer
+
+        func redirected(_ name: String, inFront: Bool = true) async -> UUID {
+            store.focusedSpace = home
+            let tab = store.createTab(url: "https://short.example/\(name)", in: home, select: true).id
+            manager.beginRedirectRouting(for: tab, space: home, fromOtherApp: true)
+            manager.show(tab, focus: false)
+            let page = manager.runtime(for: tab)!.browser
+            if !inFront { manager.show(store.createTab(url: "https://other.example/", in: home, select: true).id, focus: false) }
+            page.navigate(to: "https://work.example/\(name)")
+            await drainMainQueue()
+            return tab
+        }
+        store.lockedSpaces = [work]
+        let front = await redirected("front")
+        let moved = observer.littleWindowMoves.first
+        expect(observer.littleWindowMoves.count == 1 && moved?.tab == front && moved?.url == "https://work.example/front"
+               && moved?.space == work && moved?.activate == true, "a redirect to a locked space goes to a Little Window, in front")
+        expect(store.spaceID(ofItem: front) == home && store.focusedSpace == home, "and its tab doesn't move behind the lock")
+        let behind = await redirected("behind", inFront: false)
+        expect(observer.littleWindowMoves.count == 2 && observer.littleWindowMoves.last?.tab == behind
+               && observer.littleWindowMoves.last?.activate == false, "one left for another tab doesn't come to the front")
+
+        store.lockedSpaces = []
+        let open = await redirected("open")
+        expect(observer.littleWindowMoves.count == 2 && store.spaceID(ofItem: open) == work, "unlocked, the tab moves to the space")
+        manager.closeAll()
+    }
+
     // promise: #868
     /// A link's tab opened in front whose redirect lands after the user went back to another tab: it moves to
     /// the route's space on its own, marked unread as one opened behind is, and the window stays on the tab the
@@ -7570,6 +8421,10 @@ private final class Observer: BrowserManagerDelegate {
     func browserManagerDidUpdate(_ tabID: UUID) { updatedTabs.append(tabID) }
     var statuses: [(message: String, tab: UUID?)] = []
     func browserManager(statusMessage: String, tabID: UUID?) { statuses.append((statusMessage, tabID)) }
+    var littleWindowMoves: [(tab: UUID, url: String, space: UUID, activate: Bool)] = []
+    func browserManagerMovesToLittleWindow(_ tabID: UUID, url: String, space: UUID, activate: Bool) {
+        littleWindowMoves.append((tabID, url, space, activate))
+    }
     var findStates: [AskOnPage.FindState] = []
     var findActions: [CraFindAction] = []
     func browserManager(findState state: AskOnPage.FindState) { findStates.append(state) }

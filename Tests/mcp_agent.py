@@ -61,6 +61,8 @@ commands.touch()
 socket_path = profile / "mcp.sock"
 fixtures = Path(__file__).parent / "Fixtures/MCP"
 checks = []
+mock_hold_entered = threading.Event()
+mock_hold_release = threading.Event()
 
 def check(name, condition, detail=None):
     assert condition, name + (": " + json.dumps(detail)[:800] if detail is not None else "")
@@ -198,6 +200,17 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(b'{"source":"server","other":true}')
+            return
+        if path == "/slow-hold":
+            mock_hold_entered.set()
+            mock_hold_release.wait(timeout=15)
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"source":"server","held":true}')
+            except OSError:
+                pass
             return
         if path == "/pre-capture-redirect":
             self.send_response(302)
@@ -2120,6 +2133,20 @@ try:
     value(client.tool("tab_move", tabId=spare, section="today"))
     check("tab_move unpins it again", row()["section"] == "today" and "folder" not in row())
     check("tab_move names the spaces when one isn't found", "Spaces:" in failure(client.tool("tab_move", tabId=spare, space="Nowhere")))
+    origin = row()
+    check("tab_move atomic test starts outside Agent Split", origin["space"] != "Agent Split", origin)
+    check("tab_move to another space with a missing folder leaves the tab put",
+          "No folder is called Missing folder" in failure(client.tool("tab_move", tabId=spare, space="Agent Split", folder="Missing folder"))
+          and (row()["space"], row()["section"], row().get("folder")) == (origin["space"], origin["section"], origin.get("folder")),
+          row())
+    check("tab_move with self as after leaves space and section unchanged",
+          "another tab" in failure(client.tool("tab_move", tabId=spare, space="Agent Split", section="pinned", after=spare))
+          and (row()["space"], row()["section"], row().get("folder")) == (origin["space"], origin["section"], origin.get("folder")),
+          row())
+    check("tab_move with uppercase self UUID as after leaves folder unchanged",
+          "another tab" in failure(client.tool("tab_move", tabId=spare, folder="Agent work", after=spare.upper()))
+          and (row()["space"], row()["section"], row().get("folder")) == (origin["space"], origin["section"], origin.get("folder")),
+          row())
     # promise: #2133
     # Folders an agent makes can be renamed and deleted; a delete never archives the user's tabs unasked.
     value(client.tool("tab_move", tabId=spare, folder="Agent work"))
@@ -2253,6 +2280,19 @@ try:
     for spawned_id in bg_spawned:
         value(client.tool("tab_close", tabId=spawned_id))
     value(client.tool("tab_close", tabId=bg_popup))
+
+    # A windowless tab the setting shows in the sidebar may download, and still may after it slept and woke.
+    set_shows_work("behind")
+    shown_download = value(client.tool("tab_open", url=url + "/index.html?shown-download", windowless=True))["tabId"]
+    def shown_download_ends():
+        started = value(client.tool("page_download", tabId=shown_download, url=url + "/api/binary"))["downloadId"]
+        return eventually(lambda: next((s for s in [value(client.tool("download_status", tabId=shown_download, downloadId=started))["status"]]
+                                        if s != "in_progress"), None))
+    check("a windowless tab shown in the sidebar downloads", shown_download_ends() == "completed")
+    value(client.tool("tab_update", tabId=shown_download, sleep=True))
+    check("the shown tab is asleep", not next(t for t in value(client.tool("tabs_list")) if t["id"] == shown_download)["loaded"])
+    check("it downloads again after it slept", shown_download_ends() == "completed")
+    value(client.tool("tab_close", tabId=shown_download))
     set_shows_work("off")
 
     before = activations()
@@ -2287,8 +2327,10 @@ try:
     # From cra.log, stamped as the words change: browser.log's lines (stderr) get their time when they are written, up
     # to 0.2 s later on a busy Mac.
     shows = [stamp(l) for l in (profile / "cra.log").read_text(errors="replace").splitlines() if "mcp pill shows:" in l]
+    # The stamps have no date, so a run over midnight starts again at 0.
+    gaps = [round((b - a) % 86400, 3) for a, b in zip(shows, shows[1:])]
     steps = [l for l in log.splitlines() if "mcp pill: " in l]
-    check("the pill's words change at most once per 0.7 s", len(shows) >= 2 and all(b - a >= 0.68 for a, b in zip(shows, shows[1:])), shows[:20])
+    check("the pill's words change at most once per 0.7 s", len(shows) >= 2 and all(g >= 0.68 for g in gaps), gaps[:20])
     check("quick steps fold into fewer changes of the pill", len(shows) < len(steps), [len(shows), len(steps)])
     # Discussion #579: in a tab nobody is looking at, the pill is only the agent's face (earlier
     # steps in a shown tab had the whole pill, so a step out of sight shrinks it). The copy may be on screen by now
@@ -2438,6 +2480,62 @@ try:
               and "mcp pill look wl-ephemeral: none" in (folder / "browser.log").read_text(errors="replace")[log_before_wl:]
           ), 5)
           and "mcp faces: 1 tab" not in (folder / "browser.log").read_text(errors="replace")[log_before_wl:])
+
+    # Take Over (mcpStop=1) clears only the stopped agent's page_mock rules immediately,
+    # even while that agent still has an in-flight call keeping its channel open.
+    # Placed after the pill-hold check above because Take Over dismisses the pill immediately.
+    mock_ctl = Client()
+    takeover_mock_tab = value(mock_ctl.tool("tab_open", url=url + "/mock.html?mock-takeover"))["tabId"]
+    value(mock_ctl.tool("page_wait", tabId=takeover_mock_tab, selector="#mock-fetch-live", state="visible"))
+    hold_tab = value(mock_ctl.tool("tab_open", url=url + "/mock.html?mock-takeover-hold"))["tabId"]
+    value(mock_ctl.tool("page_wait", tabId=hold_tab, selector="#mock-fetch-live", state="visible"))
+    client_a = Client()
+    client_b = Client()
+    value(client_a.tool("page_mock", tabId=takeover_mock_tab, action="set", url="/api/mock-live", body='{"source":"takeover-a"}'))
+    value(client_b.tool("page_mock", tabId=takeover_mock_tab, action="set", url="/api/mock/other", body='{"source":"takeover-b"}'))
+    def mock_eval(tab_id, expression):
+        return value(mock_ctl.tool("page_evaluate", tabId=tab_id, expression=expression))["result"]["value"]
+    both_takeover = mock_eval(takeover_mock_tab, "Promise.all([fetch('/api/mock-live').then(r=>r.text()), fetch('/api/mock/other').then(r=>r.text())])")
+    check("two clients mock distinct endpoints before Take Over",
+          both_takeover == ['{"source":"takeover-a"}', '{"source":"takeover-b"}'],
+          both_takeover)
+    mock_hold_entered.clear()
+    mock_hold_release.clear()
+    hold_outcome = {}
+    def run_hold():
+        try:
+            hold_outcome["response"] = client_a.tool("page_evaluate", tabId=hold_tab, expression="fetch('/slow-hold').then(r=>r.text())")
+        except Exception as exc:
+            hold_outcome["error"] = repr(exc)
+    hold_thread = threading.Thread(target=run_hold, daemon=True)
+    hold_thread.start()
+    try:
+        assert mock_hold_entered.wait(timeout=10), "client_a's in-flight /slow-hold request never reached the server"
+        stops_before = (folder / "browser.log").read_text(errors="replace").count("mcp: a session stopped from the pill")
+        command("cra://debug?mcpStop=1")
+        eventually(lambda: (folder / "browser.log").read_text(errors="replace").count("mcp: a session stopped from the pill") > stops_before, timeout=5)
+        check("Take Over removes client A's mock while its in-flight call is still held",
+              eventually(lambda: (lambda l: l.get("count") == 1 and len(l.get("rules", [])) == 1 and l["rules"][0]["url"].endswith("/api/mock/other"))(
+                  value(mock_ctl.tool("page_mock", tabId=takeover_mock_tab, action="list"))), timeout=3))
+        assert not mock_hold_release.is_set(), "barrier must still be held when asserting synchronous mock cleanup"
+        after_takeover = mock_eval(takeover_mock_tab, "Promise.all([fetch('/api/mock-live').then(r=>r.text()), fetch('/api/mock/other').then(r=>r.text())])")
+        check("while client A is still held after Take Over /api/mock-live hits live server while /api/mock/other stays mocked",
+              after_takeover == ['{"source":"server","mode":"live"}', '{"source":"takeover-b"}'],
+              after_takeover)
+    finally:
+        mock_hold_release.set()
+        hold_thread.join(timeout=10)
+        client_a.close()
+        client_b.close()
+    check("closing client B after Take Over clears remaining rules",
+          eventually(lambda: value(mock_ctl.tool("page_mock", tabId=takeover_mock_tab, action="list")).get("count") == 0))
+    after_takeover_b = mock_eval(takeover_mock_tab, "Promise.all([fetch('/api/mock-live').then(r=>r.text()), fetch('/api/mock/other').then(r=>r.text())])")
+    check("after client B closes both endpoints hit live server",
+          after_takeover_b == ['{"source":"server","mode":"live"}', '{"source":"server","other":true}'],
+          after_takeover_b)
+    value(mock_ctl.tool("tab_close", tabId=hold_tab))
+    value(mock_ctl.tool("tab_close", tabId=takeover_mock_tab))
+    mock_ctl.close()
 
     command("cra://debug?mcpApprovesAgents=on")
     command("cra://debug?quit=1")

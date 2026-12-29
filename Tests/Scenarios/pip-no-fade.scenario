@@ -1,0 +1,17 @@
+# A video that goes into Picture in Picture as its tab is left is there from one frame to the next, as in Arc (#2889).
+# Chromium fades its window in over half a second, a step at a time on the main thread, which a tab switch keeps busy:
+# the video came up late and in jumps. pipPoke=fade is one more step of that fade, on Chromium's own window.
+# promise: #2889
+budget rss=900 stalls50=40
+pace 0.5
+
+cra://open?url=file://${FIXTURES}/Pages/video.html
+expect-log loaded file:
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(v=>(v.muted=false,v.volume=1,'unmuted'))(document.getElementById('v'))","userGesture":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"unmuted"
+cra://open?url=${PAGE}?n=away
+expect-log enters Picture in Picture \d+ ms after its tab was left
+expect-log pip: opens at
+cra://debug?pipPoke=fade
+expect-log pip fade: opacity 1\.00

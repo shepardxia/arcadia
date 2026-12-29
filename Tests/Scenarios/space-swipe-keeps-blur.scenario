@@ -1,0 +1,32 @@
+# A swipe to a space with an opaque gradient and back lost the sidebar's blur for good: the window behind showed sharp
+# through it. Cra's own state read right all the time and so did a screenshot, so this reads the display.
+requires screen
+requires layer-backdrop reads the CABackdropLayer path's blur
+requires real-mac its virtual display isn't what lost the blur (macOS 26.7.5, an M2 Max)
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001","A0000000-0000-0000-0000-000000000002"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Glass","emoji":"\u26aa","theme":{"colors":["#FFFFFF","#FFFFFF"],"key":["#FFFFFF"],"accent":"#FFFFFF","appearance":"dark","intensity":0.82,"noise":0,"solid":true,"vibrant":false},"favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-11-06T08:00:00Z"},{"id":"A0000000-0000-0000-0000-000000000002","title":"Opaque","emoji":"\u26aa","theme":{"colors":["#6F5F7F","#646172"],"accent":"#6F5F7F","appearance":"dark","intensity":0.1,"noise":0,"solid":false,"vibrant":false},"favoritesContainerID":"C0000000-0000-0000-0000-000000000021","pinnedContainerID":"C0000000-0000-0000-0000-000000000022","todayContainerID":"C0000000-0000-0000-0000-000000000023","createdAt":"2026-11-06T08:00:00Z"}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000021","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000022","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000023","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}}]}
+cra://debug?reduceTransparency=off
+cra://debug?mainFrame=300,100,900,700
+cra://action/space1
+cra://debug?activate=1
+expect-log sidebar backdrop: blur, active
+stripes
+wait 1
+expect-live-blur start
+cra://debug?swipe=-14,18
+wait 1
+cra://debug?spaceGradient=opaque&backdropState=1
+expect-log space backdrop window opaque: material=0 opaque=1$
+cra://debug?backdropCutout=opaque
+expect-log backdrop cutout opaque: .* keeper=1$
+cra://debug?swipe=14,18
+wait 1
+cra://debug?spaceGradient=back&backdropState=1
+expect-log space backdrop window back: material=1 opaque=0$
+expect-live-blur swiped
+cra://debug?deactivate=1
+wait 1
+cra://debug?activate=1
+stripes
+wait 1
+expect-live-blur reactivated
+cra://debug?reduceTransparency=system

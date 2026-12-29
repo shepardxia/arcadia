@@ -90,6 +90,7 @@ final class CommandBarView: NSView {
         return "field=\(field) selection=\(selection) \(row)"
     }
 
+    var debugCursor: String { text.debugCursor }
     /// "13 medium": a font's size and weight, as the type rules name them.
     static func describe(_ font: NSFont) -> String {
         let traits = font.fontDescriptor.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any]
@@ -324,11 +325,12 @@ final class CommandBarView: NSView {
         material.isHidden = card != nil
         closeTile.isHidden = card == nil && !closable
         if card != nil {
-            tint.layer?.backgroundColor = LittlePalette.cardBar.cgColor
-            border.strokeColor = LittlePalette.cardBarBorder.cgColor
-            divider.layer?.backgroundColor = LittlePalette.cardDivider.cgColor
-            closeTile.layer?.backgroundColor = LittlePalette.cardClose.cgColor
-            closeTile.contentTintColor = LittlePalette.cardCloseGlyph
+            let fixed = LittleFixedTones.arc.tinted(by: card?.tint)
+            tint.layer?.backgroundColor = NSColor(fixed.cardBar).cgColor
+            border.strokeColor = NSColor(fixed.cardBarBorder).cgColor
+            divider.layer?.backgroundColor = NSColor(fixed.cardDivider).cgColor
+            closeTile.layer?.backgroundColor = NSColor(fixed.cardClose).cgColor
+            closeTile.contentTintColor = NSColor(fixed.cardCloseGlyph)
         }
         let scope = c.scope
         let siteColor: String?
@@ -353,6 +355,7 @@ final class CommandBarView: NSView {
         shownScope = c.isOpen ? scope : nil
         let highlight = brand ?? Self.ink(tones.selection.rgb, tones.selection.alpha)
         shownHighlight = highlight
+        text.setCursor(CommandBarTones.cursor(dark: dark, glass: c.liquidGlass && card == nil).map { Self.ink($0) })
         text.setSelectionFill(highlight)
         shownFill = if c.isOpen, case .site = scope {
             ScopedSearchFill.fill(enabled: c.fillsSiteScope, siteColor: siteColor, space: tones.selection.rgb, dark: dark)
@@ -906,6 +909,8 @@ struct CommandBarCard: Equatable {
     var bottom: CGFloat
     var closeTrailing: CGFloat
     var dividerInset: CGFloat
+    /// The space's colour with "Little Window in the space’s color" on (#3059), nil for Arc's own card.
+    var tint: RGB?
 }
 
 /// The glow's panel reaches 420 pt past the bar, so near the top of the screen it crosses the

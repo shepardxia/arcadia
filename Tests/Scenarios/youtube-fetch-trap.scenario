@@ -1,0 +1,27 @@
+# promise: #2667
+# YouTube refuses signed-in accounts' videos ("Ad blockers violate YouTube's Terms of Service") when a rule for its player
+# changes a small answer YouTube made itself: it fetches a Request for a data: address that says, in a `url` of its own,
+# that it is the player's, and looks whether the ads in it are still there (GitHub #2667). Cra believed that address and
+# took them out; uBlock Origin reads the Request's real one. Now that answer comes back untouched, while the player's own
+# loses its ads, asked for by address or by Request. A site without the rule keeps the ads in all three.
+port 47711
+arg --host-resolver-rules=MAP trap.example 127.0.0.1, MAP plain.example 127.0.0.1
+pace 0.5
+
+cra://debug?personalFilters=trap.example%23%23%2Bjs%28trusted-rpfr%2C%20%27%22adPlacements%22%27%2C%20%27%22no_ads%22%27%2C%20player%3F%29%0Atrap.example%23%23%2Bjs%28json-prune-fetch-response%2C%20adPlacements%20adSlots%2C%20%2C%20propsToMatch%2C%20player%3F%29
+expect-log block lists: .*, 2 scriptlets
+wait 2
+cra://open?url=http://trap.example:47711/page.html?n=trap
+expect-log loaded trap\.example \(HTTP 200\)
+# The fixture answers before a new tab has its document-start scripts (youtube-ads-standard): the check runs on the
+# next load.
+cra://debug?cdp=Page.reload&params={}
+wait 3
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(async()=>{const player=new URL('player-response.json?/player?n=1',location.href).href;const text='{\"adPlacements\":1,\"adSlots\":2,\"videoDetails\":3}';const bait=new Request('data:application/json;base64,'+btoa(text));Object.defineProperty(bait,'url',{get:()=>player});const trap=await (await fetch(bait)).text()===text?'untouched':'changed';const read=async r=>/\"adPlacements\"|\"adSlots\"/.test(await (await fetch(r)).text())?'ads':'none';return 'trap:'+[trap,await read(player),await read(new Request(player))].join()})()","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"trap:untouched,none,none"
+
+cra://open?url=http://plain.example:47711/page.html?n=plain
+expect-log loaded plain\.example \(HTTP 200\)
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(async()=>{const player=new URL('player-response.json?/player?n=1',location.href).href;const text='{\"adPlacements\":1,\"adSlots\":2,\"videoDetails\":3}';const bait=new Request('data:application/json;base64,'+btoa(text));Object.defineProperty(bait,'url',{get:()=>player});const trap=await (await fetch(bait)).text()===text?'untouched':'changed';const read=async r=>/\"adPlacements\"|\"adSlots\"/.test(await (await fetch(r)).text())?'ads':'none';return 'plain:'+[trap,await read(player),await read(new Request(player))].join()})()","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"plain:untouched,ads,ads"

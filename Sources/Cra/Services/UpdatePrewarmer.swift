@@ -9,6 +9,7 @@ final class UpdatePrewarmer {
     private var lastRun: Date?
     private var repeating: ScheduledWork?
     private var running: Process?
+    private var quitting = false
 
     init(clock: Scheduler) { self.clock = clock }
 
@@ -28,6 +29,17 @@ final class UpdatePrewarmer {
         build = nil
     }
 
+    /// Cra quits: the program of the staged copy that runs now ends with it, and no other starts. Sparkle moves the copy
+    /// once Cra is gone, and a helper still starting there crashed (crash-update-warm-up-quit). SIGKILL, as a helper
+    /// waiting for macOS's check may not get to a SIGTERM in time, and it leaves no crash report.
+    func craQuits() {
+        quitting = true
+        stop()
+        guard let p = running, p.isRunning else { return }
+        kill(p.processIdentifier, SIGKILL)
+        CraLog.note("update prewarm: \(p.executableURL?.lastPathComponent ?? "?") stopped, Cra quits")
+    }
+
     private func runIfDue() {
         guard let build, running == nil, UpdatePrewarm.isDue(lastRun: lastRun, now: clock.now),
               let id = Bundle.main.bundleIdentifier else { return }
@@ -39,6 +51,7 @@ final class UpdatePrewarmer {
     }
 
     private func run(_ copy: UpdatePrewarm.Candidate?) {
+        guard !quitting else { return }
         guard let copy else {
             CraLog.note("update prewarm: no staged copy of \(build ?? "?") found")
             return
@@ -90,9 +103,12 @@ final class UpdatePrewarmer {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             Task { @MainActor in
                 guard let self else { return }
-                guard UpdatePrewarm.renewsFiles(after: outcome) else {
+                switch UpdatePrewarm.next(after: outcome, quitting: self.quitting) {
+                case .nothing: return
+                case .runNext:
                     self.runNext(programs.dropFirst(), path: path, count: count, started: started, done: done)
                     return
+                case .renewFiles: break
                 }
                 CraLog.note("update prewarm: \(exe.lastPathComponent) \(outcome.rawValue) (status \(p.terminationStatus))\(said.isEmpty ? "" : ": \(said)"); its files are swapped for fresh ones")
                 self.renew(path, outcome: outcome, done: done)

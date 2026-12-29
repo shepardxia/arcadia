@@ -46,7 +46,9 @@ struct SpacePalette {
 
 enum CraMetrics {
     static let rowCorner: CGFloat = 10
+    static let rowFillCorner: CGFloat = 10
     static let roundness: CornerRoundness = .arc
+    static func boxCorner(level: Int, height: CGFloat) -> CGFloat { TabSize(roundness: roundness).boxCorner(level: level, height: height) }
 }
 
 enum SidebarListMetrics {
@@ -539,11 +541,38 @@ private func testSidebarSymbolsCacheAndSoundButtonLazyGuard() {
            "muted row must reuse existing sound button")
 }
 
+/// Arc's recording dot: a white disc with a smaller red one on it, both centred on the dot's room, and only the red's
+/// opacity moving. Cra drew one red dot whose colour went toward white.
+@MainActor
+private func testRecordingDotIsArcsRedOverWhite() {
+    ReduceMotion.force(false)
+    let dot = RecordingDotView()
+    dot.syncPulse()
+    expect(!dot.isPulsing, "a dot in no window must not run")
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 40, height: 40), styleMask: .borderless, backing: .buffered, defer: true)
+    window.contentView?.addSubview(dot)
+    dot.syncPulse()
+    let disc = dot.debugParts[0], red = dot.debugParts[1]
+    expect(disc.bounds.width == 8 && disc.backgroundColor == NSColor.white.cgColor, "the disc behind is white and 8 pt")
+    expect(red.bounds.width == 6 && red.backgroundColor == NSColor.red.cgColor, "the dot on it is red and 6 pt")
+    expect(disc.position == red.position && red.position == CGPoint(x: dot.bounds.midX, y: dot.bounds.midY), "both are centred")
+    let pulse = red.animation(forKey: "pulse") as? CABasicAnimation
+    expect(pulse?.keyPath == "opacity" && pulse?.fromValue as? Double == 0.4 && pulse?.toValue as? Int == 1, "the red fades from 0.4 to 1")
+    expect(pulse?.duration == 0.75 && pulse?.autoreverses == true && pulse?.repeatCount == .infinity, "0.75 s each way, for good")
+    expect(pulse?.timingFunction == CAMediaTimingFunction(name: .easeInEaseOut), "ease in, ease out")
+    expect(disc.animationKeys() == nil, "the white stands still")
+    ReduceMotion.force(true)
+    dot.syncPulse()
+    expect(!dot.isPulsing && red.opacity == 1, "under Reduce Motion the red is whole and still")
+    ReduceMotion.force(nil)
+}
+
 @main
 struct SidebarRowLayersTests {
     @MainActor
     static func main() {
         _ = NSApplication.shared
+        testRecordingDotIsArcsRedOverWhite()
         testSplitPreviewUsesRowFill()
         testRestingDragLightsAndBlinksTheRow()
         testARowsIconsLeaveADraggedFileToTheList()

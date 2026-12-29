@@ -1,0 +1,36 @@
+# promise: #3048
+# A display whose shortest refresh interval is above zero but under a microsecond doesn't freeze the pages. Chromium
+# rounds the interval to whole microseconds, so it became zero, and Viz doubled zero until it passed a limit it never
+# reached (ExternalBeginFrameSourceMac::GetSupportedFrameIntervals): the GPU process stopped answering, and with it
+# every page and what the browser waits for (cra-zero-refresh-interval.patch). cra://debug?screenRefresh= makes macOS's
+# own value read that way, and Chromium takes it from there as it would from a real display. It only froze where a
+# display has no display link and Viz keeps time with a timer instead: Chromium's own debugging feature asks for that.
+budget rss=900 stalls50=60
+arg --enable-features=ForceMacVSyncTimerForDebugging
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
+cra://open?url=${PAGE}?n=before
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://debug?screenRefresh=0.0000004
+expect-log screen refresh: 4e-07
+wait 1
+
+# A page opened now gets a compositor made with that interval, and the page before it an update.
+cra://open?url=${PAGE}?n=after
+wait 3
+cra://debug?cdp=Runtime.evaluate&params={"expression":"window.__f=0;(function t(){window.__f++;requestAnimationFrame(t)})();'counting'","returnByValue":true}
+expect-log "value":"counting"
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'after frames '+window.__f","returnByValue":true}
+expect-log "value":"after frames [1-9][0-9]+"
+cra://action/previousTab
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Promise(d=>{let n=0;(function t(){if(++n>20)d('before draws '+document.visibilityState);else requestAnimationFrame(t)})()})","returnByValue":true,"awaitPromise":true}
+expect-log "value":"before draws visible"
+
+# The display's own interval again: still drawing.
+cra://debug?screenRefresh=off
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Promise(d=>{let n=0;(function t(){if(++n>20)d('own interval draws');else requestAnimationFrame(t)})()})","returnByValue":true,"awaitPromise":true}
+expect-log "value":"own interval draws"
+reject-log fault:

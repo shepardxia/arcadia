@@ -196,6 +196,122 @@ final class PageGestureTests: BrowserTestCase {
         }
     }
 
+    /// A game's canvas that moves its own globe under the fingers, as MapTap's does, and says what it got of the last
+    /// touch: how many fingers, whether they lifted (`ended`) or were taken from it (`taken`), and how far they went.
+    /// `keeps` is how it tells the browser to leave them alone. Under it, a plain field.
+    /// (No single quotes: they reach the page as `\'`.)
+    private static func game(_ keeps: Keeps) -> String {
+        page("Game") + "<canvas id=globe role=img aria-label=Globe style=display:block;width:100%25;height:260px;background:teal"
+            + (keeps == .touchAction ? ";touch-action:none" : "") + "></canvas><p id=log style=font-size:18px>untouched</p>"
+            + "<div role=img aria-label=Field style=height:180px;background:gold></div>"
+            + "<script>let most=0,from=0,far=0;const say=how=>{log.textContent=`${how} fingers ${most} moved ${far>60?`far`:`little`}`};"
+            + "globe.addEventListener(`touchstart`,e=>{if(e.touches.length==1){most=0;far=0;from=e.touches[0].clientX}"
+            + "most=Math.max(most,e.touches.length);say(`down`);" + (keeps == .preventDefault ? "e.preventDefault()" : "") + "},{passive:false});"
+            + "globe.addEventListener(`touchmove`,e=>{far=Math.max(far,Math.abs(e.touches[0].clientX-from))},{passive:true});"
+            + "globe.addEventListener(`touchend`,e=>{if(!e.touches.length)say(`ended`)});"
+            + "globe.addEventListener(`touchcancel`,()=>say(`taken`))</script>"
+    }
+
+    private enum Keeps: CaseIterable { case touchAction, preventDefault }
+
+    private func said(_ start: String) -> XCUIElement {
+        app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
+    }
+
+    private var everythingSaid: [String] { app.webViews.staticTexts.allElementsBoundByIndex.map(\.label) }
+
+    // promise: #3013
+    /// MapTap's globe: a pinch in on something that handles its own touches is the page's. Before, the page got it and
+    /// Summarize opened over the game as well. Beside the game a pinch summarizes as on any page.
+    func testAGameKeepsItsPinches() {
+        for keeps in Keeps.allCases {
+            launch(["-CraOpenURL", Self.game(keeps), "-CraSearch", "NO", "-CraFakeModel", "YES"])
+            waitForPage("Game")
+            for time in 1...3 {
+                app.webViews.images["Globe"].pinch(withScale: 0.4, velocity: -2)
+                sleep(1)
+                XCTAssertFalse(app.buttons["summary-close"].exists, "\(keeps): pinch \(time) stayed in the game")
+                XCTAssertTrue(said("ended fingers 2").waitForExistence(timeout: 3), "\(keeps): the game got pinch \(time) whole, not: \(everythingSaid)")
+            }
+            keep("pinched a game \(keeps)")
+            pinchField.pinch(withScale: 0.4, velocity: -2)
+            XCTAssertTrue(app.buttons["summary-close"].waitForExistence(timeout: 10), "\(keeps): a pinch beside the game is Cra's")
+            app.terminate()
+        }
+    }
+
+    // promise: #3013
+    /// A drag sideways across a game turns its globe, slow or quick, and doesn't go Back, which on a tab's first page
+    /// put the game in the archive. Beside the game, and from the screen's edge on it, it goes Back.
+    func testAGameKeepsItsSidewaysDrags() {
+        for keeps in Keeps.allCases {
+            launch(["-CraOpenURL", Self.game(keeps), "-CraSearch", "NO"])
+            waitForPage("Game")
+            openTab(Self.page("Second"), title: "Second")
+            swipeAlongTheBarToTheOlderTab()
+            waitForPage("Game")
+            sleep(1)
+            let y = app.webViews.images["Globe"].frame.midY / app.frame.height
+            for (time, settle) in [false, true, false, true, false].enumerated() {
+                drag(fromX: 0.3, toX: 0.8, y: y, settle: settle)
+                XCTAssertTrue(app.webViews.staticTexts["Game"].exists, "\(keeps): drag \(time) stayed in the game")
+                XCTAssertTrue(said("ended fingers 1 moved far").waitForExistence(timeout: 3), "\(keeps): the game got drag \(time) whole, not: \(everythingSaid)")
+            }
+            keep("dragged a game \(keeps)")
+            // On a page that cancels the touch, iOS itself keeps Cra's swipes out, from the edge too.
+            if keeps == .touchAction {
+                drag(fromX: 0.02, toX: 0.8, y: y)
+                waitForPage("Second")
+                XCTAssertEqual(rowTitles(), ["Second"], "from the screen's edge it went Back")
+            }
+            app.terminate()
+        }
+    }
+
+    // promise: #3013
+    /// A game busy drawing says late that a touch is its own, once Cra's swipe or pinch has begun: it falls back.
+    func testAGameThatAnswersLateStillKeepsItsTouches() {
+        launch(["-CraOpenURL", Self.game(.touchAction), "-CraSearch", "NO", "-CraFakeModel", "YES",
+                "-CraTouchClaimDelay", "0.25"])
+        waitForPage("Game")
+        openTab(Self.page("Second"), title: "Second")
+        swipeAlongTheBarToTheOlderTab()
+        waitForPage("Game")
+        sleep(1)
+        let globe = app.webViews.images["Globe"]
+        for time in 1...3 {
+            drag(fromX: 0.3, toX: 0.8, y: globe.frame.midY / app.frame.height, settle: true)
+            XCTAssertTrue(app.webViews.staticTexts["Game"].exists, "drag \(time) stayed in the game")
+            globe.pinch(withScale: 0.4, velocity: -1)
+            sleep(1)
+            XCTAssertFalse(app.buttons["summary-close"].exists, "pinch \(time) stayed in the game")
+        }
+        XCTAssertEqual(rowTitles(), ["Game", "Second"])
+    }
+
+    // promise: #3013
+    /// A joystick with a camera beside it that lets the fingers land and stops the browser only as they move: it says
+    /// nothing as they come down, so what tells is that WebKit's own pinch to zoom doesn't start (`MobilePagePinch.isOurs`).
+    func testAGameThatStopsTheBrowserAsFingersMoveKeepsItsPinches() {
+        let game = Self.page("Game") + "<div id=globe role=img aria-label=Globe style=height:260px;background:teal></div>"
+            + "<p id=log style=font-size:18px>untouched</p><div role=img aria-label=Field style=height:180px;background:gold></div>"
+            + "<script>let most=0;const say=how=>{log.textContent=`${how} fingers ${most}`};"
+            + "globe.addEventListener(`touchstart`,e=>{if(e.touches.length==1)most=0;most=Math.max(most,e.touches.length);say(`down`)},{passive:true});"
+            + "globe.addEventListener(`touchmove`,e=>e.preventDefault(),{passive:false});"
+            + "globe.addEventListener(`touchend`,e=>{if(!e.touches.length)say(`ended`)});"
+            + "globe.addEventListener(`touchcancel`,()=>say(`taken`))</script>"
+        launch(["-CraOpenURL", game, "-CraSearch", "NO", "-CraFakeModel", "YES"])
+        waitForPage("Game")
+        for time in 1...3 {
+            app.webViews.images["Globe"].pinch(withScale: 0.4, velocity: -2)
+            sleep(1)
+            XCTAssertFalse(app.buttons["summary-close"].exists, "pinch \(time) stayed in the game")
+            XCTAssertTrue(said("ended fingers 2").waitForExistence(timeout: 3), "the game got pinch \(time) whole, not: \(everythingSaid)")
+        }
+        pinchField.pinch(withScale: 0.4, velocity: -2)
+        XCTAssertTrue(app.buttons["summary-close"].waitForExistence(timeout: 10), "a pinch beside the game is Cra's")
+    }
+
     // promise: #939
     /// A page whose viewport forbids zooming (`user-scalable=no`, `maximum-scale=1`) still zooms under a pinch, as in
     /// Safari and Arc Search. Before, on iOS 17 and 18, the web view obeyed the page and the pinch did nothing. iOS 27's

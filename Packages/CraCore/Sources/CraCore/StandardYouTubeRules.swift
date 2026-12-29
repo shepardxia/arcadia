@@ -26,6 +26,14 @@ public enum StandardYouTubeRules {
         list.hidingRules.filter(isYouTubeOnly)
     }
 
+    /// Cra's own rule for a script its lists block on YouTube. The player asks for doubleclick's `ad_status.js`,
+    /// unless you are signed out and haven't accepted YouTube's cookies, and keeps whether it ran with what it tells YouTube about the browser (#2667).
+    /// uBlock Origin answers with a stand-in of its own; Cra's page script gives the page what the script sets. It goes
+    /// with any list that's on (`blocking`), as each of them can block that server.
+    public static func standIns(blocking: Bool) -> [String] {
+        blocking ? ["youtube.com,youtube-nocookie.com##+js(script-stand-in, https://static.doubleclick.net/instream/ad_status.js, google_ad_status, 1)"] : []
+    }
+
     static func isYouTubeOnly(_ line: String) -> Bool {
         guard let parts = FilterList.cosmetic(line), let domains = PageRuleDomains.parse(String(parts.domains)),
               !domains.only.isEmpty else { return false }

@@ -1,0 +1,19 @@
+# promise: #1591
+# The bundled GitHub Enterprise live folder (Discussion #1591): "New GitHub Enterprise Live Folder" is a command the bar
+# finds, and a folder for a company's own server fills itself from that server's pulls page through the real sandbox and the
+# space's session. The server is the fixture server on a fixed port (Fixtures/Pages/pulls, a made-up page in the shape of
+# Enterprise Server 3.20's). What each answer reads as is LiveFolderProviderTests.gitHubEnterprise.
+budget rss=900
+port 47591
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Home","emoji":"\ud83c\udfe0","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-11-06T08:00:00Z"}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":["F0000000-0000-0000-0000-000000000001"],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"F0000000-0000-0000-0000-000000000001","parentID":"C0000000-0000-0000-0000-000000000012","title":"Pull Requests","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"folder":{}},"pluginFolder":{"source":"plugin","plugin":{"id":"cra.github-enterprise","settings":{"server":"http://127.0.0.1:47591"},"filters":["authored","review","teamReview"],"state":{},"sessionOrigins":["http://127.0.0.1:47591"]}}}]}
+seed windows.json {"expandedFolders":["F0000000-0000-0000-0000-000000000001"]}
+
+cra://commandbar?query=github%20enterprise
+until-log cra://debug?commandBarRows=enterprise Cra command bar rows enterprise: open=1 .*New GitHub Enterprise Live Folder
+cra://dismiss
+cra://debug?folderMenu=1&label=refresh&run=Refresh
+expect-log folder menu refresh ran Refresh
+until-log cra://debug?liveTabs=filled live tabs filled: Pull Requests \[http://127\.0\.0\.1:47591/acme/moon/pull/2 \(item [^,]*\), http://127\.0\.0\.1:47591/acme/rocket/pull/1 \(item [^,]*\)\]$
+expect-log GET /pulls\?q=is%3Apr%20is%3Aopen%20archived%3Afalse%20author%3A%40me
+reject-log fault:

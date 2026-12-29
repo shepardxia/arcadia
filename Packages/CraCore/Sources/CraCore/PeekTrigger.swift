@@ -58,4 +58,12 @@ public enum PeekTrigger {
         guard newTab, !shiftClick, let scheme = URL(string: url)?.scheme?.lowercased() else { return false }
         return ["http", "https", "file"].contains(scheme)
     }
+
+    /// Whether the page a Peek's page made with window.open, and holds on to, is the one its tab shows (#3020): what
+    /// leaves the Peek for a tab (`leavesPeek`) does so as that page, with its opener, so it can answer the page that
+    /// opened it and close itself (Autotask's Forward window). Loaded afresh, window.close() was refused and an empty
+    /// tab stayed. Not when the click's keys send the link elsewhere (`keysDecide`: WindowLinkClick has an outcome).
+    public static func keepsOpenedPage(_ url: String, keysDecide: Bool) -> Bool {
+        !keysDecide && leavesPeek(url, shiftClick: false, newTab: true)
+    }
 }

@@ -11,7 +11,7 @@ final class BoostStore {
     @ObservationIgnored private let offFile = JSONStore<[UUID]>("disabled-built-in-boosts.json")
     private(set) var boosts: [Boost]
 
-    private init() { boosts = BuiltInBoosts.merged(file.load(or: { [] }), off: Set(offFile.load(or: { [] }))) }
+    private init() { boosts = BuiltInBoosts.merged(file.loadRestoringBackup(or: { [] }), off: Set(offFile.load(or: { [] }))) }
 
     func boost(_ id: UUID) -> Boost? { boosts.first { $0.id == id } }
     /// The site's own Boost: a built-in is never the one New Boost opens, as only its switch is kept.

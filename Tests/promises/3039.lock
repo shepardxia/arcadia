@@ -1,0 +1,3 @@
+#3039  Packages/CraCore/Tests/CraCoreTests/TypedURLTests.swift::aOneWordHostWithAPortIsAnAddress  c3cf1756aad8
+#3039  Packages/CraCore/Tests/CraCoreTests/TypedURLTests.swift::aWordAndAColonThatNameNoPortAreNotAnAddress  09a5647a8b26
+#3039  Tests/Scenarios/command-bar-host-port.scenario  ad4ed0c562ed

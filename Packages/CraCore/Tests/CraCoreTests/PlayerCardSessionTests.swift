@@ -57,4 +57,23 @@ struct PlayerCardSessionTests {
         #expect(s.update(.active, controllable: false) == .none)
         #expect(s.update(.inactive, controllable: false) == .none)
     }
+
+    /// The next song's address while the page is quiet: the card stays as long as the session plays, and goes with a
+    /// paused, ended or never controllable one.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2878")) func aSessionPlayingInSilenceKeepsTheCardAtANewAddress() {
+        var s = PlayerCardSession()
+        #expect(!s.keepsCard(atNewAddressWhileAudible: false))
+        #expect(s.keepsCard(atNewAddressWhileAudible: true))
+        _ = s.update(.active, controllable: true)
+        #expect(s.keepsCard(atNewAddressWhileAudible: false), "between two songs")
+        _ = s.update(.ducking, controllable: true)
+        #expect(s.keepsCard(atNewAddressWhileAudible: false))
+        _ = s.update(.suspended, controllable: true)
+        #expect(!s.keepsCard(atNewAddressWhileAudible: false), "paused, then navigated")
+        _ = s.update(.active, controllable: false)
+        #expect(!s.keepsCard(atNewAddressWhileAudible: false), "a ding")
+        _ = s.update(.active, controllable: true)
+        _ = s.update(.inactive, controllable: false)
+        #expect(!s.keepsCard(atNewAddressWhileAudible: false), "ended")
+    }
 }

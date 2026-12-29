@@ -30,6 +30,9 @@ enum DockedWindowAccessibility {
     /// A window the app answers as its focused one instead of AppKit's, when it returns one: Picture in Picture's
     /// while Cra is in front for it only (set by AppDelegate).
     static var focusedWindowOverride: (@MainActor () -> NSWindow?)?
+    /// Whether a top-level window keeps the size and place it has when a client sets them: Picture in Picture's, tucked
+    /// away at the screen's edge (set by AppDelegate).
+    static var keepsItsFrame: (@MainActor (NSWindow) -> Bool)?
     private typealias ObjectIMP = @convention(c) (NSObject, Selector) -> AnyObject?
     private typealias AlphaIMP = @convention(c) (NSWindow, Selector, CGFloat) -> Void
 
@@ -161,8 +164,9 @@ enum DockedWindowAccessibility {
         let block: @convention(block) (NSObject, AnyObject?, NSString) -> Void = { object, value, name in
             let forwarded = MainActor.assumeIsolated { () -> Bool in
                 let attribute = NSAccessibility.Attribute(rawValue: name as String)
-                guard attribute == .position || attribute == .size, let w = object as? NSWindow,
-                      isDocked(w, role: roleOf(w)), let wanted = value as? NSValue,
+                guard attribute == .position || attribute == .size, let w = object as? NSWindow else { return false }
+                if keepsItsFrame?(topLevel(w)) == true { return true }
+                guard isDocked(w, role: roleOf(w)), let wanted = value as? NSValue,
                       let now = appKit(w, attribute) as? NSValue else { return false }
                 // By frame, not by the top window's own setter: AppKit ignores that one while it
                 // is inside this call once a client has asked the docked window for its AXWindow.

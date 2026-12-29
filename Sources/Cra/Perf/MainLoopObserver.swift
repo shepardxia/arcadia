@@ -33,8 +33,13 @@ final class MainLoopObserver: @unchecked Sendable {
         /// Until the run loop first sleeps: AppKit finishes launching (Cra's bootstrap) inside
         /// -[NSApplication run] before the loop's first pass, where no observer sees it.
         var launching = true
+        enum WatchdogState {
+            case active
+            case armedFromPark
+            case parked
+        }
         var watchdogNs: UInt64 = 0
-        var watchdogParked = false
+        var watchdog: WatchdogState = .active
         var stopped = false
     }
 
@@ -124,8 +129,8 @@ final class MainLoopObserver: @unchecked Sendable {
         wakeCondition.lock()
         let changed = self.paused != paused
         self.paused = paused
-        if !paused && changed {
-            withLock { $0.watchdogParked = false }
+        if changed {
+            withLock { $0.watchdog = .active }
             wakeCondition.broadcast()
         }
         wakeCondition.unlock()
@@ -135,7 +140,7 @@ final class MainLoopObserver: @unchecked Sendable {
     func stop() {
         for o in observers { CFRunLoopObserverInvalidate(o); CFRunLoopRemoveObserver(CFRunLoopGetMain(), o, .commonModes) }
         observers = []
-        withLock { $0.stopped = true; $0.passStart = 0; $0.watchdogParked = false }
+        withLock { $0.stopped = true; $0.passStart = 0; $0.watchdog = .active }
         wakeCondition.lock()
         paused = false
         wakeCondition.broadcast()
@@ -183,8 +188,13 @@ final class MainLoopObserver: @unchecked Sendable {
             s.pointee.passStart = asleep ? 0 : now
             if asleep { s.pointee.launching = false }
         }
-        if s.pointee.passStart != 0 && s.pointee.watchdogParked {
-            s.pointee.watchdogParked = false
+        if s.pointee.passStart != 0 {
+            if s.pointee.watchdog == .parked {
+                s.pointee.watchdog = .active
+                shouldWake = true
+            }
+        } else if s.pointee.watchdog == .armedFromPark {
+            s.pointee.watchdog = .active
             shouldWake = true
         }
         os_unfair_lock_unlock(lock)
@@ -212,6 +222,8 @@ final class MainLoopObserver: @unchecked Sendable {
     }
 
     private func watch() {
+        var lastCancelledWake: UInt64 = 0
+        var rapidCancels = 0
         while true {
             wakeCondition.lock()
             while !withLock({ $0.stopped }) {
@@ -222,25 +234,50 @@ final class MainLoopObserver: @unchecked Sendable {
                 // Park without a polling timeout while the main run loop is asleep and no sample is pending.
                 let parked = !keepWatching() && withLock { s in
                     if s.passStart == 0 {
-                        s.watchdogParked = true
+                        s.watchdog = .parked
                         return true
                     }
                     return false
                 }
                 if !parked { break }
-                while !paused && !withLock({ $0.stopped || !$0.watchdogParked }) {
+                while !paused && !withLock({ $0.stopped || $0.watchdog != .parked }) {
                     wakeCondition.wait()
                 }
-                if !paused { break }
             }
             if withLock({ $0.stopped }) {
                 wakeCondition.unlock()
                 return
             }
-            _ = wakeCondition.wait(until: Date(timeIntervalSinceNow: 0.5))
+            let nowNs = Perf.now()
+            if lastCancelledWake != 0 && (nowNs &- lastCancelledWake) > 100_000_000 {
+                rapidCancels = 0
+            }
+            let armCancellable = !keepWatching() && rapidCancels < 4
+            if armCancellable {
+                let ended = withLock { s -> Bool in
+                    if s.passStart == 0 && !s.stopped { return true }
+                    s.watchdog = .armedFromPark
+                    return false
+                }
+                if ended {
+                    wakeCondition.unlock()
+                    continue
+                }
+            }
+            let signaled = wakeCondition.wait(until: Date(timeIntervalSinceNow: 0.5))
             let skip = paused
+            withLock { s in
+                if s.watchdog == .armedFromPark { s.watchdog = .active }
+            }
             wakeCondition.unlock()
             if skip { continue }
+            if signaled {
+                let now = Perf.now()
+                rapidCancels = (lastCancelledWake != 0 && (now &- lastCancelledWake) <= 100_000_000) ? rapidCancels + 1 : 1
+                lastCancelledWake = now
+                continue
+            }
+            rapidCancels = 0
             let start = cpuClock()
             let (passStart, stopped, reported, slow, launch) = withLock {
                 ($0.passStart, $0.stopped, $0.reportedPass, $0.reportedSlow, $0.launching)

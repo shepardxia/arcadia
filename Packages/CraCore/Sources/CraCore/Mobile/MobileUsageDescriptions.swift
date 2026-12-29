@@ -13,5 +13,6 @@ public enum MobileUsageDescriptions {
         // Without it iOS never lets WebKit ask: a page's getCurrentPosition got no prompt and no
         // answer, and maps, store finders and weather sites hung on their location step (#1241).
         "NSLocationWhenInUseUsageDescription": "a page's navigator.geolocation",
+        "NSFaceIDUsageDescription": "a locked space's prompt (#929)",
     ]
 }

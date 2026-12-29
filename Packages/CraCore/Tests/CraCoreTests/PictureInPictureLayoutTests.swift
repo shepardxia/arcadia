@@ -314,6 +314,29 @@ struct PictureInPictureLayoutTests {
         #expect(undo(CGSize(width: 1700, height: 956), cap, cap: .zero, changed: true) == nil)
     }
 
+    /// A window smaller than Chromium's smallest, 284 × 160, keeps its width when the video changes size and Chromium
+    /// makes it that large (#534).
+    @Test(.bug("https://github.com/crabrowser/cra/issues/534"))
+    func chromiumsSmallestIsUndone() {
+        func undo(_ was: CGSize, _ now: CGSize) -> CGSize? {
+            PictureInPictureLayout.undoingChromiumMinimum(was: was, now: now, on: builtIn)
+        }
+        let small = CGSize(width: 224, height: 126)
+        // The stream switched quality: the same shape.
+        #expect(undo(small, CGSize(width: 284, height: 160)) == CGSize(width: 224, height: 126))
+        #expect(undo(CGSize(width: 260, height: 146), CGSize(width: 284, height: 160))?.width == 260)
+        // The next video is square, or upright: as wide, in its shape.
+        #expect(undo(small, CGSize(width: 284, height: 284)) == CGSize(width: 224, height: 224))
+        #expect(undo(small, CGSize(width: 284, height: 505)) == CGSize(width: 224, height: 398))
+        // Wide enough but too low for Chromium: its height was the one raised.
+        #expect(undo(CGSize(width: 320, height: 137), CGSize(width: 373, height: 160))?.width == 320)
+        // Chromium's size stands: the window wasn't that small, something else made it larger, or it didn't grow.
+        #expect(undo(CGSize(width: 480, height: 270), CGSize(width: 640, height: 360)) == nil)
+        #expect(undo(small, CGSize(width: 640, height: 360)) == nil)
+        #expect(undo(CGSize(width: 284, height: 160), CGSize(width: 284, height: 284)) == nil)
+        #expect(undo(.zero, CGSize(width: 284, height: 160)) == nil)
+    }
+
     /// A frame left half off the screen (0.1.38 saved where it was dropped, or the displays changed)
     /// opens in the nearest corner, not at that spot again (#332).
     @Test(.bug("https://github.com/crabrowser/cra/issues/332"))

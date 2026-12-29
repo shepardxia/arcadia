@@ -1,0 +1,10 @@
+#3013  Packages/CraCore/Tests/CraCoreTests/MobilePagePinchTests.swift::fingersThePageKeepsAreNotOurs  027168c982cd
+#3013  Packages/CraCore/Tests/CraCoreTests/MobilePageTouchTests.swift::aCarouselKeepsItsDragsOnly  b13efa8556c4
+#3013  Packages/CraCore/Tests/CraCoreTests/MobilePageTouchTests.swift::aGameThatHandlesItsTouchesKeepsThem  cb7e0c3ac46f
+#3013  Packages/CraCore/Tests/CraCoreTests/MobilePageTouchTests.swift::aPageThatOnlyForbidsZoomingKeepsNothing  1db0e8cdff23
+#3013  Packages/CraCore/Tests/CraCoreTests/MobilePageTouchTests.swift::swipesAndPinchesLeaveWhatThePageKeeps  756e9ab7f059
+#3013  Packages/CraCore/Tests/CraCoreTests/MobilePageTouchTests.swift::theScriptReportsWhatIsUnderTheFinger  ac1ef7b82c07
+#3013  iOS/CraUITests/PageGestureTests.swift::testAGameKeepsItsPinches  f20c44a65adb
+#3013  iOS/CraUITests/PageGestureTests.swift::testAGameKeepsItsSidewaysDrags  9b5b73a8fea8
+#3013  iOS/CraUITests/PageGestureTests.swift::testAGameThatAnswersLateStillKeepsItsTouches  db0ab8943a24
+#3013  iOS/CraUITests/PageGestureTests.swift::testAGameThatStopsTheBrowserAsFingersMoveKeepsItsPinches  6afbb704ebad

@@ -27,11 +27,14 @@ public enum ImportedTypedHistory {
     /// The most typed pages one profile brings: Cra's history keeps 5000 entries in all.
     public static let limit = 1000
 
-    /// The query a Chromium History answers with the rows to bring.
-    public static let query = """
-        SELECT url, title, typed_count, visit_count, last_visit_time FROM urls
+    /// The query a Chromium History answers with the rows to bring; an address that only sent the page on has no visits
+    /// (HistoryVisits, #2928).
+    public static func query(marksRedirects: Bool) -> String {
+        """
+        SELECT url, title, typed_count, \(HistoryVisits.chromiumVisits(marksRedirects: marksRedirects)) AS visit_count, last_visit_time FROM urls
         WHERE hidden = 0 AND typed_count > 0 ORDER BY typed_count DESC LIMIT \(limit)
         """
+    }
 
     /// The same rows from a Firefox or Zen places.sqlite (#1341). Firefox keeps no typed count: a page
     /// typed into its address bar has `typed` = 1 and a visit of type 2 (TRANSITION_TYPED) each time,

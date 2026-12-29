@@ -353,6 +353,43 @@ struct LinkGroupFolderTests {
         #expect(!LinkGroupFolder.dissolves(kept), "and with the folder alone")
     }
 
+    /// Claude in Chrome groups a tab of a link group (`EngineTabGroup`) and then ungroups it: nobody put a folder in, so it
+    /// is a link group again, with its source. It is not when Claude's group ended as its last tab closed, or when it was
+    /// the person's before, or is by then: renamed, pinned, or with a folder of theirs in it.
+    @Test func aGroupAnExtensionsGroupLeftIsALinkGroupAgain() {
+        var today = SidebarItem.container(.today(spaceID: space)), pinned = SidebarItem.container(.pinned(spaceID: space))
+        var before = SidebarItem.folder("Group 1", parent: today.id)
+        before.linkGroup = true
+        before.linkGroupSource = UUID()
+        let left = tab(before.id), folder = SidebarItem.folder("Mine", parent: before.id)
+        today.children = [before.id]
+        pinned.children = [before.id]
+        let item = lookup([today, pinned, left, folder])
+        var claude = SidebarItem.folder("Claude", parent: before.id)
+        claude.children = [left.id]
+        var now = LinkGroupFolder.taking(claude, into: before)
+        now.children = [left.id]
+        #expect(!LinkGroupFolder.dissolves(now), "no link group while it holds Claude's")
+        let again = LinkGroupFolder.released(now, before: before, ended: claude, item: item)
+        #expect(again?.linkGroupSource == before.linkGroupSource && again.map(LinkGroupFolder.dissolves) == true)
+
+        var emptied = claude
+        emptied.children = []
+        #expect(LinkGroupFolder.released(now, before: before, ended: emptied, item: item) == nil, "Claude's last tab closed")
+        var plain = before
+        plain.linkGroup = nil
+        #expect(LinkGroupFolder.released(now, before: plain, ended: claude, item: item) == nil, "a folder of the person's before")
+        var changed = now
+        changed.title = "Trip"
+        #expect(LinkGroupFolder.released(changed, before: before, ended: claude, item: item) == nil, "renamed")
+        changed = now
+        changed.parentID = pinned.id
+        #expect(LinkGroupFolder.released(changed, before: before, ended: claude, item: item) == nil, "pinned")
+        changed = now
+        changed.children = [left.id, folder.id]
+        #expect(LinkGroupFolder.released(changed, before: before, ended: claude, item: item) == nil, "a folder put in it")
+    }
+
     /// A name from Max ▸ Tidy Group Names is not a rename: the name is Cra's, the folder stays a link group, and it still
     /// goes at one tab. Only a name the person types makes it a plain folder (SidebarStore.rename), which stays.
     @Test func aNameFromTidyGroupNamesIsNoRename() {

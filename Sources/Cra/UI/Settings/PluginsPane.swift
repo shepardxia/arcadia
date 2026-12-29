@@ -48,9 +48,9 @@ struct PluginsPane: View {
                 }
             }.padding(.top, 7.5)
             SettingsFootnote("Create folders from the sidebar’s Live Folders menu. Disabling or removing a plugin keeps its existing folders and tabs.")
-            if let error { SettingsFootnote(error).foregroundStyle(.red) }
+            if let error { SettingsFootnote(error: error) }
             ForEach(Array(registry.failures.enumerated()), id: \.offset) { _, message in
-                SettingsFootnote(message).foregroundStyle(.red)
+                SettingsFootnote(error: message)
             }
         }
         .disabled(registry.reloading || preparing)
@@ -67,28 +67,75 @@ struct PluginsPane: View {
         panel.message = L10n.tr("Choose a ZIP archive containing a live folder plugin.")
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
+            // Stays set until the install or update ends, so no second add starts meanwhile.
+            error = nil
             preparing = true
             Task {
-                defer { preparing = false }
                 do {
                     let archive = try await Task.detached { try LiveFolderPluginArchive(url: url) }.value
                     let package = archive.package
-                    var permissions = package.manifest.sessionOrigins.map { "• " + $0 }
-                    if package.manifest.sessionSetting != nil { permissions.append(L10n.tr("• The address you enter when you add its folder")) }
-                    // A plugin reads these sites signed in as you, and can pass what it read from one to
-                    // another in an address: say so, since that is what the user is trusting it with.
-                    let message = permissions.isEmpty
-                        ? L10n.tr("This plugin doesn’t use your browser session. It can’t read files or reach the network.")
-                        : L10n.tr("This plugin can load pages from these sites signed in as you, with the profile of the Space its folder is in, and can send what it reads to any of them:\n\n\(permissions.joined(separator: "\n"))\n\nOnly add plugins from people you trust.")
-                    AppDialog(title: L10n.tr("Add “\(package.manifest.name)”?"), message: message,
-                        actions: [DialogAction(L10n.tr("Add Plugin")), .cancel]).present(over: window) { result in
-                        guard result == .alertFirstButtonReturn else { return }
-                        Task {
-                            do { try await registry.install(archive.package.directory); error = nil }
-                            catch { self.error = error.localizedDescription }
-                        }
+                    let confirmation = try registry.plan(for: package)
+                    switch confirmation.decision {
+                    case .install:
+                        confirmInstall(archive, over: window)
+                    case .update(let update):
+                        confirmUpdate(archive, confirmation: confirmation, addedOrigins: update.addedOrigins, over: window)
+                    default:
+                        let installedVersion = confirmation.installed?.manifest.version ?? ""
+                        error = confirmation.decision.refusal(
+                            name: package.manifest.name,
+                            version: package.manifest.version,
+                            installedVersion: installedVersion
+                        )?.message
+                        preparing = false
                     }
-                } catch { self.error = error.localizedDescription }
+                } catch {
+                    self.error = error.localizedDescription
+                    preparing = false
+                }
+            }
+        }
+    }
+
+    private func confirmInstall(_ archive: LiveFolderPluginArchive, over window: NSWindow) {
+        let package = archive.package
+        var permissions = package.manifest.sessionOrigins.map { "• " + $0 }
+        if package.manifest.sessionSetting != nil { permissions.append(L10n.tr("• The address you enter when you add its folder")) }
+        // A plugin reads these sites signed in as you, and can pass what it read from one to
+        // another in an address: say so, since that is what the user is trusting it with.
+        let message = permissions.isEmpty
+            ? L10n.tr("This plugin doesn’t use your browser session. It can’t read files or reach the network.")
+            : L10n.tr("This plugin can load pages from these sites signed in as you, with the profile of the Space its folder is in, and can send what it reads to any of them:\n\n\(permissions.joined(separator: "\n"))\n\nOnly add plugins from people you trust.")
+        AppDialog(title: L10n.tr("Add “\(package.manifest.name)”?"), message: message,
+            actions: [DialogAction(L10n.tr("Add Plugin")), .cancel]).present(over: window) { result in
+            guard result == .alertFirstButtonReturn else { preparing = false; return }
+            Task {
+                defer { preparing = false }
+                do { try await registry.install(archive.package.directory); error = nil }
+                catch { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    /// Asks before replacing the installed plugin; only the sites the new version adds are listed, since the user has already accepted the others.
+    /// The store updates only while `confirmation`, the packages and decision the dialog shows, still holds.
+    private func confirmUpdate(
+        _ archive: LiveFolderPluginArchive,
+        confirmation: LiveFolderPluginInstallConfirmation,
+        addedOrigins: [String],
+        over window: NSWindow
+    ) {
+        let package = archive.package
+        let message = addedOrigins.isEmpty
+            ? L10n.tr("Its folders and settings stay.")
+            : L10n.tr("This version can also load pages from these sites signed in as you, with the profile of the Space its folders are in, and can send what it reads to any of them:\n\n\(addedOrigins.map { "• " + $0 }.joined(separator: "\n"))\n\nIts folders and settings stay. Only update plugins from people you trust.")
+        AppDialog(title: L10n.tr("Update “\(package.manifest.name)” to \(package.manifest.version)?"), message: message,
+            actions: [DialogAction(L10n.tr("Update Plugin")), .cancel]).present(over: window) { result in
+            guard result == .alertFirstButtonReturn else { preparing = false; return }
+            Task {
+                defer { preparing = false }
+                do { try await registry.update(archive.package.directory, confirmed: confirmation); error = nil }
+                catch { self.error = error.localizedDescription }
             }
         }
     }

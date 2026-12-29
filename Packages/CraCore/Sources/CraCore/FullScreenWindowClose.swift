@@ -1,11 +1,12 @@
 import Foundation
 
-/// What closing a browser window in macOS full screen does first (GitHub #1238). On macOS 27 a window closed on its
-/// full-screen Space (the close button in the title bar macOS slides down, ⇧⌘W) left that Space behind: black,
-/// empty, named "Fullscreen" in Mission Control, one more for every window closed so. There it leaves full screen
-/// first, the way the green button takes it out, which takes its Space with it, and closes once it is out, as a
-/// window put away into the menu bar already did (#231). On macOS 26 AppKit's own close takes the Space away, so
-/// the window closes at once as before.
+/// What closing a browser window in macOS full screen does first. The window closes at once: AppKit takes its Space away and
+/// brings back the full-screen window it was opened from (#2813).
+/// On macOS 27 a window closed there once left its Space behind, black and empty, named "Fullscreen" in Mission Control
+/// (GitHub #1238), so it left full screen first, which put the user on the desktop. What kept the Space was the floating
+/// sidebar's windows, only hidden as the browser window closed (#1927); they close with it now, or are drawn in it.
+/// A window still on its way into full screen on macOS 27 does wait until it is in, leaves and closes then: AppKit raises
+/// when asked for the way out sooner (FullScreenEntry.holdsToggle, crash-close-entering-full-screen).
 public enum FullScreenWindowClose: Equatable, Sendable {
     /// Close now.
     case close
@@ -14,13 +15,13 @@ public enum FullScreenWindowClose: Equatable, Sendable {
     /// Already leaving full screen to close: the close comes then.
     case waitForExit
 
-    /// The first macOS that left a closed full-screen window's Space behind.
-    public static let firstLeavingSpaceBehind = 27
+    /// The first macOS where Cra gives a window its full-screen style before AppKit has finished the entry.
+    public static let firstStyledWhileEntering = 27
 
-    public init(fullScreen: Bool, leavingToClose: Bool, macOSMajor: Int, alwaysLeaveFirst: Bool = false) {
+    public init(fullScreen: Bool, leavingToClose: Bool, entering: Bool = false, macOSMajor: Int, alwaysLeaveFirst: Bool = false) {
         if leavingToClose {
             self = .waitForExit
-        } else if fullScreen, alwaysLeaveFirst || macOSMajor >= Self.firstLeavingSpaceBehind {
+        } else if fullScreen, alwaysLeaveFirst || entering && macOSMajor >= Self.firstStyledWhileEntering {
             self = .leaveFullScreenFirst
         } else {
             self = .close

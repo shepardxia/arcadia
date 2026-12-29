@@ -16,6 +16,9 @@ import Foundation
 /// (`SidebarItem.groupMaker`). Cra keeps the engine's group id in memory only (`Link`). A tab the extension takes out of
 /// its group goes out of the sidebar group, right after it, as Chrome puts an ungrouped tab next to its group.
 ///
+/// A sidebar group outlives its engine group: after a relaunch, or once Cra closed the pages of all its tabs. When the
+/// same extension groups a tab in it again, the new engine group takes it over (`takeOver`).
+///
 /// On an engine that takes edits (`Link.shared`), what the person changes in the sidebar goes to the engine, so the
 /// extension hears of it (`look`, #2622): the name, the color, a tab in or out. The last change wins, the person's or the
 /// extension's, as in Chrome. On an older engine nothing goes back, and a later change from the engine does not undo the
@@ -52,6 +55,8 @@ public enum EngineTabGroup {
         public var color: GroupColor?
         /// What the engine and the sidebar last agreed on; nil while the engine takes no edits, so nothing is sent.
         public var shared: Shared?
+        /// What the sidebar group was made in, as it was before (`LinkGroupFolder.released`).
+        public var around: SidebarItem?
 
         public init(group: UUID, tabs: [UUID], placed: Set<UUID>, title: String?, color: GroupColor?) {
             self.group = group; self.tabs = tabs; self.placed = placed; self.title = title; self.color = color
@@ -140,6 +145,27 @@ public enum EngineTabGroup {
         }
     }
 
+    /// The link of `event`'s engine group, which Cra does not show yet, to the sidebar group it takes over instead of a new
+    /// one inside it: the group right around one of its tabs, when the same extension made it and it is not in `linked`,
+    /// the groups shown for the engine now. Nil for a group of the person's or of another extension, where `make` nests.
+    /// `update` with `event` does the rest. Only for an engine that takes edits.
+    ///
+    /// The group keeps its name and color, which the engine is not told, until the extension names its own (`update`).
+    /// What else it holds stays, and does not join the engine's group.
+    public static func takeOver(_ event: Event, linked: Set<UUID>, cards: Bool, item: (UUID) -> SidebarItem?,
+                                takesGroups: (UUID) -> Bool) -> Link? {
+        guard cards, let maker = event.maker else { return nil }
+        for t in event.tabs {
+            guard let space = today(of: t, item: item)?.container?.spaceID, takesGroups(space),
+                  let group = item(t)?.parentID.flatMap(item), group.groupMaker == maker, !linked.contains(group.id) else { continue }
+            let placed = Set(tabs(in: group, linked: linked, item: item)).intersection(event.tabs)
+            let link = Link(group: group.id, tabs: [], placed: placed, title: group.title, color: group.groupColor)
+            let untitled = Event(title: "", color: event.color, tabs: [])
+            return restarted(shared(link, event: untitled), linked: linked, item: item, hasPage: { _ in true })
+        }
+        return nil
+    }
+
     /// The sidebar group for `event`'s engine group, which Cra does not show yet. `takesGroups` says whether a space
     /// shows groups from extensions (not an incognito or a Blank Window space, where New Group with Tab makes none), and
     /// `folderTitles` the folder names a space has. Nil with cards off, for a closed group, and for a group with no
@@ -165,21 +191,30 @@ public enum EngineTabGroup {
     /// When the engine's group closes, the sidebar group goes and what it still holds stays loose in its place, as
     /// chrome.tabs.ungroup of every tab leaves them in Chrome. It stays, as the person's group, while it holds something
     /// and no tab in it was taken out by the extension: its tabs' pages closed in Cra, or the person put the rest there.
+    /// While it holds something the extension did not group, it stays too, and only the tabs taken out go out of it.
     /// A group the person removed (Close, Separate Tabs) is not made again: Cra waits for the engine's to close.
     public static func update(_ event: Event, link: Link, cards: Bool, item: (UUID) -> SidebarItem?,
                               hasPage: (UUID) -> Bool) -> Update {
         let closed = event.tabs.isEmpty
         guard cards, let group = item(link.group), group.isFolder else { return Update(link: closed ? nil : link) }
         if closed {
-            let ungrouped = link.tabs.contains { hasPage($0) && item($0)?.parentID == link.group }
-            return Update(separate: ungrouped || group.children.isEmpty, link: nil)
+            let ungrouped = link.tabs.filter { hasPage($0) && item($0)?.parentID == link.group }
+            // A split of tabs the extension grouped is nothing else it holds.
+            let holdsMore = group.children.compactMap(item).contains {
+                !($0.isSplit ? $0.children : [$0.id]).allSatisfy(link.placed.contains)
+            }
+            if holdsMore { return Update(moveOut: ungrouped, link: nil) }
+            return Update(separate: !ungrouped.isEmpty || group.children.isEmpty, link: nil)
         }
         var update = Update(link: link)
         var after = link
         // On an engine that takes edits, only what the engine itself changed: it also tells of the person's own change, and
         // of a tab in a group whose name or color Cra shows in another way.
         let retitled = link.shared.map { event.title != $0.title } ?? (event.title != link.title)
-        let recolored = link.shared.map { event.color != $0.color } ?? (event.groupColor != link.color)
+        // The first name of a group taken over brings its color, also one the engine had before: the sidebar draws the old.
+        let named = !event.title.isEmpty && group.title == link.title
+        let recolored = link.shared.map { event.color != $0.color || (named && $0.title.isEmpty && event.color != $0.drawn) }
+            ?? (event.groupColor != link.color)
         if !event.title.isEmpty, retitled, group.title == link.title {
             update.rename = event.title
             after.title = event.title

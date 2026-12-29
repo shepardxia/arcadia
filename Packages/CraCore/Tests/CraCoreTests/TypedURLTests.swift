@@ -6,7 +6,7 @@ struct TypedURLTests {
     @Test(.bug("https://github.com/crabrowser/cra/issues/1191"), arguments: [
         ("example.com:8443", "https://example.com:8443"),
         ("localtest.me:8765/path", "https://localtest.me:8765/path"),
-        ("router.local:8080", "https://router.local:8080"),
+        ("router.local:8080", "http://router.local:8080"),
         ("example.com:8443?q=1", "https://example.com:8443?q=1"),
         ("localhost:3000", "http://localhost:3000"),
         ("192.168.1.1:8080", "http://192.168.1.1:8080"),
@@ -24,7 +24,7 @@ struct TypedURLTests {
     @Test(.bug("https://github.com/crabrowser/cra/issues/1191"))
     func dottedHostsWithPortsReachTypedDestinations() {
         #expect(TypedURL.pinnedDestination("example.com:8443/admin") == "https://example.com:8443/admin")
-        #expect(TypedURL.navigation(typed: "router.local:8080", rowURL: nil, rowIsForTyped: false) == "https://router.local:8080")
+        #expect(TypedURL.navigation(typed: "router.local:8080", rowURL: nil, rowIsForTyped: false) == "http://router.local:8080")
         #expect(MobileSuggestions.destination(forTyped: "example.com:8443", engine: .google) == "https://example.com:8443")
     }
 
@@ -271,4 +271,89 @@ struct TypedURLTests {
         #expect(MobileSuggestions.destination(forTyped: "localhosting.com:3000", engine: .google) == "https://localhosting.com:3000")
     }
 
+    @Test(arguments: [
+        ("127.0.0.1?q=1", "http://127.0.0.1?q=1"),
+        ("127.0.0.1#top", "http://127.0.0.1#top"),
+        ("127.0.0.1?q=1#top", "http://127.0.0.1?q=1#top"),
+        ("127.0.0.1:8080?q=1", "http://127.0.0.1:8080?q=1"),
+        ("127.0.0.1:8080#top", "http://127.0.0.1:8080#top"),
+        ("192.0.2.1?foo=bar", "http://192.0.2.1?foo=bar"),
+        ("127.0.0.1?", "http://127.0.0.1?"),
+        ("127.0.0.1#", "http://127.0.0.1#"),
+        ("0.0.0.0", "http://0.0.0.0"),
+        ("255.255.255.255", "http://255.255.255.255"),
+    ])
+    func ipv4WithQueryFragmentAndBoundaryOctetsAreAddresses(input: String, url: String) {
+        #expect(TypedURL.looksLikeURL(input), "\(input)")
+        #expect(TypedURL.fromInput(input) == url, "\(input)")
+        #expect(TypedURL.navigation(typed: input, rowURL: nil, rowIsForTyped: false) == url, "\(input)")
+        #expect(TypedURL.pinnedDestination(input) == url, "\(input)")
+        #expect(MobileSuggestions.destination(forTyped: input, engine: .google) == url, "\(input)")
+    }
+
+    @Test func invalidIPv4OctetsAndSuffixesAreNotIPv4Addresses() {
+        for input in ["999.999.999.999", "256.0.0.1", "192.168.1.256", "300.1.2.3:8080/path", "10.0.0.999?q=1"] {
+            #expect(!TypedURL.looksLikeURL(input), "\(input)")
+            #expect(TypedURL.navigation(typed: input, rowURL: nil, rowIsForTyped: false) == nil, "\(input)")
+            #expect(TypedURL.pinnedDestination(input) == nil, "\(input)")
+            #expect(MobileSuggestions.destination(forTyped: input, engine: .google) == MobileSearch.google.searchURL(input), "\(input)")
+        }
+        for input in ["127.0.0.1?q 1", "127.0.0.1?q\t1", "127.0.0.1:?q", "127.0.0.1@evil.example"] {
+            #expect(!TypedURL.looksLikeURL(input), "\(input)")
+            #expect(TypedURL.navigation(typed: input, rowURL: nil, rowIsForTyped: false) == nil, "\(input)")
+            #expect(TypedURL.pinnedDestination(input) == nil, "\(input)")
+            #expect(MobileSuggestions.destination(forTyped: input, engine: .google) == MobileSearch.google.searchURL(input), "\(input)")
+        }
+        #expect(TypedURL.looksLikeURL("999.999.999.com"))
+        #expect(TypedURL.fromInput("999.999.999.com") == "https://999.999.999.com")
+        #expect(TypedURL.fromInput("1.2.3.4.example.com") == "https://1.2.3.4.example.com")
+        #expect(TypedURL.fromInput("127.0.0.1@evil.example") == "https://127.0.0.1@evil.example")
+        #expect(TypedURL.fromInput("999.999.999.999") == "https://999.999.999.999")
+        #expect(TypedURL.fromInput("999.999.999.999:8080") == "https://999.999.999.999:8080")
+        #expect(TypedURL.fromInput("127.0.0.1:8080?q=1") == "http://127.0.0.1:8080?q=1")
+    }
+
+
+    /// A device on the local network has no certificate a browser trusts: its name opens over HTTP, as in Chromium.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2958"))
+    func namesOnTheLocalNetworkOpenOverHTTP() {
+        for input in ["demo.local", "demo.lan", "demo.local:8080", "Demo.LAN:8080/admin?a=1#b", "demo.local.", "nas.home.arpa",
+                      "wiki.corp/page", "a.b.internal"] {
+            #expect(TypedURL.fromInput(input) == "http://" + input)
+            #expect(TypedURL.navigation(typed: input, rowURL: nil, rowIsForTyped: false) == "http://" + input)
+        }
+        #expect(TypedURL.fromInput("https://demo.local:8080") == "https://demo.local:8080", "an explicit scheme stays")
+        for input in ["demolocal.com:8080", "local.example.com", "demo.local.example.com", "demo.land", "home.com/local"] {
+            #expect(TypedURL.fromInput(input) == "https://" + input)
+        }
+    }
+
+    /// A device's or a container's short name with its port is an address, over HTTP, as in Chromium's omnibox ("foo:81").
+    /// It was searched, and read as a link of the kind "openwrt:".
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3039"))
+    func aOneWordHostWithAPortIsAnAddress() {
+        for input in ["openwrt:8080", "nas:5000/admin", "NAS:5000", "my-nas:5000?a=1#b", "nas2:65535", "pi_hole:80#top", "test:80/"] {
+            #expect(TypedURL.looksLikeURL(input), "\(input)")
+            #expect(TypedURL.fromInput(input) == "http://" + input)
+            #expect(TypedURL.navigation(typed: input, rowURL: nil, rowIsForTyped: false) == "http://" + input)
+            #expect(TypedURL.pinnedDestination(input) == "http://" + input)
+            #expect(MobileSuggestions.destination(forTyped: input, engine: .google) == "http://" + input)
+        }
+        #expect(TypedURL.fromInput("https://openwrt:8080") == "https://openwrt:8080", "an explicit scheme stays")
+        #expect(TypedURL.fromInput("example.com:8443") == "https://example.com:8443", "a dotted host keeps its rule")
+    }
+
+    /// Still searches: the word alone, a time or a ratio, no port or none there is, more than a port after the colon.
+    /// And a word that is a link's own kind keeps it: "tel:123" is a number to call.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3039"))
+    func aWordAndAColonThatNameNoPortAreNotAnAddress() {
+        for input in ["openwrt", "openwrt:", "12:30", "16:9", "openwrt:0", "openwrt:65536", "openwrt:123456", "john:3:16", "site:example.com",
+                      "openwrt:80a", "openwrt:8080 login", "a@openwrt:80", "tel:123", "TEL:112", "sms:12345", "facetime:123", "javascript:1"] {
+            #expect(!TypedURL.looksLikeURL(input), "\(input)")
+            #expect(TypedURL.navigation(typed: input, rowURL: nil, rowIsForTyped: false) == nil, "\(input)")
+        }
+        for input in ["tel:123", "TEL:112", "sms:12345", "javascript:1", "about:1", "data:1", "file:1", "openwrt:65536"] {
+            #expect(TypedURL.fromInput(input) == input)
+        }
+    }
 }

@@ -15,6 +15,8 @@ struct ImportableExtension: Identifiable {
     /// The source profile folders it is installed in, and whether it is on there (GitHub #131).
     var profiles: [String: Bool] = [:]
     var incognitoProfiles: Set<String> = []
+    /// Chrome's Manifest::Location (1 internal, 4 unpacked).
+    var location: Int = 1
 
     /// Where Cra loads it: the profiles that have it on, else (picked though off) every one that has it.
     var sourceProfiles: Set<String> {
@@ -110,10 +112,11 @@ enum ExtensionImporter {
     static func extensions(inProfile dir: URL) -> [ImportableExtension] { extensions(settings: settings(inProfile: dir), inProfile: dir) }
 
     /// The profile's extensions.settings, from its files or (Cra's own profiles) live from Chromium.
-    static func extensions(settings: [String: Any], inProfile dir: URL) -> [ImportableExtension] {
+    /// `also`: more locations to list, for Cra's own profiles (ExternalInstalls).
+    static func extensions(settings: [String: Any], inProfile dir: URL, also locations: Set<Int> = []) -> [ImportableExtension] {
         settings.compactMap { id, value -> ImportableExtension? in
             guard let s = value as? [String: Any], let location = s["location"] as? Int,
-                  importableLocations.contains(location) || (location == 6 && s["from_webstore"] as? Bool == true),
+                  importableLocations.contains(location) || locations.contains(location) || (location == 6 && s["from_webstore"] as? Bool == true),
                   let path = s["path"] as? String else { return nil }
             let folder = path.hasPrefix("/") ? URL(fileURLWithPath: path, isDirectory: true)
                 : dir.appendingPathComponent("Extensions", isDirectory: true).appendingPathComponent(path, isDirectory: true)
@@ -124,7 +127,8 @@ enum ExtensionImporter {
             return ImportableExtension(id: id, name: localized(manifest["name"] as? String ?? id, manifest: manifest, folder: folder),
                                        version: manifest["version"] as? String ?? "", folder: folder,
                                        isEnabled: !isDisabled(s), icon: icon(manifest: manifest, folder: folder),
-                                       incognitoProfiles: s["incognito"] as? Bool == true ? [dir.lastPathComponent] : [])
+                                       incognitoProfiles: s["incognito"] as? Bool == true ? [dir.lastPathComponent] : [],
+                                       location: location)
         }
     }
 

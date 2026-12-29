@@ -342,6 +342,11 @@ final class SpaceListView: NSView, SidebarDragSource {
         (shownList(ui: ui)?.views[.divider] as? DividerRowView)?.debugClickClear(press: press) ?? false
     }
 
+    /// Scenarios (cra://debug?spacesCardInk=<label>): the first tab's name as drawn, nil in a list without one.
+    var debugTabInk: NSColor? {
+        rows.lazy.compactMap { self.views[$0.key] as? TabRowView }.first?.debugTitleInk
+    }
+
     /// The shown space's list in the sidebar of `ui`'s window, not a Spaces card's.
     private static func shownList(ui: SidebarUIState) -> SpaceListView? {
         all.allObjects.first { $0.ui === ui && $0.window != nil && $0.showsNewTab && $0.store.showsSpace($0.spaceID, in: $0, window: ui.windowID) }
@@ -401,7 +406,6 @@ final class SpaceListView: NSView, SidebarDragSource {
         jumpPill.onClick = { [weak self] in self?.scrollToSelected() }
         addSubview(jumpPill)
         for l in [pinnedHighlight, todayHighlight] {
-            l.cornerRadius = 10
             l.zPosition = -1
             l.opacity = 0
             document.layer?.addSublayer(l)
@@ -596,6 +600,12 @@ final class SpaceListView: NSView, SidebarDragSource {
             + " legacy=\(scroller?.scrollerStyle == .legacy ? "yes" : "no")" + knob
     }
 
+    /// For cra://debug?listLines (#2839): whether the lines at the shown space's list's edges show, "top=0 bottom=1".
+    static func linesReadout(ui: SidebarUIState) -> String {
+        guard let list = shownList(ui: ui) else { return "none" }
+        return "top=\(list.topHairline.alphaValue > 0.5 ? 1 : 0) bottom=\(list.bottomHairline.alphaValue > 0.5 ? 1 : 0)"
+    }
+
     /// For cra://debug?listScroll=end|top: the shown space's list scrolled to its document's end or its top at once, as
     /// the scroll hook moves a clip view (TestGesture.scroll). False when no list shows.
     static func debugScroll(toEnd: Bool, ui: SidebarUIState) -> Bool {
@@ -753,7 +763,7 @@ final class SpaceListView: NSView, SidebarDragSource {
 
     private func build() -> Built? {
         guard let space = store.space(spaceID) else { return nil }
-        let palette = ui.shownPalette(of: space)
+        let palette = ui.shownPalette(of: space, onCard: !showsNewTab)
         let window = ui.windowID
         let drop = ui.listDrop
         let picks = ui.multiSelection
@@ -959,7 +969,8 @@ final class SpaceListView: NSView, SidebarDragSource {
                     enabled: store.settings.renamedPinnedTabsShowPage, renamed: item.title != nil, pinned: pinned, navigatedAway: navigatedAway))
                 let liveIcon = tab.liveItemURL != nil && tab.customIconKey == nil
                     ? row.parent.flatMap { store.liveFolder(containing: $0) }?.liveFolder.flatMap { LiveFolderPluginStore.shared.entry(for: $0)?.icon }
-                    : HomePage.rowShowsMark(opens: store.settings.newTabOpens, emptyTab: item.isEmptyTab, customIcon: tab.customIconKey != nil) ? HomeRowMark.image : nil
+                    : HomePage.rowShowsMark(opens: store.settings.newTabOpens, emptyTab: item.isEmptyTab, customIcon: tab.customIconKey != nil,
+                                            asked: store.homeAddressTabs.contains(item.id)) ? HomeRowMark.image : nil
                 return .tab(TabRowModel(
                     id: item.id, depth: row.depth, pinned: pinned, title: title, customTitle: item.title != nil,
                     tabColor: store.settings.tabColors ? item.tabColor : nil,
@@ -999,7 +1010,7 @@ final class SpaceListView: NSView, SidebarDragSource {
                     selected: selected, highlighted: selected && !placeholder, glassOpacity: selected ? glassOpacity : nil,
                     focusRing: focusID.map { f in children.contains { $0.id == f } } ?? false,
                     cells: cells,
-                    icon: item.split.flatMap { SpaceMenuIcon.image(emoji: $0.emoji ?? "", symbol: $0.symbol) },
+                    icon: item.split.flatMap { SpaceMenuIcon.image(for: $0.icon) },
                     fade: fade.name))
             default:
                 return nil
@@ -1247,6 +1258,8 @@ final class SpaceListView: NSView, SidebarDragSource {
         scrollToRenaming()
         if wasSynced { glideSelection(motion: layoutMotion, glow: b.glow) }
         if wasSynced { revealActiveRow() } else { lastActive = activeRowKey() }
+        // Rows that came or left can hide or show the last one without a scroll or a layout (#2839).
+        updateHairlines(animated: wasSynced)
         updateJumpPill(animated: synced)
     }
 
@@ -1608,7 +1621,7 @@ final class SpaceListView: NSView, SidebarDragSource {
                 cardLayers[key] = layer
             }
             cardColors[key] = color
-            layer.cornerRadius = card.cornerRadius
+            layer.cornerRadius = CraMetrics.cardCorner(level: card.level)
             layer.frame = frame
             layer.opacity = 1
         }
@@ -1868,6 +1881,9 @@ final class SpaceListView: NSView, SidebarDragSource {
         todayHighlight.backgroundColor = fill
         pinnedHighlight.frame = pinnedFrame.insetBy(dx: -2, dy: 0)
         todayHighlight.frame = todayFrame.insetBy(dx: -2, dy: 0)
+        for l in [pinnedHighlight, todayHighlight] {
+            l.cornerRadius = CraMetrics.roundness.radius(arc: 10, side: min(l.bounds.width, l.bounds.height))
+        }
         pinnedHighlight.opacity = highlightPinned ? 1 : 0
         todayHighlight.opacity = highlightToday ? 1 : 0
         if let line = dropLineSpec {
@@ -2063,6 +2079,31 @@ final class SpaceListView: NSView, SidebarDragSource {
                 return String(format: "row=%.0f pitch=%.0f corner=%.0f", a.frame.height, abs(b.frame.minY - a.frame.minY),
                               view.layer?.cornerRadius ?? -1)
             }
+        }
+        return nil
+    }
+
+    /// Scenarios (cra://debug?boxCorners=<label>, #3076): the box round the shown list's first closed group with a color, as
+    /// "box=<r>/<the box's height>", or nil without one.
+    static func debugBoxCorner(ui: SidebarUIState) -> String? {
+        for l in all.allObjects where l.ui === ui {
+            guard let w = l.window, w.isVisible, !l.isHiddenOrHasHiddenAncestor else { continue }
+            for r in l.rows {
+                guard let row = l.views[r.key], let height = row.debugBoxHeight else { continue }
+                return String(format: "box=%.0f/%.0f", row.debugDrawnFillCorner, height)
+            }
+        }
+        return nil
+    }
+
+    /// Scenarios (cra://debug?shapeCorners=<label>, #2923): the shown list's New Tab row's fill and its first open
+    /// folder's card, as "newTab=<r>/<the fill's height> card=<r>", or nil without a New Tab row.
+    static func debugShapeCorners(ui: SidebarUIState) -> String? {
+        for l in all.allObjects where l.ui === ui {
+            guard let w = l.window, w.isVisible, !l.isHiddenOrHasHiddenAncestor, let row = l.views[.newTab] else { continue }
+            let card = l.rows.lazy.compactMap { l.cardLayers[$0.key] }.first
+            return String(format: "newTab=%.0f/%.0f card=", row.debugDrawnFillCorner, row.fillRect.height)
+                + (card.map { String(format: "%.0f", $0.cornerRadius) } ?? "none")
         }
         return nil
     }
@@ -2535,27 +2576,12 @@ final class SpaceListView: NSView, SidebarDragSource {
         }
     }
 
-    /// Arc's Change Icon… on a split (#600): the Emoji / Icon picker under the row's icon.
+    /// Arc's Change Icon… on a split (#600): a tab's picker, under the row's icon.
     func showSplitIconPicker(_ id: UUID) {
-        guard let row = views[.item(id)] as? SplitRowView, let split = store.item(id)?.split,
-              let content = row.window?.contentView else { return }
-        let popover = NSPopover()
-        popover.behavior = .transient
-        let store = self.store
-        let set: (SpaceIcon) -> Void = { [weak popover] icon in
-            store.setSplitIcon(id, icon)
-            popover?.performClose(nil)
-        }
-        let picker = SpaceIconPicker(current: split.emoji ?? "", currentSymbol: split.symbol, showsImage: false,
-                                     onPick: { set(.emoji($0)) }, onPickSymbol: { set(.symbol($0)) }, onRemove: { set(.none) })
-        let host = NSHostingController(rootView: picker)
-        host.sizingOptions = []
-        host.preferredContentSize = picker.size
-        popover.contentViewController = host
-        popover.contentSize = host.preferredContentSize
+        guard let row = views[.item(id)] as? SplitRowView else { return }
         // A split showing its panes has no icon yet: the arrow points at the row's start, as Arc's does.
         let rect = row.model?.named == true ? row.iconRect : NSRect(x: CraMetrics.rowLeading, y: 0, width: CraMetrics.favicon, height: row.bounds.height)
-        popover.show(relativeTo: row.convert(rect, to: content), of: content, preferredEdge: content.isFlipped ? .maxY : .minY)
+        TabIconPicker.show(for: id, store: store, favicons: favicons, anchor: row, rect: rect)
     }
 
     /// Change Icon… on a tab's row (#640): the picker under the row's icon.
@@ -2666,7 +2692,8 @@ final class SpaceListView: NSView, SidebarDragSource {
     /// the list only while rows are hidden past it, fading over ~0.25 s.
     private func updateHairlines(animated: Bool) {
         let clip = scrollView.contentView.bounds
-        let state = (top: clip.minY > 0.5, bottom: contentBottom - clip.minY > clip.height + 0.5)
+        let hidden = SidebarListHeight.hidesRows(contentBottom: contentBottom, visible: clip.height, shownTop: clip.minY)
+        let state = (top: hidden.above, bottom: hidden.below)
         let color = (colors.isDark ? NSColor.white.withAlphaComponent(0.07) : NSColor.black.withAlphaComponent(0.05)).cgColor
         topHairline.layer?.backgroundColor = color
         bottomHairline.layer?.backgroundColor = color
@@ -3222,7 +3249,7 @@ final class SpaceListView: NSView, SidebarDragSource {
         var parts: [SidebarRowView] = [row]
         // Views made for the picture alone: a tall folder's rows past the ones near the screen, which have none.
         var drawnOnly: [SidebarRowView] = []
-        var corner = header ? SidebarFolderCards.cornerRadius(level: depth, roundness: CraMetrics.roundness) : CraMetrics.rowCorner
+        var corner = header ? CraMetrics.cardCorner(level: depth) : CraMetrics.rowCorner
         var whole = false
         var cardRows = 1
         if header, let i = index, let card = cardLayers[row.key] {
@@ -3281,7 +3308,7 @@ final class SpaceListView: NSView, SidebarDragSource {
     private func floatingRowImage(_ f: FloatingRow, width: CGFloat, depth: Int) -> NSImage? {
         guard let shot = f.shots.first(where: { abs($0.width - width) < 0.5 }) else { return nil }
         let height = SidebarDragGap.floatingHeight(row: f.rowHeight)
-        let corner = f.header ? SidebarFolderCards.cornerRadius(level: depth, roundness: CraMetrics.roundness) : CraMetrics.rowCorner
+        let corner = f.header ? CraMetrics.cardCorner(level: depth) : CraMetrics.rowCorner
         let stack = Self.floatingStack(f, width: shot.width)
         let whole = stack?.frame ?? CGRect(x: 0, y: 0, width: shot.width, height: height)
         // The stack's rects are y down from the row's top left; the image draws y up from its own bottom left.
@@ -3711,8 +3738,16 @@ final class SpaceListView: NSView, SidebarDragSource {
     /// split shows without a move.
     func resolve(dragged id: UUID, at p: CGPoint, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> SidebarListDrop {
         guard let space = store.space(spaceID) else { return SidebarListDrop(draggedID: id) }
-        let items = hitRows.filter { $0.itemID != nil }
-        // While Dia's gap moves the rows, the drop is found on them at rest.
+        // The gap moves the drawn rows. Search the rows at rest without copying the whole list on each drag update.
+        let atRest = hitRows
+        func firstItem(where matches: (Row) -> Bool) -> Row? {
+            for i in atRest.indices where atRest[i].itemID != nil && matches(atRest[i]) { return atRest[i] }
+            return nil
+        }
+        func lastItem(where matches: (Row) -> Bool) -> Row? {
+            for i in atRest.indices.reversed() where atRest[i].itemID != nil && matches(atRest[i]) { return atRest[i] }
+            return nil
+        }
         let pinnedFrame = restRows == nil ? self.pinnedFrame : restPinnedFrame
         let todayFrame = restRows == nil ? self.todayFrame : restTodayFrame
         let group = ui.group(for: id, in: store)
@@ -3726,7 +3761,7 @@ final class SpaceListView: NSView, SidebarDragSource {
         var overOwn = false
         defer { if id != SidebarListDrop.link { _ = splitHold.over(holding, at: now) } }
 
-        if let r = items.first(where: { p.y >= $0.frame.minY - half && p.y < $0.frame.maxY + half }),
+        if let r = firstItem(where: { p.y >= $0.frame.minY - half && p.y < $0.frame.maxY + half }),
            let rid = r.itemID, let parent = r.parent, let item = store.item(rid) {
             let f = (p.y - r.frame.minY) / max(1, r.frame.height)
             let middle = (0.25..<0.75).contains(f)
@@ -3764,7 +3799,7 @@ final class SpaceListView: NSView, SidebarDragSource {
                 target = .insert(parent: space.pinnedContainerID, index: p.y < pinnedFrame.minY ? 0 : store.children(of: space.pinnedContainerID).count)
             } else {
                 // The New Tab row may lead Today, so its first tab, not the section, marks the top.
-                let firstToday = items.first { $0.parent == space.todayContainerID }?.frame.minY ?? todayFrame.minY
+                let firstToday = firstItem { $0.parent == space.todayContainerID }?.frame.minY ?? todayFrame.minY
                 target = .insert(parent: space.todayContainerID, index: p.y < firstToday ? 0 : store.children(of: space.todayContainerID).count)
             }
         }
@@ -3828,23 +3863,23 @@ final class SpaceListView: NSView, SidebarDragSource {
         guard case .insert(let parent, let index)? = target else { return drop }
         let kids = store.item(parent)?.children ?? []
         var y: CGFloat?
-        if index < kids.count, let f = items.first(where: { $0.itemID == kids[index] })?.frame {
+        if index < kids.count, let f = firstItem(where: { $0.itemID == kids[index] })?.frame {
             y = f.minY - half
-        } else if index > 0, let r = items.last(where: { $0.itemID == kids[index - 1] || ($0.itemID.map { isInside($0, kids[index - 1]) } ?? false) }) {
+        } else if index > 0, let r = lastItem(where: { $0.itemID == kids[index - 1] || ($0.itemID.map { isInside($0, kids[index - 1]) } ?? false) }) {
             y = r.frame.maxY + half
-        } else if store.item(parent)?.isFolder == true, let f = items.first(where: { $0.itemID == parent })?.frame {
+        } else if store.item(parent)?.isFolder == true, let f = firstItem(where: { $0.itemID == parent })?.frame {
             y = f.maxY + half
         }
         // An empty pinned list shows its own placeholder instead of a line.
         guard let y else { return drop }
         // A group's tabs sit at its header's depth (Arc doesn't indent them), one level in on Open folders on cards.
-        let depth = items.first { $0.itemID == parent }
+        let depth = firstItem { $0.itemID == parent }
             .map { TabGroupCards.childDepth(tabGroup: store.item(parent)?.isTabGroup == true, depth: $0.depth, cards: folderCards) } ?? 0
         // Arc: the ring's outer edge 2 pt before the favicon, the line's end 3 pt inside the row.
         drop.line = .init(y: y, minX: todayFrame.minX + CraMetrics.rowLeading - SidebarListMetrics.dropLead + CGFloat(depth) * CraMetrics.indent,
                           maxX: todayFrame.maxX - SidebarListMetrics.dropTrail)
-        drop.rowAbove = items.last { $0.frame.maxY <= y + 1 }?.itemID
-        drop.rowBelow = items.first { $0.frame.minY >= y - 1 }?.itemID
+        drop.rowAbove = lastItem { $0.frame.maxY <= y + 1 }?.itemID
+        drop.rowBelow = firstItem { $0.frame.minY >= y - 1 }?.itemID
         return drop
     }
 }

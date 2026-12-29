@@ -1,0 +1,58 @@
+Cra: the header Chrome's own pages share (settings, history, downloads,
+bookmarks, extensions, and the drawer they get in a narrow window) shows Cra's
+mark in one colour, black in Light and white in Dark (#2865). In Dark it was
+Chrome's white logo, chrome_logo_dark.svg; in Light Cra's icon in full colour.
+Arc's own pages do the same: its cr_toolbar has a white and a dark one-colour
+logo in place of both. The mark is resources/brand/cra-mark-mono.png as one
+line.
+
+diff --git a/ui/webui/resources/cr_elements/cr_drawer/cr_drawer.html.ts b/ui/webui/resources/cr_elements/cr_drawer/cr_drawer.html.ts
+--- a/ui/webui/resources/cr_elements/cr_drawer/cr_drawer.html.ts
++++ b/ui/webui/resources/cr_elements/cr_drawer/cr_drawer.html.ts
+@@ -17,8 +17,7 @@
+           <source media="(prefers-color-scheme: dark)"
+               srcset="//resources/images/chrome_logo_dark.svg">
+           <img id="product-logo"
+-              srcset="chrome://theme/current-channel-logo@1x 1x,
+-                      chrome://theme/current-channel-logo@2x 2x"
++              srcset="//resources/images/cra_logo_light.svg"
+               role="presentation">
+         </picture>
+       </slot>
+diff --git a/ui/webui/resources/cr_elements/cr_toolbar/cr_toolbar.html.ts b/ui/webui/resources/cr_elements/cr_toolbar/cr_toolbar.html.ts
+--- a/ui/webui/resources/cr_elements/cr_toolbar/cr_toolbar.html.ts
++++ b/ui/webui/resources/cr_elements/cr_toolbar/cr_toolbar.html.ts
+@@ -22,8 +22,7 @@
+         <source media="(prefers-color-scheme: dark)"
+             srcset="//resources/images/chrome_logo_dark.svg">
+         <img id="product-logo"
+-            srcset="chrome://theme/current-channel-logo@1x 1x,
+-                    chrome://theme/current-channel-logo@2x 2x"
++            srcset="//resources/images/cra_logo_light.svg"
+             role="presentation">
+       </picture>
+     </slot>
+diff --git a/ui/webui/resources/images/BUILD.gn b/ui/webui/resources/images/BUILD.gn
+--- a/ui/webui/resources/images/BUILD.gn
++++ b/ui/webui/resources/images/BUILD.gn
+@@ -61,6 +61,7 @@
+     "arrow_right.svg",
+     "arrow_right_old.svg",
+     "chrome_logo_dark.svg",
++    "cra_logo_light.svg",
+     "dark/arrow_down.svg",
+     "icon_arrow_back.svg",
+     "icon_arrow_back_old.svg",
+diff --git a/ui/webui/resources/images/chrome_logo_dark.svg b/ui/webui/resources/images/chrome_logo_dark.svg
+--- a/ui/webui/resources/images/chrome_logo_dark.svg
++++ b/ui/webui/resources/images/chrome_logo_dark.svg
+@@ -1 +1 @@
+-<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><g clip-path="url(#a)" fill="#fff"><path d="M5.225 10.265A6.996 6.996 0 0 1 12 5h9.733a11.976 11.976 0 0 0-19.512.061l3.004 5.204zM22.898 7h-6.003a6.979 6.979 0 0 1 1.162 8.498l.008.004-4.872 8.438A11.98 11.98 0 0 0 22.898 7zm-9.009 11.735A6.964 6.964 0 0 1 5.944 15.5l-.004.002-4.87-8.435a11.98 11.98 0 0 0 9.812 16.877l3.007-5.21z"/><path d="M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10z"/></g><defs><clipPath id="a"><path fill="#fff" d="M0 0h24v24H0z"/></clipPath></defs></svg>
+\ No newline at end of file
++<svg width="24" height="24" viewBox="4 7 50 50" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M43.08 46.18a18 18 0 1 1 0-28.36" stroke="#fff" stroke-width="12" stroke-linecap="round"/></svg>
+diff --git a/ui/webui/resources/images/cra_logo_light.svg b/ui/webui/resources/images/cra_logo_light.svg
+new file mode 100644
+--- /dev/null
++++ b/ui/webui/resources/images/cra_logo_light.svg
+@@ -0,0 +1 @@
++<svg width="24" height="24" viewBox="4 7 50 50" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M43.08 46.18a18 18 0 1 1 0-28.36" stroke="#000" stroke-width="12" stroke-linecap="round"/></svg>

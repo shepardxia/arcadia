@@ -57,6 +57,15 @@ enum ExtensionStateTests {
         check(fromLive.first { $0.id == "store" }?.folder.path == store.path, "a relative path sits in the profile's Extensions")
         check(ExtensionImporter.disabledIDs(settings: live) == off, "live disabled IDs match the files'")
 
+        // What another browser installed from its "External Extensions" is that browser's and is not imported; in Cra's
+        // own profiles the store lists it (ExternalInstalls), and never a component extension.
+        let external = live.merging(["external": ["location": 6, "path": unpacked.path]]) { _, new in new }
+        check(Set(ExtensionImporter.extensions(settings: external, inProfile: profile).map(\.id)) == ["store", "fresh"],
+              "an import leaves another browser's external installs out")
+        let listedToo = ExtensionImporter.extensions(settings: external, inProfile: profile, also: [2, 6])
+        check(Set(listedToo.map(\.id)) == ["store", "fresh", "external"] && listedToo.first { $0.id == "external" }?.location == 6,
+              "asked for, external installs are listed with their location: \(listedToo.map(\.id).sorted())")
+
         // Settings must show extension descriptions, not manifest message keys (1Password and
         // LanguageTool). An unavailable optional description is hidden; names retain their fallback.
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

@@ -1,0 +1,33 @@
+# A video in full screen in Safari's engine has a window and a Space of its own, and the browser window stays on its desktop.
+# Its drawn shadow came along and lay over the video, a thin outline just inside the screen's edges (EzraNz on macOS 27.4, 1.0.5;
+# on 26.7.5 as well, #2810). It is out from the start of the page's full screen (DrawnShadowPlacement.PageFullScreen).
+# promise: #2810
+requires screen
+# Cra has to come to the front to have a key window; a page only takes focus in a key window.
+env CRA_TEST_BACKGROUND=0
+budget rss=900 stalls50=40
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false}
+seed sidebar.json {"version": 1, "spaceOrder": ["A0000000-0000-0000-0000-000000000001", "A0000000-0000-0000-0000-000000000002"], "spaces": [{"id": "A0000000-0000-0000-0000-000000000001", "title": "Home", "emoji": "\ud83c\udfe0", "theme": {"accent": "#FFFFFF", "appearance": "dark", "colors": ["#FFFFFF", "#FFFFFF"], "intensity": 0.82, "key": ["#FFFFFF"], "noise": 0.6, "solid": true, "vibrant": false}, "favoritesContainerID": "C0000000-0000-0000-0000-000000000011", "pinnedContainerID": "C0000000-0000-0000-0000-000000000012", "todayContainerID": "C0000000-0000-0000-0000-000000000013", "createdAt": "2026-11-06T08:00:00Z"}, {"id": "A0000000-0000-0000-0000-000000000002", "title": "Work", "emoji": "\ud83d\udcbc", "theme": {"accent": "#FFFFFF", "appearance": "dark", "colors": ["#FFFFFF", "#FFFFFF"], "intensity": 0.82, "key": ["#FFFFFF"], "noise": 0.6, "solid": true, "vibrant": false}, "favoritesContainerID": "C0000000-0000-0000-0000-000000000021", "pinnedContainerID": "C0000000-0000-0000-0000-000000000022", "todayContainerID": "C0000000-0000-0000-0000-000000000023", "createdAt": "2026-11-06T08:00:00Z"}], "items": [{"id": "C0000000-0000-0000-0000-000000000011", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"favorites": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000012", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"pinned": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000013", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"today": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000021", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"favorites": {"spaceID": "A0000000-0000-0000-0000-000000000002"}}}}}, {"id": "C0000000-0000-0000-0000-000000000022", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"pinned": {"spaceID": "A0000000-0000-0000-0000-000000000002"}}}}}, {"id": "C0000000-0000-0000-0000-000000000023", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"today": {"spaceID": "A0000000-0000-0000-0000-000000000002"}}}}}]}
+cra://debug?windowSize=1200x800
+cra://open?url=${WEBKIT}/media.html?n=shadow
+expect-log loaded localhost \(HTTP 200\)
+wait 2
+app front
+wait 1
+cra://debug?shadowMacOS=27.4
+until-log cra://debug?drawnShadowSeen=before drawn shadow seen before: true space=true window=true
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(document.getElementById('player').requestFullscreen(),'enter')"}
+until-log cra://debug?webkitFullscreenBar=in webkit fullscreen bar in: own window=1 fullscreen=1
+wait 2
+cra://debug?drawnShadowSeen=in
+expect-log drawn shadow seen in: false space=(true|false|none) window=false
+# The browser window's desktop in front again, the video still in its Space: the window has its shadow there.
+cra://debug?activate=1
+until-log cra://debug?drawnShadowSeen=desktop drawn shadow seen desktop: true space=true window=true
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(document.exitFullscreen(),'leave')"}
+until-log cra://debug?webkitFullscreenBar=out webkit fullscreen bar out: own window=0 fullscreen=0
+until-log cra://debug?drawnShadowSeen=after drawn shadow seen after: true space=true window=true
+cra://debug?drawnShadowFits=after
+expect-log drawn shadow fits after: true
+reject-log fault:

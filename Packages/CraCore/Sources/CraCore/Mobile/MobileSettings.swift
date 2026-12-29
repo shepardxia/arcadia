@@ -165,6 +165,9 @@ public struct MobileSettings: Codable, Equatable {
     /// App Settings ▸ Dark Websites (Discussion #751, not in Arc Search): while the iPhone is dark, pages with only a
     /// light look are drawn dark (`MobileDarkWebsites`). Off until switched on.
     public var darkWebsites = false
+    /// App Settings ▸ Favorites in Tab Switcher (Discussion #781, not in Arc Search): the favorites over the tab switcher's
+    /// cards (`MobileSwitcherFavorites`). Off until switched on.
+    public var favoritesInTabSwitcher = false
     /// The pages swiped away from under the empty search field, by `MobileSuggestions.pageKey`, and when (#1407,
     /// `MobileRecentTabs.dismissing`).
     public var dismissedRecentTabs: [String: Date] = [:]
@@ -196,7 +199,7 @@ public struct MobileSettings: Codable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case searchEngine, archiveAfter, opensKeyboardOnLaunch, opensTo, sendsTabsToMac, openAppLinksIn, siteDefaults, siteOverrides, hasSeenOnboarding, searchesWithBrowseForMe, answerLanguage, customSearchURL, searchesWithCustom, hasSearched, hasSeenBlockTip, hasDismissedSyncCard, hasSeenSharePrompt, customBlocklists, appleIntelligence, darkWebsites, dismissedRecentTabs, duoLayout
+        case searchEngine, archiveAfter, opensKeyboardOnLaunch, opensTo, sendsTabsToMac, openAppLinksIn, siteDefaults, siteOverrides, hasSeenOnboarding, searchesWithBrowseForMe, answerLanguage, customSearchURL, searchesWithCustom, hasSearched, hasSeenBlockTip, hasDismissedSyncCard, hasSeenSharePrompt, customBlocklists, appleIntelligence, darkWebsites, favoritesInTabSwitcher, dismissedRecentTabs, duoLayout
     }
 
     public init(from decoder: Decoder) throws {
@@ -220,6 +223,7 @@ public struct MobileSettings: Codable, Equatable {
         customBlocklists = (try? c.decodeIfPresent([String].self, forKey: .customBlocklists)) ?? []
         appleIntelligence = (try? c.decodeIfPresent(Bool.self, forKey: .appleIntelligence)) ?? true
         darkWebsites = (try? c.decodeIfPresent(Bool.self, forKey: .darkWebsites)) ?? false
+        favoritesInTabSwitcher = (try? c.decodeIfPresent(Bool.self, forKey: .favoritesInTabSwitcher)) ?? false
         dismissedRecentTabs = (try? c.decodeIfPresent([String: Date].self, forKey: .dismissedRecentTabs)) ?? [:]
         duoLayout = (try? c.decodeIfPresent(MobileDuoLayout.self, forKey: .duoLayout)) ?? .sideColumn
         answerLanguage = (try? c.decodeIfPresent(String.self, forKey: .answerLanguage)).flatMap { MobileLanguages.codes.contains($0) ? $0 : nil }

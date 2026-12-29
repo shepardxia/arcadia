@@ -9,6 +9,11 @@ import Foundation
 /// SoundCloud play from an element they never add to the document, so their pages have no
 /// element that plays (Spotify's holds a short clip that stays paused). Before, such a page read as
 /// paused, and Pause played it again (#1188).
+///
+/// In Safari's engine the session's state isn't always the page's word: WebKit writes it itself as media in the page plays
+/// or stops, silent media too. Spotify loops a silent clip in its page, which WebKit stops once the tab is left: the state
+/// said "paused" with the track playing, and Pause played it again (#3037). So there the media you can hear come first,
+/// those outside the document too (`window.__cra.outside()`, PageScript).
 public enum PlayerToggle {
     public enum Op: String, Equatable, Sendable { case play, pause }
 
@@ -22,6 +27,22 @@ public enum PlayerToggle {
       const s = navigator.mediaSession ? String(navigator.mediaSession.playbackState || 'none') : 'none';
       const media = [...document.querySelectorAll('video,audio')];
       return s + ' ' + (media.some(m => !m.paused && !m.ended) ? 'playing' : media.length ? 'paused' : 'none');
+    })("state")
+    """
+
+    /// The same for a page in Safari's engine. The state becomes "none" where media you can hear plays, whatever it says,
+    /// and where silent media may have written it: "playing" beside a paused track, and "paused" on a page with nothing
+    /// but silent media, whose sound comes from elsewhere (Web Audio, a frame). A page with no media keeps its own.
+    public static let webKitScript = """
+    ((read) => {
+      if (read !== 'state') return '';
+      let s = navigator.mediaSession ? String(navigator.mediaSession.playbackState || 'none') : 'none';
+      const plays = m => !m.paused && !m.ended;
+      const media = [...document.querySelectorAll('video,audio')].concat(window.__cra && window.__cra.outside ? window.__cra.outside() : []);
+      const heard = media.filter(m => !m.muted);
+      if (heard.some(plays)) return 'none playing';
+      if (heard.length < media.length && s === (heard.length ? 'playing' : 'paused')) s = 'none';
+      return s + ' ' + (heard.length ? 'paused' : media.some(plays) ? 'playing' : media.length ? 'paused' : 'none');
     })("state")
     """
 

@@ -52,6 +52,7 @@ extension LittleWindowController {
         panel.appearance = NSAppearance(named: tones.light ? .aqua : .darkAqua)
         panel.popover = LittleExtensionsPopup(
             rows: rows, arrowX: LittleExtensionsMenu.arrowX(buttonMidX: mid, popoverMinX: f.minX), tones: tones,
+            highlight: state.fixedTones(store: store).menuHighlight,
             onRun: { [weak self] id in self?.closeExtensions(); self?.runExtension(id) },
             onMenu: { [weak self] id, event, view in self?.showExtensionMenu(id, event: event, in: view) },
             onClose: { [weak self] in self?.closeExtensions() })
@@ -248,9 +249,10 @@ extension LittleWindowController {
 
     /// Archive the page to the Library (Arc keeps closed Little Arcs there too).
     func archivePage(reason: ArchiveReason = .manual) {
-        // A Peek is a look at a link, not a page to keep.
-        guard hasPage, !promoted, !isPeek else { return }
-        store.archiveLittleWindowPage(url: currentURL, title: browser?.currentTitle ?? state.title, reason: reason, profile: state.profileID)
+        // A Peek is a look at a link, not a page to keep. Agent handoff pages stay out of the user's Library too.
+        guard hasPage, !promoted, !isPeek, !isHandoff else { return }
+        store.archiveLittleWindowPage(url: currentURL, title: browser?.currentTitle ?? state.title, reason: reason, profile: state.profileID,
+                                      origin: originSpaceID)
         if let favicon, let key = FaviconKey.key(for: currentURL) { app.favicons.store(favicon, forKey: key) }
         promoted = true  // archived once; a later close must not archive again
     }
@@ -297,7 +299,7 @@ extension LittleWindowController {
             }
         case "copyURL": copyURL()
         case "copyURLMarkdown":
-            copy("[\(browser?.currentTitle ?? state.title)](\(currentURL))")
+            copy(CleanURL.markdown(title: browser?.currentTitle ?? state.title, url: currentURL))
             showToast(L10n.tr("Copied URL as Markdown"))
         case "viewSource": browser?.viewSource()
         case "devTools": runDevTools(.toggle)
@@ -359,8 +361,7 @@ extension LittleWindowController {
     }
 
     private func copy(_ s: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(s, forType: .string)
+        CopyURL.put(s, on: AppDelegate.pasteboard)
     }
 
     /// ⇧⌘C and the link button: Arc's toast over the window's top-right corner, as in a browser window.
@@ -373,8 +374,8 @@ extension LittleWindowController {
     /// The toast sits 8 pt under the window's top, over the toolbar (Arc's Little Arc).
     func showToast(_ text: String, subtitle: String? = nil, keyCap: (keys: String, after: String)? = nil, action: ShinyToast.Action? = nil, accessory: ShinyToast.Action? = nil) {
         guard let window, let content = window.contentView else { return }
-        toast.show(text, subtitle: subtitle, keyCap: keyCap, action: action, accessory: accessory, page: content.convert(content.bounds, to: nil), in: window,
-                   colors: LittlePalette.toast)
+        toast.show(text, subtitle: subtitle, keyCap: keyCap, action: action, accessory: accessory, page: content.convert(content.bounds, to: nil),
+                   in: window, colors: ShinyToast.colors(state.fixedTones(store: store)))
     }
 
     /// The Peek's user closes (its Close button, ⌘W, Esc, a click outside) go through here. A Peek on

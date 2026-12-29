@@ -1,0 +1,12 @@
+#3015  Packages/CraCore/Tests/CraCoreTests/MobileTests.swift::aFlickOnlySlowsDownUntilItIsUpright  b49120e7b508
+#3015  Packages/CraCore/Tests/CraCoreTests/MobileTests.swift::aSlowDragSettlesAtTheNearestUprightAngle  05ed98a0579b
+#3015  Packages/CraCore/Tests/CraCoreTests/MobileTests.swift::aSlowDragSettlesWithoutSpinning  8deea7831d27
+#3015  Packages/CraCore/Tests/CraCoreTests/MobileTests.swift::itSettlesFromTheSpeedItWasSpinningAt  3ac866a062fd
+#3015  Packages/CraCore/Tests/CraCoreTests/MobileTests.swift::theFingerHasNoAngleAtTheCentre  a4af34389a6c
+#3015  Packages/CraCore/Tests/CraCoreTests/MobileTests.swift::theSpinNeverStepsBack  b9fb7f0be511
+#3015  iOS/CraUITests/LogoTests.swift::testAClockwiseFlickNeverTurnsBackBeforeItIsUpright  b55972db9ba2
+#3015  iOS/CraUITests/LogoTests.swift::testACounterclockwiseFlickNeverTurnsBackBeforeItIsUpright  b61f824b80b5
+#3015  iOS/CraUITests/LogoTests.swift::testAFlickSlowsDownAllTheWayAndBouncesALittle  58d28728e887
+#3015  iOS/CraUITests/LogoTests.swift::testASlowDragSettlesTheShortWayBack  46c2c0f73bea
+#3015  iOS/CraUITests/LogoTests.swift::testASlowDragThroughTheCentreDoesNotFlingIt  2749f739f02f
+#3015  iOS/CraUITests/LogoTests.swift::testGrabbedWhileItSettlesItStaysUnderTheFinger  6763125ec672

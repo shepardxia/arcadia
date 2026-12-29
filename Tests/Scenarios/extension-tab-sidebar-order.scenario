@@ -1,0 +1,66 @@
+# promise: #2862
+# Extensions see the tabs in the sidebar's order (ye, 1.0.4). The engine keeps every page of a profile in one hidden
+# window and left each where it was put when it loaded, so Vimium C's J and K, which go by tab.index, jumped about once
+# some tabs were favorites, pinned or dragged. Four tabs, opened alpha to delta: gamma becomes a favorite and beta is
+# pinned, so the sidebar has gamma, beta, delta, alpha. An extension lists them so, and going to the tab after this one
+# by index, as J does, walks the rows as Next Tab does. Pinning one more moves it for the extension too. Before, it
+# listed alpha beta gamma delta throughout.
+budget rss=1200 stalls50=40 perfcpu=0.2   # a run this short is mostly start-up: the same steps cost the recorder as much without the fix
+extension ${FIXTURES}/TabIndexExtension
+cra://open?url=${ORIGIN}/extension-context.html?n=alpha
+wait 2
+cra://open?url=${ORIGIN}/extension-context.html?n=beta
+wait 2
+cra://open?url=${ORIGIN}/extension-context.html?n=gamma
+wait 2
+cra://open?url=${ORIGIN}/extension-context.html?n=delta
+wait 2
+cra://debug?selectTab=n=gamma
+wait 1
+cra://action/favoriteTab
+wait 1
+cra://debug?selectTab=n=beta
+wait 1
+cra://action/pinTab
+wait 1
+cra://debug?selectTab=n=gamma
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Promise(r=>{document.addEventListener('cra-tab-index-result',e=>r(e.detail),{once:true});document.dispatchEvent(new CustomEvent('cra-tab-index-request',{detail:'order'}))})","awaitPromise":true,"returnByValue":true}
+expect-log "value":"order: gamma beta delta alpha"
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Promise(r=>{document.addEventListener('cra-tab-index-result',e=>r(e.detail),{once:true});document.dispatchEvent(new CustomEvent('cra-tab-index-request',{detail:'next'}))})","awaitPromise":true,"returnByValue":true}
+expect-log "value":"next: gamma to beta"
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Promise(r=>{document.addEventListener('cra-tab-index-result',e=>r(e.detail),{once:true});document.dispatchEvent(new CustomEvent('cra-tab-index-request',{detail:'next'}))})","awaitPromise":true,"returnByValue":true}
+expect-log "value":"next: beta to delta"
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Promise(r=>{document.addEventListener('cra-tab-index-result',e=>r(e.detail),{once:true});document.dispatchEvent(new CustomEvent('cra-tab-index-request',{detail:'next'}))})","awaitPromise":true,"returnByValue":true}
+expect-log "value":"next: delta to alpha"
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Promise(r=>{document.addEventListener('cra-tab-index-result',e=>r(e.detail),{once:true});document.dispatchEvent(new CustomEvent('cra-tab-index-request',{detail:'next'}))})","awaitPromise":true,"returnByValue":true}
+expect-log "value":"next: alpha to gamma"
+wait 1
+# Next Tab from the same favorite goes to the same tab.
+cra://action/nextTab
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Promise(r=>{document.addEventListener('cra-tab-index-result',e=>r(e.detail),{once:true});document.dispatchEvent(new CustomEvent('cra-tab-index-request',{detail:'next'}))})","awaitPromise":true,"returnByValue":true}
+expect-log "value":"next: beta to delta"
+wait 1
+# The sidebar changes with nothing opened or closed.
+cra://action/pinTab
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Promise(r=>{document.addEventListener('cra-tab-index-result',e=>r(e.detail),{once:true});document.dispatchEvent(new CustomEvent('cra-tab-index-request',{detail:'order'}))})","awaitPromise":true,"returnByValue":true}
+expect-log "value":"order: gamma beta delta alpha"
+# An extension's group stays whole, at its first tab's place; out of the group, the tabs go back to their own.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Promise(r=>{document.addEventListener('cra-tab-index-result',e=>r(e.detail),{once:true});document.dispatchEvent(new CustomEvent('cra-tab-index-request',{detail:'pair'}))})","awaitPromise":true,"returnByValue":true}
+expect-log "value":"pair: 
+cra://debug?selectTab=n=gamma
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Promise(r=>{document.addEventListener('cra-tab-index-result',e=>r(e.detail),{once:true});document.dispatchEvent(new CustomEvent('cra-tab-index-request',{detail:'order'}))})","awaitPromise":true,"returnByValue":true}
+expect-log "value":"order: gamma beta alpha delta"
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Promise(r=>{document.addEventListener('cra-tab-index-result',e=>r(e.detail),{once:true});document.dispatchEvent(new CustomEvent('cra-tab-index-request',{detail:'unpair'}))})","awaitPromise":true,"returnByValue":true}
+expect-log "value":"unpair: done"
+cra://debug?selectTab=n=alpha
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Promise(r=>{document.addEventListener('cra-tab-index-result',e=>r(e.detail),{once:true});document.dispatchEvent(new CustomEvent('cra-tab-index-request',{detail:'order'}))})","awaitPromise":true,"returnByValue":true}
+expect-log "value":"order: gamma beta delta alpha"
+reject-log fault:

@@ -16,6 +16,37 @@ public enum SidebarGlass {
     /// to 0.41 for the presets.
     public static func alpha(intensity: Double) -> Double { 0.6 * SpaceTheme.solidAlpha(intensity: intensity) }
 
+    /// How much of a three-colour theme's drawing to keep `t` of the way down the window (0 top, 1 bottom), so the two
+    /// layers together cover `alpha` of the glass there too. SpaceGradient.overlayLayerOpacity gives the third colour its
+    /// share over Arc's material by covering more of it toward the bottom: over the glass's thin colours that came to
+    /// 90 %, so dark glass was a pale sidebar with white text on it (GitHub #2979). 1 without a third colour.
+    public static func overlayThinning(at t: Double, alpha: Double) -> Double {
+        1 - SpaceGradient.overlayOpacity(at: t) * (1 - max(0, min(1, alpha)))
+    }
+
+    /// The mask over a sidebar's colours, from the window's top (location 0) to its bottom (1), or nil for none: the
+    /// third colour's `thinning` in even steps (overlayThinning, mixed between two spaces on a swipe; empty for none)
+    /// times the fade of a page's colour to `fadeBottom` (PageTint.glassFade).
+    public static func mask(height: Double, fadeBottom: Double?, thinning: [Double]) -> [(location: Double, alpha: Double)]? {
+        let thins = thinning.count > 1 && thinning.contains { $0 < 0.999 }
+        guard thins || fadeBottom != nil else { return nil }
+        let fade = fadeBottom.map { PageTint.glassFade(height: height, bottom: $0) }
+        guard thins else { return fade }
+        let steps = thinning.enumerated().map { (location: Double($0.offset) / Double(thinning.count - 1), alpha: $0.element) }
+        guard let fade else { return steps }
+        return Set(steps.map(\.location) + fade.map(\.location)).sorted().map { at in
+            (at, value(of: steps, at: at) * value(of: fade, at: at))
+        }
+    }
+
+    /// Between two stops, a straight line, as a gradient layer draws them.
+    private static func value(of stops: [(location: Double, alpha: Double)], at t: Double) -> Double {
+        guard let hi = stops.firstIndex(where: { $0.location >= t }) else { return stops.last?.alpha ?? 1 }
+        guard hi > 0 else { return stops[0].alpha }
+        let a = stops[hi - 1], b = stops[hi], d = b.location - a.location
+        return d > 0 ? a.alpha + (b.alpha - a.alpha) * (t - a.location) / d : b.alpha
+    }
+
     /// Under a dark theme: the blur behind dimmed 68 % toward black, a touch of lift. A preset like
     /// Phantom then reads about 55/255 over a white window and 10/255 over black: dark over anything,
     /// with the colours behind still showing (half dimmed, an earlier try, was mid-grey over white).

@@ -24,4 +24,16 @@ struct TypedDestinationTests {
         #expect(TypedDestination.of(loadsInSelectedTab: true, route: work, focused: home) == .selectedTab)
         for d in [TypedDestination.newTab, .selectedTab] { #expect(d.space(focused: home) == home) }
     }
+
+    /// The home page's empty New Tab was taken for an empty split pane, so an address with a route loaded in it, in the
+    /// space in use.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3024"))
+    func theHomePagesNewTabFollowsARoute() {
+        #expect(TypedDestination.of(loadsInSelectedTab: true, route: work, focused: home, onHomePage: true) == .routed(space: work))
+        // No route, or one to the space in use: the New Tab takes the page.
+        #expect(TypedDestination.of(loadsInSelectedTab: true, route: nil, focused: home, onHomePage: true) == .selectedTab)
+        #expect(TypedDestination.of(loadsInSelectedTab: true, route: home, focused: home, onHomePage: true) == .selectedTab)
+        // An empty split pane still takes what is typed in it.
+        #expect(TypedDestination.of(loadsInSelectedTab: true, route: work, focused: home) == .selectedTab)
+    }
 }

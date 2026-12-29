@@ -11,6 +11,15 @@ enum FindBarButtonHarnessTests {
         if !condition { FileHandle.standardError.write(Data("FAIL: \(message)\n".utf8)); exit(1) }
     }
 
+    /// Lets the bar's observation callback run until `bar` shows `parts`: a fixed wait was too short on a busy Mac.
+    private static func settle(_ bar: FindBarView, on parts: String) {
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            bar.layout()
+        } while !bar.partsReadout.hasPrefix(parts) && Date() < deadline
+    }
+
     static func run() {
         var closed = 0
         var found: [Bool] = []
@@ -25,7 +34,7 @@ enum FindBarButtonHarnessTests {
         host.addSubview(bar)
         overlay.findVisible = true
         // The bar shows its parts from an observation callback on the next main-actor turn.
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        settle(bar, on: "nothing arrows=none close=284")
         bar.layoutSubtreeIfNeeded()
         // #1812, Arc: an empty field shows only the ✕ and says "Find in page...".
         expect(bar.partsReadout.hasPrefix("nothing arrows=none close=284 placeholder=Find in page... border=0 shadow=1"),
@@ -34,12 +43,11 @@ enum FindBarButtonHarnessTests {
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         expect(bar.partsReadout.hasPrefix("nothing arrows=none"), "no arrows until the page answers: \(bar.partsReadout)")
         overlay.findMatchCount = 0
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-        bar.layout()
+        settle(bar, on: "notFound")
         expect(bar.partsReadout.hasPrefix("notFound arrows=none close=284"), "none found: NOT FOUND, no arrows: \(bar.partsReadout)")
         overlay.findMatchCount = 3
         overlay.findActiveMatch = 1
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        settle(bar, on: "count=1/3")
         expect(bar.subviews.compactMap { $0 as? FindBarButton }.allSatisfy { !$0.isHidden }, "the open bar shows its buttons")
         bar.layoutSubtreeIfNeeded()
         bar.layout()
@@ -63,12 +71,11 @@ enum FindBarButtonHarnessTests {
         expect(bar.control(NSTextField(), textView: editor, doCommandBy: #selector(NSResponder.moveUp(_:))) && found == [true, true, false],
                "↑ the previous one")
         overlay.findMatchCount = 0
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        settle(bar, on: "notFound")
         expect(bar.control(NSTextField(), textView: editor, doCommandBy: #selector(NSResponder.moveDown(_:))) && found.count == 3,
                "with nothing found ↓ finds nothing, and the caret stays")
         overlay.findMatchCount = 3
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-        bar.layout()
+        settle(bar, on: "count=1/3")
         expect(bar.hit(dx: 10, dy: 10, press: true) == "close" && closed == 1, "a click 10 pt off the glyph closes the bar")
 
         // Hover: the fill shows while the pointer is in the square, white at 10 % on a dark bar, black on a light one.

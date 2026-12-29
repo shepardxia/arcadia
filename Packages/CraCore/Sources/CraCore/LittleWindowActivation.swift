@@ -29,5 +29,10 @@ public enum LittleWindowActivation {
 
     /// Whether the window stays non-activating on `space`: anywhere but a desktop, where it may be over another app's
     /// full screen. It never goes back to being one: a window on a desktop stays there.
-    public static func staysNonActivating(on space: Space) -> Bool { space != .desktop }
+    /// `browserWindowInStrip`: a window of Cra's waits in Stage Manager's strip while another app has the stage. An ordinary
+    /// panel would take the stage from that app and bring the browser window out with it (macOS 27.0.1, 26 Dec 2026).
+    /// `missionControl`: it is up, so the user picked one of Cra's windows there, and it needs an ordinary panel (#581).
+    public static func staysNonActivating(on space: Space, browserWindowInStrip: Bool = false, missionControl: Bool = false) -> Bool {
+        space != .desktop || (browserWindowInStrip && !missionControl)
+    }
 }

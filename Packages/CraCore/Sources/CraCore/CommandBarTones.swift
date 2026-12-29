@@ -39,11 +39,28 @@ public struct CommandBarTones: Equatable, Sendable {
     /// and the sidebar controls', let a white page through: the dark bar came to a mid grey its rows vanished in (#2433).
     public static let glass = Glass.regular
 
+    /// The tint inside the glass itself, nil for none. In the front app macOS 26 turns short glass over to the page's side,
+    /// and it stays turned as it grows: the bar opened empty over a white page was 167 grey with rows or without, its words
+    /// hard to read, and the light bar near black over a black page (#2433). Tinted, the turned bar is the dark grey it was
+    /// drawn for (66 over white), and one that isn't turned is a little darker. macOS 27 keeps the bar's side (screenshots
+    /// from 27.2 and 27.3), so it needs none.
+    public static func glassTint(dark: Bool, macOS: Int) -> ArcThemeData.Color? {
+        guard macOS < 27 else { return nil }
+        return dark ? ArcThemeData.Color(RGB(26 / 255, 26 / 255, 26 / 255), 0.75) : ArcThemeData.Color(.white, 0.7)
+    }
+
     /// A row's words after its title, and at its end ("Switch to Tab", URLs), unselected. Arc's 117 grey (dark) and
     /// black at 40 % (light); on glass, which takes on more of the page than Arc's panel, a step stronger (#2433).
     public static func secondaryText(dark: Bool, glass: Bool) -> ArcThemeData.Color {
         let white = glass ? 0.62 : 0.46
         return dark ? ArcThemeData.Color(RGB(white, white, white), 1) : ArcThemeData.Color(.black, glass ? 0.5 : 0.4)
+    }
+
+    /// The field's text cursor on the bar, nil for macOS' own. Arc leaves it the accent colour, which stays on Arc's
+    /// panel. On glass, a mid grey over a white page, macOS' blue came to 2:1 and baptistechretien's cursor was nearly
+    /// black on the dark bar (#2433): there it is white on dark and black on light.
+    public static func cursor(dark: Bool, glass: Bool) -> RGB? {
+        glass ? (dark ? .white : .black) : nil
     }
 
     /// The selected row's colour on the bar as it is drawn. Arc's panel stays near 28 grey, but dark glass takes on the

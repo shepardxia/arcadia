@@ -1,0 +1,56 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Document-start cookie</title>
+<script>
+(document.__order = document.__order || []).push('page');
+window.__main = { order: document.__order.slice(), cookie: document.cookie };
+</script>
+</head>
+<body>
+<p>Document-start cookie</p>
+<iframe id="sub" src="/document-start-subframe.html"></iframe>
+<iframe id="noscript" sandbox="allow-same-origin" src="/document-start-noscript.html"></iframe>
+<script>
+(function () {
+  const probe = '<script>(document.__order = document.__order || []).push("page"); window.__result = { order: document.__order.slice(), cookie: document.cookie };<\/script>';
+
+  const blank = document.createElement('iframe');
+  document.body.appendChild(blank);
+  window.__blank = blank;
+  const blankScript = blank.contentDocument.createElement('script');
+  blankScript.textContent = '(document.__order = document.__order || []).push("page"); window.__result = { order: document.__order.slice(), cookie: document.cookie };';
+  blank.contentDocument.head.appendChild(blankScript);
+
+  const srcdoc = document.createElement('iframe');
+  srcdoc.srcdoc = '<!doctype html>' + probe;
+  document.body.appendChild(srcdoc);
+  window.__srcdoc = srcdoc;
+
+  const docOpen = document.createElement('iframe');
+  document.body.appendChild(docOpen);
+  window.__open = docOpen;
+  docOpen.contentDocument.open();
+  docOpen.contentDocument.write('<!doctype html>' + probe);
+  docOpen.contentDocument.close();
+
+  const fmt = (r) => r
+    ? r.order.join(',') + ':' + (/(?:^|; )cra-ds=1(?:;|$)/.test(r.cookie) ? 'cookie' : 'nocookie')
+    : 'pending';
+  window.__summary = () => [
+    'main=' + fmt(window.__main),
+    'sub=' + fmt(document.getElementById('sub')?.contentWindow?.__result),
+    'blank=' + fmt(blank.contentWindow?.__result),
+    'srcdoc=' + fmt(srcdoc.contentWindow?.__result),
+    'open=' + fmt(docOpen.contentWindow?.__result),
+  ].join(' ');
+  // Only Cra's isolated world runs in a frame whose own scripts are off; it marks the body.
+  window.__noscript = () => {
+    const body = document.getElementById('noscript').contentDocument?.body;
+    return 'page:' + (body?.dataset.page ?? 'off') + ' isolated:' + (body?.dataset.isolated ?? 'off');
+  };
+})();
+</script>
+</body>
+</html>

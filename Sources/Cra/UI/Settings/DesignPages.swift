@@ -82,6 +82,14 @@ struct DesignSidebarPage: View {
                                                                        set: { store.settings = $0.applied(to: store.settings) }),
                                                     values: GlassControlsChoice.allCases, enabled: SidebarControlGlass.isSupported) { $0.title }
                                    })
+                if SettingsGate.sidebarGlassButtons.isOpen(gate) {
+                    SettingsCardDivider()
+                    // Ideas #2900, not in Arc: the same glass on the buttons, a choice of its own (Victor, 28 Dec 2026).
+                    SettingsSwitchRow("Liquid Glass sidebar buttons",
+                                      detail: "The same glass on back, forward, reload, Library, the row of spaces and +.",
+                                      isOn: $store.settings.liquidGlassSidebarButtons) { SettingsArt.liquidGlassSidebarButtons }
+                        .disabled(!SidebarControlGlass.isSupported)
+                }
                 if glassEnabled && store.settings.glassStyle == .tinted {
                     SettingsCardDivider()
                     SettingsSwitchRow("Glass on active items only",
@@ -122,11 +130,6 @@ struct DesignSidebarPage: View {
                 SettingsSwitchRow("Show the hidden sidebar without waiting",
                                   detail: "The hidden sidebar slides out without Arc’s short pause.",
                                   isOn: $store.settings.revealHiddenSidebarAtOnce) { SettingsArt.revealHiddenSidebarAtOnce }
-                SettingsCardDivider()
-                // Not in Arc: Arc 1.176.0 ignores a click on the page beside the open Library (LibraryClickBeside).
-                SettingsSwitchRow("Click beside the Library closes it",
-                                  detail: "Clicking the page beside the open Library closes it.",
-                                  isOn: $store.settings.libraryClickBesideCloses) { SettingsArt.libraryClickBeside }
             }
 
             SettingsFeatureCard {
@@ -322,6 +325,13 @@ struct DesignPagesPage: View {
                                        picture: { SettingsArt.sitesKeptLight },
                                        trailing: { Button(L10n.tr("Sites…")) { showsKeptLightSites = true } })
                 }
+                SettingsCardDivider()
+                // Not in Arc: optically matches emojis, SF symbols and custom space pictures across the dock, header,
+                // space editor and creation previews (SpaceIconSize). Off by default. Lives on Design ▸ Pages to keep
+                // Design ▸ Sidebar within SettingsGateTests.noPageIsAWall (30 rows).
+                SettingsSwitchRow("Normalize space icon sizes",
+                                  detail: "Emojis, symbols and pictures look equally large.",
+                                  isOn: $store.settings.normalizeSpaceIconSize) { SettingsArt.normalizeSpaceIconSize }
             }
             .sheet(isPresented: $showsKeptLightSites) {
                 KeepActiveSitesView(list: \.lightWebsiteList, copy: .keptLight).environment(store)
@@ -350,6 +360,7 @@ struct DesignPagesPage: View {
 struct DesignCommandBarPage: View {
     @Environment(SidebarStore.self) private var store
     @State private var showsQuickActions = false
+    @State private var showsExcludedSites = false
 
     var body: some View {
         @Bindable var store = store
@@ -364,6 +375,11 @@ struct DesignCommandBarPage: View {
                 SettingsSwitchRow("Past searches in site search",
                                   detail: "List what you searched for on the site before.",
                                   isOn: $store.settings.siteSearchHistory) { SettingsArt.siteSearchHistory }
+                SettingsCardDivider()
+                // Discussion #1571, not in Arc, whose dialogs are always navy and purple (DialogTint).
+                SettingsSwitchRow("Dialogs in the space’s color",
+                                  detail: "Dialogs and permission cards take your space’s color.",
+                                  isOn: $store.settings.dialogsInSpaceColor) { SettingsArt.dialogsInSpaceColor }
                 SettingsCardDivider()
                 // Discussion #2011, not in Arc (its bar is a frosted panel): macOS 26's Liquid Glass behind the bar.
                 SettingsSwitchRow("Liquid Glass command bar",
@@ -406,6 +422,10 @@ struct DesignCommandBarPage: View {
             // Discussion #1686, not in Arc: a short word typed in the command bar opens the address saved for it. A row
             // without a picture, so a card of its own: among the pictures it read as one missing (settings-layout).
             SettingsFeatureCard {
+                SettingsPlainRow("Excluded sites",
+                                 detail: "Hide sites from command bar suggestions without removing history.",
+                                 trailing: { Button(L10n.tr("Manage…")) { showsExcludedSites = true } })
+                SettingsCardDivider()
                 SettingsPlainRow("Quick Actions",
                                  detail: "Aliases that open URLs or run JavaScript from the command bar.",
                                  trailing: { Button(L10n.tr("Edit…")) { showsQuickActions = true } })
@@ -413,6 +433,9 @@ struct DesignCommandBarPage: View {
             .padding(.top, 20)
         }
         .sheet(isPresented: $showsQuickActions) { QuickActionsView().environment(store) }
+        .sheet(isPresented: $showsExcludedSites) {
+            CommandBarExcludedSitesView(sites: $store.settings.commandBarExcludedSites)
+        }
     }
 }
 

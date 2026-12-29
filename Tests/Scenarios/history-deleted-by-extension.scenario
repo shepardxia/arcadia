@@ -1,0 +1,50 @@
+# History an extension deletes leaves Cra's own history too (GitHub #2934). chrome.history.deleteUrl, deleteRange and
+# deleteAll emptied Chromium's, and ⌘T still offered the pages: only the engine hears of these. The fixture extension's
+# page calls them, on Default. One page goes with deleteUrl, one with a range around its visit, and the rest with
+# deleteAll; Work, on a profile of its own, keeps its history throughout, and a relaunch brings nothing back.
+# promise: #2934
+budget rss=900 stalls50=30
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false}
+profile ${FIXTURES}/TwoProfiles
+extension ${FIXTURES}/HistoryExtension
+cra://open?url=${PAGE}?n=zqone
+until-log cra://debug?chromiumHistory=zqone chromium history zqone: \S*zqone .*visits=1
+until-log cra://debug?historyHas=zqone history has zqone: 1$
+cra://open?url=${PAGE}?n=zqrange
+until-log cra://debug?chromiumHistory=zqrange chromium history zqrange: \S*zqrange .*visits=1
+until-log cra://debug?historyHas=zqrange history has zqrange: 1$
+cra://open?url=${PAGE}?n=zqkept
+until-log cra://debug?chromiumHistory=zqkept chromium history zqkept: \S*zqkept .*visits=1
+until-log cra://debug?historyHas=zqkept history has zqkept: 1$
+
+cra://open?url=chrome-extension://${HISTORY_EXTENSION_ID}/cleaner.html
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"'cleaner-'+document.readyState+'-'+!!chrome.history"} "value":"cleaner-complete-true"
+
+cra://debug?cdp=Runtime.evaluate&params={"expression":"chrome.history.deleteUrl({url:'${PAGE}?n=zqone'}).then(()=>'deleted one')","awaitPromise":true}
+expect-log "value":"deleted one"
+# Its own word for each readout, so a line from before the delete can't answer for it.
+until-log cra://debug?historyHas=?n=zqone history has \?n=zqone: 0$
+cra://debug?historyHas=?n=zqrange
+expect-log history has \?n=zqrange: 1$
+
+cra://debug?cdp=Runtime.evaluate&params={"expression":"chrome.history.search({text:'zqrange',startTime:0}).then(([p])=>chrome.history.deleteRange({startTime:p.lastVisitTime-1,endTime:p.lastVisitTime+1})).then(()=>'deleted a range')","awaitPromise":true}
+expect-log "value":"deleted a range"
+until-log cra://debug?historyHas=n=zqrange history has n=zqrange: 0$
+cra://debug?historyHas=?n=zqkept
+expect-log history has \?n=zqkept: 1$
+cra://debug?historyHas=home-visit.example
+expect-log history has home-visit.example: 1$
+
+cra://debug?cdp=Runtime.evaluate&params={"expression":"chrome.history.deleteAll().then(()=>'deleted all')","awaitPromise":true}
+expect-log "value":"deleted all"
+until-log cra://debug?historyHas=n=zqkept history has n=zqkept: 0$
+until-log cra://debug?historyHas=home-visit history has home-visit: 0$
+cra://debug?historyHas=work-visit.example
+expect-log history has work-visit.example: 1$
+
+relaunch
+until-log cra://debug?historyHas=work-visit history has work-visit: 1$
+cra://debug?historyHas=page.html?n=zq
+expect-log history has page.html\?n=zq: 0$
+reject-log fault:

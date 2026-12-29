@@ -1,5 +1,5 @@
-# Settings ▸ Advanced ▸ Power saving mode "On battery" (#1068, zombopanda): a see-through window keeps its shadow
-# while the Mac is plugged in and goes without it on battery, following the plug at once. Always drops it plugged in too.
+# Settings ▸ Advanced ▸ Power saving mode "On battery" (#1068, zombopanda): a see-through window keeps its look
+# while the Mac is plugged in and is flat and opaque on battery (#2955), following the plug at once. Always is flat plugged in too.
 # cra://debug?onBattery stands in for the plug.
 # promise: #1068
 budget rss=900 stalls50=40
@@ -15,7 +15,7 @@ expect-log window shadow plugged: shadow=true opaque=false$
 cra://debug?onBattery=1
 wait 1
 cra://debug?windowShadow=battery
-expect-log window shadow battery: shadow=false opaque=false$
+expect-log window shadow battery: shadow=true opaque=true$
 cra://debug?onBattery=0
 wait 1
 cra://debug?windowShadow=replugged
@@ -23,4 +23,4 @@ expect-log window shadow replugged: shadow=true opaque=false$
 cra://debug?powerSavingChoice=always
 wait 1
 cra://debug?windowShadow=always
-expect-log window shadow always: shadow=false opaque=false$
+expect-log window shadow always: shadow=true opaque=true$

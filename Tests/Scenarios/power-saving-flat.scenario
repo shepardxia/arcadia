@@ -1,0 +1,24 @@
+# Power saving mode draws Cra flat, without blur (#2955): behind a see-through window macOS makes the blur again with every
+# frame a page draws, so a playing video kept its GPU 2 to 3 times busier. A solid theme goes flat, and is
+# see-through again with it off. Half-way through a swipe to a gradient theme the window counts as see-through, and has a
+# shadow then too: without one it blinked at every such swipe.
+# promise: #2955
+budget rss=900 stalls50=40
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
+seed sidebar.json {"version": 1, "spaceOrder": ["A0000000-0000-0000-0000-000000000001", "A0000000-0000-0000-0000-000000000002"], "spaces": [{"id": "A0000000-0000-0000-0000-000000000001", "title": "Home", "emoji": "\ud83c\udfe0", "theme": {"colors": ["#8389FF", "#8389FF"], "intensity": 0.5, "noise": 0, "appearance": "light", "accent": "#8389FF", "solid": true, "vibrant": false, "key": ["#8389FF"]}, "favoritesContainerID": "C0000000-0000-0000-0000-000000000011", "pinnedContainerID": "C0000000-0000-0000-0000-000000000012", "todayContainerID": "C0000000-0000-0000-0000-000000000013", "createdAt": "2026-11-06T08:00:00Z"}, {"id": "A0000000-0000-0000-0000-000000000002", "title": "Work", "emoji": "\ud83d\udcbc", "theme": {"colors": ["#8389FF", "#8389FF"], "intensity": 0.5, "noise": 0, "appearance": "light", "accent": "#8389FF", "solid": false, "vibrant": false, "key": ["#8389FF"]}, "favoritesContainerID": "C0000000-0000-0000-0000-000000000021", "pinnedContainerID": "C0000000-0000-0000-0000-000000000022", "todayContainerID": "C0000000-0000-0000-0000-000000000023", "createdAt": "2026-11-06T08:00:00Z"}], "items": [{"id": "C0000000-0000-0000-0000-000000000011", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"favorites": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000012", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"pinned": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000013", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"today": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000021", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"favorites": {"spaceID": "A0000000-0000-0000-0000-000000000002"}}}}}, {"id": "C0000000-0000-0000-0000-000000000022", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"pinned": {"spaceID": "A0000000-0000-0000-0000-000000000002"}}}}}, {"id": "C0000000-0000-0000-0000-000000000023", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"today": {"spaceID": "A0000000-0000-0000-0000-000000000002"}}}}}]}
+cra://debug?reduceTransparency=off
+cra://open?url=${PAGE}?n=flat-saving
+expect-log loaded 127\.0\.0\.1
+cra://debug?state=active
+until-log cra://debug?windowShadow=solid window shadow solid: shadow=true opaque=false$
+cra://debug?powerSaving=1
+until-log cra://debug?windowShadow=solid-saving window shadow solid-saving: shadow=true opaque=true$
+expect-log sidebar backdrop: flat, active, dim 1.00
+cra://debug?spaceDockInk=half&dockProgress=0.5
+until-log cra://debug?windowShadow=half window shadow half: shadow=true opaque=false$
+reject-log window shadow half: shadow=false
+cra://debug?spaceDockInk=landed&dockProgress=0
+until-log cra://debug?windowShadow=landed window shadow landed: shadow=true opaque=true$
+cra://debug?powerSaving=0
+until-log cra://debug?windowShadow=back window shadow back: shadow=true opaque=false$
+reject-log fault:

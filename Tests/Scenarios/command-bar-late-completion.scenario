@@ -1,0 +1,46 @@
+# promise: #2957
+# "demo" completes to demohost, a one-word host only the profile's Chromium history has: its row comes in a moment after
+# the keystroke, above the search. The selection stayed on the search row, so Return searched instead of opening the page.
+# Nobody moved the selection, so it is on the top row (CraCore CommandBarRelist), and Return opens the saved address
+# with its scheme. With the row there in time, Return in the field asked the bar again for "demohost", which on its own is a
+# search (CraCore TypedCompletion.returnRunsRow). A word nothing completes is still searched. The test server stands in
+# for demohost; insertNewline is Return in the field itself, with the completion selected.
+budget rss=900 stalls50=40
+port 47344
+arg --host-resolver-rules=MAP demohost 127.0.0.1:47344
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "searchSuggestions": false, "searchEngine": "duckduckgo"}
+profile ${FIXTURES}/HistoryProfile
+pace 0.5
+
+cra://open?url=${PAGE}?n=start
+expect-log loaded 127\.0\.0\.1
+cra://commandbar?query=demo
+until-log cra://debug?commandBarRows=late Cra command bar rows late: open=1 mode=newTab selected=0 history:http://demohost/ \| other:https://duckduckgo\.com/\?q=demo completion=demohost
+cra://debug?commandBarTarget=late
+expect-log command bar target late: hist:http://demohost/ 
+# Nothing in history completes this one: a search.
+cra://dismiss
+wait 1
+cra://commandbar?query=demonstrate
+wait 2
+cra://debug?commandBarTarget=word
+expect-log command bar target word: typed demonstrate
+cra://dismiss
+wait 1
+# Return on the completed text opens the page, over HTTP.
+cra://commandbar?query=demo
+until-log cra://debug?commandBarRows=return Cra command bar rows return: open=1 mode=newTab selected=0 history:http://demohost/ .*completion=demohost
+cra://debug?commandBarCommands=insertNewline&label=late
+expect-log command bar commands late: 
+expect-log loaded demohost \(HTTP 200\)
+until-log cra://debug?selectedTab=opened selected tab opened: http://demohost/
+# Closed, it is in Cra's own history: its row is there with the keystroke.
+cra://action/closeTab
+wait 1
+cra://open?url=${PAGE}?n=between
+wait 2
+cra://commandbar?query=demoh
+until-log cra://debug?commandBarRows=closed Cra command bar rows closed: open=1 mode=newTab selected=0 \S+:http://demohost/ \| other:https://duckduckgo\.com/\?q=demoh .*completion=demohost
+cra://debug?commandBarCommands=insertNewline&label=closed
+until-log cra://debug?selectedTab=again selected tab again: http://demohost/
+reject-log loaded duckduckgo

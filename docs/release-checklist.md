@@ -10,6 +10,18 @@ built release app with a test profile. Note anything that fails in the release's
 
 ## Manual checks
 
+### Locked spaces
+
+- **Discussion #929:** the `space-lock` scenario answers macOS's prompt itself, so the real one needs a person. Right-click a
+  space, Lock Space…, then Unlock: macOS asks for Touch ID. Cancel leaves it locked. Three wrong fingers, a Mac without
+  Touch ID and a closed lid each offer the Mac's password, and it opens the space. Quit Cra and open it again: the space
+  is locked, and Remove Space Lock… asks and takes the lock off.
+- **Discussion #929, on an iPhone:** `SpaceLockTests` answers iOS's prompt itself, so the real one needs a person. With a
+  space locked on the Mac, tap Unlock in the phone's Spaces: iOS asks for Face ID. A face it doesn't know, Face ID turned
+  off for Cra in Settings and a phone without Face ID each offer the passcode, and it opens the space. Cancel leaves it
+  locked. Lock another space on the Mac with Cra open on the phone: its Unlock comes up by itself, over iCloud Drive and
+  over CloudKit.
+
 ### Themes and window chrome
 
 - **Clear glass favorites (Ideas #290):** on macOS 26, Settings ▸ Design ▸ Sidebar ▸ Liquid Glass sidebar controls with
@@ -136,10 +148,20 @@ built release app with a test profile. Note anything that fails in the release's
   window (the shadow moves with it, no trail), swipe to another desktop and back (the shadow goes and comes with the
   window), minimize and bring it back. The outline is the Dock's, so `window-outline-macos26` and `window-outline-macos27`
   check what it is drawn round (no attached window reaches outside).
-- **#1238 (macOS 27 only):** with a window in macOS full screen, ⇧⌘N, then close the new window with the close
-  button in the title bar macOS slides down (and once with ⇧⌘W): it leaves full screen, closes, and Mission Control
-  shows no black "Fullscreen" Space left behind. macOS 26's own close takes the Space, so FullScreenWindowCloseTests
-  and `close-fullscreen-window-space` (the macOS 27 way forced) stand in; ask the reporter.
+  From a smaller see-through window, choose Window ▸ Fill. Pull the title bar briskly to the right and keep moving
+  after the window shrinks. No second edge trails on the left, even on the first movement. The shadow fits on release.
+  Repeat from the sidebar's empty top row and a single pane's empty toolbar. Pause after the first movement.
+  The window should already have moved. Control-clicking the sidebar's top row still opens the Space menu.
+  `window-shadow-fill-drag` checks the handoff when resizing ends before the mouse button comes up.
+- **#2810 (macOS 27.3 and later):** two Cra windows with a see-through theme, each on its own desktop. Open Mission Control
+  with a slow three-finger swipe: no full-size shadow stays behind the shrinking window. Pick the other desktop: the first
+  window's shadow isn't there, and it is under its window again back on the first one.
+  `window-shadow-mission-control-macos27` and `window-shadow-slow-swipe-macos27` play 27.3 and 27.4 on the macOS they run on.
+  Then put a Twitch video in full screen (Safari's engine): no thin outline of the window's shadow lies over the video.
+- **#1238, #2813 (macOS 27 only):** with a window in macOS full screen and the sidebar floating, ⇧⌘N, then close the new
+  window with the close button in the title bar macOS slides down (and once with ⇧⌘W): it closes at once, the first window
+  is back in full screen, and Mission Control shows no black "Fullscreen" Space left behind.
+  `close-fullscreen-window-space` and `floating-sidebar-panels-close-with-window` check it on the macOS they run on.
 
 ### Boosts
 
@@ -303,6 +325,18 @@ built release app with a test profile. Note anything that fails in the release's
   so a quick flick lifted early ticks every time; a slow drag adds none at half, and back past half
   ticks for home. With Settings ▸ Advanced ▸ "Haptic feedback when switching spaces" off, no swipe
   ticks at all.
+- **Discussion #2773:** visit at least three pages in one tab. Swipe Back with two fingers
+  over the page and pause with the arrow full. Feel the menu open. Try small circles, then
+  slide down to an older page. The panel should give a little, then snap a full row
+  with a haptic tick at the midpoint. Hold still or drift within the row: neither should
+  tick again. Cross the same midpoint in reverse and check it snaps back straight away.
+  Lift, then try Forward and slide up.
+  Pull slightly left on Back or right on Forward: the list closes before lift and the
+  page stays put. A quick swipe still goes one page. With Reduce Motion on, the panel
+  stays put and the highlight moves.
+  In a short window with twelve entries, try the top and bottom of the display. Each
+  row must come fully into view and lifting must open the highlighted page.
+  `held-history-swipe` supplies synthetic touches, so check the timing and feel by hand.
 - **#370:** on a built-in trackpad, click a link that opens a new tab, then swipe back with two
   fingers over its page: Chromium's back arrow shows, and letting go closes the tab and shows the
   one the link was clicked in, as the Back button does. On a pinned tab or a split pane with no
@@ -358,7 +392,11 @@ built release app with a test profile. Note anything that fails in the release's
 - **#2680:** turn on Settings ▸ Tabs & Links ▸ Behavior ▸ "Tuck Picture in Picture away at the screen's edge" and drag a
   playing video's window past the right edge with the mouse, held by its middle and by its right end: a strip with a chevron
   stays, and the sound goes on. Click the strip, then tuck it away again and drag the strip in: both times it is back where
-  it was. Then the left edge, with the Dock on that side too.
+  it was. Then the left edge, with the Dock on that side too. Then two fingers on the trackpad instead of the mouse, let go
+  slowly and with a flick: past the edge the window tucks away, and a flick from mid-screen still goes to a corner.
+  With Rectangle running (it snaps windows dragged to an edge), push the pointer all the way to the edge: the window comes
+  back at its own size, and with the setting off it lands in the corner at its own size. `pip-tuck-window-manager` and
+  `pip-drop-window-manager` send its request without the pointer.
 - **#2400:** with Cra in full screen, a video in Picture in Picture on a desktop and another app in front, pinch and swipe
   over the window before any click: a pinch does nothing, and the app keeps the keyboard (type while you swipe). Click the
   window once, then pinch, slowly and fast: it resizes each time and the desktop stays. A second later Space and the arrow
@@ -366,6 +404,9 @@ built release app with a test profile. Note anything that fails in the release's
   Click the window, pinch and at once swipe to Cra's Space: you stay there. Close the video's tab while it is in Picture
   in Picture: no `CraPinchHelper` is left in Activity Monitor. (`PictureInPicturePinchHelperTests` checks which touches
   count and whose turn it is; only a trackpad sends the pinch.)
+- **#2888:** Stage Manager on, a video in Picture in Picture and another app on the stage: click the video, then pinch it. It
+  resizes, that app stays on the stage and Cra's window stays in the strip, also a second after the pinch. (The click is
+  `pip-press-stage-manager`; only a trackpad sends the pinch.)
 - **#741:** with a video in Picture in Picture and another app in front, pinch over the window: nothing happens, as in
   Arc (macOS gives a pinch only to the app in front). Click the window once: Cra comes forward (its menu bar), no
   browser window shows even for a moment, and a pinch now resizes it, again and again. The other app's windows stay
@@ -461,6 +502,10 @@ built release app with a test profile. Note anything that fails in the release's
 - **#774:** the same two displays: a click on a link that downloads (with and without Ask Where to
   Save), a page's file picker and an alert leave the primary display on its full-screen Space,
   and only Cra's download flight shows, no arrow of Chromium's.
+- **#3051:** a download Safe Browsing calls dangerous (testsafebrowsing.appspot.com, a download warning) says
+  "Dangerous download" in the list over the Library button and on Library ▸ Downloads, with Discard alone in the row and
+  Keep Download in its right-click menu. Discard leaves nothing in the Downloads folder, Keep Download saves the file.
+  The verdict needs the real service; an insecure one is `download-held-insecure.scenario`'s.
 - **#231:** with Keep Cra in the menu bar on, the C shows in the menu bar in light and dark.
   ⌘Q takes the windows and the Dock icon away, and focus goes to the app behind. A full-screen
   window leaves its Space first. ⌥⌘N from another app opens a Little Window at once, with the
@@ -568,6 +613,13 @@ built release app with a test profile. Note anything that fails in the release's
 - **#203:** import a store extension from Arc, open a page, then reload the extension in
   `chrome://extensions`: it stays on and shows as from the Web Store. "Add to Chrome" puts
   nothing in `~/Downloads` and shows no save panel.
+- **Imported extension data:** import from Arc with Arc running, with an extension that is set up and signed in there (a
+  password manager, Tampermonkey). After the restart it has its settings and is signed in or asks only to unlock, and Arc's
+  own still works.
+- **External installs:** on a test copy whose data folder has `Chromium/External Extensions/<id>.json` with the
+  store's `external_update_url` for an imported store extension, open a page, then quit and reopen Cra twice. The
+  extension stays in the toolbar, the Extensions menu and Settings ▸ Extensions (`Secure Preferences` has it at
+  location 6 by then). The store's download needs the real Web Store, which no scenario has.
 - **#43:** Load unpacked in `chrome://extensions`. The extension shows in the open Extensions
   popover within about 1 s, and so does an on/off switch.
 - **#41:** on a test copy, `Extensions.triggerAction` on a turned-off extension answers "No
@@ -603,6 +655,34 @@ built release app with a test profile. Note anything that fails in the release's
   true), typing lands in it without clicking, pressing the shortcut again closes the panel, and
   focus returns to the web page. `extension-side-panel-focus` pins responder handoff and typing in
   the background copy, where `NSApp.isActive` is false and `document.hasFocus()` stays false.
+
+### Live folder plugins
+
+- **Plugin updates:** the dialogs, the footnote and a real plugin's folders need a person; `LiveFolderPluginInstallPlanTests`,
+  `LiveFolderPluginInstallerTests` and `LiveFolderPluginSessionOriginsTests` pin the decisions. Install an older ZIP of a plugin
+  with two folders, then in Settings ▸ Plugins ▸ Add Plugin… choose a newer ZIP of it. A newer version with no added sites asks
+  "Update “…” to …?" and says "Its folders and settings stay."; one that adds a site lists only the added sites. Cancel keeps the
+  old version and folder state. Update Plugin shows the new version in the list. The folders keep their IDs, tabs, settings and
+  filters, and refreshing them uses the new version.
+- **Plugin updates, saved consent:** arrange for the loaded old manifest to list sites A and B while an existing folder has only
+  site A saved, then update to a version that still lists A and B. The dialog asks for B. Accepting adds B to that folder; cancelling
+  leaves its saved sites and the old package unchanged. Repeat with a second folder that already has A and B saved: the dialog lists
+  B once, and both folders keep their own existing settings.
+- **Plugin updates, removed sites:** update a plugin whose folder has sites A and B saved to a version that lists only A. The normal
+  update dialog does not describe B as a new site. After the update, B is absent from the folder's saved site access and the plugin
+  cannot request it, while A still works.
+- **Plugin updates, malformed setup:** give one of two folders for a plugin an empty or invalid server address, then choose an otherwise
+  valid newer ZIP. Cra refuses the update before replacing the package. The old version, both folders' saved site access and their tabs
+  remain unchanged.
+- **Plugin updates, interruption recovery:** interrupt an update after the package is replaced but before the changed folder access is
+  saved, then reopen Cra. Cra restores the old package and old site access before the plugin runs. Repeat after the new package and folder
+  access have been committed but before cleanup finishes: reopening keeps the new package and new site access, and removes the old copy.
+- **Plugin updates, disabled plugins:** disable an installed plugin, update it and reopen Cra. The new version appears in Settings but
+  remains disabled, its folders do not refresh, and enabling it later refreshes the same folders and tabs with the new version.
+- **Plugin updates, refusals:** a ZIP with the same version, an older one or a beta version (`1.1-beta`) shows its reason in red
+  under the plugin list and changes nothing, and so does a ZIP of a built-in plugin. A newer ZIP without its script shows an
+  error, and the old version keeps working, with no partial package left behind. The refusal's text is gone once the next
+  Add Plugin… starts.
 
 ### Profiles, privacy, media and the engine
 
@@ -729,6 +809,9 @@ built release app with a test profile. Note anything that fails in the release's
   brought back with a click in the Dock, five times. The shadow grows out of the Dock with the window and never stands
   there first, and nothing flickers a second later: the light line at the window's edge stays as bright as it was
   (`window-rim-macos27`). macOS 26 never showed it; `window-shadow-dock` pins the rest.
+- **#2887, the shadow and Stage Manager (macOS 26 and 27.3 or later):** Stage Manager on, a Cra window with a see-through
+  theme in the strip, Reduce motion off. Click it, five times: the window flies out with its shadow, and no empty frame
+  stands where it will land. `window-shadow-stage-manager` pins which shadow it has.
 - **#308:** in full screen, drag the toolbar, the sidebar's top strip and the page's margin by
   hand. The window stays put. With the sidebar hidden, the pointer at the top of the screen
   reveals the title bar with the traffic lights in it. The `fullscreen-window-chrome` scenario
@@ -797,6 +880,9 @@ built release app with a test profile. Note anything that fails in the release's
   on: Finder's iCloud Drive no longer lists "Cra" (after Cra has launched once), System Settings ▸ Apple Account ▸
   iCloud ▸ Manage lists Cra, and a tab opened on this Mac still shows on a Mac running the previous release and in the
   iPhone's Spaces from your Mac. Needs real iCloud and the Developer ID profile.
+- **#2814:** on a TestFlight build, with a Mac on the same Apple ID that has iCloud Drive off and Sync through CloudKit
+  on: the iPhone's Spaces show that Mac's within a few seconds of opening them, and a page pinned to a Space on the phone
+  shows on the Mac within a minute. Needs real CloudKit: the tests stand in for the zone.
 - **Easels in sync:** with a signed build on two Macs and Sync with iCloud on, an easel with a
   few pictures and captures made on one Mac opens on the other with every picture, within about
   a minute; a title changed on each Mac shows on both; deleting it in Library ▸ Easels removes it
@@ -964,6 +1050,11 @@ built release app with a test profile. Note anything that fails in the release's
   again). Needs a phone for WebKit's compile time and the real list: CraCore's
   `AddedListRulesTests` compile a list of EasyList's shape on the Mac, and
   `testAnAddedListsPathRuleStopsAScriptFromAnUnlistedDomain` pins a served list in the simulator.
+
+- **#2989, ad tabs:** on a real iPhone with no list added, open a streaming or manga site that opens an ad on a tap
+  anywhere, a minute after the first launch, and tap about. No ad tab stays open, and the site's own links in a new tab
+  and a "Sign in with Google" window still open. Needs EasyList itself and real sites, whose ad hosts change every few
+  days: `MobilePopupsTests` and the UI test `testCrasOwnPopupRulesStopTheTabsAPageOpens` pin the rules on made-up ones.
 
 - **#2641, a paywall list:** on a real iPhone, add the Bypass Paywalls Clean filter under Default Site
   Settings ▸ Block Lists. Its row counts most of its rules as rules in use, and a site it names shows the

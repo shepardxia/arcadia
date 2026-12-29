@@ -551,6 +551,17 @@ struct ModelFixtureTests {
         #expect(loaded.loads(folder: "some-folder", inProfile: "Profile 9"))
     }
 
+    /// extension-hot-reload.json (#2886): the extensions someone is building that reload on a save, and their folders.
+    @Test func extensionAutoReloadLoadsAsRecorded() throws {
+        let (loaded, recorded) = try Self.load("extension-hot-reload.json", as: ExtensionHotReloadConfig.self)
+        #expect(loaded == recorded)
+        #expect(try Self.roundTrips(loaded))
+        #expect(loaded.entry(for: "aeblfdkhhhdcdjpifhhbdiojplfjncoa")?.kind
+                == .unpackedCopy(sourcePath: "/Users/someone/code/my-extension/dist", folderName: "dist"))
+        #expect(loaded.entry(for: "pfjdepjjfjjahkjfpkcgfmfhmnakjfba")?.kind == .chromeUnpacked(sourcePath: "/Users/someone/code/other"))
+        #expect(loaded.hasEnabledTargets)
+    }
+
     /// web-store-refused.json (#491): the Web Store copies the store refused, by profile.
     @Test(.bug("https://github.com/crabrowser/cra/issues/491"))
     func webStoreRefusalsLoadAsRecorded() throws {

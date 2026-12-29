@@ -58,7 +58,7 @@ struct ExtensionsPane: View {
                     .disabled(!store.settings.chromeEngine)
             }
             .padding(.top, 7.5)
-            if let error { SettingsFootnote(error).foregroundStyle(.red) }
+            if let error { SettingsFootnote(error: error) }
             SettingsFootnote(store.settings.chromeEngine
                              ? (extensions.needsRestart ? L10n.tr("Restart Cra to apply the change.") : L10n.tr("Extensions load when Cra starts."))
                              : L10n.tr("Extensions need System ▸ Environment ▸ Chrome extensions and DevTools."))
@@ -110,6 +110,9 @@ struct ExtensionsPane: View {
                     case .profile:
                         EmptyView()
                     }
+                    if Self.showsHotReload(e) {
+                        HotReloadStatusLine(entry: e)
+                    }
                 }
             }
         } trailing: {
@@ -129,9 +132,81 @@ struct ExtensionsPane: View {
                         if ExtensionStore.canShareData { sharing = (e, folder) } else { confirmShare(e) }
                     }
                 }
+                if Self.showsHotReload(e) {
+                    HotReloadToggle(entry: e)
+                }
                 Button(L10n.tr("Remove…")) { openRemovalPage(e, profile: folder) }
             case .craCopies:
+                if Self.showsHotReload(e) {
+                    HotReloadToggle(entry: e)
+                }
                 Button(L10n.tr("Remove")) { extensions.remove(e) }
+            }
+        }
+    }
+
+    /// Cheap pre-check before touching `ExtensionHotReloadService.shared`: keeps Web Store rows and older engines
+    /// free of both UI and singleton allocation.
+    private static func showsHotReload(_ e: ExtensionStore.Entry) -> Bool {
+        ExtensionStore.canReloadUnpacked && (e.isChromeUnpacked || e.isCraUnpackedCopy)
+    }
+
+    /// Compact labelled switch for local unpacked extensions only (distinguishable from enable/disable).
+    private struct HotReloadToggle: View {
+        let entry: ExtensionStore.Entry
+        private var hotReload: ExtensionHotReloadService { ExtensionHotReloadService.shared }
+
+        var body: some View {
+            if hotReload.isEligible(entry: entry) {
+                HStack(spacing: 6) {
+                    Text(L10n.tr("Auto-reload"))
+                        .font(.system(size: Design.TypeSize.caption))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                    Toggle(L10n.tr("Auto-reload \(entry.name)"),
+                           isOn: Binding(get: { hotReload.isEnabled(for: entry) },
+                                         set: { hotReload.setEnabled($0, for: entry) }))
+                        .labelsHidden()
+                        .settingsSwitch()
+                }
+                .help(L10n.tr("Reload automatically when source files change"))
+            }
+        }
+    }
+
+    /// Shown below the description only while auto-reload is on or the last attempt failed.
+    private struct HotReloadStatusLine: View {
+        let entry: ExtensionStore.Entry
+        private var hotReload: ExtensionHotReloadService { ExtensionHotReloadService.shared }
+
+        var body: some View {
+            if hotReload.isEligible(entry: entry) {
+                let status = hotReload.status(for: entry)
+                if hotReload.isEnabled(for: entry) || status != .idle {
+                    switch status {
+                    case .idle:
+                        EmptyView()
+                    case .watching:
+                        Text(hotReload.sourceDisplayName(for: entry).map { L10n.tr("Watching \($0)") }
+                             ?? L10n.tr("Watching for changes"))
+                            .font(.system(size: Design.TypeSize.caption))
+                            .foregroundStyle(.secondary)
+                    case .reloading:
+                        Text(L10n.tr("Reloading…"))
+                            .font(.system(size: Design.TypeSize.caption))
+                            .foregroundStyle(.secondary)
+                    case .reloaded:
+                        Text(L10n.tr("Reloaded"))
+                            .font(.system(size: Design.TypeSize.caption))
+                            .foregroundStyle(.secondary)
+                    case .failed(let reason):
+                        Text(L10n.tr("Kept the last version: \(reason)"))
+                            .font(.system(size: Design.TypeSize.caption))
+                            .foregroundStyle(.red)
+                            .lineLimit(2)
+                            .help(reason)
+                    }
+                }
             }
         }
     }

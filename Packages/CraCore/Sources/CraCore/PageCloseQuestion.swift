@@ -56,6 +56,9 @@ public struct PageCloseQuestion: Equatable, Sendable {
     /// Whether the page still has a say: its question isn't over.
     public var isOpen: Bool { state == .waiting || state == .asking || state == .leaving }
 
+    /// Whether the page is on its way out: asked to close with no "Leave site?" up, or answered with Leave.
+    public var isGoing: Bool { state == .waiting || state == .leaving }
+
     /// How long the current state may last before the page is closed outright; nil while the question is up
     /// (it waits for the user) or once it's over. Chrome ends a beforeunload that doesn't answer after 0.5 s and
     /// an unload after another 0.5 s (RenderFrameHostImpl's kUnloadTimeout), so a page that is still there after

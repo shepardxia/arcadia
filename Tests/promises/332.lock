@@ -1,4 +1,8 @@
 #332   Packages/CraCore/Tests/CraCoreTests/PictureInPictureLayoutTests.swift::droppedAcrossDisplaysStaysAndPastTheFarEdgeUsesThatDisplay  74a3c50f8118
 #332   Packages/CraCore/Tests/CraCoreTests/PictureInPictureLayoutTests.swift::droppedPastAnEdgeGoesToTheNearestCorner  166c9670aa7c
 #332   Packages/CraCore/Tests/CraCoreTests/PictureInPictureLayoutTests.swift::reopensInACornerWhenLeftHalfOffScreen  85f63a3542a2
+#332   Packages/CraCore/Tests/CraCoreTests/PictureInPictureTuckTests.swift::aWindowManagersSnapLeavesItAlone  9847e728d66b
+#332   Tests/PictureInPictureOverlayTests.swift::aWindowBoundForACornerKeepsItsSize  33b691c8ea4e
+#332   Tests/PictureInPictureOverlayTests.swift::aWindowManagerIsAnsweredForTheVideosWindow  739fc4bddbbc
 #332   Tests/Scenarios/pip-drop-corner.scenario  e5b8bd44d942
+#332   Tests/Scenarios/pip-drop-window-manager.scenario  8720e08cb774

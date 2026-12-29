@@ -203,6 +203,7 @@ final class SelectionWindow {
     var savedFindSelection: String? { NSPasteboard.saved }
     func syncAskOnPage() { askOnPage.pageChanged(canAsk: true) }
     func refitFindPanel() {}
+    func browserManager(findState state: AskOnPage.FindState) { overlay.findMatchCount = state.count }
 
     // Nested shadow of the imported AppKit type. The exact production command never reaches a real clipboard.
     final class NSPasteboard {

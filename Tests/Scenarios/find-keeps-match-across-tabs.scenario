@@ -1,0 +1,42 @@
+# r/CraBrowser, 22 Dec 2026: with the find bar on the second match, a look at another tab and back put it on the first
+# match again and scrolled the page to it. The bar comes back on the match it was on, as Chrome's does, the page where it
+# was, and Next goes on from there. Another tab's own search still ends it.
+budget rss=900 stalls50=35
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
+cra://open?url=${ORIGIN}/page.html?n=other
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://open?url=${ORIGIN}/find.html
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"document.querySelectorAll('p').forEach(p=>p.style.marginBottom='1600px'),'tall'"}
+expect-log Cra cdp Runtime.evaluate .*"value":"tall"
+cra://debug?findQuery=cobalt
+expect-log find generation=\S+ identifier=[0-9]+ count=3 ordinal=1 final=true purpose=ordinary
+cra://debug?findStep=next
+expect-log find generation=\S+ identifier=[0-9]+ count=3 ordinal=2 final=true purpose=ordinary
+wait 1
+cra://action/previousTab
+wait 1
+cra://debug?findBar=away
+expect-log findBar away: visible=0
+cra://action/nextTab
+wait 1.5
+cra://debug?findBar=back
+expect-log findBar back: visible=1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'at:'+[...document.querySelectorAll('p')].findIndex(p=>p.getBoundingClientRect().top>=0)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"at:1"
+# The third match comes next: a search that had started again would go to the second.
+cra://debug?findStep=next
+expect-log find generation=\S+ identifier=[0-9]+ count=3 ordinal=3 final=true purpose=ordinary
+# A page on Safari's engine keeps its search the same way.
+cra://open?url=${WEBKIT}/find.html
+expect-log loaded localhost \(HTTP 200\)
+cra://debug?findQuery=cobalt
+expect-log find generation=\S+ identifier=-1 count=3 ordinal=1 final=true purpose=ordinary
+cra://debug?findStep=next
+expect-log find generation=\S+ identifier=-1 count=3 ordinal=2 final=true purpose=ordinary
+cra://action/previousTab
+wait 1
+cra://action/nextTab
+wait 1.5
+cra://debug?findStep=next
+expect-log find generation=\S+ identifier=-1 count=3 ordinal=3 final=true purpose=ordinary

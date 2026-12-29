@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Gartenblatt</title>
+<style>#menu { display: none } main { min-height: 100px } .far { margin-top: 3000px }</style>
+</head>
+<!-- A German news site as many are built (#2991): a long menu that is closed, before the article in the page's code;
+     go() opens the next article in place with a new address and no new document; more() adds a paragraph later, as a
+     page that loads as it is read does; firsts() says which elements were translated first. The words are made up. -->
+<body>
+<nav id="menu"></nav>
+<main>
+<h1>Der Garten im Winter</h1>
+<p>Im Winter ruht der Garten, aber die Arbeit hört nicht auf. Wer jetzt die Werkzeuge reinigt und die Beete
+abdeckt, hat im Frühling weniger zu tun und kann früher mit dem Pflanzen beginnen.</p>
+<p>Auch die Vögel freuen sich über Futter, wenn der Boden gefroren ist. Ungesalzene Nüsse und Kerne sind besser als
+altes Brot, das im Magen aufquillt und den Tieren schadet.</p>
+</main>
+<p class="far">Impressum und Kontakt stehen ganz unten auf der Seite.</p>
+<script>
+  for (let i = 1; i <= 60; i++) {
+    const a = document.createElement('a');
+    a.textContent = 'Menüpunkt ' + i;
+    document.getElementById('menu').append(a);
+  }
+  // The elements whose words changed, in the order they first did.
+  const seen = new Set(), order = [];
+  new MutationObserver(records => {
+    for (const { target } of records) if (target.parentElement?.matches('h1, p, a') && !seen.has(target)) { seen.add(target); order.push(target.parentElement.tagName); }
+  }).observe(document.body, { characterData: true, subtree: true });
+  function firsts() { return order.slice(0, 5).join(); }
+  function go() {
+    history.pushState(null, '', '?artikel=2');
+    document.title = 'Der Garten im Sommer';
+    document.querySelector('main').innerHTML = '<h1>Der Garten im Sommer</h1><p>Im Sommer braucht der Garten viel Wasser. '
+      + 'Am besten gießt man früh am Morgen, damit die Erde feucht bleibt und die Blätter nicht verbrennen.</p>';
+    return 'went';
+  }
+  function more() {
+    const p = document.createElement('p');
+    p.id = 'later';
+    p.textContent = 'Dieser Absatz wurde erst später geladen.';
+    document.querySelector('main').append(p);
+    return 'added';
+  }
+  function words() {
+    return [document.querySelector('h1').textContent, document.getElementById('later')?.textContent ?? '-',
+      document.querySelector('#menu a').textContent].join('|');
+  }
+</script>
+</body>
+</html>

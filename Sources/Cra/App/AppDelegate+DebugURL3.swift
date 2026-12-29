@@ -12,13 +12,20 @@ import SwiftUI
     return unsafeBitCast(view.method(for: opaque), to: (@convention(c) (AnyObject, Selector) -> NSRect).self)(view, opaque)
 }
 
+/// Whether WindowServer can start moving the window here before Cra sees the press.
+@MainActor private func inTitlebarDragRegion(_ point: NSPoint, in window: NSWindow) -> Bool {
+    let sel = NSSelectorFromString("_shouldZoomInDragRegionAtLocation:")
+    guard let method = class_getInstanceMethod(NSWindow.self, sel) else { return false }
+    let fn = unsafeBitCast(method_getImplementation(method), to: (@convention(c) (NSWindow, Selector, NSPoint) -> Bool).self)
+    return fn(window, sel, point)
+}
+
 /// cra://debug, part 3 of 6 (AppDelegate.handleInternalURL runs them in order). One long case,
 /// split so that an edit compiles one part, not all of AppDelegate (docs/development.md).
 extension AppDelegate {
     /// True when one of its commands took the URL, false to go on to the next part.
     func debugURL3(_ u: URL, _ dict: [String: String]) -> Bool {
-        // spaceIconImage=<file>[&tint=0|1]: the current space's picture, as Change Space Icon… ▸ Image sets it, then its
-        // Tint with theme switch.
+        // spaceIconImage=<file>: the current space's picture, as Change Space Icon… ▸ Image sets it.
         if let path = dict["spaceIconImage"] {
             let id = store.focusedSpaceID(window: main.windowID)
             guard let data = SpaceIconImage.normalized(from: URL(fileURLWithPath: path)) else {
@@ -26,8 +33,7 @@ extension AppDelegate {
                 return true
             }
             SpaceIconImage.setPicture(data, space: id, in: store)
-            if let tint = dict["tint"], var s = store.space(id) { s.iconImageTinted = tint == "1" ? true : nil; store.updateSpace(s) }
-            CraLog.note("space icon image: tinted=\(store.space(id)?.tintsIconImage == true)")
+            CraLog.note("space icon image: one colour=\(store.space(id)?.iconImageTinted == true)")
             return true
         }
         // spaceEmoji=<emoji>: the current space's icon, as Change Space Icon… ▸ Emoji sets it.
@@ -36,7 +42,7 @@ extension AppDelegate {
             store.updateSpace(s)
             return true
         }
-        // spaceDockPictures=<label>: "space dock pictures <label>: <space> <mark>[ picture[ tinted]], …", what each dock
+        // spaceDockPictures=<label>: "space dock pictures <label>: <space> <mark>[ picture[ tinted| two shades]], …", what each dock
         // cell shows, its picture only while it's on screen.
         if let label = dict["spaceDockPictures"] {
             CraLog.note("space dock pictures \(label): \(SpaceDockView.debugPictures(ui: main.sidebarUI) ?? "none")")
@@ -175,10 +181,14 @@ extension AppDelegate {
         // airTrafficControl=<png path>: the Air Traffic Control sheet with the current routes,
         // drawn off screen (#258), so its popups can be checked without taking the screen.
         if let out = dict["airTrafficControl"] {
+            // Focus/type into a real URL field, or click a control, for the multi-address editing scenario (#2648).
+            let focus = dict["airTrafficControlFocus"].flatMap(Int.init)
+            let click = (dict["airTrafficControlClick"] ?? "").split(separator: ":").compactMap { Double($0) }
+            let editing = focus != nil || click.count == 2
             let host = NSHostingView(rootView: AirTrafficControlView().environment(store).background(Color.settingsWindow))
             host.frame = NSRect(x: 0, y: 0, width: 508, height: 440)
             let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 508, height: 440),
-                                  styleMask: .borderless, backing: .buffered, defer: false)
+                                  styleMask: editing ? .titled : .borderless, backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = host
             // &airTrafficControlDrag=<y>:<to y>[:<held seconds>]: a route's handle dragged from one height to another, in
@@ -186,11 +196,41 @@ extension AppDelegate {
             // presses Escape before the button is let go.
             let drag = (dict["airTrafficControlDrag"] ?? "").split(separator: ":").compactMap { Double($0) }
             let held = drag.count >= 2
-            func mouse(_ type: NSEvent.EventType, _ y: Double) {
-                guard let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: 38, y: host.bounds.height - y), modifierFlags: [],
+            func mouse(_ type: NSEvent.EventType, _ y: Double, x: Double = 38) {
+                guard let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: host.bounds.height - y), modifierFlags: [],
                                                  timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                                  context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else { return }
                 TestGesture.post(e)
+            }
+            if editing {
+                window.makeKeyAndOrderFront(nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    if let focus {
+                        func fields(_ view: NSView) -> [NSTextField] {
+                            view.subviews.flatMap { child in
+                                if let field = child as? NSTextField, field.isEditable { return [field] }
+                                return fields(child)
+                            }
+                        }
+                        let sorted = fields(host).sorted {
+                            let a = host.convert($0.bounds, from: $0), b = host.convert($1.bounds, from: $1)
+                            return host.isFlipped ? a.midY < b.midY : a.midY > b.midY
+                        }
+                        if sorted.indices.contains(focus) {
+                            window.makeFirstResponder(sorted[focus])
+                            if let text = dict["airTrafficControlText"], let editor = sorted[focus].currentEditor() as? NSTextView {
+                                editor.string = text
+                                editor.didChangeText()
+                            }
+                        }
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                    if click.count == 2 {
+                        mouse(.leftMouseDown, click[1], x: click[0])
+                        mouse(.leftMouseUp, click[1], x: click[0])
+                    }
+                }
             }
             let seconds = (drag.count > 2 ? drag[2] : 1) + (dict["airTrafficControlMoves"].flatMap(Double.init) ?? 0) / 60 + 0.3
             let handles = {
@@ -249,13 +289,16 @@ extension AppDelegate {
                     }
                 }
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + (held ? 0.8 + seconds : 0.5)) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + (held ? 0.8 + seconds : editing ? 1 : 0.5)) {
                 host.layoutSubtreeIfNeeded()
                 if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
                     host.cacheDisplay(in: host.bounds, to: rep)
                     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
                 }
                 CraLog.note("air traffic control drawn to \(out)")
+                if editing {
+                    CraLog.note("air traffic control addresses: \(self.store.settings.linkRoutes.map { $0.texts.joined(separator: " | ") }.joined(separator: " ; "))")
+                }
                 if !held { window.close() }
             }
             return true
@@ -321,6 +364,14 @@ extension AppDelegate {
             guard let w = littleWindows.last(where: { !$0.isPeek })?.window, let top = NSScreen.screens.first?.frame.maxY
             else { CraLog.note("little edge point: none"); return true }
             CraLog.note("little edge point: \(Int(w.frame.maxX) - 1) \(Int(top - w.frame.midY))")
+            return true
+        }
+        // windowEdge=point (#2747): the same of the browser window's right edge, "window edge point: <x> <y>", for
+        // scenario.sh's `drag window-edge`.
+        if dict["windowEdge"] != nil {
+            guard let w = main.window, let top = NSScreen.screens.first?.frame.maxY
+            else { CraLog.note("window edge point: none"); return true }
+            CraLog.note("window edge point: \(Int(w.frame.maxX) - 1) \(Int(top - w.frame.midY))")
             return true
         }
         // littleSpot=bar|page&window=<n> (#1698): where a hand clicks the nth Little Window (oldest first; the newest
@@ -449,6 +500,29 @@ extension AppDelegate {
             CraLog.note("content empty point: \(Int(onScreen.x)) \(Int(top - onScreen.y))")
             return true
         }
+        // windowFrameSpot=strip|top|right|bottom (#2848): a spot of the browser window's own frame, round its card, for
+        // scenario.sh's `click window-frame`: the strip above the card, the top edge AppKit resizes at, and the margin right
+        // of and under the card: "window frame spot point: <x> <y>", top-left screen points.
+        if let spot = dict["windowFrameSpot"] {
+            guard let w = main.window as? CraWindow, let strip = w.debugTitleStripPoints(), let top = NSScreen.screens.first?.frame.maxY else {
+                CraLog.note("window frame spot point: none"); return true
+            }
+            let inWindow = switch spot {
+            case "top": strip.edge
+            case "right": NSPoint(x: w.frame.width - 4, y: w.frame.height / 2)
+            case "bottom": NSPoint(x: strip.strip.x, y: 4)
+            default: strip.strip
+            }
+            let onScreen = w.convertPoint(toScreen: inWindow)
+            CraLog.note("window frame spot point: \(Int(onScreen.x)) \(Int((top - onScreen.y).rounded(.up)))")
+            return true
+        }
+        // windowInUse=<label> (#2848): whether Cra is the active app and its browser window has the keyboard (and is main).
+        if let label = dict["windowInUse"] {
+            let key = NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "none"
+            CraLog.note("window in use \(label): craActive=\(NSApp.isActive ? 1 : 0) key=\(main.window?.isKeyWindow == true ? 1 : 0) main=\(main.window?.isMainWindow == true ? 1 : 0) bar=\(main.commandBar.isOpen ? 1 : 0) keyWindow=\(key)")
+            return true
+        }
         // windowsSideBySide=1: the first two browser windows on the left and right half of the screen, so a click reaches
         // the one that isn't in use (#2290).
         if dict["windowsSideBySide"] == "1" {
@@ -487,7 +561,7 @@ extension AppDelegate {
         // resize the window, then a double click on the strip above the card (its first click starts a window drag), all
         // through the app's event queue as a mouse sends them; two seconds later cra.log says whether the window zoomed and
         // stayed so. The release of the double click went on to AppKit's title bar, which had the edge's press, and it
-        // zoomed the window straight back (3 Dec 2026, TitleStripPress).
+        // zoomed the window straight back (3 Dec 2026, TitleStripPress). `fills`: it fills its screen, so Cra starts its drags (#3030).
         if let label = dict["stripDoubleClick"] {
             // On the left half of its screen at full height, as Rectangle's ⌃⌥← leaves it: the zoom only widens the window,
             // so the release still lands on the strip.
@@ -508,7 +582,8 @@ extension AppDelegate {
                     }
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                    CraLog.note("strip double click \(label): zoomed=\(w.isZoomed ? 1 : 0) grew=\(w.frame.width > before.width + 1 ? 1 : 0)")
+                    CraLog.note("strip double click \(label): zoomed=\(w.isZoomed ? 1 : 0) grew=\(w.frame.width > before.width + 1 ? 1 : 0) "
+                        + "fills=\(w.isFilledForDrag ? 1 : 0)")
                 }
             }
             return true
@@ -551,6 +626,14 @@ extension AppDelegate {
             CraLog.note("titlebar zoom targets \(label): \(found.isEmpty ? "none" : found.joined(separator: ","))")
             return true
         }
+        // titlebarDragAt=x,y: a point measured from the top left, as for hitAt.
+        if let at = dict["titlebarDragAt"]?.split(separator: ",").compactMap({ Double($0) }), at.count == 2, let w = main.window {
+            w.layoutIfNeeded()
+            w.displayIfNeeded()
+            let point = NSPoint(x: at[0], y: w.frame.height - at[1])
+            CraLog.note("titlebar drag at \(Int(at[0])),\(Int(at[1])): \(inTitlebarDragRegion(point, in: w))")
+            return true
+        }
         // paneBarTitlebarDrag=<label> (#2711): for every visible pane's toolbar, whether it excludes itself from
         // AppKit's title-bar window-move region and whether WindowServer's drag region still covers an empty spot on it.
         if let label = dict["paneBarTitlebarDrag"] {
@@ -559,12 +642,6 @@ extension AppDelegate {
             }
             w.layoutIfNeeded()
             w.displayIfNeeded()
-            let dragSel = NSSelectorFromString("_shouldZoomInDragRegionAtLocation:")
-            let inDragRegion: (NSPoint) -> Bool = { p in
-                guard let method = class_getInstanceMethod(NSWindow.self, dragSel) else { return false }
-                let fn = unsafeBitCast(method_getImplementation(method), to: (@convention(c) (NSWindow, Selector, NSPoint) -> Bool).self)
-                return fn(w, dragSel, p)
-            }
             var excluded: [String] = []
             var dragRegion: [String] = []
             for card in main.shell.paneCards {
@@ -581,7 +658,8 @@ extension AppDelegate {
                 }
                 let excl = titlebarExclusion(of: bar)
                 excluded.append(excl.map { !$0.isEmpty && $0.contains(NSPoint(x: x, y: y)) } == true ? "1" : "0")
-                dragRegion.append(inDragRegion(bar.convert(NSPoint(x: x, y: y), to: nil)) ? "1" : "0")
+                let point = bar.convert(NSPoint(x: x, y: y), to: nil)
+                dragRegion.append(inTitlebarDragRegion(point, in: w) ? "1" : "0")
             }
             CraLog.note("pane bar titlebar drag \(label): panes=\(excluded.count) excluded=\(excluded.joined(separator: ",")) dragRegion=\(dragRegion.joined(separator: ","))")
             return true
@@ -785,6 +863,8 @@ extension AppDelegate {
             }
             return true
         }
+        // littleTips=<label>: the newest Little Window's Copy URL tip and its toast shown at once: "little tips <label>: tip=#… toast=#…" (#3059).
+        if let label = dict["littleTips"] { CraLog.note("little tips \(label): \(littleWindows.last?.debugTips() ?? "no little window")"); return true }
         // littleExtensions=<label>[&press=1][&click=puzzle][&run=<id>]: the newest Little Window's puzzle piece
         // and Arc's extensions menu under it (#1157).
         if let label = dict["littleExtensions"] {
@@ -908,6 +988,23 @@ extension AppDelegate {
             EmbeddedDevTools.debugDragHandle(page: page, by: CGFloat(d))
             return true
         }
+        // devToolsWindow=<label>[&frame=<x>,<y>,<w>,<h>][&close=button]: the current tab's undocked DevTools window put
+        // there first, as by its edges and title bar; then "devtools window <label>: <x>,<y> <w>x<h>", or none while
+        // it has no window. With close=button, clicks its red traffic-light close button.
+        if let label = dict["devToolsWindow"] {
+            let w = main.currentBrowser?.devToolsWindow.flatMap { $0.isVisible && $0.styleMask.contains(.titled) ? $0 : nil }
+            if let f = dict["frame"]?.split(separator: ",").compactMap({ Double($0) }), f.count == 4 {
+                w?.setFrame(NSRect(x: f[0], y: f[1], width: f[2], height: f[3]), display: true)
+            }
+            CraLog.note("devtools window \(label): "
+                + (w.map { "\(Int($0.frame.minX)),\(Int($0.frame.minY)) \(Int($0.frame.width))x\(Int($0.frame.height))" } ?? "none"))
+            if dict["close"] == "button" {
+                let button = w?.standardWindowButton(.closeButton)
+                button?.performClick(nil)
+                CraLog.note("devtools window \(label) closeButton: \(button == nil ? "none" : "clicked")")
+            }
+            return true
+        }
         if let label = dict["devToolsShown"] {
             for (i, l) in littleWindows.enumerated() { CraLog.note("little devtools \(label): little\(i) \(l.debugDevTools)") }
             // drawn: the frontend draws in Cra's window, which then holds the layer its frames come in
@@ -1024,8 +1121,16 @@ extension AppDelegate {
                 func buttons(_ v: NSView) -> [SidebarGlyphButton] {
                     ((v as? SidebarGlyphButton).flatMap { $0.isHiddenOrHasHiddenAncestor ? nil : [$0] } ?? []) + v.subviews.flatMap(buttons)
                 }
-                let row = buttons(content).filter { abs($0.convert($0.bounds, to: nil).midY - lights) < 12 }
+                // Full screen moves the lights to a window of their own, so there the header's own buttons are the row (#3056).
+                let fullscreen = w.styleMask.contains(.fullScreen)
+                let row = buttons(content)
+                    .filter { fullscreen ? $0.superview is SidebarTopBarView : abs($0.convert($0.bounds, to: nil).midY - lights) < 12 }
                     .sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
+                if dict["material"] != nil {
+                    let material = (row.first?.superview as? SidebarTopBarView)?.debugNavigationGlass ?? "none"
+                    let summary = row.map(\.debugSymbol).joined(separator: ",") + " glass=" + material
+                    CraLog.note("title row \(label) controls: main\(i) controls=\(summary) supported=\(SidebarControlGlass.isSupported)")
+                }
                 let glyphs = row.map { String(format: "%+.1f", $0.convert($0.glyphFrame, to: nil).midY - lights) }
                 let boxes = row.map { String(format: "%+.1f", $0.convert($0.bounds, to: nil).midY - lights) }
                 CraLog.note("title row \(label): main\(i) glyphs=\(glyphs.joined(separator: ","))")
@@ -1038,6 +1143,8 @@ extension AppDelegate {
             CraLog.note("list height \(label): \(SpaceListView.heightReadout(in: main.window))")
             return true
         }
+        // listLines=<label> (#2839): the lines at the shown space's list's edges: "list lines <label>: top=<0|1> bottom=<0|1>".
+        if let label = dict["listLines"] { CraLog.note("list lines \(label): \(SpaceListView.linesReadout(ui: main.sidebarUI))"); return true }
         // listScroll=end|top: the shown space's list scrolled to its end or its top at once. listRow=<id>&label=<label>:
         // "list row <label>: top=<pt> moved=<pt> origin=<pt> end=yes|no held=<pt>", where that item's row shows from the
         // list's top edge and how far it moved since it was read last: a group that closes near the end leaves its header

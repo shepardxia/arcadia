@@ -1,0 +1,31 @@
+# promise: #2878
+# YouTube Music with Premium plays its songs without a gap: the next one is appended to the same <video>, whose clock and
+# length go on over both (measured on music.youtube.com, 27 Dec 2026: 70.8 s, then 71.3 s for a song 0.3 s in). "Player
+# with artwork" read the element, so the next song began where the last one ended (killswitch09's recording: 4:13, then
+# 4:14 for a new song), and its bar scrubbed the wrong song. The island now reads where the song is from the page's own
+# slider. now-playing.html's playJoined() is such a page: 70 s of Slow Tides, then 50 s of Low Water, in one element.
+budget rss=800 stalls50=30
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "nowPlayingStyle": "island"}
+pace 0.5
+
+cra://open?url=${ORIGIN}/now-playing.html
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"userGesture":true,"awaitPromise":true,"returnByValue":true,"expression":"playJoined()"}
+expect-log "value":"joined:playing"
+cra://open?url=${PAGE}?n=other
+expect-log GET /page\.html\?n=other
+wait 9
+cra://debug?nowPlaying=state&label=next
+expect-log Cra nowPlaying\[next\] media 127\.0\.0\.1 title="Low Water" artist="Harbour Lights" pos=\d dur=50
+
+# The bar moves the song it shows: 30 s into Low Water is 100 s into the element. The read right after it keeps the place,
+# though the page's slider hasn't moved yet.
+cra://debug?nowPlaying=seek&seconds=30
+wait 1
+cra://debug?nowPlaying=state&label=seeked
+expect-log Cra nowPlaying\[seeked\] media 127\.0\.0\.1 title="Low Water" artist="Harbour Lights" pos=3\d dur=50
+cra://debug?selectTab=now-playing
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"returnByValue":true,"expression":"where()"}
+expect-log "value":"at:10\d"

@@ -94,7 +94,12 @@ extension AppDelegate {
             return true
         }
         // commandBarShadow=<label> (#1049): the open bar's shadow panel (room round the bar, opacity, blur, drop).
+        // &resizeFirst=<w>x<h> (#2747): the window at that size first, the shadow read in the same turn, as each step of a
+        // drag of the window's edge draws it.
         if let label = dict["commandBarShadow"] {
+            if let size = dict["resizeFirst"]?.split(separator: "x").compactMap({ Double($0) }), size.count == 2, let w = main.window {
+                w.setFrame(NSRect(x: w.frame.minX, y: w.frame.maxY - size[1], width: size[0], height: size[1]), display: false)
+            }
             NSLog("Cra command bar shadow %@: %@", label, main.debugCommandBarShadow ?? "none")
             return true
         }
@@ -196,6 +201,19 @@ extension AppDelegate {
         // what its search field shows, or "closed" (Esc closes it, IconPickerEscape).
         // iconPickerSize=<label>: its popover's and its own size, and where its tabs are.
         if let label = dict["iconPickerSize"] { CraLog.note("icon picker size \(label): \(IconPickerEscapeView.sizeReadout)"); return true }
+        // iconPickerKeys=<label>: whether its search field has the keyboard (#3049).
+        if let label = dict["iconPickerKeys"] {
+            CraLog.note("icon picker keys \(label): \(IconPickerEscapeView.searchHasKeys ? "search field" : "elsewhere")")
+            return true
+        }
+        // iconPickerStage=<label>: what its Image tab shows: "drop", "closed and open" for a space's picture, "picture" for
+        // a tab's, or "none" on the other tabs.
+        if let label = dict["iconPickerStage"] { CraLog.note("icon picker stage \(label): \(IconPickerEscapeView.stageReadout)"); return true }
+        // iconPickerTab=<n>: the nth of its tabs (Emoji, Icon, Image), as picked there.
+        if let n = dict["iconPickerTab"].flatMap(Int.init) {
+            CraLog.note("icon picker tab \(n): \(IconPickerEscapeView.pickTab(n) ? "picked" : "none")")
+            return true
+        }
         if let label = dict["iconPicker"] { CraLog.note("icon picker \(label): \(IconPickerEscapeView.readout)"); return true }
         // emojiPicker=<label>: what the Emoji tab's search found (its text, how many, the first), or "closed".
         if let label = dict["emojiPicker"] { CraLog.note("emoji picker \(label): \(SpaceIconPicker.emojiReadout ?? "closed")"); return true }
@@ -274,9 +292,16 @@ extension AppDelegate {
             return true
         }
         // libraryShown=<label> (#649): the Library's page on screen, or "closed".
-        // tabIcon=picker|emoji:<e>|symbol:<name>|none[&tab=<tab id, or text in its address>] (#640): Change Icon…
+        // tabIcon=picker|emoji:<e>|symbol:<name>|none|now[&tab=<tab id, or text in its address>] (#640): Change Icon…
         // on the selected tab, or on that tab without selecting it, see testTabIcon.
         if let step = dict["tabIcon"] { main.testTabIcon(step, tab: dict["tab"]); return true }
+        // endEditing=<label>: the window's text field gives the keyboard up, as at a click on the page. Behind other apps
+        // macOS leaves the keyboard in the field at such a click, so a scenario's picture can't use clickAt for it.
+        if let label = dict["endEditing"] {
+            main.window?.makeFirstResponder(nil)
+            CraLog.note("end editing \(label): \(main.window?.firstResponder is NSText ? "still editing" : "ended")")
+            return true
+        }
         if let label = dict["libraryShown"] {
             CraLog.note("library shown \(label): \(main.sidebarUI.libraryPage?.rawValue ?? "closed")")
             return true
@@ -342,6 +367,11 @@ extension AppDelegate {
             CraLog.note("command bar row \(label): selected=\(main.commandHost.debugRowFill)")
             return true
         }
+        // commandBarCursor=<label>: the field's text cursor, "#RRGGBB" or "system" for macOS' own (#2433).
+        if let label = dict["commandBarCursor"] {
+            CraLog.note("command bar cursor \(label): \(main.commandHost.debugCursor)")
+            return true
+        }
         if let label = dict["commandBarLook"] {
             let dark = main.commandPanel.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             // pixel=: the middle of the bar's own window as the window server has it ("RRGGBBAA"), what a person sees; drawn
@@ -367,6 +397,13 @@ extension AppDelegate {
             }
             let r = editor.selectedRange()
             CraLog.note("command bar commands \(dict["label"] ?? "-"): query=\(main.commandBar.query.debugDescription) field=\(editor.string.debugDescription) selected=\(r.location)+\(r.length)")
+            return true
+        }
+        // commandBarAsk=glyph|font: what an input method hears about the character after the bar's text, where there is
+        // none (#2976).
+        if let what = dict["commandBarAsk"], let editor = main.commandPanel.firstResponder as? NSTextView {
+            let length = (editor.string as NSString).length
+            CraLog.note("command bar ask \(what) at \(length): \(TextInputBounds.debugAsk(what, of: editor, at: length))")
             return true
         }
         // commandBarMark=<text>: an input method's text not yet confirmed (marked, underlined), as Japanese typing sets it,
@@ -519,6 +556,8 @@ extension AppDelegate {
         // (#680: Edit ▸ Redo on an easel; a posted ⇧⌘Z doesn't match the menu as a typed one does).
         if let path = dict["menuPress"]?.split(separator: "/").map(String.init), path.count == 2 {
             let menu = NSApp.mainMenu?.items.first { $0.title == path[0] }?.submenu
+            // A menu filled as it opens (Extensions) has no rows before.
+            menu.map { $0.delegate?.menuNeedsUpdate?($0) }
             menu?.update()
             if let menu, let i = menu.items.firstIndex(where: { $0.title == path[1] }), menu.items[i].isEnabled {
                 menu.performActionForItem(at: i)
@@ -708,7 +747,8 @@ extension AppDelegate {
         // pip=<label>: Chromium's Picture in Picture window as Cra keeps it; pipKey=space|force asks
         // it to become key the ways Chromium can leave it open to that (#262); pipDrop=left|right|top|bottom
         // lets it go half past that edge of the screen, as a mouse drag does (#332; with the setting on, left and right
-        // tuck it away, and tucked= says where, #2680); pipClick=<n> clicks
+        // tuck it away, and tucked= says where, #2680); pipSnap=<w>x<h> sets its size as a window manager's snap does,
+        // through accessibility, with pipDrop= right after it; pipClick=<n> clicks
         // the video, as the last of n quick clicks (2: a double click, back to the tab); pipSeek=<0…1>
         // presses the scrubber that far along; pipSize=<0…1> resizes it to that share of its
         // display's width; pipButton=back|minimize|close clicks that hover button (#434); pipShow=1
@@ -756,6 +796,40 @@ extension AppDelegate {
             }
             return true
         }
+        // shadowResizeDrag=down|held|up|real: hold the button, optionally ending a live resize (held).
+        // Release it without another move or resize, then go back to the hardware button.
+        if let phase = dict["shadowResizeDrag"], let w = main.window {
+            switch phase {
+            case "down", "held":
+                DrawnWindowShadow.buttonDown = { true }
+                if phase == "held" {
+                    main.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification, object: w))
+                }
+            case "up": DrawnWindowShadow.buttonDown = { false }
+            case "real": DrawnWindowShadow.buttonDown = { NSEvent.pressedMouseButtons & 1 != 0 }
+            default: break
+            }
+            return true
+        }
+        // stageStrip=1|0: the front window goes to Stage Manager's strip and out of use, or is clicked there (WindowStageTrip,
+        // #2887), as the window server lists it; stageStrip=real asks the window server again. solid is 1 with the window's
+        // look going out of use first, which makes a see-through theme's window solid; 0 brings the look back.
+        if let v = dict["stageStrip"] {
+            main.debugInStrip = v == "real" ? nil : v != "0"
+            if v == "solid" { main.shell.windowActive = false }
+            if v == "0" { main.shell.windowActive = true }
+            main.lookAtStage()
+            return true
+        }
+        // stageListed=<across>x<down>: the front window goes out of use, listed at those shares of its size with Stage Manager on,
+        // so WindowStageTrip decides whether that is the strip (#2887). stageListed=real: it is clicked there.
+        if let v = dict["stageListed"] {
+            let shares = v.split(separator: "x").compactMap { Double($0) }
+            DrawnWindowShadow.debugListedShare = shares.count == 2 ? CGSize(width: shares[0], height: shares[1]) : nil
+            main.shell.windowActive = shares.count != 2
+            main.lookAtStage()
+            return true
+        }
         // windowOutline=<label>: "window outline <label>: hugs=true|false left=… right=… top=… bottom=…", how far Mission
         // Control's outline reaches past the front window for the windows attached to it (WindowOutline, #1693).
         if let label = dict["windowOutline"], let w = main.window {
@@ -773,6 +847,17 @@ extension AppDelegate {
             let f = w.frame
             CraLog.note("drawn shadow fits \(label): \(main.drawnShadow?.fits == true) " + (main.drawnShadow?.readout ?? "drawn=none")
                         + String(format: " window=%.0f,%.0f,%.0fx%.0f", f.minX, f.minY, f.width, f.height))
+            return true
+        }
+        // drawnShadowSeen=<label>: "drawn shadow seen <label>: true|false space=… window=…", whether the window server lists the
+        // drawn shadow's window on the Space in front, over a page's own full screen too (#2810).
+        if let label = dict["drawnShadowSeen"], let w = main.window {
+            CraLog.note("drawn shadow seen \(label): " + (main.drawnShadow?.seenReadout ?? "false space=none") + " window=\(w.isOnActiveSpace)")
+            return true
+        }
+        // missionControlListed=0|1: 0 plays macOS 27.4, which lists Mission Control's own windows late on a slow swipe (#2810).
+        if let v = dict["missionControlListed"] {
+            DrawnWindowShadow.missionControlListed = v == "0" ? { false } : MainWindowController.missionControlShowing
             return true
         }
         // drawnShadowMenuBar=<label>: "drawn shadow menu bar <label>: clear=true|false top=… menuBar=…", whether the drawn
@@ -809,7 +894,7 @@ extension AppDelegate {
         // pipOrderWatch=<label>: the browser window's place against the other app's window in front of it, for 5 s (#1882).
         if let label = dict["pipOrderWatch"] { PictureInPictureOrderWatch.start(label); return true }
         if dict["pipCaptions"] != nil { CraLog.note("pip captions: \(PictureInPictureChrome.shared.captionsReadout())"); return true }
-        if dict["pipPoint"] != nil { CraLog.note("pip point: \(PictureInPictureChrome.shared.debugPoint())"); return true }
+        if let what = dict["pipPoint"] { CraLog.note("pip point: \(PictureInPictureChrome.shared.debugPoint(what))"); return true }
         // pipEdgePoint=inside|outside: the PiP window's bottom edge zone or Cra's window's middle (#1883); cursorRead=1: the cursor shown.
         if let w = dict["pipEdgePoint"] { CraLog.note("pip edge point: \(PictureInPictureCursorReadouts.edgePoint(w))"); return true }
         if dict["cursorRead"] != nil { CraLog.note("cursor now: \(PictureInPictureCursorReadouts.cursorRead())"); return true }
@@ -827,10 +912,18 @@ extension AppDelegate {
         // pipAttachThrows=<n>: the next n PiP overlays throw while AppKit orders them in (crash-pip-attach-exception).
         if let count = dict["pipAttachThrows"].flatMap(Int.init) { PictureInPictureChrome.shared.debugAttachThrows(count); return true }
         if let what = dict["pipPoke"] { PictureInPictureChrome.shared.debugPoke(what); return true }
-        if let edge = dict["pipDrop"] { PictureInPictureChrome.shared.debugDrop(edge); return true }
+        if let edge = dict["pipDrop"] { PictureInPictureChrome.shared.debugDrop(edge) }
+        if let size = dict["pipSnap"] { PictureInPictureChrome.shared.debugSnap(size) }
+        if dict["pipDrop"] != nil || dict["pipSnap"] != nil { return true }
         if let share = dict["pipSize"].flatMap(Double.init) { PictureInPictureChrome.shared.debugSize(CGFloat(share)); return true }
         if let corner = dict["pipPinchCorner"].flatMap(PictureInPictureThrow.Corner.init(rawValue:)) {
             PictureInPictureChrome.shared.debugPinchCorner(corner); return true
+        }
+        // pipResize=<label>&edge=<edge>&by=<dx>,<dy>;…: an edge or corner dragged (PictureInPictureCursorReadouts.resize).
+        if let label = dict["pipResize"] {
+            let steps = (dict["by"] ?? "").split(separator: ";").map { $0.split(separator: ",").compactMap { Double($0) } }.filter { $0.count == 2 }
+            PictureInPictureCursorReadouts.resize(label, edge: dict["edge"] ?? "", by: steps.map { CGPoint(x: $0[0], y: $0[1]) })
+            return true
         }
         if let steps = dict["pipPinch"] { PictureInPictureChrome.shared.debugPinch(steps.split(separator: ",").compactMap { Double($0) }.map { CGFloat($0) }); return true }
         // peekBounce=<label>: the next Peek logs how far past its place its card goes as it opens, and where it rests (#2363).
@@ -1238,11 +1331,17 @@ extension AppDelegate {
             CraLog.note("today order \(label): \(today.map(row).joined(separator: " | "))")
             return true
         }
+        // holdSwipe=<step>: drive Chromium's two-finger gesture over the front page (#2773). With swipe=<dx>,<steps> it is
+        // that command's own: how many ms the Space swipe is held.
         // swipeBack=<label>[&go=1]: what Chromium's two-finger swipe asks the front page's view
         // before a swipe back starts, and with go=1 what it does at the end (#370).
-        if let label = dict["swipeBack"] {
+        if let label = dict["swipeBack"] ?? (dict["swipe"] == nil ? dict["holdSwipe"] : nil) {
             let rt = main.browsers.visibleRuntime
             let root = rt?.hostWindow.flatMap { EmbeddedPages.pageViews(of: $0)?.last ?? $0.contentView } ?? rt?.browser.containerView
+            if dict["holdSwipe"] != nil {
+                CraLog.note("held swipe \(label): \(root.map { DebugHistorySwipe.send(label, in: $0) } ?? "no tab")")
+                return true
+            }
             CraLog.note("swipe back \(label): \(root.map { ChromiumHistorySwipe.debugSwipeBack(in: $0, perform: dict["go"] == "1") } ?? "no tab")")
             return true
         }

@@ -1,0 +1,46 @@
+# promise: #2850
+# More that opens a page from a locked space: Join Meeting with a call on, Edit Ad Block Filters with uBlock Origin in use, and
+# Learn More in the command bar. Refused, nothing opens; unlocked, the page opens. Offline: a demo call, and a made-up
+# package stands for uBlock Origin (CRA_UBLOCK_ID).
+budget rss=1000 stalls50=60
+arg --host-resolver-rules=MAP * ~NOTFOUND
+env CRA_UBLOCK_ID=npojibbccocaflcfofbbfkgoncheilfo
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "searchSuggestions": true}
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Home","emoji":"🏠","favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-11-06T08:00:00Z","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]}}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":["E0000000-0000-0000-0000-000000000011"],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"E0000000-0000-0000-0000-000000000011","parentID":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T09:00:00Z","data":{"tab":{"_0":{"url":"https://calendar.google.com/calendar/u/0/r","savedTitle":"Google Calendar"}}}}]}
+cra://debug?installCrx=${FIXTURES}/DroppedMV2.crx
+expect-log extension install asked Cra Dropped MV2 CRX
+# Add Extension takes a click a moment after Cra's sheet shows (#998).
+wait 1
+cra://debug?answerDialog=Add Extension
+expect-log extension install Cra Dropped MV2 CRX answered true
+cra://debug?adBlocker=uBlockOrigin
+until-log cra://debug?uBlockOrigin=in ublock origin in: installed=\S+ copies=current
+cra://debug?calendarMeeting=now
+cra://debug?spaceLockDo=lock
+expect-log space lock: asks before it locks
+wait 1
+cra://debug?answerDialog=Lock%20Space
+until-log cra://debug?spaceLock=locked space lock locked: .* locked in front, sidebar lock, page lock, pages 0
+cra://debug?spaceLockAnswer=no
+cra://action/joinNextMeeting
+cra://action/editAdBlockFilters
+cra://action/newTab
+until-log cra://debug?browserWindows=bar Cra browser windows bar: .* commandBar=1
+cra://debug?commandBarNotice=badge
+expect-log command bar notice badge: pressed true, badge false, banner true, .* bar open
+cra://debug?commandBarNotice=learnMore
+expect-log command bar notice learnMore: pressed true
+until-log cra://debug?browserWindows=refused Cra browser windows refused: .* tabs=\[chrome://extensions
+reject-log Cra browser windows (bar|refused): .*(zoom\.us|dashboard\.html|crabrowser\.app)
+expect-log space lock: test answer no
+until-log cra://debug?spaceLock=refused space lock refused: .* locked in front
+cra://dismiss
+cra://debug?spaceLockAnswer=yes
+cra://action/joinNextMeeting
+until-log cra://debug?browserWindows=joined Cra browser windows joined: .* tabs=\[.*https://zoom\.us/j/758
+until-log cra://debug?spaceLock=joined space lock joined: .* open in front
+cra://debug?spaceLockDo=lockNow
+until-log cra://debug?spaceLock=relocked space lock relocked: .* locked in front
+cra://action/editAdBlockFilters
+until-log cra://debug?selectedTab=filters selected tab filters: chrome-extension://\S+/dashboard\.html#1p-filters\.html
+until-log cra://debug?spaceLock=filters space lock filters: .* open in front

@@ -141,6 +141,11 @@ struct BehaviorPage: View {
                 SettingsToggleRow("Renamed pinned tabs show the page you’re on",
                                   detail: "A renamed pinned tab shows the page’s title once you browse away.",
                                   isOn: $store.settings.renamedPinnedTabsShowPage)
+                SettingsCardDivider()
+                // Not in Arc: Arc 1.176.0 ignores a click on the page beside the open Library (LibraryClickBeside).
+                SettingsToggleRow("Click beside the Library closes it",
+                                  detail: "Clicking the page beside the open Library closes it.",
+                                  isOn: $store.settings.libraryClickBesideCloses)
             }
 
             SettingsHeader("Links").padding(.top, 20)
@@ -192,6 +197,9 @@ struct BehaviorPage: View {
                     SettingsCardDivider()
                     SettingsTileRow("Also when you switch to another space", symbol: "square.stack", tile: .purple,
                                     isOn: $store.settings.autoPictureInPictureOnSpaceSwitch)
+                    SettingsCardDivider()
+                    SettingsTileRow("Also when you minimize the window", symbol: "minus.rectangle", tile: .purple,
+                                    isOn: $store.settings.autoPictureInPictureOnMinimize)
                 }
             }
             .padding(.top, 9)

@@ -1,0 +1,46 @@
+# promise: #3061
+# Clicking the red close button on an undocked DevTools window closes DevTools instead of only hiding the window:
+# AppKit's _close: calls -[NSWindow close] directly, bypassing CraDevToolsHostWindow.performClose:. Without forwarding
+# the close, switching away and back popped the window back open, and ⌥⌘I needed two presses to reopen DevTools.
+budget rss=900 stalls50=40
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
+cra://debug?windowSize=1200x800
+cra://open?url=${PAGE}?n=first
+expect-log "GET /page\.html\?n=first HTTP
+wait 2
+cra://open?url=${PAGE}?n=second
+expect-log "GET /page\.html\?n=second HTTP
+wait 2
+cra://action/devTools
+wait 6
+cra://debug?devtoolsjs=import('./ui/legacy/legacy.js').then(function(m){m.DockController.DockController.instance().setDockSide('undocked')})
+wait 3
+cra://debug?devToolsShown=undocked
+expect-log tab devtools undocked: windows=0 open=1 drawn=1 docked=0 undocked=1
+expect-log tab devtools undocked host windows: 1$
+
+# Click the red traffic-light close button: DevTools close completely.
+cra://debug?devToolsWindow=red-close&close=button
+expect-log devtools window red-close closeButton: clicked$
+wait 2
+cra://debug?devToolsShown=after-close
+expect-log tab devtools after-close: windows=0 open=0
+
+# Switching to tab 1 and back to tab 2 must not reopen DevTools.
+cra://debug?selectTab=n=first
+wait 1
+cra://debug?selectTab=n=second
+wait 1
+cra://debug?devToolsShown=after-switch
+expect-log tab devtools after-switch: windows=0 open=0
+cra://debug?devToolsWindow=after-switch
+expect-log devtools window after-switch: none$
+
+# The first ⌥⌘I (cra://action/devTools) reopens DevTools immediately.
+# One host window then: macOS 26 keeps a closed titled one in the list until the next opens, however it was closed.
+cra://action/devTools
+wait 6
+cra://debug?devToolsShown=reopened
+expect-log tab devtools reopened: windows=0 open=1 drawn=1 docked=0 undocked=1
+expect-log tab devtools reopened host windows: 1$

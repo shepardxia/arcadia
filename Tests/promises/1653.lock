@@ -1,0 +1,9 @@
+#1653  Packages/CraCore/Tests/CraCoreTests/HomePageTests.swift::anExtensionsNewTabPageWins  32cefb9a92ef
+#1653  Packages/CraCore/Tests/CraCoreTests/HomePageTests.swift::chromesPageStaysWhereTheHomePageDoesNotGo  832edca0bcc4
+#1653  Packages/CraCore/Tests/CraCoreTests/HomePageTests.swift::onlyTheTabAskedForShowsThePage  d520fd6fc80a
+#1653  Packages/CraCore/Tests/CraCoreTests/HomePageTests.swift::theTypedNewTabAddressOpensTheHomePage  6f72dfb1a555
+#1653  Tests/ExtensionStoreMigrationTests.swift::newTabPageReplacedPerProfile  9ede687ab4c4
+#1653  Tests/Scenarios/new-tab-address-extension.scenario  93e3a1c1851a
+#1653  Tests/Scenarios/new-tab-address-home-page.scenario  0826ba99ec36
+#1653  Tests/Scenarios/new-tab-address-quit.scenario  bbd46108bc4d
+#1653  Tests/StoreTests.swift::typedNewTabGoesAtQuit  a3381771b2bd

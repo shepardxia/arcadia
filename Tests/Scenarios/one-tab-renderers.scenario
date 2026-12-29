@@ -1,7 +1,9 @@
 # One tab takes the page's renderer and the spares that make the next tab quick, nothing more. The hidden
 # window that holds a profile's pages keeps a blank page that never loads, so it has no renderer of its own
 # (about:blank took one for as long as Cra ran).
+# Counted once the ad blocker's extension workers sleep, 30 to 40 s after the start: until then each has a renderer too, and
+# a count that allowed for them (4 after 10 s, the Nightlies' 5 since) couldn't see one renderer too many.
 budget rss=600 stalls50=8
 cra://open?url=${PAGE}?n=one
-wait 10
-renderers 4
+wait 50
+renderers 3

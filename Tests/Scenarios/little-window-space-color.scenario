@@ -1,0 +1,23 @@
+# Settings ▸ Tabs & Links ▸ Views ▸ "Little Window in the space’s color" (Discussion #1806, not in Arc): the strip keeps Arc's
+# lightness and takes the hue of the space "Open in" names, green-teal, then yellow once that space is picked. Off, the
+# default, it is Arc's strip in every space (little-window-strip-theme).
+budget rss=700 stalls50=20
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "defaultLinkDestination": {"littleWindow": {}}, "websiteAppearance": "light"}
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001","A0000000-0000-0000-0000-000000000002"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Work","emoji":"🚀","favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-11-06T08:00:00Z","theme":{"colors":["#6E9A72","#2E7A78"],"intensity":0.7,"noise":0.1,"appearance":"light"}},{"id":"A0000000-0000-0000-0000-000000000002","title":"Home","emoji":"🏠","favoritesContainerID":"C0000000-0000-0000-0000-000000000021","pinnedContainerID":"C0000000-0000-0000-0000-000000000022","todayContainerID":"C0000000-0000-0000-0000-000000000023","createdAt":"2026-11-06T08:00:00Z","theme":{"colors":["#F8D558"],"intensity":0.6,"noise":0.1,"appearance":"light"}}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000021","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000022","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000023","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}}]}
+pace 0.5
+
+cra://debug?externalURL=${PAGE}?n=work
+wait 2
+cra://debug?littleShown=off
+expect-log little shown off: windows=1 space=Work .* gradient=#EBECFE-#FEF5F5 name=#577E5B padlock=
+cra://debug?littleWindowInSpaceColor=on
+cra://debug?littleShown=work
+expect-log little shown work: windows=1 space=Work .* gradient=#E8EFE9-#F5F8F5 name=#577E5B padlock=
+cra://debug?littleCommit=home
+expect-log little commit home: Focus on Home
+cra://debug?littleShown=home
+expect-log little shown home: windows=1 space=Home .* gradient=#FCEDBA-#FCF7E4 name=#907206 padlock=
+cra://debug?littleWindowInSpaceColor=off
+cra://debug?littleShown=again
+expect-log little shown again: windows=1 space=Home .* gradient=#EBECFE-#FEF5F5 name=#907206 padlock=
+reject-log fault:

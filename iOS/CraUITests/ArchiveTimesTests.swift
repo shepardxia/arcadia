@@ -3,6 +3,40 @@ import XCTest
 
 /// App Settings ▸ Archive Inactive Tabs with the Mac's times and Never (asked for on Discord, 23 Dec 2026).
 final class ArchiveTimesTests: BrowserTestCase {
+    func testAutoArchiveRemovesFilesOnlyForTabsPastTheLimit() throws {
+        let fm = FileManager.default
+        let data = fm.temporaryDirectory.appendingPathComponent("cra-archive-\(UUID())", isDirectory: true)
+        defer { try? fm.removeItem(at: data) }
+        for name in ["Snapshots", "PageHistory"] {
+            try fm.createDirectory(at: data.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        let now = Date()
+        func tab(_ age: Int) -> MobileTab {
+            MobileTab(url: Self.page("Page\(age)"), lastActive: now.addingTimeInterval(-Double(age)))
+        }
+        let open = tab(0), incoming = tab(100_000), oldest = tab(300_000)
+        let archive = (0..<500).map { tab(200_000 + $0) }
+        let seed = MobileTabsDocument(tabs: [open, incoming, oldest], selected: open.id, archived: archive)
+        let file = data.appendingPathComponent("tabs.json")
+        try JSONEncoder().encode(seed).write(to: file)
+        func files(_ tab: MobileTab) -> [URL] {
+            [data.appendingPathComponent("Snapshots/\(tab.id).jpg"), data.appendingPathComponent("PageHistory/\(tab.id).json")]
+        }
+        let dropped = files(oldest) + files(archive[499])
+        let kept = files(incoming) + files(archive[498])
+        for url in dropped + kept { try Data([42]).write(to: url) }
+        app.launchArguments = ["-CraDataDir", data.path, "-CraSearch", "NO"]
+        app.launch()
+        waitForPage("Page0")
+        let removed = NSPredicate { _, _ in dropped.allSatisfy { !fm.fileExists(atPath: $0.path) } }
+        let result = XCTWaiter().wait(for: [expectation(for: removed, evaluatedWith: nil)], timeout: 10)
+        let saved = try JSONDecoder().decode(MobileTabsDocument.self, from: Data(contentsOf: file))
+        XCTAssertEqual(saved.tabs.map(\.id), [open.id])
+        XCTAssertEqual(saved.archived.map(\.id), [incoming.id] + archive.dropLast().map(\.id))
+        XCTAssertEqual(result, .completed, "the dropped tabs left both their previews and their history on disk")
+        for url in kept { XCTAssertEqual(try Data(contentsOf: url), Data([42])) }
+    }
+
     /// Never is picked in the menu and kept in settings.json, and a tab nobody looked at for a year is still open at the
     /// next launch. The same tab with a day picked goes to the Archive.
     func testNeverKeepsAnOldTabOpen() throws {

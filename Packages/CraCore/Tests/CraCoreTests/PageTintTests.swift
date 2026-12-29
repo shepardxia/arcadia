@@ -132,6 +132,16 @@ struct PageTintTests {
         #expect(abs(OpaqueThemeLight.channel(f6, intensity: 1) * 255 - 244) < 0.5, "what the grey makes of the page's 246")
     }
 
+    /// A Library ▸ Spaces card is drawn in its space's theme, but its tabs took the front page's colour: a dark space on a
+    /// light page had dark names on its dark card, a light one on a dark page white names on its light card.
+    @Test(arguments: [("dark", "#F6F8FA"), ("light", "#0D1117")])
+    func aSpacesCardKeepsTheSpacesTheme(appearance: String, page: String) {
+        let space = SpaceTheme(colors: ["#1C242B", "#3A3660"], intensity: 1, noise: 0, appearance: appearance)
+        let shown = { PageTint.theme(space: space, pageColor: PageTint.color(page, onCard: $0), enabled: true) }
+        #expect(shown(true) == space)
+        #expect(shown(false).isDark != space.isDark)
+    }
+
     /// The reporter's steps: two Spaces on the same dark theme, a white page in front in each. Both Spaces take their
     /// page's colour, the one behind from what Cra remembered, so the swipe stays white instead of darkening.
     @Test(.bug("https://github.com/crabrowser/cra/issues/1850")) func everyPagedSpaceTakesItsFrontPagesColour() {

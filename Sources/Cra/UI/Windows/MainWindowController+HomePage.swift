@@ -73,9 +73,38 @@ extension MainWindowController {
         return page
     }
 
+    /// A locked space in front (Discussion #929): the card says so with its Unlock button, whatever New tab opens is set to.
+    /// Its New Tab, if one is empty, stays for when the space opens again. False when the space isn't locked.
+    private func syncLockedPage(panes: [UUID]) -> Bool {
+        guard store.isLocked(space: focusedSpaceID), panes.isEmpty, let card = shell.paneCards.first else {
+            lockedPage = nil
+            return false
+        }
+        if homeShown {
+            homeShown = false
+            CraLog.note("home page gone: the space is locked")
+        }
+        if lockedPage == nil {
+            lockedPage = LockedSpaceView(.page) { [weak self] in
+                guard let self else { return }
+                self.app.unlockSpace(self.focusedSpaceID)
+            }
+        }
+        guard let page = lockedPage else { return false }
+        // By the ground under it, as the home page: a pale theme on Dark keeps its pale card.
+        page.show(space: focusedSpace.title,
+                  light: HomePage.drawsLight(appearanceLight: card.emptyCardIsLight, colors: focusedSpace.theme.shown.colors))
+        guard card.homeView !== page else { return true }
+        card.homeDim = nil
+        card.homeView = page
+        if let window, window.isKeyWindow, !commandBar.isOpen { window.makeFirstResponder(page) }
+        return true
+    }
+
     /// After the panes are set: the home page goes in the card that has nothing to show, or comes out of it. A New Tab
     /// ⌘T made and the person left while it was still empty closes.
     func syncHomePage(panes: [UUID], inSplit: Bool) {
+        if syncLockedPage(panes: panes) { return }
         // An empty tab on its own that this window didn't make this launch (one restored from before quitting) is a New
         // Tab all the same: it closes when left, and Escape closes it (review, 11 Dec 2026). Only with Home Page: with
         // Command Bar an empty tab stays as in Arc.
@@ -88,6 +117,8 @@ extension MainWindowController {
             let elsewhere = app.mainWindows.contains { $0 !== self && $0.selectedTabID == id }
             if store.item(id)?.isEmptyTab != true || elsewhere || store.splitContaining(id) != nil {
                 homeTabID = nil
+                // A page loaded in it: about:blank there later isn't the New Tab it was.
+                if store.item(id)?.isEmptyTab != true { store.homeAddressTabs.remove(id) }
             } else if HomePage.closesLeftTab(homeTab: id, selected: selectedTabID, stillEmpty: true) {
                 homeTabID = nil
                 DispatchQueue.main.async { [weak self] in
@@ -98,7 +129,8 @@ extension MainWindowController {
             }
         }
         let lone = panes.count == 1 ? store.item(panes[0]) : nil
-        let shows = HomePage.shows(opens: store.settings.newTabOpens, panes: panes.count, noTab: panes.isEmpty, emptyTab: lone?.isEmptyTab == true, inSplit: inSplit)
+        let shows = HomePage.shows(opens: store.settings.newTabOpens, panes: panes.count, noTab: panes.isEmpty, emptyTab: lone?.isEmptyTab == true, inSplit: inSplit,
+                                   asked: lone.map { store.homeAddressTabs.contains($0.id) } ?? false)
         let card = shows ? shell.paneCards.first : nil
         for c in shell.paneCards where c !== card && c.homeView != nil { c.homeView = nil; c.homeDim = nil }
         let wasShown = homeShown
@@ -125,10 +157,6 @@ extension MainWindowController {
         page.showBackground(homeBackgroundSource())
         page.sites = homeSites(fresh: !wasShown)
         card.layoutSubtreeIfNeeded()
-        // The version Cra just updated to: its What's New line stays until dismissed, past this launch.
-        if let updated = SoftwareUpdater.shared.updatedTo, store.settings.homePage.whatsNewVersion != updated {
-            store.settings.homePage.noteUpdate(to: updated)
-        }
         // The extras gather again when what they show changed in another window, or the space did (its name in the
         // greeting); a page that just came in gathers them as it appears.
         let extrasKey = homeExtrasInputs()
@@ -211,14 +239,31 @@ extension MainWindowController {
     /// ⌘T with Home Page chosen: a New Tab, selected, and the bar open on its box, all before ⌘T is done: a key or a ⌘V
     /// pressed right after it is already waiting, and goes to whatever has the keys then (Victor, 22 Dec 2026). refresh()
     /// has the card show the page and lay it out.
-    func openHomeTab() {
-        let tab = store.createTab(url: "", window: windowID, fresh: true)
+    /// `asked`: chrome://newtab was typed for it (`opensTypedNewTab`); the New Tab already on screen takes the page then.
+    func openHomeTab(asked: Bool = false) {
+        let shown = asked && selectedTabID == homeTabID && selectedTab?.isEmptyTab == true ? selectedTab : nil
+        let tab = shown ?? store.createTab(url: "", window: windowID, fresh: true)
         homeTabID = tab.id
+        if asked { store.homeAddressTabs.insert(tab.id) }
         refresh()
         // Without the page on the card (a window put away) ⌘T would make another New Tab.
         guard homeShown, selectedTabID == tab.id else { return }
         // The page plays in as it comes on the card (syncHomePage), so not again for its search.
         openHomeSearchFromPage()
+    }
+
+    /// chrome://newtab typed in the command bar or in an address edited in place: Cra's home page in a New Tab, rather than
+    /// Chrome's page (CraCore NewTabPage.opensHomePage, Discussion #1653). False for any other address, which loads.
+    /// `fillsSelected`: what was typed would load in the selected tab.
+    func opensTypedNewTab(_ url: String, fillsSelected: Bool) -> Bool {
+        guard NewTabPage.isChromeNewTab(url),
+              NewTabPage.opensHomePage(url, replaced: ExtensionStore.shared.replacesNewTab(inProfile: store.profileDirectoryName(space: focusedSpaceID)),
+                                       standalone: isStandalone,
+                                       fillsPane: fillsSelected && selectedTabID.flatMap { store.splitContaining($0) } != nil,
+                                       locked: store.isLocked(space: focusedSpaceID)) else { return false }
+        CraLog.note("typed new tab address: the home page")
+        openHomeTab(asked: true)
+        return true
     }
 
     /// The bar closed. Escape with nothing typed on the New Tab closes the tab, so ⌘T then Escape leaves things as they
@@ -258,15 +303,64 @@ extension MainWindowController {
     func openHomeSite(_ site: FrequentSites.Site, modifiers: NSEvent.ModifierFlags) {
         if commandBar.isOpen { commandBar.close() }
         if modifiers.contains(.command) {
-            store.createTab(url: site.url, select: false, window: windowID, fresh: true)
+            let route = typedRoute(site.url).flatMap { store.isLocked(space: $0) ? nil : $0 }
+            store.createTab(url: site.url, in: route, select: false, window: windowID, fresh: true)
             return
         }
+        // An empty split pane was asked to be filled; the home page's New Tab, or a window without a tab, follows the rules.
+        if selectedTabID == nil || onEmptyHomeTab, opensHomeSiteByRule(site.url) { return }
         if selectedTab?.isEmptyTab == true {
+            let onHomePage = onEmptyHomeTab
             if selectedTabID == homeTabID { homeTabID = nil }
             loadInSelectedTab(site.url)
+            if onHomePage, let id = selectedTabID { browsers.beginRedirectRouting(for: id, space: focusedSpaceID) }
             return
         }
         store.createTab(url: site.url, window: windowID, fresh: true)
+    }
+
+    /// The tab in front is the New Tab ⌘T made for the home page, still empty: a new tab like any other to Air Traffic
+    /// Control, not an empty pane someone asked to fill (#3024).
+    var onEmptyHomeTab: Bool { selectedTabID != nil && selectedTabID == homeTabID && selectedTab?.isEmptyTab == true }
+
+    /// The empty New Tab goes when its address opened in a Little Window, as Escape closes it. One left for another tab
+    /// closes by itself (syncHomePage).
+    func closeEmptyHomeTab() {
+        guard onEmptyHomeTab, let id = homeTabID else { return }
+        homeTabID = nil
+        closeTab(id)
+    }
+
+    /// The space Air Traffic Control sends an address opened from the command bar or the home page to (#421); nil when no
+    /// rule names one that exists, and in a window that stands alone.
+    func typedRoute(_ url: String) -> UUID? {
+        guard !isStandalone, let id = store.settings.space(forTypedURL: url) else { return nil }
+        return store.orderedSpaces.contains(where: { $0.id == id }) ? id : nil
+    }
+
+    /// A page opened from the home page goes where its Air Traffic Control rule says, as an address typed there does
+    /// (handleCommit, #3024): a Little Window, or another space with the window going along. False without such a rule.
+    private func opensHomeSiteByRule(_ url: String) -> Bool {
+        if !isStandalone, case .littleWindow(let space)? = store.settings.littleWindow(forTypedURL: url) {
+            app.openLittleWindow(url: url, space: app.openableSpace(space))
+            closeEmptyHomeTab()
+            return true
+        }
+        guard let space = typedRoute(url), space != focusedSpaceID else { return false }
+        let open = { [weak self] in
+            guard let self else { return }
+            if let existing = store.reusableTab(for: url, in: space, fresh: true, window: windowID) {
+                store.selectTab(existing, in: space, window: windowID)
+            } else {
+                store.createTab(url: url, in: space, window: windowID, fresh: true)
+            }
+        }
+        // Behind the lock the page would open unseen: macOS asks first, and it opens once the space has.
+        guard store.isLocked(space: space) else { open(); return true }
+        app.unlockSpace(space) { [weak self] in
+            if self?.store.isLocked(space: space) == false { open() }
+        }
+        return true
     }
 
     /// cra://debug?homePage=<label> (scenario home-page): whether the window shows the page, on what, the bar and
@@ -378,7 +472,8 @@ extension MainWindowController {
         d.spaceTitle = [space.emoji, space.title].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " ")
         // What's new: after an update, until dismissed.
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-        let shownVersion = preview.contains("whatsNew") ? version : HomeWhatsNew.version(updatedTo: SoftwareUpdater.shared.updatedTo, choices: choices)
+        let shownVersion = preview.contains("whatsNew") ? version
+            : HomeWhatsNew.version(running: version, updatedTo: SoftwareUpdater.shared.updatedTo, choices: choices)
         if let updated = shownVersion, !updated.isEmpty {
             d.whatsNew = .init(caption: L10n.tr("Updated"), symbol: "sparkles", title: L10n.tr("Cra \(updated)"), detail: L10n.tr("See what's new"),
                                sample: SoftwareUpdater.shared.updatedTo == nil)

@@ -311,8 +311,7 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
     }
 
     private func openTab(_ url: String) {
-        app.store.createTab(url: url, select: true)
-        app.main.showWindow(nil)
+        app.main.openTab(url)
         NSApp.activate(ignoringOtherApps: true)
     }
 }

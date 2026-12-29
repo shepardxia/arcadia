@@ -1,0 +1,47 @@
+# promise: #3000
+# A container's extensions rest when it has no page open, but Chromium clears chrome.storage.session of an extension that
+# unloads: a password manager unlocked in the container would be locked. An extension with something there stays up, so
+# nothing is lost and its own auto-lock keeps running; once it has locked, it rests like the others.
+budget rss=1100 stalls50=40
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
+extension ${FIXTURES}/BusyExtension
+extension ${FIXTURES}/SessionExtension
+cra://open?url=${ORIGIN}/extension-context.html?n=plain
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://open?url=${ORIGIN}/extension-context.html?n=boxed
+wait 3
+cra://debug?rowContainer=moved&row=n=boxed&move=Work
+wait 4
+cra://debug?selectTab=n=boxed
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"location.search='?n=boxed'+String.fromCharCode(38)+'keep=opened'","returnByValue":true}
+wait 3
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'stored '+document.documentElement.dataset.vault","returnByValue":true}
+expect-log "value":"stored opened"
+cra://action/closeTab
+wait 2
+cra://debug?restContainers=open-vault
+# The other one rests, this one doesn't.
+expect-log container extensions: 1 at rest in Container [0-9A-F-]+, no page open: [a-p]{32}$
+cra://open?url=${ORIGIN}/extension-context.html?n=boxed
+wait 3
+cra://debug?selectTab=n=boxed
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'space '+document.documentElement.dataset.vault","returnByValue":true}
+expect-log "value":"space locked"
+cra://debug?rowContainer=again&row=n=boxed&move=Work
+wait 4
+cra://debug?selectTab=n=boxed
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'awake '+document.documentElement.dataset.vault","returnByValue":true}
+expect-log "value":"awake opened"
+# Locked: both rest.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"location.search='?n=boxed'+String.fromCharCode(38)+'lock=1'","returnByValue":true}
+wait 3
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'after '+document.documentElement.dataset.vault","returnByValue":true}
+expect-log "value":"after locked"
+cra://action/closeTab
+wait 2
+cra://debug?restContainers=locked-vault
+expect-log container extensions: 2 at rest in Container [0-9A-F-]+, no page open: [a-p]{32}, [a-p]{32}$
+reject-log fault:

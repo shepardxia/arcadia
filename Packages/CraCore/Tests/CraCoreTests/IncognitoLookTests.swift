@@ -19,6 +19,16 @@ struct IncognitoLookTests {
         #expect(veil < 0.2, "Arc's faint card, not the white 0.65")
     }
 
+    /// An Incognito window is Arc for Mac's one flat #0E0F13, as it is and without grain. Cra's ran from near-black to violet. Both
+    /// stops are given, as a lone colour is drawn with a lighter second one.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1702"))
+    func anIncognitoWindowHasNoGradient() {
+        let theme = SpaceTheme.incognito
+        #expect(theme.colors == ["#0E0F13", "#0E0F13"])
+        #expect(theme.intensity == 1 && theme.noise == 0)
+        #expect(theme.isDark)
+    }
+
     /// A normal window keeps Arc's appearance: View ▸ Appearance's Light or Dark, else the space's, macOS on Auto (#669).
     @Test(.bug("https://github.com/crabrowser/cra/issues/1702"))
     func aNormalWindowsEmptyCardKeepsItsAppearance() {

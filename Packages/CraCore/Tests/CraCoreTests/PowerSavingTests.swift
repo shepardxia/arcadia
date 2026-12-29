@@ -70,4 +70,19 @@ struct PowerSavingTests {
         #expect(older.powerSaving == .onBattery)
         #expect(UsageStats.reportedSettings.contains("powerSavingLowBatteryOnly"))
     }
+
+    /// Cra is drawn flat while Power saving mode saves, as with macOS's Reduce transparency: the blur behind a see-through
+    /// window is made again with every frame a page draws (#2955). The flat fill makes the window opaque.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2955"))
+    func savingPowerDrawsWindowsFlat() {
+        #expect(FlatLook.draws(reduceTransparency: false, powerSaving: true))
+        #expect(FlatLook.draws(reduceTransparency: true, powerSaving: false))
+        #expect(!FlatLook.draws(reduceTransparency: false, powerSaving: false))
+        for solid in [true, false] {
+            let flat = SidebarBackdrop.resolve(solid: solid, active: true, fullscreen: false, reduceTransparency: true,
+                                               tintAvailable: true, vibrant: .init(dim: 0.5, liftTop: 0.2, liftBottom: 0.2,
+                                                                                   dimInactive: 1, liftInactive: 0.9))
+            #expect(WindowOpacity.opaque(backdrop: flat, swiping: false, hasSolidBackground: false))
+        }
+    }
 }

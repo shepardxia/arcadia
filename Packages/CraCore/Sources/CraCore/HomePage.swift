@@ -26,6 +26,30 @@ public enum NewTabPage {
         guard let url = URL(string: withScheme), url.scheme != nil else { return chromeNewTab }
         return url.absoluteString
     }
+
+    /// Whether `url` is Chrome's new tab page by the address people type, chrome://newtab. The page's own address,
+    /// chrome://new-tab-page, is left alone, so Chrome's page can still be opened.
+    public static func isChromeNewTab(_ url: String) -> Bool {
+        guard let parts = URLComponents(string: url), parts.scheme?.lowercased() == "chrome" else { return false }
+        return parts.host?.lowercased() == "newtab"
+    }
+
+    /// Whether an address typed in a browser window opens Cra's home page, in a New Tab, whatever "New tab opens" says
+    /// (Discussion #1653, not in Arc; Victor, 28 Dec 2026): chrome://newtab, or cra://newtab as Cra shows it. ⌘T and an
+    /// empty window stay as the setting has them.
+    /// - Parameters:
+    ///   - replaced: an extension turned on in the profile has a new tab page of its own; that one shows there (#2008).
+    ///   - standalone: an incognito or Blank Window keeps Chrome's page, which says what incognito does.
+    ///   - fillsPane: the page goes in a pane of a split; the home page is for a whole card (`HomePage.shows`).
+    ///   - locked: the space in front is locked: the New Tab would stay unseen behind the lock.
+    public static func opensHomePage(_ url: String, replaced: Bool, standalone: Bool, fillsPane: Bool, locked: Bool) -> Bool {
+        isChromeNewTab(url) && !replaced && !standalone && !fillsPane && !locked
+    }
+
+    /// Whether a manifest's chrome_url_overrides replaces the new tab page.
+    public static func isReplaced(manifest: [String: Any]) -> Bool {
+        ((manifest["chrome_url_overrides"] as? [String: Any])?["newtab"] as? String)?.isEmpty == false
+    }
 }
 
 /// What the home page shows, chosen by right-clicking it (AppSettings.homePage, "homePage" in settings.json). Victor's
@@ -140,10 +164,11 @@ public enum HomePage {
     /// Whether the window's card shows the home page: only with New tab opens ▸ Home Page (`opens`), on a window with no
     /// tab selected (`noTab`, an empty space or the last tab closed), or a lone tab with no page (`emptyTab`, the New Tab
     /// ⌘T makes). A split's empty pane keeps Arc's bar over the pane: the page is for a whole card. With Command Bar the
-    /// card stays Arc's blank one (Victor, 12 Dec 2026).
-    public static func shows(opens: NewTabOpens, panes: Int, noTab: Bool, emptyTab: Bool, inSplit: Bool) -> Bool {
-        guard opens == .homePage else { return false }
-        if noTab { return panes == 0 }
+    /// card stays Arc's blank one (Victor, 12 Dec 2026), but for a New Tab chrome://newtab was typed for (`asked`,
+    /// `NewTabPage.opensHomePage`).
+    public static func shows(opens: NewTabOpens, panes: Int, noTab: Bool, emptyTab: Bool, inSplit: Bool, asked: Bool = false) -> Bool {
+        if noTab { return opens == .homePage && panes == 0 }
+        guard opens == .homePage || asked else { return false }
         return panes == 1 && emptyTab && !inSplit
     }
 
@@ -178,9 +203,9 @@ public enum HomePage {
     }
 
     /// A New Tab's row in the sidebar wears the Cra mark where a page's favicon goes, unless it was given an icon of its own.
-    /// With Command Bar there is no home page, and the row looks as it does in Arc.
-    public static func rowShowsMark(opens: NewTabOpens, emptyTab: Bool, customIcon: Bool) -> Bool {
-        opens == .homePage && emptyTab && !customIcon
+    /// With Command Bar there is no home page, and the row looks as it does in Arc, unless the page was `asked` for.
+    public static func rowShowsMark(opens: NewTabOpens, emptyTab: Bool, customIcon: Bool, asked: Bool = false) -> Bool {
+        (opens == .homePage || asked) && emptyTab && !customIcon
     }
 
     /// That mark in one colour, the row's icon colour: each segment (HomeMark.segments order, foot first) at this share
@@ -203,9 +228,11 @@ public enum HomePage {
     /// - Parameters:
     ///   - forGroup: a folder's + row asked for the tab at its end (Open folders on cards); that one stays Arc's bar.
     ///   - standalone: an incognito or Blank Window: its ⌘T stays the bar; on its empty card the bar opens on the box.
+    ///   - locked: the space in front is locked (#2850): a tab made there would stay behind the lock.
     /// With Command Bar it is always Arc's bar, also over a window with no tab or a New Tab left from Home Page: the page
     /// isn't shown then (`shows`), and what the bar opens fills that New Tab (Victor, 12 Dec 2026).
-    public static func newTab(opens: NewTabOpens, homeShown: Bool, forGroup: Bool, standalone: Bool = false) -> NewTab {
+    public static func newTab(opens: NewTabOpens, homeShown: Bool, forGroup: Bool, standalone: Bool = false, locked: Bool = false) -> NewTab {
+        if locked { return .bar }
         // Web Page (#2008): a tab with the page, as Chrome's ⌘T. An incognito or Blank Window keeps the bar, as with
         // Home Page, and so does a folder's + row.
         if opens == .webPage { return forGroup || standalone ? .bar : .pageTab }

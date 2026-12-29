@@ -1,0 +1,35 @@
+# promise: #3049
+# Change Icon… on a pinned tab finds every SF Symbol, as a space's and a folder's picker do (space-symbol-search,
+# folder-symbol-search; Cra's own, Arc's Icon tab has no search). `ferry` is not among the symbols the tab opens on, so
+# only the search can reach it. Return picks the first match, closes the picker and gives the tab that icon, drawn dark
+# so it takes the space's colour like a site's glyph.
+# cra://debug?tabIcon=now logs the icon the tab has, without changing it.
+budget rss=800 stalls50=20
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false}
+seed sidebar.json {"version": 1, "spaceOrder": ["A0000000-0000-0000-0000-000000000001", "A0000000-0000-0000-0000-000000000002"], "spaces": [{"id": "A0000000-0000-0000-0000-000000000001", "title": "Home", "emoji": "\ud83c\udfe0", "theme": {"colors": ["#8389FF", "#8389FF"], "intensity": 0.5, "noise": 0, "appearance": "light", "accent": "#8389FF", "solid": true, "key": ["#8389FF"]}, "favoritesContainerID": "C0000000-0000-0000-0000-000000000011", "pinnedContainerID": "C0000000-0000-0000-0000-000000000012", "todayContainerID": "C0000000-0000-0000-0000-000000000013", "createdAt": "2026-11-06T08:00:00Z"}, {"id": "A0000000-0000-0000-0000-000000000002", "title": "Work", "emoji": "", "symbol": "cloud.sun.rain", "theme": {"colors": ["#8389FF", "#8389FF"], "intensity": 0.5, "noise": 0, "appearance": "light", "accent": "#8389FF", "solid": true, "key": ["#8389FF"]}, "favoritesContainerID": "C0000000-0000-0000-0000-000000000021", "pinnedContainerID": "C0000000-0000-0000-0000-000000000022", "todayContainerID": "C0000000-0000-0000-0000-000000000023", "createdAt": "2026-11-06T08:00:00Z"}], "items": [{"id": "C0000000-0000-0000-0000-000000000011", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"favorites": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000012", "children": ["F0000000-0000-0000-0000-000000000001", "F0000000-0000-0000-0000-000000000201"], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"pinned": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000013", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"today": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "F0000000-0000-0000-0000-000000000001", "parentID": "C0000000-0000-0000-0000-000000000012", "title": "Reading", "children": ["F0000000-0000-0000-0000-000000000101", "F0000000-0000-0000-0000-000000000002"], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"folder": {}}}, {"id": "F0000000-0000-0000-0000-000000000101", "parentID": "F0000000-0000-0000-0000-000000000001", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"tab": {"_0": {"url": "http://127.0.0.1/page.html?n=read-1", "savedURL": "http://127.0.0.1/page.html?n=read-1", "savedTitle": "Article 1"}}}}, {"id": "F0000000-0000-0000-0000-000000000102", "parentID": "F0000000-0000-0000-0000-000000000002", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"tab": {"_0": {"url": "http://127.0.0.1/page.html?n=read-2", "savedURL": "http://127.0.0.1/page.html?n=read-2", "savedTitle": "Article 2"}}}}, {"id": "F0000000-0000-0000-0000-000000000002", "parentID": "F0000000-0000-0000-0000-000000000001", "title": "Nested", "children": ["F0000000-0000-0000-0000-000000000102"], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"folder": {}}}, {"id": "C0000000-0000-0000-0000-000000000021", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"favorites": {"spaceID": "A0000000-0000-0000-0000-000000000002"}}}}}, {"id": "C0000000-0000-0000-0000-000000000022", "children": ["F0000000-0000-0000-0000-000000000202"], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"pinned": {"spaceID": "A0000000-0000-0000-0000-000000000002"}}}}}, {"id": "C0000000-0000-0000-0000-000000000023", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"today": {"spaceID": "A0000000-0000-0000-0000-000000000002"}}}}}, {"id": "F0000000-0000-0000-0000-000000000201", "parentID": "C0000000-0000-0000-0000-000000000012", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"tab": {"_0": {"url": "http://127.0.0.1/page.html?n=stay", "savedURL": "http://127.0.0.1/page.html?n=stay", "savedTitle": "stay"}}}}, {"id": "F0000000-0000-0000-0000-000000000202", "parentID": "C0000000-0000-0000-0000-000000000022", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"tab": {"_0": {"url": "http://127.0.0.1/page.html?n=work", "savedURL": "http://127.0.0.1/page.html?n=work", "savedTitle": "work"}}}}]}
+cra://open?url=${PAGE}?n=pinned-symbol-picker
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://debug?tabIcon=now&tab=stay
+expect-log tab icon now: key=none dark=- image=0$
+
+# The picker of a tab with the site's own icon opens on Emoji. Its Icon tab starts on the picker's own list of 120.
+cra://debug?tabIcon=picker&tab=stay
+expect-log tab icon picker: shown$
+cra://debug?iconPickerTab=1
+expect-log icon picker tab 1: picked$
+until-log cra://debug?symbolPicker=opens symbol.picker.opens:.scope=suggested.search=.count=120
+
+# Typed with no click in its search field first: every SF Symbol with the word, then Return. Before #3049 the letters went
+# nowhere, since the keys stayed with the Emoji tab's field, which was gone.
+until-log cra://debug?iconPickerKeys=icon icon.picker.keys.icon:.search.field$
+cra://debug?key=f,3,0&target=iconPicker
+cra://debug?key=e,14,0&target=iconPicker
+cra://debug?key=r,15,0&target=iconPicker
+cra://debug?key=r,15,0&target=iconPicker
+cra://debug?key=y,16,0&target=iconPicker
+until-log cra://debug?iconPicker=typed icon.picker.typed:.shown.search=ferry$
+# The grid's line is written when its results change, and "fer" finds the same ones as "ferry".
+until-log cra://debug?symbolPicker=typed symbol.picker.typed:.scope=suggested.search=fer[ry]*.count=[0-9]+.first=ferry.space
+cra://debug?key=%0D,36,0&target=iconPicker
+until-log cra://debug?iconPicker=picked icon.picker.picked:.closed$
+until-log cra://debug?tabIcon=now&tab=stay tab.icon.now:.key=custom-symbol-.dark=1.image=1$

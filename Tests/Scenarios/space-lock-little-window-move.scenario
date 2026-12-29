@@ -1,0 +1,39 @@
+# promise: #2850
+# Open in <space> on a Little Window, with that space locked: the button, which ⌘O shares its code with, asks to unlock the space.
+# Refused, it stays a Little Window with its page as it was; unlocked, the live page moves in and is in sight.
+budget rss=1200 stalls50=40
+arg --host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "defaultLinkDestination": {"littleWindow": {}}, "linkRoutes": []}
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001","A0000000-0000-0000-0000-000000000002"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Home","emoji":"🏠","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-11-06T08:00:00Z"},{"id":"A0000000-0000-0000-0000-000000000002","title":"Work","emoji":"💼","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000021","pinnedContainerID":"C0000000-0000-0000-0000-000000000022","todayContainerID":"C0000000-0000-0000-0000-000000000023","createdAt":"2026-11-06T08:00:00Z"}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000021","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000022","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000023","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}}]}
+cra://open?url=${PAGE}?n=start
+until-log cra://debug?browserWindows=start Cra browser windows start: kind=normal space=Home .*tabs=\[\S*n=start\]
+cra://debug?spaceLockAnswer=no
+cra://action/nextSpace
+until-log cra://debug?currentSpace=work current space work: Work 
+cra://debug?spaceLockDo=lock
+wait 1
+cra://debug?answerDialog=Lock%20Space
+until-log cra://debug?spaceLock=lockWork space lock lockWork: Work locked in front, sidebar lock, page lock, pages 0
+cra://action/previousSpace
+until-log cra://debug?currentSpace=home current space home: Home 
+cra://debug?externalURL=${PAGE}?n=little
+expect-log GET /page\.html\?n=little
+until-log cra://debug?littleShown=little little shown little: windows=1 space=Home 
+cra://debug?littleCommit=work
+until-log cra://debug?littleShown=picked little shown picked: windows=1 space=Work 
+cra://debug?cdp=Runtime.evaluate&target=little&params={"expression":"(window.kept='same page','set')"}
+expect-log Cra cdp Runtime.evaluate .*"value":"set"
+cra://debug?littleToolbar=clickOpen
+expect-log littleToolbar clickOpen: clicked
+expect-log space lock: test answer no
+wait 1
+until-log cra://debug?littleShown=refused little shown refused: windows=1 space=Work 
+until-log cra://debug?browserWindows=refused Cra browser windows refused: kind=normal space=Home .*tabs=\[\S*n=start\]
+cra://debug?spaceLockAnswer=yes
+cra://debug?littleToolbar=clickOpen
+until-log cra://debug?littleShown=moved little shown moved: windows=0 
+until-log cra://debug?selectedTab=moved selected tab moved: \S+n=little$
+until-log cra://debug?spaceLock=moved space lock moved: Work open in front, sidebar list, page page, pages 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'kept '+window.kept"}
+expect-log Cra cdp Runtime.evaluate .*"value":"kept same page"
+cra://debug?checkStore=1

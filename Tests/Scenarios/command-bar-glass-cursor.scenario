@@ -1,0 +1,28 @@
+# promise: #2433
+# promise: #3004
+# GitHub #2433 (baptistechretien, 28 Dec 2026): with Settings ▸ Design ▸ Liquid Glass command bar on, the text cursor in
+# the empty field was hard to see on the dark bar. On glass it is white on a dark bar and black on a light one, empty or
+# typed in; without glass it is macOS' own, as in Arc.
+requires macos 26 NSGlassEffectView is available from macOS 26
+budget rss=900 stalls50=20
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "liquidGlassCommandBar": true}
+seed sidebar.json {"version": 1, "spaceOrder": ["A0000000-0000-0000-0000-000000000001", "A0000000-0000-0000-0000-000000000002"], "spaces": [{"id": "A0000000-0000-0000-0000-000000000001", "title": "Home", "emoji": "\ud83c\udfe0", "theme": {"colors": ["#000000", "#000000"], "intensity": 0.5, "noise": 0, "appearance": "dark", "accent": "#000000", "solid": true, "key": ["#000000"]}, "favoritesContainerID": "C0000000-0000-0000-0000-000000000011", "pinnedContainerID": "C0000000-0000-0000-0000-000000000012", "todayContainerID": "C0000000-0000-0000-0000-000000000013", "createdAt": "2026-11-06T08:00:00Z"}, {"id": "A0000000-0000-0000-0000-000000000002", "title": "Work", "emoji": "\ud83d\udcbc", "theme": {"colors": ["#000000", "#000000"], "intensity": 0.5, "noise": 0, "appearance": "dark", "accent": "#000000", "solid": true, "key": ["#000000"]}, "favoritesContainerID": "C0000000-0000-0000-0000-000000000021", "pinnedContainerID": "C0000000-0000-0000-0000-000000000022", "todayContainerID": "C0000000-0000-0000-0000-000000000023", "createdAt": "2026-11-06T08:00:00Z"}], "items": [{"id": "C0000000-0000-0000-0000-000000000011", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"favorites": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000012", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"pinned": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000013", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"today": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000021", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"favorites": {"spaceID": "A0000000-0000-0000-0000-000000000002"}}}}}, {"id": "C0000000-0000-0000-0000-000000000022", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"pinned": {"spaceID": "A0000000-0000-0000-0000-000000000002"}}}}}, {"id": "C0000000-0000-0000-0000-000000000023", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"today": {"spaceID": "A0000000-0000-0000-0000-000000000002"}}}}}]}
+cra://open?url=${PAGE}?n=one
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://commandbar
+wait 1
+cra://debug?commandBarGlass=on
+expect-log command bar glass on: open=1 glass=1
+cra://debug?commandBarCursor=empty
+expect-log command bar cursor empty: (#FFFFFF|#000000)$
+cra://debug?commandBarEdit=n
+wait 1
+cra://debug?commandBarCursor=typed
+expect-log command bar cursor typed: (#FFFFFF|#000000)$
+cra://dismiss
+wait 1
+cra://debug?commandBarGlass=set&set=0
+cra://commandbar
+wait 1
+cra://debug?commandBarCursor=plain
+expect-log command bar cursor plain: system$

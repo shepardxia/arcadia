@@ -1,6 +1,6 @@
 #!/bin/bash
 # Live folder plugins: the real CraPluginHost (JavaScriptCore, sandboxed) and the bundled GitHub,
-# GitLab, Jira and Azure DevOps providers, driven through LiveFolderPluginProcess with made-up session responses.
+# GitLab, GitHub Enterprise, Jira and Azure DevOps providers, driven through LiveFolderPluginProcess with made-up session responses.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 node Tests/github-checks.test.cjs

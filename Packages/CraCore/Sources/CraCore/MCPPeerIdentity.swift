@@ -51,19 +51,23 @@ public enum MCPPeerIdentity {
         public let signingID: String?
         public let cdhash: String?
         public let hardened: Bool
+        /// Signed without a certificate: its team ID is whatever the signer wrote there.
+        public let adHoc: Bool
 
         public init(
             isValid: Bool,
             teamID: String? = nil,
             signingID: String? = nil,
             cdhash: String? = nil,
-            hardened: Bool = false
+            hardened: Bool = false,
+            adHoc: Bool = false
         ) {
             self.isValid = isValid
             self.teamID = teamID
             self.signingID = signingID
             self.cdhash = cdhash
             self.hardened = hardened
+            self.adHoc = adHoc
         }
     }
 
@@ -194,6 +198,28 @@ public enum MCPPeerIdentity {
             return nil
         }
         return team
+    }
+
+    /// The bridge of an earlier Cra, whose file is gone: the updater moves the old app away and deletes it while an agent's
+    /// `Cra --mcp` runs on, and the agent was refused from then on (#2903). There is nothing on disk to check, so the
+    /// signature macOS keeps of the process speaks for it, and only when all of it holds: macOS still finds the process
+    /// valid, its code directory is the one macOS runs (`codeDirectoryHash`, against the kernel's), and that directory was
+    /// signed by a certificate of Cra's own team up to Apple's root (`certificateTeam`, nil when that check failed). The
+    /// team and name written in the signature must match too, but never count on their own: an ad hoc signature can claim
+    /// any. Nil for everything else, and always for a Cra that isn't team-signed and hardened itself.
+    public static func deletedBridge(
+        selfIdentity: CodeIdentity,
+        kernel: KernelSigning,
+        signature: MCPPeerSignature,
+        codeDirectoryHash: String,
+        certificateTeam: String?
+    ) -> CodeIdentity? {
+        guard let team = selfIdentity.teamID, isValidTeamID(team), let name = selfIdentity.signingID, !name.isEmpty, selfIdentity.hardened,
+              kernel.isValid, !kernel.adHoc, kernel.hardened, kernel.teamID == team, kernel.signingID == name,
+              !signature.adHoc, signature.hardened, signature.teamID == team, signature.signingID == name,
+              certificateTeam == team,
+              let running = kernel.cdhash?.lowercased(), isValidCDHash(running), running == codeDirectoryHash.lowercased() else { return nil }
+        return CodeIdentity(teamID: team, signingID: name, cdhash: running, hardened: true)
     }
 
     /// True when any verified or declared attribute links a direct socket peer to Cra's own bridge,

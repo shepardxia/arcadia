@@ -1,3 +1,6 @@
+#if canImport(CraCore)
+import CraCore
+#endif
 import Darwin
 import Foundation
 
@@ -80,6 +83,70 @@ private func readParentPID(from clientFD: Int32) -> pid_t {
     return pid_t(bigEndian: raw)
 }
 
+/// The bridge at `path` connects, its app is deleted under it as the updater does, and only then it is looked at. Run as a
+/// team-signed copy (scripts/test-mcp-peer.sh with CRA_TEST_SIGN_IDENTITY): `expected` own or unknown.
+// promise: #2903
+@MainActor
+private func deletedBridge(at path: String, expected: String, socket: String) -> Never {
+    let server = makeListeningSocket(at: socket)
+    let bridge = Process()
+    bridge.executableURL = URL(fileURLWithPath: path)
+    bridge.arguments = ["--connect", socket]
+    try! bridge.run()
+    let client = acceptOne(on: server)
+    try! FileManager.default.removeItem(atPath: path)
+    check(!FileManager.default.fileExists(atPath: path), "the bridge's file is still there")
+    let peer = MCPPeer.of(socket: client)
+    close(client)
+    bridge.waitUntilExit()
+    check(bridge.terminationStatus == 0, "the bridge exited \(bridge.terminationStatus)")
+    if expected == "own" {
+        check(peer.launcher.hasPrefix("\(getpid()):"), "a deleted Cra's bridge speaks for its parent, got \(peer)")
+        check(peer.signer.hasPrefix("team:"), "expected this process's team, got \(peer.signer)")
+    } else {
+        check(peer.signer == "unknown" && peer.launcher.isEmpty && peer.path == nil, "expected unknown, got \(peer)")
+    }
+    print("ok: deleted bridge \((path as NSString).lastPathComponent) is \(expected)")
+    exit(0)
+}
+
+/// 8. The certificate check on a real signature, CraPinchHelper's from the 1.0.6 release, on 27 December 2026.
+// promise: #2903
+private func signatureChecks() {
+    let url = URL(fileURLWithPath: "Tests/Fixtures/CodeSignature/pinch-helper-1.0.6.bin")
+    let when = Date(timeIntervalSince1970: 1_798_350_000)
+    guard let blob = try? Data(contentsOf: url), let good = MCPPeerSignature(blob: blob) else { die("no signature in \(url.path)") }
+    check(good.teamID == "673A7J2J54" && good.hardened && !good.adHoc, "the fixture is a release's signature")
+    check(MCPPeer.certificateTeam(of: good, at: when) == "673A7J2J54", "Apple's certificate names the team")
+    check(MCPPeer.certificateTeam(of: good, at: Date(timeIntervalSince1970: 0)) == nil, "not at a date the certificate doesn't cover")
+    // The whole decision on it, for this Cra and for one of another team or name.
+    func bridge(team: String = "673A7J2J54", name: String? = nil, adHoc: Bool = false) -> MCPPeerIdentity.CodeIdentity? {
+        let name = name ?? good.signingID, hash = MCPPeer.codeDirectoryHash(of: good)
+        return MCPPeerIdentity.deletedBridge(
+            selfIdentity: MCPPeerIdentity.CodeIdentity(teamID: team, signingID: name, cdhash: String(repeating: "0", count: 40), hardened: true),
+            kernel: MCPPeerIdentity.KernelSigning(isValid: true, teamID: team, signingID: name, cdhash: hash, hardened: true, adHoc: adHoc),
+            signature: good, codeDirectoryHash: hash, certificateTeam: MCPPeer.certificateTeam(of: good, at: when))
+    }
+    check(bridge() != nil, "a release's own signature is Cra's")
+    check(bridge(team: "ABCDE12345") == nil && bridge(name: "com.example.other") == nil && bridge(adHoc: true) == nil,
+          "another team, another name or an ad hoc process passed")
+    // One bit of the code directory, at its start, in its names and in its last hash: the certificate signed none of these.
+    guard let start = blob.range(of: good.codeDirectory)?.lowerBound else { die("no code directory in the blob") }
+    for at in [16, good.codeDirectory.count / 2, good.codeDirectory.count - 1] {
+        var bytes = blob
+        bytes[start + at] ^= 1
+        guard let tampered = MCPPeerSignature(blob: bytes) else { die("the change at \(at) was meant to parse") }
+        check(MCPPeer.certificateTeam(of: tampered, at: when) == nil, "a code directory changed at \(at) passed")
+        check(MCPPeer.codeDirectoryHash(of: tampered) != MCPPeer.codeDirectoryHash(of: good), "its hash must differ")
+    }
+    // A changed signature under the right code directory.
+    guard let signed = blob.range(of: good.certificateSignature) else { die("no certificate signature in the blob") }
+    var bytes = blob
+    bytes[signed.upperBound - 40] ^= 1
+    guard let tampered = MCPPeerSignature(blob: bytes) else { die("the changed signature was meant to parse") }
+    check(MCPPeer.certificateTeam(of: tampered, at: when) == nil, "a changed signature passed")
+}
+
 @main
 enum MCPPeerTests {
     @MainActor
@@ -106,6 +173,10 @@ enum MCPPeerTests {
             }
             // Exit immediately without waiting so the kernel reparents grandchild to PID 1.
             _exit(0)
+        }
+
+        if args.count == 5, args[1] == "--deleted-bridge" {
+            deletedBridge(at: args[2], expected: args[3], socket: args[4])
         }
 
         let selfPath = URL(fileURLWithPath: args[0]).resolvingSymlinksInPath().path
@@ -245,6 +316,7 @@ enum MCPPeerTests {
         check(exitedPeer.path == nil, "reaped peer path must be nil, got \(String(describing: exitedPeer.path))")
         check(exitedPeer.launcher.isEmpty, "reaped peer launcher must be empty, got \(exitedPeer.launcher)")
 
-        print("ok: 7 MCPPeer checks passed")
+        signatureChecks()
+        print("ok: 8 MCPPeer checks passed")
     }
 }

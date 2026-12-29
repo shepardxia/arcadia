@@ -1,0 +1,32 @@
+# promise: #3024
+# A site's card on the home page whose Air Traffic Control rule names a locked Space: macOS asks first (#929). Refused,
+# nothing opens and the New Tab stays; unlocked, the page opens there with the window, and the New Tab closes.
+budget rss=800 stalls50=20
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "searchSuggestions": false, "newTabOpens": "homePage", "defaultLinkDestination": {"littleWindow": {}}, "homePage": {"sites": true, "pinnedSites": [{"host": "127.0.0.1", "url": "http://127.0.0.1:9/?n=routed-card", "title": "Card"}, {"host": "localhost", "url": "http://localhost:9/?n=card-little", "title": "Little"}]}, "linkRoutes": [{"id": "E0000000-0000-0000-0000-000000000001", "match": "contains", "text": "n=routed", "destination": {"space": {"_0": "A0000000-0000-0000-0000-000000000002"}}}, {"id": "E0000000-0000-0000-0000-000000000002", "match": "contains", "text": "-little", "destination": {"littleWindow": {}}}]}
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001","A0000000-0000-0000-0000-000000000002"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Home","emoji":"🏠","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-11-06T08:00:00Z"},{"id":"A0000000-0000-0000-0000-000000000002","title":"Work","emoji":"💼","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000021","pinnedContainerID":"C0000000-0000-0000-0000-000000000022","todayContainerID":"C0000000-0000-0000-0000-000000000023","createdAt":"2026-11-06T08:00:00Z"}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000021","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000022","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000023","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}}]}
+cra://open?url=${PAGE}?n=home
+until-log cra://debug?browserWindows=start Cra browser windows start: kind=normal space=Home .*tabs=\[\S*n=home\]
+cra://action/nextSpace
+until-log cra://debug?currentSpace=work current space work: Work 
+cra://debug?spaceLockAnswer=no
+cra://debug?spaceLockDo=lock
+expect-log space lock: asks before it locks
+wait 1
+cra://debug?answerDialog=Lock%20Space
+until-log cra://debug?spaceLock=locked space lock locked: .* locked in front
+cra://action/previousSpace
+until-log cra://debug?currentSpace=home current space home: Home 
+
+cra://debug?newTabPaste=
+until-log cra://debug?homePage=one home page one: shown=1 on=newtab .* tiles=127\.0\.0\.1,localhost$
+cra://debug?homePageTile=127.0.0.1
+expect-log space lock: test answer no
+until-log cra://debug?browserWindows=refused Cra browser windows refused: kind=normal space=Home .*tabs=\[\S* ?\S*n=home\]
+until-log cra://debug?homePage=refused home page refused: shown=1 on=newtab 
+
+cra://debug?spaceLockAnswer=yes
+cra://debug?homePageTile=127.0.0.1
+until-log cra://debug?browserWindows=opened Cra browser windows opened: kind=normal space=Work .*tabs=\[\S*n=routed-card\] open=\S*n=routed-card 
+cra://action/previousSpace
+until-log cra://debug?browserWindows=end Cra browser windows end: kind=normal space=Home .*tabs=\[\S*n=home\] open=\S*n=home 
+reject-log fault:

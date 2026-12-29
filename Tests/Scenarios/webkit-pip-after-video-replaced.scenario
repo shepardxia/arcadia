@@ -1,0 +1,31 @@
+# promise: #2210
+# A WebKit player starts the next episode while the first is in Picture in Picture. Releasing the
+# old video's source closes the window, but WebKit can leave the detached element in the document's
+# pictureInPictureElement. Check the new video's own events, not just Cra's idea of the window.
+requires alone macOS shows one system Picture in Picture at a time, and the other WebKit scenario takes it (failed side by side, passed alone, 29 Dec 2026)
+budget rss=900 stalls50=40
+pace 0.5
+
+cra://open?url=${WEBKIT}/media.html?n=video
+expect-log loaded localhost \(HTTP 200\)
+# Let the silent clip loop until the window opens. Only then play it through to the end.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(v=>(v.addEventListener('enterpictureinpicture',()=>{v.currentTime=0;v.loop=false},{once:true}),v.play().then(()=>'playing:'+('userAgentData' in navigator))))(document.querySelector('video'))","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"playing:false"
+cra://debug?cdp=Runtime.evaluate&params={"expression":"window.trips=[];v.onended=()=>{const n=v.cloneNode(false);n.src='clip.mp4?episode=2';n.loop=true;n.addEventListener('playing',()=>trips.push('playing'),{once:true});n.addEventListener('enterpictureinpicture',()=>trips.push('out'));n.addEventListener('leavepictureinpicture',()=>trips.push('back'));v.replaceWith(n);v.removeAttribute('src');v.load();n.play()};'ready'"}
+expect-log Cra cdp Runtime.evaluate .*"value":"ready"
+cra://open?url=${PAGE}?n=away
+expect-log enters Picture in Picture
+expect-log GET /clip.mp4\?episode=2
+until-log cra://debug?nowPlaying=state&label=next Cra nowPlaying\[next\] localhost playing=1 .*pip=0
+
+# WebKit reports inline even while the new video is still loading. Leaving then can abort play().
+# Wait for playback before leaving, then check the replacement's own trip out and back.
+cra://debug?selectTab=n=video
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"[...trips,document.querySelector('video').webkitPresentationMode].join()"} Cra cdp Runtime.evaluate .*"value":"playing,inline"
+cra://debug?selectTab=n=away
+until-log cra://debug?nowPlaying=state&label=out Cra nowPlaying\[out\] localhost playing=1 .*pip=1
+cra://debug?selectTab=n=video
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"[...trips,document.querySelector('video').webkitPresentationMode].join()"} Cra cdp Runtime.evaluate .*"value":"playing,out,back,inline"
+cra://debug?cdp=Runtime.evaluate&params={"expression":"document.querySelector('video').pause()"}
+reject-log refuses Picture in Picture
+reject-log WebKit page process ended

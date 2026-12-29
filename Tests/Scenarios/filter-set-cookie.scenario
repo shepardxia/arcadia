@@ -1,0 +1,23 @@
+# promise: #2995
+# Filter lists' set-cookie and storage scriptlets ran synchronously inside DidCreateNewDocument(), before Chromium
+# reset the frame's BrowserInterfaceBroker on commit, crashing NetworkService (CHECK in RestrictedCookieManager) and
+# stalling page loads (e.g. chatgpt.com's 3 set-cookie rules). Deferring writes until after commit keeps NetworkService
+# alive while still setting cookies and storage before inline <head> scripts run.
+port 47563
+arg --host-resolver-rules=MAP cookie.example 127.0.0.1
+pace 0.5
+cra://debug?personalFilters=cookie.example%23%23%2Bjs%28set-cookie%2C%20oai-allow-ne%2C%20false%29%0Acookie.example%23%23%2Bjs%28set-cookie%2C%20oai-allow-p2%2C%20false%29%0Acookie.example%23%23%2Bjs%28set-cookie%2C%20oai-allow-p3%2C%20true%29%0Acookie.example%23%23%2Bjs%28set-local-storage-item%2C%20cra-ls%2C%20true%29%0Acookie.example%23%23%2Bjs%28set-session-storage-item%2C%20cra-ss%2C%20false%29
+expect-log block lists: .*, 5 scriptlets
+wait 2
+cra://open?url=http://cookie.example:47563/cookie-scriptlet.html?n=1
+expect-log loaded cookie\.example \(HTTP 200\)
+# Clear cookies and storage before reload so window.headSeen proves the deferred scriptlets ran before inline <head> scripts, not from Load 1's leftover state.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"['oai-allow-ne','oai-allow-p2','oai-allow-p3'].forEach(n=>{document.cookie=n+'=;max-age=0;path=/'});localStorage.clear();sessionStorage.clear();'cleared'"}
+expect-log Cra cdp Runtime.evaluate .*"value":"cleared"
+cra://debug?cdp=Page.reload&params={}
+wait 3
+cra://debug?cdp=Runtime.evaluate&params={"expression":"JSON.stringify({head:window.headSeen,sub:window.subLoaded})"}
+expect-log Cra cdp Runtime.evaluate .*"value":"\{\\"head\\":\{\\"cookie\\":\\".*oai-allow-ne=false.*oai-allow-p2=false.*oai-allow-p3=true.*\\",\\"ls\\":\\"true\\",\\"ss\\":\\"false\\"\},\\"sub\\":true\}"
+reject-file chromium.log Network service crashed
+reject-file chromium.log Mojo error in NetworkService
+reject-log fault:

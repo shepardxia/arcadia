@@ -25,13 +25,15 @@ final class BlockLists: ObservableObject {
     /// The lines of each list that run on pages (`ListPageRules`), by address, and what pages have of them.
     private var pageRules: [String: [String]] = [:]
     private var publishedPageRules: [MobilePageRules.List] = []
+    /// The lines of each list that say which tabs a page may not open (`MobilePopups`, #2989), by address.
+    private var popupRules: [String: [String]] = [:]
     private var addresses: [String] = []
     private var started = false
     nonisolated private static let maxBytes = 64 << 20
 
     private init() {}
 
-    nonisolated private static var folder: URL {
+    nonisolated static var folder: URL {
         let url = LaunchOptions.dataDirectory.appendingPathComponent("Blocklists", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
@@ -98,6 +100,7 @@ final class BlockLists: ObservableObject {
             rules[address] = nil
             rulesFiles[address] = nil
             pageRules[address] = nil
+            popupRules[address] = nil
             failures[address] = nil
             try? FileManager.default.removeItem(at: Self.cacheURL(address))
             try? FileManager.default.removeItem(at: Self.rulesURL(address))
@@ -112,6 +115,12 @@ final class BlockLists: ObservableObject {
         let files = rulesFiles.filter { rules[$0.key] == nil }
         guard !files.isEmpty else { return }
         Task.detached(priority: .utility) {
+            // Which tabs pages may not open first: it's a short read, and a page may be up already.
+            let popups = files.mapValues { MobilePopups.rules(in: $0.listText) }
+            await MainActor.run {
+                for (address, rules) in popups where self.rulesFiles[address] == files[address] { self.popupRules[address] = rules }
+                self.publishPopups()
+            }
             let read = files.mapValues { BlocklistRules(text: $0.listText, trusted: Scriptlets.isTrusted(source: $0.url)) }
             await MainActor.run {
                 for (address, list) in read where self.rulesFiles[address] == files[address] { self.rules[address] = list }
@@ -130,6 +139,7 @@ final class BlockLists: ObservableObject {
         var list: CachedBlocklist
         var rules: BlocklistRules
         var file: CachedBlocklistRules?
+        var popupRules: [String]
     }
 
     func fetch(_ address: String) {
@@ -143,7 +153,7 @@ final class BlockLists: ObservableObject {
                     let rules = BlocklistRules(text: text, trusted: Scriptlets.isTrusted(source: address))
                     guard !list.domains.isEmpty || rules.hasFilterRules else { return .failure(.noRules) }
                     let file = BlocklistRules.keepsRulesFile(rules) ? CachedBlocklistRules(url: address, fetched: fetchedAt, listText: text) : nil
-                    return .success(Fetched(list: list, rules: rules, file: file))
+                    return .success(Fetched(list: list, rules: rules, file: file, popupRules: MobilePopups.rules(in: text)))
                 }
             }.value
             finish(address, result)
@@ -159,6 +169,7 @@ final class BlockLists: ObservableObject {
             rules[address] = fetched.rules
             rulesFiles[address] = fetched.file
             pageRules[address] = fetched.rules.pageRules
+            popupRules[address] = fetched.popupRules
             failures[address] = nil
             // #507's file as before; the rules file beside it only for a list with more than domains.
             try? fetched.list.text.write(to: Self.cacheURL(address), atomically: true, encoding: .utf8)
@@ -189,6 +200,11 @@ final class BlockLists: ObservableObject {
         ContentBlocker.shared.setAdded(CustomBlocklist.merged(domainLists), lists: full)
         publishFilters()
         publishPageRules()
+        publishPopups()
+    }
+
+    private func publishPopups() {
+        PopupLists.shared.setAdded(addresses.flatMap { popupRules[$0] ?? [] })
     }
 
     /// Hands the blocker what runs on pages, when it changed.
@@ -220,7 +236,7 @@ final class BlockLists: ObservableObject {
         })
     }
 
-    nonisolated private static func load(_ url: URL) async -> Result<String, BlockListError> {
+    nonisolated static func load(_ url: URL) async -> Result<String, BlockListError> {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
         request.setValue("text/plain, */*", forHTTPHeaderField: "Accept")
         do {

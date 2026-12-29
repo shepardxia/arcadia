@@ -1,0 +1,40 @@
+# promise: #2667
+# Unless you are signed out and haven't accepted its cookies, YouTube's player loads doubleclick's ad_status.js and keeps whether it ran (its
+# DCLKSTAT) with what it tells YouTube about the browser. Cra's built-in lists block that server, so the script ended in
+# an error and YouTube was told of an ad blocker (GitHub #2667); uBlock Origin gives the page a stand-in. Now the page
+# gets the value the script sets, and a load. www.youtube-nocookie.com stands in for YouTube, as in youtube-ads-standard.
+# Another site still gets the error, and so does YouTube with ad blocking off, where the script itself would answer
+# (here the server is the fixture's own address, which has no such script).
+port 47668
+arg --host-resolver-rules=MAP www.youtube-nocookie.com 127.0.0.1, MAP plain.example 127.0.0.1, MAP static.doubleclick.net 127.0.0.1
+env CRA_STANDARD_YOUTUBE_LISTS=http://127.0.0.1:47668/youtube-rules.txt
+pace 0.5
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"adAwayEnabled":true,"anudeepEnabled":true}
+
+expect-log GET /youtube-rules\.txt
+expect-log block lists: [0-9]+ domains, 0 added lists, .*YouTube: 3 scriptlets
+cra://open?url=http://www.youtube-nocookie.com:47668/video-player.html?n=standard
+expect-log loaded www\.youtube-nocookie\.com \(HTTP 200\)
+# The fixture answers before a new tab has its document-start scripts (youtube-ads-standard): the check runs on the
+# next load.
+cra://debug?cdp=Page.reload&params={}
+wait 3
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Promise(r=>{const before='google_ad_status' in window;const s=document.createElement('script');s.src='https://static.doubleclick.net/instream/ad_status.js';s.onload=()=>r('standard:'+before+',load,'+window.google_ad_status);s.onerror=()=>r('standard:'+before+',error,'+window.google_ad_status);document.head.append(s)})","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"standard:false,load,1"
+
+cra://open?url=http://plain.example:47668/video-player.html?n=other
+expect-log loaded plain\.example \(HTTP 200\)
+cra://debug?cdp=Page.reload&params={}
+wait 3
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Promise(r=>{const s=document.createElement('script');s.src='https://static.doubleclick.net/instream/ad_status.js';s.onload=()=>r('other:load');s.onerror=()=>r('other:error,'+window.google_ad_status);document.head.append(s)})","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"other:error,undefined"
+
+cra://debug?blockAds=off
+expect-log block lists: 0 domains, 0 added lists, .*, 0 scriptlets, 0 procedural$
+wait 1
+cra://open?url=http://www.youtube-nocookie.com:47668/video-player.html?n=off
+wait 2
+cra://debug?cdp=Page.reload&params={}
+wait 3
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Promise(r=>{const s=document.createElement('script');s.src='https://static.doubleclick.net/instream/ad_status.js';s.onload=()=>r('off:load');s.onerror=()=>r('off:error,'+window.google_ad_status);document.head.append(s)})","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"off:error,undefined"

@@ -60,6 +60,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     var scrollMonitor: Any?
     var childClickMonitor: Any?
     var middleClickMonitor: Any?
+    /// The middle button's last press only ended an interrupted space swipe (pressEndsSpaceSwipe).
+    var middlePressDropped = false
     enum SwipeAxis { case undecided, horizontal, vertical, shiftedWheel }
     var swipeAxis = SwipeAxis.vertical
     /// A space or Library swipe is under the fingers: begun, its release not yet seen.
@@ -114,6 +116,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     var leavesFullScreenOnceIn = false
     /// From the window starting for the Dock until it has landed again: its shadow is the system's (refreshShadow, #2673).
     var dockTrip = WindowDockTrip()
+    /// In Stage Manager's strip, and on the way out of it (lookAtStage, #2887).
+    var stageTrip = WindowStageTrip()
+    /// cra://debug?stageStrip: whether the window is in the strip, or in use on the stage, as a test has it; nil asks the
+    /// window server.
+    var debugInStrip: Bool?
     /// Cra is putting the window back into full screen (enterSavedFullScreen: a launch, a return from the menu bar, a
     /// new window from a full-screen one, #426): the user didn't just ask, so no toast (#1398).
     var restoringFullScreen = false
@@ -153,6 +160,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     var hasHomePage = false
     /// Whether a card shows the home page now.
     var homeShown = false
+    /// In the card while the space in front is locked (syncLockedPage, #929).
+    var lockedPage: LockedSpaceView?
     /// The New Tab ⌘T made for the home page, until it gets a page or closes.
     var homeTabID: UUID?
     /// The bar is open in the home page, its field and rows drawn there, not in the middle of the window.
@@ -232,7 +241,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     var sidebarPresentation: SidebarPresentation {
         SidebarPresentation(sidebarVisible: sidebarVisible, hasSelectedTab: selectedTabID != nil,
                             folderPreviewOpen: FolderPreviewController.shared.isOpen, pageFullscreen: shell.contentFullscreen,
-                            homePageFillsWindow: HomePage.fillsEmptyWindow(opens: store.settings.newTabOpens),
+                            homePageFillsWindow: HomePage.fillsEmptyWindow(opens: store.settings.newTabOpens)
+                                && !store.isLocked(space: focusedSpaceID),
                             hiddenByToggle: sidebarHiddenInEmptySpace == focusedSpaceID && selectedTabID == nil)
     }
     /// The space whose empty window Toggle Sidebar last hid the sidebar in, until a tab or another space comes to the
@@ -366,6 +376,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         window.backgroundColor = NSColor(palette.gradientColors.first ?? .gray)
 
         browsers = BrowserManager(store: store, favicons: app.favicons, container: shell.parkingView, clock: app.composition.clock)
+        browsers.sidebarVisibilityChanged(visible: sidebarVisible)
+        (shell.sidebarHost as? SidebarView)?.onSidebarVisibilityChange = { [weak self] visible in
+            self?.browsers.sidebarVisibilityChanged(visible: visible)
+        }
         // What extensions set for a tab (chrome.action.setIcon with tabId) went with its page.
         browsers.pageClosed = { ExtensionStore.shared.forgetActionTab($0) }
         browsers.delegate = self
@@ -636,6 +650,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             guard let self else { return }
             self.sidebarUI.windowActive = self.shell.windowActive
             self.floatingSidebar?.refreshBackdrop()
+            self.stageMayHaveChanged()
             // The system's shadow is smaller round a window not in use; so is the drawn one.
             self.refreshShadow()
         }
@@ -643,6 +658,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         // However the window is ordered (in front, out, put away, AppleScript's visible), its drawn shadow goes with it,
         // as it is no longer attached to it (#1693).
         (window as? CraWindow)?.onOrdered = { [weak self] in self?.drawnShadow?.place() }
+        // A page's own full screen takes the shadow off its Space and back (#2810).
+        observers.observe(WebKitBrowser.fullscreenChanged) { [weak self] _ in
+            MainActor.assumeIsolated { self?.drawnShadow?.place() }
+        }
         observers.observe(DownloadHistory.hidRow) { [weak self] note in
             guard let row = note.object as? DownloadHistory.Listed else { return }
             MainActor.assumeIsolated { self?.takeBinIfHidden(row) }
@@ -693,6 +712,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     var offScreenTimer: Timer?
     /// A see-through window's shadow, drawn once under it (refreshShadow).
     var drawnShadow: DrawnWindowShadow?
+    var shadowWaitsForMouseUp = false
     /// The light line inside the window's edge while the system's shadow is off (refreshShadow, #1881).
     var windowRim: WindowRimLayer?
 
@@ -1084,6 +1104,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             if mode == .editURL, let peek = self?.sidebarPeek { peek.openCommandBar() } else { self?.openCommandBar(mode) }
         }
         sidebarActions.newTabInGroup = { [weak self] group in self?.openCommandBar(.newTab, group: group) }
+        sidebarActions.addressEditor = { [weak self] in
+            guard let self, self.commandBar.isOpen, self.commandBar.mode == .editURL else { return nil }
+            return self.commandPanel.firstResponder as? CommandFieldEditor
+        }
         sidebarActions.openAddressPanel = { [weak self] mode in
             if mode == .editURL, let peek = self?.sidebarPeek { peek.openCommandBar() } else { self?.openCommandBar(mode, fromSidebarAddress: true) }
         }
@@ -1179,6 +1203,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         }
         sidebarActions.newProfile = { [weak self] id in self?.showNewProfileDialog(forSpace: id) }
         sidebarActions.manageSpaces = { [weak self] in self?.showManageSpaces() }
+        sidebarActions.lockSpace = { [weak self] s in self?.app.lockSpace(s, over: self?.window) }
+        sidebarActions.unlockSpace = { [weak self] id in self?.app.unlockSpace(id) }
+        sidebarActions.removeSpaceLock = { [weak self] id in self?.app.removeSpaceLock(id) }
         sidebarActions.deleteSpace = { [weak self] s in self?.app.confirmDeleteSpace(s, in: self?.window) }
         sidebarActions.toggleSidebar = { [weak self] in self?.toggleSidebar() }
         sidebarActions.toggleLibrary = { [weak self] in
@@ -1221,7 +1248,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             guard let self, self.selectedTabID == id else { return }
             let t = typed.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !t.isEmpty else { return }
-            self.loadInSelectedTab(self.isAddress(t) ? SuggestionEngine.urlFromInput(t) : self.commandBar.engine.searchURL(t))
+            let url = self.isAddress(t) ? SuggestionEngine.urlFromInput(t) : self.commandBar.engine.searchURL(t)
+            if !self.opensTypedNewTab(url, fillsSelected: true) { self.loadInSelectedTab(url) }
         }
         sidebarActions.commitAddress = { [weak self] id, typed in
             guard let self, self.store.settings.editAddressInPlace else { return }
@@ -1759,6 +1787,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
     func browserManagerDidUpdate(_ tabID: UUID) {
         EngineTabGroups.shared.pageUpdated(tabID)
+        ExtensionTabs.shared.pageUpdated(tabID)
         LinkSummaryPreviewController.shared.validate(windowID: windowID)
         syncSidebarUI()
         let colors = browsers.runtimes.compactMapValues { $0.backgroundColor.isEmpty ? nil : $0.backgroundColor }
@@ -1878,7 +1907,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// the tab to come back goes too (#2149). A reload keeps it.
     func browserManager(findPageLeft tabID: UUID) {
         guard tabID == findTabID else { return }
-        if overlay.findVisible { hideFindBar() } else { findParked = false }
+        if overlay.findVisible { hideFindBar() } else { findParked = false; browsers.dropParkedFinding() }
     }
 
     func browserManager(findAction action: CraFindAction) {
@@ -1904,7 +1933,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         updateDownload(download, incognito: incognito)
     }
 
-    private func updateDownload(_ download: CraDownloadInfo, incognito: Bool) {
+    private func updateDownload(_ download: CraDownloadInfo, incognito: Bool, reportFromCra: Bool = false) {
         let sourceTab = browsers.downloadSourceTab
         let sourceBrowser = sourceTab.flatMap { browsers.runtime(for: $0)?.browser }
         if download.state == .removed {
@@ -1914,6 +1943,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             if !isIncognito, let sourceTab, let sourceBrowser, !sourceBrowser.isIncognito, !sourceBrowser.isAgent {
                 MCPServer.shared.noteDownload(id: download.identifier, state: .removed, firstReport: false, tabID: sourceTab, browser: sourceBrowser)
             }
+            agentDownloadTabs[download.identifier] = nil
             CraLog.note("Download \(download.identifier) removed from Chrome's list")
             DownloadHistory.shared.removedByChrome(id: download.identifier)
             downloadWatchdog.refresh()
@@ -1938,6 +1968,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
                 + "\(download.fullPath.isEmpty ? "no file name yet" : "has its file name"), \(download.receivedBytes) of \(download.totalBytes) bytes")
         } else if download.state == .cancelled || download.state == .interrupted, known?.running == true {
             CraLog.note("Download \(download.identifier) \(download.state == .cancelled ? "cancelled" : "failed"): \(download.receivedBytes) of \(download.totalBytes) bytes")
+        } else if let held = download.held, known?.hold != held {
+            CraLog.note("Download \(download.identifier) held: \(held)")
         }
         if inserted { ChromeDownloadAnimation.suppress() }
         // A download asking where to save flies, and is listed, once the panel has given it a place, never on Cancel
@@ -1949,9 +1981,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         if placed, flownDownloads.insert(download.identifier).inserted {
             showDownloadInSidebar(download, name: name)
         }
-        if !isIncognito, let sourceTab, let sourceBrowser, !sourceBrowser.isIncognito, !sourceBrowser.isAgent, !sourceBrowser.isClosed {
+        if !incognito, !isIncognito, let sourceTab, let sourceBrowser, !sourceBrowser.isIncognito, !sourceBrowser.isAgent, !sourceBrowser.isClosed {
             let state: MCPDownloadObservation.State = switch download.state {
-            case .inProgress: .inProgress
+            // A held one hasn't ended: kept, it finishes (#3051).
+            case .inProgress, .held: .inProgress
             case .complete: download.fullPath.isEmpty ? .interrupted : .complete
             case .cancelled: .cancelled
             case .interrupted: .interrupted
@@ -1959,9 +1992,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             @unknown default: .interrupted
             }
             let firstReport = inserted && known == nil
-            if firstReport || state == .cancelled || state == .interrupted || state == .removed {
+            // A resumed download is in progress again; the rest of its progress is no news to an agent.
+            let resumed = state == .inProgress && known?.running == false && known?.hold == nil
+            if firstReport || resumed || state != .inProgress {
                 MCPServer.shared.noteDownload(id: download.identifier, state: state, firstReport: firstReport, tabID: sourceTab, browser: sourceBrowser)
             }
+            agentDownloadTabs[download.identifier] = state == .inProgress ? sourceTab : nil
+        } else if reportFromCra, let tab = agentDownloadTabs.removeValue(forKey: download.identifier),
+                  let browser = browsers.runtime(for: tab)?.browser {
+            // The watchdog's report comes from no tab; an agent waiting for this download is told all the same.
+            MCPServer.shared.noteDownload(id: download.identifier, state: download.state == .complete ? .complete : .cancelled, firstReport: false,
+                                             tabID: tab, browser: browser)
         }
         let profile = known?.profile ?? sourceTab.map(store.profileDirectoryName(item:)) ?? profileDirectoryName
         // Progress and failures show in the downloads list, as in Arc (it has no download toast).
@@ -1969,7 +2010,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             DownloadHistory.shared.report(id: download.identifier, name: name, path: download.fullPath, received: download.receivedBytes,
                                           total: download.totalBytes, percent: download.percent, complete: download.state == .complete,
                                           cancelled: download.state == .cancelled, failed: download.state == .interrupted,
-                                          paused: download.paused, incognito: incognito, url: download.url, profile: profile)
+                                          paused: download.paused, hold: download.held, incognito: incognito, url: download.url, profile: profile)
         }
         updateRecentDownload(download)
         if download.state == .cancelled || download.state == .interrupted || (download.state == .complete && download.fullPath.isEmpty) {
@@ -2004,7 +2045,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         info.receivedBytes = size
         info.percent = state == .complete ? 100 : t.percent
         info.state = state
-        self.updateDownload(info, incognito: t.incognito)
+        self.updateDownload(info, incognito: t.incognito, reportFromCra: true)
     }
 
     /// Arc's download animation: the file drops onto the Library button and a download
@@ -2090,6 +2131,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     var finishedDownloadCount: Int { finishedDownloads.count }
     /// Downloads whose file flew to the bin: once each, after a save panel's answer when it asks (#1645).
     private var flownDownloads: Set<UInt32> = []
+    /// The tab each running download came from, for the watchdog's report. None from an incognito window.
+    private var agentDownloadTabs: [UInt32: UUID] = [:]
 
     /// Keeps the Library button's file current: its path once known, its Quick Look
     /// thumbnail once the download is complete (Arc showed a text file's page).
@@ -2238,13 +2281,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
 
     func showFindBar(focus: Bool = true) {
         let opening = !overlay.findVisible
-        if opening { browsers.stopFinding(false) }
+        // Back on the tab the bar was left on, its search goes on where it was.
+        let resumed = opening && browsers.resumeFinding(overlay.findQuery)
+        if opening, !resumed { browsers.stopFinding(false) }
         syncAskOnPage()
         overlay.findVisible = true
         findTabID = selectedTabID
         findParked = false
-        // Opening finds the text again on the page in front: a fresh search, so it starts at the first match.
-        if opening, !overlay.findQuery.isEmpty { find(overlay.findQuery, forward: true) }
+        if resumed { browserManager(findState: browsers.findState) }
+        // Else opening finds the text again on the page in front: a fresh search, so it starts at the first match.
+        if opening, !resumed, !overlay.findQuery.isEmpty { find(overlay.findQuery, forward: true) }
         if focus { overlay.findFocusToken += 1 }
         shell.findVisible = true
         shell.layoutContentChildren()
@@ -2255,13 +2301,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         }
     }
 
-    func hideFindBar() {
+    /// `parking`: the bar goes with its tab, and its search waits there for the way back.
+    func hideFindBar(parking: Bool = false) {
         findParked = false
         overlay.findVisible = false
         overlay.findMatchCount = nil
         askOnPage.reset()
         shell.findVisible = false
-        browsers.stopFinding(true)
+        if parking { browsers.parkFinding() } else { browsers.stopFinding(true) }
         shell.layoutContentChildren()
         if let find = findPanel, let window {
             // Typing goes back to the page, unless focus already moved elsewhere.
@@ -2456,7 +2503,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         let defaultEngine = SearchEngines.shared.defaultEngine(profilePath: profilePath, legacy: store.settings.searchEngine)
         let engines = ChromiumSearchEngine.spaceChoices(among: SearchEngines.shared.keywords(profilePath: profilePath))
         let view = SpaceEditorView(existing: space, appearance: Bindable(store).settings.websiteAppearance, profiles: store.profiles, defaultProfileName: store.profileName(nil), initialProfile: initialProfile, searchEngines: engines,
-                                   defaultEngineName: defaultEngine.name, onSave: { [weak panel] title, icon, theme, profile, newName, searchEngine in
+                                   defaultEngineName: defaultEngine.name, normalizeSpaceIconSize: store.settings.normalizeSpaceIconSize, onSave: { [weak panel] title, icon, theme, profile, newName, searchEngine in
             let existing = space.flatMap { store.space($0.id) }
             guard space == nil || existing != nil else {
                 if let panel { window.endSheet(panel) }

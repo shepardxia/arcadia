@@ -36,14 +36,17 @@ public enum MobileSuggestions {
         /// completion and leaves the row for the typed text itself all black.
         public var typedPrefixLength: Int
         public var place: Place?
+        /// The Mac's space the page is from: the tab it opens is that space's (`MobileTab.space`).
+        public var space: UUID?
 
         public var id: String { "\(kind)|\(text)" }
 
-        public init(kind: Kind, text: String, typedPrefixLength: Int = 0, place: Place? = nil) {
+        public init(kind: Kind, text: String, typedPrefixLength: Int = 0, place: Place? = nil, space: UUID? = nil) {
             self.kind = kind
             self.text = text
             self.typedPrefixLength = typedPrefixLength
             self.place = place
+            self.space = space
         }
     }
 
@@ -53,11 +56,16 @@ public enum MobileSuggestions {
         public var title: String
         public var url: String
         public var place: Place?
+        public var space: UUID?
+        /// When the page was last used, which ends a swipe away (`leavingOut(_:from:)`); nil for a favorite, which keeps no date.
+        public var lastUsed: Date?
 
-        public init(title: String, url: String, place: Place? = nil) {
+        public init(title: String, url: String, place: Place? = nil, space: UUID? = nil, lastUsed: Date? = nil) {
             self.title = title
             self.url = url
             self.place = place
+            self.space = space
+            self.lastUsed = lastUsed
         }
     }
 
@@ -74,8 +82,22 @@ public enum MobileSuggestions {
             }
         }.map { _, entry in
             Site(title: MobileSpaces.tabTitle(item: entry.item, tab: entry.tab), url: entry.tab.url,
-                 place: Place(entry.pinned ? L10n.tr("Pinned in \(L10nSlots.at(0))") : L10n.tr("Today in \(L10nSlots.at(0))"), space: entry.space))
+                 place: Place(entry.pinned ? L10n.tr("Pinned in \(L10nSlots.at(0))") : L10n.tr("Today in \(L10nSlots.at(0))"), space: entry.space),
+                 space: entry.spaceID, lastUsed: entry.tab.timeLastActiveAt)
         }
+    }
+
+    /// `sites` without the pages swiped away (`MobileRecentTabs.dismissing(page:at:from:)`, #2978), each of which comes
+    /// back once it is used after the swipe, wherever it is listed: a favorite keeps no date of its own, so a tab opened
+    /// on its page brings it back. Only the suggestions leave a page out; the favorite, the tab and the archive keep it.
+    public static func leavingOut(_ dismissed: [String: Date], from sites: [Site]) -> [Site] {
+        guard !dismissed.isEmpty else { return sites }
+        let keys = sites.map { pageKey($0.url) }
+        var usedAgain = Set<String>()
+        for (site, key) in zip(sites, keys) {
+            if let swiped = dismissed[key], let used = site.lastUsed, used > swiped { usedAgain.insert(key) }
+        }
+        return zip(sites, keys).filter { dismissed[$0.1] == nil || usedAgain.contains($0.1) }.map(\.0)
     }
 
     /// At most this many site rows, so the engine keeps at least two of the four.
@@ -92,7 +114,7 @@ public enum MobileSuggestions {
         guard !query.isEmpty else { return [] }
         let matches = siteMatches(typed: query, in: sites)
         let shown = Array((matches.byHost + matches.byTitle).prefix(min(maxSiteRows, max(0, limit - 1))))
-        let siteRows = shown.map { Row(kind: .site(url: $0.url), text: title(of: $0), place: $0.place) }
+        let siteRows = shown.map { Row(kind: .site(url: $0.url), text: title(of: $0), place: $0.place, space: $0.space) }
         let typedRow = Row(kind: TypedURL.looksLikeURL(query, filePaths: false) ? .address : .search, text: query)
         let leadsWithSite = !matches.byHost.isEmpty && !siteRows.isEmpty
         var rows = leadsWithSite ? [siteRows[0], typedRow] + siteRows.dropFirst() : [typedRow] + siteRows

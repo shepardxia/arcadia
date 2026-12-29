@@ -1,0 +1,39 @@
+# Settings ▸ Tabs & Links ▸ Behavior ▸ "Tuck Picture in Picture away at the screen’s edge": a window made smaller with a
+# two-finger pinch is as small tucked away, and after it comes back. Reported on 1.0.5 as growing the moment it tucks away;
+# a window manager's snap does that (pip-tuck-window-manager), the pinched size alone never did.
+# No pointer: the window is pinched and let go past the edge by cra://debug, the way the gestures end.
+# promise: #534
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "pictureInPictureTucksAway": true}
+
+cra://open?url=file://${FIXTURES}/Pages/video.html
+expect-log loaded file:
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(v=>{v.loop=true;return v.play().then(()=>v.requestPictureInPicture()).then(w=>{window.pip=w;return 'pip:open'})})(document.getElementById('v'))","awaitPromise":true,"userGesture":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"pip:open"
+wait 1
+cra://debug?pipSize=0.40
+expect-log pip: resized to
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"window.opened=pip.width;'opened:'+(pip.width!==0)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"opened:true"
+cra://debug?pipPinch=-0.1,-0.1,-0.1
+expect-log pip: pinched [0-9]+×[0-9]+ → [0-9]+×[0-9]+
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"window.pinched=pip.width;'smaller:'+(opened-pinched>=50)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"smaller:true"
+
+cra://debug?pipDrop=right
+expect-log pip: tucked away past the right edge
+wait 2
+cra://debug?pip=right
+expect-log Cra pip right: windows=1 .* onScreen=0 tucked=right
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'tucked away it grew by '+(pip.width-pinched)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"tucked away it grew by 0"
+
+cra://debug?pipClick=1
+expect-log pip: back from the edge
+wait 2
+cra://debug?pip=back
+expect-log Cra pip back: windows=1 .* onScreen=1 tucked=-
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'back it grew by '+(pip.width-pinched)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"back it grew by 0"

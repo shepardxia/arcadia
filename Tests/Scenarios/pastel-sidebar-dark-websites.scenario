@@ -1,0 +1,19 @@
+# promise: #2979
+# A light, pastel sidebar with dark websites: View ▸ Appearance on Dark (the theme editor's moon) gives websites Dark and
+# puts dark glass behind the sidebar, but a space keeps the colour picked for it, and the sidebar stays a light one with
+# dark text. Light gives websites Light in the same space. Arc has one appearance for the browser and its websites, and so
+# has Cra (#1144); the colour is what sets the two apart. Measured on screen at full strength: EDD9DC in Light, E1CCCF in Dark.
+budget rss=900 stalls50=40
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "websiteAppearance": "dark"}
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001","A0000000-0000-0000-0000-000000000002"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Dark","emoji":"🌙","theme":{"colors":["#3A2F5B","#3A2F5B"],"intensity":1,"noise":0,"appearance":"dark","accent":"#3A2F5B","solid":true,"key":["#3A2F5B"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-11-06T08:00:00Z"},{"id":"A0000000-0000-0000-0000-000000000002","title":"Light","emoji":"☀️","theme":{"colors":["#F3C6D6","#F3C6D6"],"intensity":1,"noise":0,"appearance":"light","accent":"#F3C6D6","solid":true,"key":["#F3C6D6"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000021","pinnedContainerID":"C0000000-0000-0000-0000-000000000022","todayContainerID":"C0000000-0000-0000-0000-000000000023","createdAt":"2026-11-06T08:00:00Z"}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000021","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000022","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000023","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}}]}
+cra://action/space2
+wait 1
+cra://open?url=${PAGE}?n=pastel
+expect-log loaded 127\.0\.0\.1
+until-log cra://debug?themeShown=dark Cra theme shown dark: space=Light follows=0 theme=light shell=light sidebar=light .* material=dark .*intensity=1\.00
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'pastel-one-'+matchMedia('(prefers-color-scheme: dark)').matches"}
+expect-log pastel-one-true
+cra://action/appearanceLight
+until-log cra://debug?themeShown=light Cra theme shown light: space=Light follows=0 theme=light shell=light sidebar=light .* material=light .*intensity=1\.00
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'pastel-two-'+matchMedia('(prefers-color-scheme: dark)').matches"}
+expect-log pastel-two-false

@@ -80,4 +80,14 @@ struct TypedCompletionTests {
         let saved = String(decoding: try JSONEncoder().encode(entry), as: UTF8.self)
         #expect(!saved.contains("typedCount"), "an entry never typed saves as before")
     }
+
+    /// Return on "demo" completed to demohost: the page's row runs, as asking again for "demohost" would search it.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2957"))
+    func returnOnACompletedOneWordHostRunsItsRow() {
+        for completion in ["demohost", "demohost:8080", "demohost/wiki"] {
+            #expect(TypedCompletion.returnRunsRow(completion: completion, openTab: false), "\(completion)")
+        }
+        #expect(!TypedCompletion.returnRunsRow(completion: "youtube.com", openTab: false), "an address opens as typed")
+        #expect(TypedCompletion.returnRunsRow(completion: "youtube.com", openTab: true), "an open tab is switched to")
+    }
 }

@@ -151,19 +151,20 @@ public struct MobileMacToday: Codable, Equatable {
     /// not a web page, the search's own results, or a Browse for Me answer. With Send Tabs to Your Mac on, a row's tab
     /// that went on to another site is sent to its Space's Today, as an Arc pinned tab opens another site in a new
     /// tab. A tab sent before is updated, and only when its page changed. The Space: the tab's own (`origin`), else the one last looked at, else
-    /// the Mac's first; nothing while no Mac's Spaces are on the phone.
-    public mutating func leaving(_ leaving: Leaving, sendsAll: Bool, origin: UUID?, macPages: [String], macSpaces: [UUID],
-                                 search: MobileSearch, now: Date) -> PhonePins.Request? {
+    /// the Mac's first; nothing while no Mac's Spaces are on the phone. A tab of a space with a lock (`lockedTo`) goes to
+    /// that one or nowhere: in another it would show (Discussion #929).
+    public mutating func leaving(_ leaving: Leaving, sendsAll: Bool, origin: UUID?, lockedTo: UUID? = nil, macPages: [String],
+                                 macSpaces: [UUID], search: MobileSearch, now: Date) -> PhonePins.Request? {
         guard sendsAll || (origin != nil && macPages.isEmpty), !leaving.incognito, !macSpaces.isEmpty,
               PhonePins.isPinnable(leaving.url), search.query(fromResultsURL: leaving.url) == nil else { return nil }
         let before = sent[leaving.tab]
         if before == nil, macPages.contains(where: { Self.site(of: $0) == Self.site(of: leaving.url) }) { return nil }
-        guard before != leaving.url else { return nil }
+        guard before != leaving.url, lockedTo.map(macSpaces.contains) ?? true else { return nil }
         sent[leaving.tab] = leaving.url
         if let before {
             return .update(tabID: leaving.tab, url: leaving.url, title: leaving.title, fromURL: before, at: now)
         }
-        let space = [origin, lastSpace].compactMap { $0 }.first(where: macSpaces.contains) ?? macSpaces[0]
+        let space = [lockedTo, origin, lastSpace].compactMap { $0 }.first(where: macSpaces.contains) ?? macSpaces[0]
         return .today(tabID: leaving.tab, url: leaving.url, title: leaving.title, spaceID: space, at: now)
     }
 

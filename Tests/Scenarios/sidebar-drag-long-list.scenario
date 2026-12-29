@@ -1,0 +1,12 @@
+budget rss=900 stalls50=20
+profile ${FIXTURES}/LongSidebarProfile
+cra://debug?windowSize=1000x720
+until-log cra://debug?listHeight=ready list height ready: doc=[0-9]{4,} visible=[1-9][0-9]* scrolls=yes
+cra://debug?listScroll=end
+until-log cra://debug?listLines=end list lines end: top=1 bottom=0$
+cra://debug?reorder=held&drag=55C15D48-E9FA-4EF1-AE67-9A71884FE713&path=01F8DE70-A82A-4FC0-8959-A8EAAB67AF05:0.5
+expect-log reorder held: ticks=[0-9]+ places=split$
+
+cra://debug?reorder=move&hold=0&apply=1&drag=55C15D48-E9FA-4EF1-AE67-9A71884FE713&path=01F8DE70-A82A-4FC0-8959-A8EAAB67AF05:0.1,01F8DE70-A82A-4FC0-8959-A8EAAB67AF05:0.9
+expect-log reorder move: ticks=[0-9]+ places=insert 299,insert 300$
+until-log cra://debug?todayOrder=moved today order moved: .*react/296 \| \S*design/297 \| \S*notion/298 \| \S*spotify/295$

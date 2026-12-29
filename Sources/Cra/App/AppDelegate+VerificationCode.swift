@@ -9,13 +9,26 @@ extension AppDelegate {
         return browser
     }
 
+    /// Settings ▸ Privacy ▸ "Show the verification code bar", live: off, no page is watched, so turning it on has to
+    /// start on the pages already open.
+    func observeVerificationCodeBar() {
+        observeChanges(of: { [store] in store.settings.showVerificationCodeBar }) { [weak self] shown in
+            guard shown, let self else { return }
+            for window in self.mainWindows {
+                for runtime in window.browsers.runtimes.values { self.watchVerificationFields(in: runtime.browser) }
+            }
+            for little in self.littleWindows { little.browser.map { self.watchVerificationFields(in: $0) } }
+        }
+    }
+
     /// Only offer the sheet. A page focusing an input must never open a dialog or obtain a code.
     func watchVerificationFields(in browser: CraBrowser, initial: Bool = true) {
-        guard browser.currentURL.hasPrefix("https://"), !(browser is WebKitBrowser) else { return }
+        guard store.settings.showVerificationCodeBar, browser.currentURL.hasPrefix("https://"), !(browser is WebKitBrowser) else { return }
         evaluateCodeField(VerificationField.observe(initial: initial), in: browser, wait: true) { [weak self, weak browser] url in
             guard let self, let browser, let url, !url.isEmpty else { return }
             self.watchVerificationFields(in: browser, initial: false)
-            guard self.verificationBrowser === browser, browser.currentURL == url else { return }
+            // Turned off while this field was awaited.
+            guard self.store.settings.showVerificationCodeBar, self.verificationBrowser === browser, browser.currentURL == url else { return }
             let action = ShinyToast.Action(title: L10n.tr("AutoFill…")) { [weak self, weak browser] in
                 guard let self, let browser, self.verificationBrowser === browser, browser.currentURL == url else { return }
                 self.autoFillVerificationCode()

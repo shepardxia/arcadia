@@ -89,6 +89,24 @@ extension ExtensionStore {
         saveContainerRecord(next)
     }
 
+    /// The extensions of containers with no page open for a while stop, and start again before the container's next page
+    /// (ContainerRest, #3000). `now` nil: at once, for a scenario.
+    func restEmptyContainers(now: Date?) {
+        guard CraEngineRuntime.responds(to: #selector(CraEngineRuntime.restExtensions(inProfile:))) else { return }
+        var loaded: [String: Bool] = [:]
+        for folder in Self.profileFolders where ChromiumProfileFolder.isContainer(folder) {
+            let path = Self.profilePath(folder)
+            if CraEngineRuntime.loadState(ofProfile: path) == 2 { loaded[folder] = CraEngineRuntime.profileHasPages(path) }
+        }
+        let due = now.map { containerRest.due(loaded: loaded, now: $0) } ?? loaded.filter { !$0.value }.keys.sorted()
+        for folder in due {
+            let resting = CraEngineRuntime.restExtensions(inProfile: Self.profilePath(folder))
+            guard !resting.isEmpty else { continue }
+            SparePages.shared.drop(profilePath: Self.profilePath(folder))
+            CraLog.note("container extensions: \(resting.count) at rest in \(folder), no page open: \(resting.sorted().joined(separator: ", "))")
+        }
+    }
+
     /// Every container folder that has loaded, after a change in a profile's extensions.
     func reconcileLoadedContainers() {
         guard !reconcilingContainers else { return }

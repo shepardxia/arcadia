@@ -1,0 +1,44 @@
+# promise: #2878
+# The player with artwork opens on hover and folds as Arc's own card does (killswitch09's recording of both players,
+# 26 Dec 2026; PlayerCardMotion): what it shows open rides the card's top edge, fading in, and goes back down with it as it
+# fades out, and the resting title doesn't show through the buttons. It was all in its place and lit from the first
+# frame, uncovered as the card grew past it. The partway reads come from the app 40 ms after the open or fold (sample=).
+budget rss=800 stalls50=30
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "nowPlayingStyle": "island"}
+seed windows.json {"sidebarWidth": 210}
+pace 0.5
+cra://open?url=${ORIGIN}/now-playing.html
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+until-log cra://debug?cdp=Runtime.evaluate&params={"userGesture":true,"awaitPromise":true,"returnByValue":true,"expression":"song?'song:playing':play()"} "value":"song:playing"
+cra://open?url=${PAGE}?n=other
+expect-log GET /page\.html\?n=other
+until-log cra://debug?nowPlaying=state&label=rest Cra nowPlaying\[rest\] title alpha=0\.00 drop=[0-9.]+ rest=1\.00
+cra://debug?nowPlaying=open&label=opening&sample=0.04
+expect-log Cra nowPlaying\[opening\] title alpha=0\.(0[1-9]|[1-8][0-9]|9[0-4]) drop=([1-9]|[1-9][0-9]|10[0-8])\.[0-9] rest=0\.[0-6][0-9] at=([0-5][0-9]|60)ms$
+until-log cra://debug?nowPlaying=state&label=open Cra nowPlaying\[open\] title alpha=1\.00 drop=0\.0 rest=0\.00$
+# The title is still drawn as it fades: AppKit drew it again through the resting card, blank, from the first frame. The
+# picture can come after the 70 ms fade on a busy Mac, so the card folds five times and one picture in time is enough.
+cra://debug?nowPlaying=fold&label=f1&sample=0.01
+until-log cra://debug?nowPlaying=state&label=between1 Cra nowPlaying\[between1\] title alpha=0\.00 drop=[0-9.]+ rest=1\.00
+cra://debug?nowPlaying=open&label=o1
+until-log cra://debug?nowPlaying=state&label=open1b Cra nowPlaying\[open1b\] title alpha=1\.00 drop=0\.0 rest=0\.00$
+cra://debug?nowPlaying=fold&label=f2&sample=0.01
+until-log cra://debug?nowPlaying=state&label=between2 Cra nowPlaying\[between2\] title alpha=0\.00 drop=[0-9.]+ rest=1\.00
+cra://debug?nowPlaying=open&label=o2
+until-log cra://debug?nowPlaying=state&label=open2b Cra nowPlaying\[open2b\] title alpha=1\.00 drop=0\.0 rest=0\.00$
+cra://debug?nowPlaying=fold&label=f3&sample=0.01
+until-log cra://debug?nowPlaying=state&label=between3 Cra nowPlaying\[between3\] title alpha=0\.00 drop=[0-9.]+ rest=1\.00
+cra://debug?nowPlaying=open&label=o3
+until-log cra://debug?nowPlaying=state&label=open3b Cra nowPlaying\[open3b\] title alpha=1\.00 drop=0\.0 rest=0\.00$
+cra://debug?nowPlaying=fold&label=f4&sample=0.01
+until-log cra://debug?nowPlaying=state&label=between4 Cra nowPlaying\[between4\] title alpha=0\.00 drop=[0-9.]+ rest=1\.00
+cra://debug?nowPlaying=open&label=o4
+until-log cra://debug?nowPlaying=state&label=open4b Cra nowPlaying\[open4b\] title alpha=1\.00 drop=0\.0 rest=0\.00$
+cra://debug?nowPlaying=fold&label=f5&sample=0.01
+until-log cra://debug?nowPlaying=state&label=between5 Cra nowPlaying\[between5\] title alpha=0\.00 drop=[0-9.]+ rest=1\.00
+cra://debug?nowPlaying=open&label=o5
+until-log cra://debug?nowPlaying=state&label=open5b Cra nowPlaying\[open5b\] title alpha=1\.00 drop=0\.0 rest=0\.00$
+expect-log Cra nowPlaying\[f[1-5]\] title ink=[0-9.]+ alpha=[0-9.]+ lit=(0\.[4-9][0-9]|[1-9]\.[0-9][0-9]) at=
+cra://debug?nowPlaying=fold&label=folding&sample=0.04
+expect-log Cra nowPlaying\[folding\] title alpha=0\.([0-6][0-9]) drop=([1-9]|[1-9][0-9]|10[0-8])\.[0-9] rest=0\.(0[1-9]|[1-9][0-9]) at=([0-5][0-9]|60)ms$
+until-log cra://debug?nowPlaying=state&label=folded Cra nowPlaying\[folded\] title alpha=0\.00 drop=[0-9.]+ rest=1\.00

@@ -152,7 +152,8 @@ public enum MCPRedaction {
                 let plain = !name.isEmpty && name.allSatisfy { $0.isLetter || $0.isNumber || "_.-[]".contains($0) }
                 if !plain { return "…=…" }
                 if kv.count == 1 { return name }
-                return secretKeys.contains(where: name.lowercased().contains) ? name + "=…" : name + "=" + kv[1]
+                let isSecret = secretKeys.contains(where: name.lowercased().contains) || MCPNetworkLog.isSecretKey(name)
+                return isSecret ? name + "=…" : name + "=" + kv[1]
             }.joined(separator: "&")
         }
         return String(out.prefix(500))
@@ -187,9 +188,30 @@ public enum MCPFieldValue {
             if hex.count == 6 { return "#" + hex.lowercased() }
             if hex.count == 3 { return "#" + hex.lowercased().map { "\($0)\($0)" }.joined() }
             return nil
-        case "range": return Double(value).map { _ in value }
+        case "range":
+            // HTML valid floating-point number (ASCII digits, no leading '+', no trailing '.')
+            // and finite IEEE 754 double, matching Blink's ParseToDoubleForNumberType.
+            guard value.range(of: #"\A-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\z"#,
+                              options: .regularExpression) != nil,
+                  let number = Double(value), number.isFinite else { return nil }
+            return value
         default: return nil
         }
+    }
+
+    /// Whether a number field (`role=spinbutton`, `type=number`) holds what was typed into it, however the page writes
+    /// it: Meta's post scheduler took the hour, and page_fill still said the value differs (#2939). "9" is held by "09",
+    /// and by a field that empties its text and says its number only to assistive tech (`valueNow`, aria-valuenow) or in
+    /// words (`valueText`, aria-valuetext: "PM"). Text that says another number isn't it, whatever those say.
+    public static func spinHolds(_ wanted: String, value: String, valueNow: String?, valueText: String?) -> Bool {
+        func trimmed(_ s: String?) -> String { (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        func number(_ s: String) -> Double? { normalized(type: "range", value: s).flatMap(Double.init) }
+        let want = trimmed(wanted), shown = trimmed(value)
+        if want == shown { return true }
+        guard !want.isEmpty else { return false }
+        if !shown.isEmpty { return number(want).map { $0 == number(shown) } ?? false }
+        if let n = number(want) { return n == number(trimmed(valueNow)) }
+        return want.caseInsensitiveCompare(trimmed(valueText)) == .orderedSame
     }
 
     static func date(_ value: String) -> String? {
@@ -234,17 +256,36 @@ public enum MCPSiteNotes {
     public static let limit = 8192
 
     /// "https://Mail.Google.com:443/x" or "mail.google.com" → "mail.google.com"; nil when it isn't
-    /// a host (paths, schemes other than http(s), anything that could leave the notes folder).
+    /// a host (bare inputs with userinfo, paths, queries, fragments or bad ports, schemes other
+    /// than http(s), anything that could leave the notes folder).
     public static func site(_ text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
-        let parsed = URLComponents(string: trimmed.contains("://") ? trimmed : "https://" + trimmed)
-        guard let parts = parsed, let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = parts.host?.lowercased(), !host.isEmpty,
-              host.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" }), !host.hasPrefix("."), !host.contains("..") else { return nil }
-        if trimmed.contains("://") == false, trimmed.contains("/") { return nil }
-        let defaultPort = scheme == "https" ? 443 : 80
-        if let port = parts.port, port != defaultPort, !(port == 443 && scheme == "http") { return host + ":" + String(port) }
+        let hasScheme = trimmed.contains("://")
+        if !hasScheme {
+            let pieces = trimmed.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
+            guard pieces.count <= 2, isValidHost(pieces[0]) else { return nil }
+            if pieces.count == 2 {
+                let rawPort = pieces[1]
+                guard !rawPort.isEmpty, rawPort.allSatisfy({ $0.isASCII && $0.isNumber }),
+                      let port = Int(rawPort), (1...65535).contains(port) else { return nil }
+            }
+        }
+        guard let parts = URLComponents(string: hasScheme ? trimmed : "https://" + trimmed),
+              let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = parts.host?.lowercased(), isValidHost(host) else { return nil }
+        if let port = parts.port {
+            guard (1...65535).contains(port) else { return nil }
+            let defaultPort = scheme == "https" ? 443 : 80
+            if port != defaultPort, !(port == 443 && scheme == "http") { return host + ":" + String(port) }
+        }
         return host
+    }
+
+    private static func isValidHost<S: StringProtocol>(_ host: S) -> Bool {
+        !host.isEmpty
+            && host.allSatisfy { $0.isLetter || ($0.isASCII && $0.isNumber) || $0 == "." || $0 == "-" }
+            && !host.hasPrefix(".")
+            && !host.contains("..")
     }
 
     public static func fileName(_ site: String) -> String { site.replacingOccurrences(of: ":", with: "_") + ".md" }

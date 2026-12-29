@@ -1,0 +1,6 @@
+#2862  Packages/CraCore/Tests/CraCoreTests/ExtensionTabOrderTests.swift::aTabAnExtensionPlacedStaysUntilThePersonDoesSomething  449c081345e5
+#2862  Packages/CraCore/Tests/CraCoreTests/ExtensionTabOrderTests.swift::followsTheSidebarSpaceBySpace  14361c0e4d22
+#2862  Packages/CraCore/Tests/CraCoreTests/ExtensionTabOrderTests.swift::leavesOutTabsWithoutAPageAndLooksOnlyWhereOneIs  c476fee3a9ba
+#2862  Packages/CraCore/Tests/CraCoreTests/ExtensionTabOrderTests.swift::pickingATabPutsBackWhatAnExtensionMoved  2092bb6d8cd1
+#2862  Packages/CraCore/Tests/CraCoreTests/ExtensionTabOrderTests.swift::tellsTheEngineOnlyOfAnotherOrder  8f1e37551f82
+#2862  Tests/Scenarios/extension-tab-sidebar-order.scenario  14d302029f6a

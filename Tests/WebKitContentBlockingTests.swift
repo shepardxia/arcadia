@@ -1,6 +1,7 @@
 import CraCore
 import CraEngine
 import Foundation
+import ObjectiveC.runtime
 import WebKit
 
 /// Stubs for BlockLists and WebKitContentBlocking so both production services run in a fresh process.
@@ -38,7 +39,27 @@ enum ChromiumFilterLists {
 @MainActor
 enum FilterPageScripts {
     static var inChromium = true
-    static func install(table: String?, inChromium: Bool) { self.inChromium = inChromium }
+    static var tables: [String?] = []
+    nonisolated static let kept: String? = {
+        var table = ScriptletTable()
+        table.add(lines: ["youtube.com##+js(json-prune, adSlots)"], trusted: false)
+        return table.json(paused: ["paused.example"])
+    }()
+
+    /// The sites the last table leaves alone.
+    static var paused: [String] { pausedHosts(in: tables.last ?? nil) }
+
+    static func pausedHosts(in json: String?) -> [String] {
+        let table = json.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        return table?["p"] as? [String] ?? []
+    }
+    nonisolated static let keptWebKit: String? = nil
+    static var webKit: String?
+    static func install(table: String?, inChromium: Bool, webKitTable: String? = nil) {
+        webKit = webKitTable ?? table
+        self.inChromium = inChromium
+        tables.append(table)
+    }
 }
 
 @MainActor
@@ -68,7 +89,44 @@ enum WebKitContentBlockingTests {
         }
     }
 
+    /// No live server. A failed second download must fail the whole refresh so finish() keeps the saved copy.
+    private static func cookieListDownload() {
+        let main = URL(string: "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt")!
+        let source = "##.before\n!#include easylist_cookie_specific_uBO.txt"
+        var done = false
+        Task {
+            let good = await BlockLists.loadSubscription(main) { url in
+                switch url.absoluteString {
+                case main.absoluteString: return .success(source)
+                case "https://secure.fanboy.co.nz/easylist_cookie_specific_uBO.txt": return .success("##.companion")
+                default: return .failure(.unreadable)
+                }
+            }
+            check((try? good.get()) == "##.before\n##.companion", "the subscription should publish both files together")
+            let standalone = await BlockLists.loadSubscription(main) { url in
+                url == main ? .success("##.standalone") : .failure(.network)
+            }
+            check((try? standalone.get()) == "##.standalone", "a standalone list needs no companion")
+            let offline = await BlockLists.loadSubscription(main) { url in
+                url == main ? .success(source) : .failure(.status(503))
+            }
+            guard case .failure(.status(503)) = offline else { fail("a failed companion must not publish a partial list") }
+            let invalid = await BlockLists.loadSubscription(main) { url in
+                .success(url == main ? source : "! No rules")
+            }
+            guard case .failure(.noDomains) = invalid else { fail("an empty companion must not replace the last copy") }
+            let large = await BlockLists.loadSubscription(main, maxBytes: source.utf8.count + 1) { url in
+                .success(url == main ? source : "##.companion")
+            }
+            guard case .failure(.tooBig) = large else { fail("the size limit applies to both downloads together") }
+            done = true
+        }
+        wait { done }
+        check(done, "the cookie list download did not finish")
+    }
+
     static func main() {
+        cookieListDownload()
         let data = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CRA_DATA_DIR"]!, isDirectory: true)
         let keptURL = WebKitContentBlocking.folder.appendingPathComponent("lists.json")
         let sampleRules = DesktopNetworkRules.compile(domains: ["ads.example"], lines: [])
@@ -180,9 +238,7 @@ enum WebKitContentBlockingTests {
 
         let blockLists = BlockLists.shared
         CraLog.notes.removeAll()
-        blockLists.setBundledSources([])
-        blockLists.set(addresses: [], clock: LiveScheduler.shared)
-        wait { CraLog.notes.contains("webkit content rules: 0 lists in use (0 rules)") }
+        launchWithAPausedSite(blockLists)
         check(blockLists.cached[ytURL] == nil, "launch with built-in blocking off must not load cached YouTube list")
         check(blockLists.cached[popupURL] == nil, "launch with built-in blocking off must not load cached popup list")
         check(!WebKitContentBlocking.shared.hasStore, "Chromium-only launch with BlockLists must not create WKContentRuleListStore")
@@ -197,6 +253,7 @@ enum WebKitContentBlockingTests {
                 && blockLists.blocksPopup(url: "https://popads.example/ad", opener: "https://site.example/")
                 && publishCallbacks > 0
         }
+        pausesWhileRunning(blockLists)
         check(blockLists.cached[ytURL] != nil, "enabling built-in blocking must load kept YouTube list on demand")
         check(blockLists.cached[popupURL] != nil, "enabling built-in blocking must load kept popup list on demand")
         check(blockLists.cached[ytURL]?.isStandardSubset == true
@@ -445,7 +502,345 @@ enum WebKitContentBlockingTests {
         blockLists.set(addresses: [], clock: LiveScheduler.shared)
         wait { WebKitContentBlocking.shared.lists.isEmpty }
 
-        _ = data
-        print("WebKit content blocking and BlockLists: 14 checks passed")
+        // 15. Stale async keep() callback from a superseded load must not remove freshly compiled lists.
+        checkStaleKeepAndPartialCompile(keptURL: keptURL)
+
+        // 19. A selection over Chromium's limit cannot replace just some of its filters.
+        oversizedSelection(blockLists)
+        print("WebKit content blocking and BlockLists: 19 checks passed")
+    }
+
+    private static func oversizedSelection(_ lists: BlockLists) {
+        let folder = ChromiumFilterLists.directory
+        let saved = folder.appendingPathComponent("accepted-filters.json")
+        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try! "rev-1".write(to: folder.appendingPathComponent("applied"), atomically: true, encoding: .utf8)
+        ChromiumFilterLists.available = true
+        let first = """
+        /previous-object.png$xhr
+        reader.example##.verifyOld
+        reader.example##+js(set, verifyOldRule, true)
+        reader.example##section:has-text(Old)
+        ||old-popup.example^$popup
+        """
+        let second = """
+        /new-object.png$xhr
+        reader.example##.verifyNew
+        reader.example##+js(set, verifyNewRule, true)
+        reader.example##section:has-text(New)
+        ||new-popup.example^$popup
+        """
+        let host = "reader.example"
+        let opener = "https://reader.example/"
+        lists.setPersonal(first)
+        wait { FileManager.default.fileExists(atPath: saved.path) && lists.style(for: host).contains(".verifyOld") }
+        check(FileManager.default.fileExists(atPath: saved.path), "the first selection must be kept after confirmation")
+        let oversized = (0...DesktopNetworkRules.dynamicRuleLimit).map { "/test-size-\($0).js$script" }
+        lists.setPersonal(([second] + oversized).joined(separator: "\n"))
+        wait(timeout: 30) { lists.networkFailure != nil }
+        check(lists.networkFailure != nil && lists.inUse == nil, "an oversized selection must report the limit")
+        check(lists.style(for: host).contains(".verifyOld") && !lists.style(for: host).contains(".verifyNew"),
+              "Chromium must keep the previous CSS")
+        let table = FilterPageScripts.tables.last ?? nil
+        check(table?.contains("verifyOldRule") == true && table?.contains("verifyNewRule") == false,
+              "Chromium must keep the previous scriptlets")
+        check(lists.procedural(for: host) == ["section:has-text(Old)"], "Chromium must keep the previous procedural selectors")
+        check(lists.blocksPopup(url: "https://old-popup.example/", opener: opener)
+            && !lists.blocksPopup(url: "https://new-popup.example/", opener: opener), "Chromium must keep the previous pop-up rules")
+        check(lists.style(for: host, on: .webKit).contains(".verifyNew") && !lists.style(for: host, on: .webKit).contains(".verifyOld"),
+              "WebKit must keep its own CSS for the same host")
+        check(lists.procedural(for: host, on: .webKit) == ["section:has-text(New)"]
+            && FilterPageScripts.webKit?.contains("verifyNewRule") == true, "WebKit must get the full selection")
+        check(lists.blocksPopup(url: "https://new-popup.example/", opener: opener, on: .webKit),
+              "the Chromium limit must not affect WebKit pop-ups")
+        lists.setPausedHosts([host])
+        wait { FilterPageScripts.paused == [host] }
+        check(FilterPageScripts.paused == [host] && FilterPageScripts.pausedHosts(in: FilterPageScripts.webKit) == [host],
+              "site pauses must still reach the two scriptlet tables")
+        check(lists.style(for: host).isEmpty && lists.procedural(for: host, on: .webKit).isEmpty
+            && !lists.blocksPopup(url: "https://old-popup.example/", opener: opener), "pauses must apply to both engines")
+        lists.setPausedHosts([])
+        lists.setPersonal(second)
+        wait(timeout: 30) { lists.networkFailure == nil && lists.style(for: host).contains(".verifyNew") }
+        check(lists.networkFailure == nil && lists.style(for: host).contains(".verifyNew"), "the limit notice must clear")
+        let updated = FilterPageScripts.tables.last ?? nil
+        check(lists.procedural(for: host) == ["section:has-text(New)"] && updated?.contains("verifyNewRule") == true,
+              "a smaller selection must replace the previous page rules")
+    }
+
+    /// As at launch: the paused sites come from the settings before any list is read, with the last run's table in use.
+    // promise: #2932
+    private static func launchWithAPausedSite(_ blockLists: BlockLists) {
+        blockLists.setPausedHosts(["paused.example"])
+        wait { !FilterPageScripts.tables.isEmpty }
+        check(FilterPageScripts.tables == [FilterPageScripts.kept],
+              "the scriptlets kept from the last run must stay, for all but the paused site; installed \(FilterPageScripts.tables)")
+        // One more, paused before the lists are read.
+        blockLists.setPausedHosts(["paused.example", "youtube.com"])
+        wait { FilterPageScripts.tables.count > 1 }
+        check(FilterPageScripts.paused == ["paused.example", "youtube.com"], "a site paused before the lists are read must lose the kept scriptlets at once")
+        check(FilterPageScripts.tables.last??.contains("json-prune") == true, "the other sites must keep them")
+        blockLists.setPausedHosts(["paused.example"])
+        blockLists.setBundledSources([])
+        blockLists.set(addresses: [], clock: LiveScheduler.shared)
+        wait { CraLog.notes.contains("webkit content rules: 0 lists in use (0 rules)") }
+    }
+
+    // promise: #2932
+    private static func pausesWhileRunning(_ blockLists: BlockLists) {
+        check(FilterPageScripts.paused == ["paused.example"], "the lists' own table must know the paused sites")
+        let before = FilterPageScripts.tables.count
+        blockLists.setPausedHosts(["paused.example", "youtube.com"])
+        wait { FilterPageScripts.tables.count > before }
+        check(FilterPageScripts.paused == ["paused.example", "youtube.com"], "a site paused while Cra runs must lose its scriptlets at once")
+        blockLists.setPausedHosts([])
+        wait { FilterPageScripts.paused.isEmpty }
+        check(FilterPageScripts.tables.last??.contains("ytInitialPlayerResponse") == true, "a site no longer paused must get its scriptlets back")
+    }
+
+    private static func readKeptIDs(_ url: URL) -> [String] {
+        guard let data = try? Data(contentsOf: url),
+              let ids = try? JSONDecoder().decode([String].self, from: data) else { return [] }
+        return ids
+    }
+
+    private static func availableIDs(in store: WKContentRuleListStore) -> [String] {
+        var result: [String]?
+        store.getAvailableContentRuleListIdentifiers { ids in result = ids ?? [] }
+        wait { result != nil }
+        return result ?? []
+    }
+
+    /// Defers `WKContentRuleListStore` calls via a scoped ObjC swizzle restored on exit.
+    @MainActor
+    private final class StoreMethodDeferrer {
+        typealias IDsBlock = @convention(block) (NSArray?) -> Void
+        typealias ListBlock = @convention(block) (WKContentRuleList?, NSError?) -> Void
+        typealias GetAvailable = @convention(c) (AnyObject, Selector, IDsBlock?) -> Void
+        typealias LookUp = @convention(c) (AnyObject, Selector, NSString, ListBlock?) -> Void
+
+        private let method: Method
+        private let originalIMP: IMP
+        private let replacementIMP: IMP
+        private var restored = false
+
+        private init(method: Method, originalIMP: IMP, replacementIMP: IMP) {
+            self.method = method
+            self.originalIMP = originalIMP
+            self.replacementIMP = replacementIMP
+            method_setImplementation(method, replacementIMP)
+        }
+
+        func restore() {
+            guard !restored else { return }
+            restored = true
+            method_setImplementation(method, originalIMP)
+            imp_removeBlock(replacementIMP)
+        }
+
+        static func deferGetAvailable(count: Int,
+                                      onCaptured: @escaping () -> Void,
+                                      onCompleted: @escaping () -> Void,
+                                      enqueue: @escaping (@escaping () -> Void) -> Void) -> StoreMethodDeferrer {
+            let selector = NSSelectorFromString("getAvailableContentRuleListIdentifiers:")
+            guard let method = class_getInstanceMethod(WKContentRuleListStore.self, selector) else {
+                fail("WKContentRuleListStore missing getAvailableContentRuleListIdentifiers:")
+            }
+            let originalIMP = method_getImplementation(method)
+            let original = unsafeBitCast(originalIMP, to: GetAvailable.self)
+            var remaining = count
+            let block: @convention(block) (AnyObject, IDsBlock?) -> Void = { me, handler in
+                if remaining > 0 {
+                    remaining -= 1
+                    let wrapped: IDsBlock = { ids in
+                        handler?(ids)
+                        onCompleted()
+                    }
+                    enqueue { original(me, selector, wrapped) }
+                    onCaptured()
+                } else {
+                    original(me, selector, handler)
+                }
+            }
+            return StoreMethodDeferrer(method: method, originalIMP: originalIMP, replacementIMP: imp_implementationWithBlock(block))
+        }
+
+        static func deferLookUp(matching identifier: String,
+                                onCompleted: @escaping () -> Void,
+                                enqueue: @escaping (@escaping () -> Void) -> Void) -> StoreMethodDeferrer {
+            let selector = NSSelectorFromString("lookUpContentRuleListForIdentifier:completionHandler:")
+            guard let method = class_getInstanceMethod(WKContentRuleListStore.self, selector) else {
+                fail("WKContentRuleListStore missing lookUpContentRuleListForIdentifier:completionHandler:")
+            }
+            let originalIMP = method_getImplementation(method)
+            let original = unsafeBitCast(originalIMP, to: LookUp.self)
+            var armed = true
+            let block: @convention(block) (AnyObject, NSString, ListBlock?) -> Void = { me, id, handler in
+                if armed && (id as String) == identifier {
+                    armed = false
+                    let wrapped: ListBlock = { list, error in
+                        handler?(list, error)
+                        onCompleted()
+                    }
+                    enqueue { original(me, selector, id, wrapped) }
+                } else {
+                    original(me, selector, id, handler)
+                }
+            }
+            return StoreMethodDeferrer(method: method, originalIMP: originalIMP, replacementIMP: imp_implementationWithBlock(block))
+        }
+    }
+
+    private static func removeAllCraLists(in store: WKContentRuleListStore) {
+        let existing = availableIDs(in: store).filter { $0.hasPrefix("cra-") }
+        var remaining = existing.count
+        for id in existing {
+            store.removeContentRuleList(forIdentifier: id) { _ in remaining -= 1 }
+        }
+        wait { remaining == 0 }
+    }
+
+    private static func checkStaleKeepAndPartialCompile(keptURL: URL) {
+        let realStore = WKContentRuleListStore(url: WebKitContentBlocking.folder)!
+        let built1 = WebKitContentRules.build(from: DesktopNetworkRules.compile(domains: ["stale-one.example"], lines: []))
+        let built2 = WebKitContentRules.build(from: DesktopNetworkRules.compile(domains: ["fresh-two.example"], lines: []))
+        let built3 = WebKitContentRules.build(from: DesktopNetworkRules.compile(domains: ["obsolete-three.example"], lines: []))
+        removeAllCraLists(in: realStore)
+
+        // 15. Stale keep() callback from superseded load(ids1) must not delete freshly compiled ids2.
+        var deferred: [() -> Void] = []
+        var captured = 0
+        var staleCompleted = 0
+        let keepDeferrer = StoreMethodDeferrer.deferGetAvailable(
+            count: 1,
+            onCaptured: { captured += 1 },
+            onCompleted: { staleCompleted += 1 },
+            enqueue: { deferred.append($0) }
+        )
+        defer { keepDeferrer.restore() }
+
+        let race = WebKitContentBlocking()
+        let racePage = WebKitBrowser()
+        race.register(racePage)
+        race.set(built1.lists, rules: built1.rules)
+        wait { captured == 1 && race.lists.count == 1 && !readKeptIDs(keptURL).isEmpty }
+        let id1 = readKeptIDs(keptURL)[0]
+
+        race.set(built2.lists, rules: built2.rules)
+        wait { race.lists.count == 1 && readKeptIDs(keptURL).first != id1 && !readKeptIDs(keptURL).isEmpty }
+        let id2 = readKeptIDs(keptURL)[0]
+        wait { !availableIDs(in: realStore).contains(id1) && availableIDs(in: realStore).contains(id2) }
+
+        deferred.removeFirst()()
+        wait { staleCompleted == 1 }
+        // Round-trip on the store so any queued removeContentRuleList completes before asserting.
+        let idsAfterStaleKeep = availableIDs(in: realStore)
+        check(idsAfterStaleKeep.contains(id2), "stale keep() callback must not remove freshly compiled \(id2); store has \(idsAfterStaleKeep)")
+        let restoredAfterRace = WebKitContentBlocking()
+        var restoreAfterRaceDone = false
+        restoredAfterRace.restore()
+        restoredAfterRace.register(WebKitBrowser())
+        restoredAfterRace.whenReadyForFirstLoad(for: URL(string: "http://localhost/")) { restoreAfterRaceDone = true }
+        wait { restoreAfterRaceDone }
+        check(restoredAfterRace.lists.count == 1 && restoredAfterRace.lists.first?.identifier == id2,
+              "fresh restore after stale keep() callback must load \(id2); got \(restoredAfterRace.lists.map(\.identifier))")
+        keepDeferrer.restore()
+
+        // 16. Deallocated WebKitContentBlocking's delayed keep() callback must not remove a newer owner's list.
+        var deferredDead: [() -> Void] = []
+        var capturedDead = 0
+        var deadCompleted = 0
+        let deadDeferrer = StoreMethodDeferrer.deferGetAvailable(
+            count: 1,
+            onCaptured: { capturedDead += 1 },
+            onCompleted: { deadCompleted += 1 },
+            enqueue: { deferredDead.append($0) }
+        )
+        defer { deadDeferrer.restore() }
+
+        var shortLived: WebKitContentBlocking? = WebKitContentBlocking()
+        shortLived?.register(WebKitBrowser())
+        shortLived?.set(built1.lists, rules: built1.rules)
+        wait { capturedDead == 1 && shortLived?.lists.count == 1 && readKeptIDs(keptURL).first == id1 }
+        weak var weakShortLived = shortLived
+        shortLived = nil
+        check(weakShortLived == nil, "short-lived instance must release before delayed keep() runs")
+
+        let newer = WebKitContentBlocking()
+        newer.register(WebKitBrowser())
+        newer.set(built2.lists, rules: built2.rules)
+        wait { newer.lists.count == 1 && readKeptIDs(keptURL).first == id2 }
+        wait { !availableIDs(in: realStore).contains(id1) && availableIDs(in: realStore).contains(id2) }
+
+        deferredDead.removeFirst()()
+        wait { deadCompleted == 1 }
+        let idsAfterDeadKeep = availableIDs(in: realStore)
+        check(idsAfterDeadKeep.contains(id2), "deallocated instance's stale keep() must not remove \(id2); store has \(idsAfterDeadKeep)")
+        deadDeferrer.restore()
+
+        // 17. Partial compile failure persists only compiled IDs; total failure removes lists.json and prunes old lists.
+        let partial = WebKitContentBlocking()
+        partial.register(WebKitBrowser())
+        CraLog.notes.removeAll()
+        partial.set([built2.lists[0], "not-valid-json"], rules: built2.rules)
+        wait { partial.lists.count == 1 && CraLog.notes.contains(where: { $0.contains("not compiled") }) }
+        let partialKept = readKeptIDs(keptURL)
+        check(partialKept == [id2], "partial compile failure must persist only compiled IDs [\(id2)]; got \(partialKept)")
+        let restoredPartial = WebKitContentBlocking()
+        var restorePartialDone = false
+        restoredPartial.restore()
+        restoredPartial.register(WebKitBrowser())
+        restoredPartial.whenReadyForFirstLoad(for: URL(string: "http://localhost/")) { restorePartialDone = true }
+        wait { restorePartialDone }
+        check(restoredPartial.lists.count == 1 && restoredPartial.lists.first?.identifier == id2,
+              "restore after partial compile failure must load \(id2); got \(restoredPartial.lists.map(\.identifier))")
+
+        CraLog.notes.removeAll()
+        partial.set(["not-valid-json"], rules: 1)
+        wait {
+            partial.lists.isEmpty
+                && CraLog.notes.contains("webkit content rules: 0 lists in use")
+                && CraLog.notes.contains(where: { $0.contains("not compiled") })
+        }
+        wait { !availableIDs(in: realStore).contains(id2) }
+        check(!FileManager.default.fileExists(atPath: keptURL.path),
+              "total compile failure must remove lists.json instead of persisting failed IDs or []")
+        check(!availableIDs(in: realStore).contains(id2),
+              "total compile failure must still prune previous compiled list \(id2)")
+
+        // 18. Superseded lookup must stop immediately instead of compiling obsolete lists.
+        let prewarm = WebKitContentBlocking()
+        prewarm.register(WebKitBrowser())
+        prewarm.set(built1.lists, rules: built1.rules)
+        wait { prewarm.lists.count == 1 && readKeptIDs(keptURL).first == id1 }
+
+        var deferredLookUp: [() -> Void] = []
+        var lookUpCompleted = false
+        let lookUpDeferrer = StoreMethodDeferrer.deferLookUp(
+            matching: id1,
+            onCompleted: { lookUpCompleted = true },
+            enqueue: { deferredLookUp.append($0) }
+        )
+        defer { lookUpDeferrer.restore() }
+
+        let lookupRace = WebKitContentBlocking()
+        lookupRace.register(WebKitBrowser())
+        lookupRace.set([built1.lists[0], built3.lists[0]], rules: built1.rules + built3.rules)
+        wait { deferredLookUp.count == 1 }
+
+        lookupRace.set(built2.lists, rules: built2.rules)
+        wait { lookupRace.lists.count == 1 && readKeptIDs(keptURL).first == id2 }
+        wait { !availableIDs(in: realStore).contains(id1) && availableIDs(in: realStore).contains(id2) }
+
+        deferredLookUp.removeFirst()()
+        wait { lookUpCompleted }
+        // Let the resumed Task run on @MainActor before probing the store queue.
+        var resumed = false
+        Task { @MainActor in resumed = true }
+        wait { resumed }
+        let idsAfterStaleLookUp = availableIDs(in: realStore)
+        check(idsAfterStaleLookUp == [id2],
+              "superseded lookup must not compile obsolete lists; expected [\(id2)], got \(idsAfterStaleLookUp)")
+        lookUpDeferrer.restore()
     }
 }

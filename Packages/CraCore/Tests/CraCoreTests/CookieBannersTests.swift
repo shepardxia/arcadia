@@ -28,6 +28,18 @@ struct CookieBannersTests {
         for s in CookieBanners.selectors { #expect(hide.contains(s)) }
     }
 
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2998"),
+          arguments: ["html.sp-message-open", "body.didomi-popup-open", "body.cmplz-blocked-content", "body.cky-modal-open",
+                      "body.onetrust-consent-sdk-open"])
+    func unlockingBeatsTheManagersOwnLaterRule(lock: String) {
+        // On the iPhone the stylesheet is the page's own, added first. Didomi adds `body.didomi-popup-open { overflow:
+        // hidden !important }` later (cinema-arvor.fr): at equal specificity the later rule wins, and the page stays
+        // locked. Each unlocking selector also names the root, which outweighs the manager's own.
+        let unlock = CookieBanners.css.components(separatedBy: "visibility: hidden !important; }").last?.prefix { $0 != "{" } ?? ""
+        let selector = unlock.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.first { $0.contains(lock) }
+        #expect(selector == (lock.hasPrefix("html") ? lock + ":root" : ":root " + lock))
+    }
+
     @Test func hidesOnlyIdsClassesAndAttributes() {
         // No bare element selectors: they would hide parts of every page.
         for s in CookieBanners.selectors {

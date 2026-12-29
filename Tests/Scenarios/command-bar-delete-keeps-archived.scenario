@@ -1,0 +1,29 @@
+# The ✕ on a visited page's row in ⌘T takes the page out of the history and leaves its archived tab (#779). The engine
+# tells Cra of what is deleted of Chromium's history, whose pages leave the archive too (#2934): not of the page Cra
+# deletes itself. command-bar-delete-archived has a page Chromium never saw; this one is really visited, so Chromium has
+# something to delete. Its visits in history.json put its row before its archived tab's. The relaunch waits for every
+# answer of the engine, and the archive is read from the disk.
+# promise: #779
+# promise: #2934
+port 47863
+budget rss=700 stalls50=10
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "searchSuggestions": false}
+seed history.json [{"url":"http://127.0.0.1:47863/page.html?n=zqshelf","title":"Shelf","lastVisit":"2026-11-19T08:00:00Z","visitCount":20,"profiles":["default"]}]
+cra://open?url=${PAGE}?n=zqshelf
+until-log cra://debug?chromiumHistory=zqshelf chromium history zqshelf: \S*zqshelf .*visits=1
+cra://action/closeTab
+cra://commandbar?query=zqshelf
+until-log cra://debug?commandBarRows=before Cra command bar rows before: .*history:\S*n=zqshelf
+cra://debug?commandBarDeleteRow=n=zqshelf
+expect-log command bar deleted n=zqshelf: yes$
+until-log cra://debug?chromiumHistory=n=zqshelf chromium history n=zqshelf: none$
+until-log cra://debug?commandBarRows=after Cra command bar rows after: open=1 .*archived:\S*n=zqshelf
+cra://dismiss
+relaunch
+cra://commandbar?query=zqshelf
+# The relaunched Cra's own log: the row is there and the history has no such page, so it is the archived tab's.
+until-log cra://debug?commandBarIcon=n=zqshelf command bar icon n=zqshelf: row=
+cra://debug?historyHas=?n=zqshelf
+expect-log history has \?n=zqshelf: 0$
+cra://dismiss
+reject-log fault:

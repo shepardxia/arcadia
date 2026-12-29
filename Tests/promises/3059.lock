@@ -1,0 +1,4 @@
+#3059  Packages/CraCore/Tests/CraCoreTests/LittleFixedTonesTests.swift::everyColourKeepsArcsLuminance  ced8c8ced4ae
+#3059  Packages/CraCore/Tests/CraCoreTests/LittleFixedTonesTests.swift::theLightCardTakesTheSpacesHueAndStaysReadable  ea9a56b2b5ce
+#3059  Packages/CraCore/Tests/CraCoreTests/LittleFixedTonesTests.swift::theyTakeTheSpacesHueAndGreyInAGreySpace  87e478640fef
+#3059  Tests/Scenarios/little-window-space-color-everywhere.scenario  f9521eb63a77

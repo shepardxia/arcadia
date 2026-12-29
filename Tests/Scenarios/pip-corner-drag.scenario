@@ -1,0 +1,28 @@
+# A corner of the Picture in Picture window dragged by the mouse goes where the pointer goes (GitHub #2894). The bottom left
+# corner dragged to the right, with the few points up or down a hand drifts, makes the window smaller, and back to the left
+# larger; the larger of the width's and the height's size won before, so 2 pt down made it grow. Cra's controls are on the
+# video's new frame at every step (together=1), not a turn later.
+# promise: #2894
+cra://open?url=file://${FIXTURES}/Pages/video.html
+expect-log loaded file:
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"document.getElementById('v').requestPictureInPicture().then(()=>'pip:open')","awaitPromise":true,"userGesture":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"pip:open"
+wait 1
+cra://debug?pipSize=0.40
+expect-log pip: resized to
+wait 1
+cra://debug?pipResize=down&edge=bottomLeft&by=20,-2;40,-2;60,-2;80,-2;100,-2
+wait 1
+expect-log pip drag down 0: [0-9]+x[0-9]+ wider=-(1[4-9]|2[0-2]) together=1
+expect-log pip drag down 2: [0-9]+x[0-9]+ wider=-(5[4-9]|6[0-2]) together=1
+expect-log pip drag down 4: [0-9]+x[0-9]+ wider=-(9[4-9]|10[0-2]) together=1
+expect-log pip: resized bottomLeft
+cra://debug?pipResize=up&edge=bottomLeft&by=30,3;60,3;90,3
+wait 1
+expect-log pip drag up 2: [0-9]+x[0-9]+ wider=-(8[89]|9[0-2]) together=1
+cra://debug?pipResize=out&edge=bottomLeft&by=-40,2;-80,-2;-110,2
+wait 1
+expect-log pip drag out 0: [0-9]+x[0-9]+ wider=(3[4-9]|4[0-2]) together=1
+expect-log pip drag out 2: [0-9]+x[0-9]+ wider=1(0[4-9]|1[0-2]) together=1
+reject-log pip drag .* together=0

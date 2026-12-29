@@ -384,7 +384,11 @@ Cra's recipe for light vibrant themes: `NSVisualEffectView` `.hudWindow`, dark a
 heuristic left the blur half flat), no white lift while active, 0.75 lift while inactive.
 Gradient top → bottom, stop opacity `intensity·1.8 → intensity·2.33`; stops from the Arc
 theme: top = mix(mix(base0, base1, 0.15), white, 0.30), bottom =
-mix(mix(base0, overlayEnd ?? base1, 0.30), white, 0.20). Over a dark backdrop Cra is within
+mix(base1, white, 0.20), and the overlay's end, mix(end, white, 0.20), as a third colour over
+them (#1581). Until #2944 the bottom was mix(mix(base0, overlayEnd ?? base1, 0.30), white, 0.20),
+fitted to one space whose overlay hid the second base colour (the table above is from then);
+Arc's captures of a pink and teal space show the second colour whole
+(`Fixtures/arc-vibrant-light-samples.txt`, ArcVibrantLightThemeTests). Over a dark backdrop Cra is within
 2/255 of Arc at every height; over pure white the top is 7–8 darker (the HUD material
 passes ~55 % of the backdrop, Arc's blur a little more). Dark vibrant themes keep the
 earlier `.underWindowBackground` + 15 % lift calibration.
@@ -921,6 +925,8 @@ the Extensions ▸ Picture in Picture menu item and the page's own `requestPictu
   use, at the same size (before, Arc's default size in the top-right corner).
 - [O] Appears in a single frame (120 Hz recording: luminance over the window area jumps from
   20.7 to 138.5 between two consecutive frames; no scale or fade).
+  Chromium 159 fades its window in over 0.5 s (`PictureInPictureWidgetFadeAnimator`), in steps on the main thread;
+  Cra ends that as it takes the window over (#2889, `PictureInPictureWindow.opacity`, scenario pip-no-fade).
 - [O] Nothing is drawn on hover, click or Space-pause: captures at 0, 0.3, 0.8, 2 s after
   entering with slow and fast pointer sweeps, after clicking the window (it becomes key; a 10×10
   helper window appears at 0,1107) and after pausing with Space are pixel-identical to idle apart
@@ -953,6 +959,8 @@ already reached the overlay (acceptsFirstMouse lets it through; since #206 it no
 without the cursor it only looked dead. Drags are measured from each
 event's own screen location; `cra.log` gets `pip: move`, `pip: resize <edge> from W×H`, `pip: resized
 <edge> W×H → W×H` (with "asked" when Chromium kept another size) and `pip: overlay has no parent window`.
+A corner follows whichever way the pointer went further; a sideways drag inward that drifts outward still makes the window
+smaller (#2894, 27 Dec; Arc's own rule wasn't measured), and the controls move in the same frame as the video.
 Swiping (4 Nov, reported on X): Arc's PiP follows two fingers on the trackpad and is thrown into a screen corner;
 its placement enum is `screen(corner) | offscreen | absolute(rect)` with corners topLeft/topRight/bottomLeft/
 bottomRight next to spring presets firm/firmSlow/springy… (strings, Arc 1.171; their values are under "Arc's spring
@@ -1270,8 +1278,8 @@ Duplicate pressed over AX, StorableSidebar.json read after each.
   shows a trash button.
 - [O live] Share Split View… shows the share warning sheet: "Send this Split View to anyone, on any browser.",
   "Anyone with this link can view your Split View. …", Cancel / Copy Link to Split View (offline, no link made).
-- Cra (#600): SidebarMenus.split follows these rows; SplitData.emoji/symbol hold the icon (SpaceIconPicker without
-  its Image tab); the share link is FolderShareLink's, toast "Copied Folder URL".
+- Cra (#600): SidebarMenus.split follows these rows; SplitData.emoji/symbol hold the icon, or
+  iconImage a picture (Cra's own; the picker is a tab's, TabIconPicker); the share link is FolderShareLink's, toast "Copied Folder URL".
 
 ### Clear cookies / cache (Arc 1.171, 30 Oct)
 - [O] Command bar: "clear" lists Clear Cache and Refresh (selected, above the typed row), then "clear", then
@@ -2048,8 +2056,8 @@ opened from Dia ▸ Import from Another Browser… (stopped before "Begin Import
 - [O] Extensions in Arc and Dia: `User Data/<profile>/Secure Preferences` → extensions.settings;
   location 1 (Web Store) manifests keep `key`, so a copy loaded with --load-extension keeps its ID.
   Cra copies the version folder to `<data dir>/Extensions/<id>` (location 8 in Cra's prefs);
-  verified: 21 of Arc's extensions load with Arc's IDs. [U] Extension storage (Local Extension
-  Settings) is not copied, so sign-ins inside extensions start fresh.
+  verified: 21 of Arc's extensions load with Arc's IDs. Their data comes along too
+  (`ExtensionDataImport`, below).
 - [O] Since GitHub #203 a copy of a Web Store extension (the store's `update_url`, folder named
   after the ID its `key` gives) becomes the store's own install in each profile it loads in, as
   Dia's `ExtensionsController` installs from the store: the first page a profile loads sends
@@ -2149,6 +2157,12 @@ browsers on this Mac read read-only. Dia's onboarding itself was not re-run past
   A login's `scheme` says which kind of sign-in it's for (0 a page's form, 1 Basic, 2 Digest), and Chromium only offers one
   of the same kind; the import keeps it, and a Firefox export's `httpRealm` gives it (#2492). Until 23 Dec every one was
   saved as 0; `repairImportedLogins` sets the ones with a sign-in box's realm (`https://host/<realm>`) to 1, once a profile.
+  Partitioned cookies (`top_frame_site_key`) keep their site and `has_cross_site_ancestor`.
+- [O] Extension data (`ExtensionDataImport`). Chromium keeps an extension's chrome.storage in `Local Extension Settings/<id>`
+  and `Sync Extension Settings/<id>`, and its IndexedDB in `IndexedDB/chrome-extension_<id>_0.*`: folders of its own, so the
+  import copies them whole to `pending-extension-data/<Cra profile>/<id>` and `main.swift` moves them in before Chromium
+  starts. An extension that already has data in the Cra profile keeps all of it. Not copied: its localStorage (one LevelDB
+  for every site), its cookies, service worker caches and the switches in `Secure Preferences` (site access, shortcuts).
 - [O] Cra's own Safe Storage (reported by Rainatsu, 27 Oct 2026). Until then Cra ran Chromium with
   `--use-mock-keychain`, so its profile's v10 values used the public secret "mock_password", and imports
   moved Keychain-protected data under it. Now Chromium reads "Cra Safe Storage" (account "Chromium"):
@@ -2566,8 +2580,11 @@ the arm64 slice. [O] = observed, [I] = inferred.
   (`UI/Updates/UpdaterWindow.swift`, pixel-matched to the capture above), sidebar banners (`UI/Updates/UpdateBanner.swift`,
   Arc's copy, Cra's card style since Arc's was not captured), Cra menu ▸ Check for Updates… after the import item,
   Settings ▸ Advanced ▸ "Automatically update Cra". The automatic restart waits for 10 min in the background with
-  2 min without input, or 30 min without input, and holds off for downloads, sheets, Little Windows, Picture in
-  Picture, the import and any power assertion Cra holds (Chromium's media wake locks); the relaunch doesn't take focus.
+  2 min without input, or 30 min without input, and holds off for downloads, sheets, Little Windows, incognito windows
+  with a page, Picture in Picture, the import and any power assertion Cra holds (Chromium's media wake locks); the
+  relaunch doesn't take focus. Since #2909 (27 Dec 2026) it also waits 10 min after a download ended and for a page with
+  unsaved work, Arc's "one of the web contents reported unsaved work": `UpdateRestartHold` runs each page's beforeunload
+  handlers without leaving it, and asks a page that wants to stay again after 10 min.
   Verified with local appcasts (renamed CraUpd test bundle, LSEnvironment for the relaunch): background download →
   banner → idle restart, auto-download off → "New Cra Version Available" → Download → Install and Relaunch, and the
   "Cra Updated!" banner after each, all ad-hoc signed.
@@ -2729,7 +2746,8 @@ Arc's popup this time, so geometry is not measured.
   - An extension's pin badge fades in and out over 0.1 s. It is a full 14 pt circle: 28 % white, or #F0F0F0 once pinned.
     The pin is cut out of it and shows the tile behind. No gap shows round the badge at 1x.
   - Every glyph in a circle is cut out of it, a boost's sparks too. A circle that is off is about 28 % white over the
-    popover (75 to 125, 90 to 137), where Cra's is an opaque #6A6A6F on dark.
+    popover (75 to 125, 90 to 137), and a row's second line about 47 % white (75 to 159, 86 to 169). Cra matches both on
+    dark; its solid #6A6A6F and #979798 sank into the mid-grey popover a white page gives (#2918).
   - An extension's tip has its square bottom left corner 5.5 pt inside the tile's top right one; Pin's and Unpin's has its
     square top left corner 1.5 pt right of and 2 pt below the badge's middle.
   - A boost's name has the row to its end (cut at "Increase width of comm…", so 174 to 177 pt). With the pointer on the
@@ -3348,8 +3366,11 @@ Request from a Cra user (DM, 31 Oct): "the split tabs being pinned, I also need 
   opens the split; the open split's tile is ONE selected tile with no cut (uniform 240/239/232 on a light theme).
 - Cra: favorites hold splits (`SidebarStore.addToFavorites` lifts a pane to its split, `removeFromFavorites` too),
   `FavoriteTileModel.cells` + `FavoriteTileMetrics.cut` (an even-odd mask, dropped while the split is open), a
-  click opens the split on the pressed pane, the tooltip names the hovered pane, the menu is the split row's with
-  "Remove from Favorites" first. Not seen in Arc: the open split's icons (offline Arc had no favicons).
+  click opens the split on the pressed pane, the tooltip names the hovered pane, the menu has the split row's
+  rows, with Change Icon…, Reset Name and Icon and Rename… after Share Split View… and "Remove from Favorites" last,
+  where a page's favorite has them (Cra's own order; Arc's menu on a split's tile not seen).
+  Not seen in Arc: the open split's icons (offline Arc had no favicons).
+  A split with an icon of its own (Change Icon…) is one uncut tile with that icon, as its row; not compared with Arc.
 
 ### Folder previews (Arc 1.171, 31 Oct 2026, Swift metadata + offline Arc, 120 fps recordings)
 - [O static] `Previews.FolderPreviewState { itemID, title, allPossibleChildren: [FolderPreviewItem] }`,
@@ -3548,8 +3569,8 @@ Theme palettes in a hand-built space can be borrowed; only the `background` styl
   palette's `backgroundExtra` for the space's scheme: dark = 15 % of `shadedDark` (#110D00 for #6F5600), light =
   near-white (#FEFDFC); title white ~81 % / black ~85 %; disabled glyphs a third of the foreground; hover square
   24 × 23 pt, white 7 % / black 8 %; favicon placeholder foreground ~15 %. Rest: newest card only, 33 pt: favicon,
-  previous, play/pause, next, volume, laid out like an HStack (glyphs 16 / 13 / 8.5 / 13 / 19 pt, equal gaps,
-  14 pt in on the left, 12.5 on the right); up to two more peek out, each 7 pt higher, 5 pt narrower a side and
+  previous, play/pause, next, volume, laid out like an HStack (slots 16 / 13 / 8.5 / 13 / 16 pt, equal gaps,
+  14 pt in on the left, 13.5 on the right: Arc 1.176.1 at 2x in a 298 pt sidebar, #2764); up to two more peek out, each 7 pt higher, 5 pt narrower a side and
   0.2 fainter, the second showing the tops of its controls at ~15 % (raised 7.25 pt). Hover: all cards 65.5 pt,
   title row (tab title, 13 pt, 14.5 pt in, centred 16.25 pt from the top; Picture in Picture glyph (`pip` at 12 pt, from the binary, #434) 15.5 pt wide
   centred 45.5 pt from the right on video tabs; ✕ 11 pt centred 21.75 pt from the right), stacked upward 5 pt
@@ -3844,6 +3865,8 @@ Cra's runs switch tabs with `cra://debug?selectTab=` in a CRA_TEST_BACKGROUND co
   `DeveloperBarPanelTests` and the `developer-bar-command-l` scenario.
   Pinned by `SidebarAddressPanelTests` and the `sidebar-address-panel` scenario. Not measured: whether Arc's
   panel grows while typing (Cra keeps the width it opened with).
+- Cra (#2927): the rows under ⌘L's address are the other pages it begins, its scheme and `www.` aside (CraCore
+  `TypedAddress`). The page in front stays out, by the reporter's wish; whether Arc's ⌘L lists it wasn't measured.
 
 ## Sidebar toggle and the command bar's leading glyph (Arc 1.171, 1 Nov 2026, issue #50, live captures at 2x)
 
@@ -6659,6 +6682,13 @@ picture.
 - **Cra's history.json from before #609 has no profiles**, so `CommandBarProfileScope` suggested it
   everywhere. Each profile's own Chromium `History` (`urls.url`) says whose a page was: on one real
   profile pair, 4,752 of 4,757 such entries were found, 12 of them in both (#729).
+- **Redirects and errors (#2928, 27 Dec 2026).** The reporter's Arc never suggested the address a Gmail link goes through
+  (`https://www.google.com/url?q=…`). Not measured here: Arc is switched off. Chromium hides an address that answered with
+  an error from the omnibox and lists only the end of a redirect chain on chrome://history. Cra's bar follows both
+  (`HistoryVisits`, `engine/chromium/cra/history.mm`).
+  - A link pasted in the bar counts as typed, so "youtu" completed to a `youtu.be` link. A site's name now completes only
+    to a page or to a site's own address (`HistoryEntry.completesName`; "gm" still gives gmail.com). An import leaves out
+    the other browser's redirects by the same marks (`HistoryVisits.chromiumVisits`).
 - **Open question:** how Arc's bar ranks `searchHistory`'s results against open tabs, and its
   `maxResults`. Neither is in the strings.
 
@@ -6907,3 +6937,14 @@ Clicked by hand in Arc:
 - Measured again in Arc 1.178.2 (20 Dec 2026): it opens a Little Arc and the tab stays where it is, unpicked.
 - Cra: keeps #922's pick (⌥⌘-click adds the tab to the selection). Victor decided this on 20 Dec 2026 after #2162 had
   landed Arc's Little Arc; #2162 was reverted.
+
+## The incognito window (Arc for Mac, a reporter's 2x screenshot in #1702, 15 Dec 2026)
+
+- [O] In full screen with the floating sidebar out and the command bar open. The sidebar is flat, #0E0F13 at the top and
+  #0D1013 further down, with no gradient and no grain. The empty card is #26272A, which is #101115 or so under Arc's 10 %
+  veil, so the window is that colour too. The New Tab row, in use, is #3D3E42.
+- [O] Over the tabs, a pill about 83 × 22 pt with a faint fill (#121416): a crossed-out eye in white and "Incognito" beside
+  it, dimmer. Arc's `ProfileIndicatorView` has an `incognito` icon.
+- [O] Arc for Windows differs: #181A1C and the name with no icon (a recording of 22 Sep 2024).
+- [U] The docked sidebar, and the window behind another one.
+- Cra: `SpaceTheme.incognito`, and `eye.slash` as the space's icon in its usual header, not in a pill.

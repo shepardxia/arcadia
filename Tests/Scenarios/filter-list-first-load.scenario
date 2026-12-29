@@ -1,0 +1,20 @@
+# This fixture sends a fetch and an image as soon as it loads. Open it in Chromium, then let Cra
+# restore the tab itself. A fetch sent before the network filters wake up cannot be taken back.
+budget rss=800 stalls50=30
+pace 0.5
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"adAwayEnabled":false,"anudeepEnabled":false,"personalBlockFilters":"/icon-blue.png?wk=fetch$xhr"}
+expect-log network filter revision active:
+cra://open?url=${ORIGIN}/webkit-first-load.html
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"window.firstLoadResult?.then(v=>'initial:'+v)","awaitPromise":true} Cra cdp Runtime.evaluate .*"value":"initial:first:TypeError"
+expect-log GET /icon-blue\.png\?wk=fetch-image
+reject-log GET /icon-blue\.png\?wk=fetch[ ]
+
+relaunch
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"window.firstLoadResult?.then(v=>'restored:'+v)","awaitPromise":true} Cra cdp Runtime.evaluate .*"value":"restored:first:TypeError"
+reject-log GET /icon-blue\.png\?wk=fetch[ ]
+
+# Compare the first fetch with a fresh request once Chromium has confirmed the same rules.
+expect-log network filter revision active: [0-9A-F-]+ \(dynamic rules reused\)
+cra://debug?cdp=Runtime.evaluate&params={"expression":"fetch('/icon-blue.png?wk=fetch-confirmed').then(()=>'confirmed:sent',e=>'confirmed:'+e.name)","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"confirmed:TypeError"
+reject-log GET /icon-blue\.png\?wk=fetch-confirmed

@@ -1,6 +1,6 @@
 # Settings ▸ Advanced ▸ Power saving mode "At 20% battery" (#1483, nooxiano): Arc's Battery Saver turned on at 20% or
-# lower, as Chromium's Energy Saver does. A see-through window keeps its shadow on battery above 20%, goes without it
-# once the battery is down to 20%, and has it again plugged in. cra://debug?onBattery and batteryLevel stand in for the
+# lower, as Chromium's Energy Saver does. A window stays see-through on battery above 20%, is flat and opaque (#2955)
+# once the battery is down to 20%, and is see-through again plugged in. cra://debug?onBattery and batteryLevel stand in for the
 # plug and the charge.
 # promise: #1483
 budget rss=900 stalls50=40
@@ -17,7 +17,7 @@ expect-log window shadow half: shadow=true opaque=false$
 cra://debug?batteryLevel=20
 wait 1
 cra://debug?windowShadow=low
-expect-log window shadow low: shadow=false opaque=false$
+expect-log window shadow low: shadow=true opaque=true$
 cra://debug?onBattery=0
 wait 1
 cra://debug?windowShadow=plugged

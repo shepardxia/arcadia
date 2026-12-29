@@ -1,0 +1,49 @@
+# promise: #3051
+# A download Chromium holds looked like one that never finished: its bytes, a full ring, Pause. Its row says why it is
+# held and has Keep and Discard (a dangerous one Discard alone, Keep in its menu), it is no running download to the ring
+# or ⌘Q, and a Little Window's card shows the same. An automatic update restart waits until it is answered. The reports are cra://debug?heldDownload's, so
+# this runs on an engine without the held state; download-held-insecure.scenario has Chromium's own.
+home
+budget rss=900 stalls50=40
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "defaultLinkDestination": {"littleWindow": {}}}
+pace 0.5
+cra://open?url=${PAGE}?n=main
+expect-log loaded 127\.0\.0\.1
+cra://debug?heldDownload=insecure&name=held.zip
+expect-log Download \d+ held: insecure
+cra://debug?downloadState=insecure
+expect-log download state insecure: running=false progress=none rows=\["Insecure download"\]
+cra://debug?downloadGuards=insecure
+expect-log download guards insecure: quit=none autoUpdate=a download waits for Keep or Discard installAndRelaunch=none
+cra://debug?downloads=1
+until-log cra://debug?downloadsTray=insecure&running=1 downloads tray insecure: open=true .* live row: picture=file cancel=none answers=keep,discard$
+# The answer reaches the engine, which knows no download by the report's made-up id.
+cra://debug?downloadsTray=keep&running=keep
+expect-log downloads tray keep: open=true .* live row: pressed
+expect-log download control: no download in progress by that id
+cra://debug?downloads=0
+# The Library's row: no ••• where its menu has only what the row has.
+cra://action/viewDownloads
+until-log cra://debug?libraryMore=insecure library more insecure: more=0 menu=Keep Download, Discard Download tip=none icon=file answers=keep,discard$
+cra://action/viewDownloads
+cra://debug?download=hide
+cra://debug?heldDownload=dangerous&name=setup.pkg
+expect-log Download \d+ held: dangerous
+cra://debug?downloadState=dangerous
+expect-log download state dangerous: running=false progress=none rows=\["Dangerous download"\]
+cra://debug?downloads=1
+wait 1
+cra://debug?downloadsTray=dangerous&running=keep
+expect-log downloads tray dangerous: open=true .* live row: no keep picture=file cancel=none answers=discard$
+cra://debug?downloads=0
+cra://action/viewDownloads
+until-log cra://debug?libraryMore=dangerous library more dangerous: more=1 menu=Keep Download, Discard Download tip=none icon=file answers=discard$
+cra://action/viewDownloads
+cra://debug?externalURL=${PAGE}?n=little
+wait 3
+cra://debug?heldDownload=insecure&target=little&name=report.csv
+cra://debug?littleDownload=held
+expect-log little download held: shown=1 name=report\.csv size=288x56 inset=24,24 picture=file cancel=none answers=keep,discard$
+cra://debug?littleDownload=hovered&hover=1
+expect-log little download hovered: shown=1 .* cancel=none answers=keep,discard$
+reject-log fault:

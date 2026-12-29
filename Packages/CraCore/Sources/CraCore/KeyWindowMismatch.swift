@@ -12,3 +12,28 @@ public enum KeyWindowMismatch {
         appActive && isAppsKeyWindow && !saysItIsKey
     }
 }
+
+/// A window told it is key before Cra is the app in front (#3060).
+///
+/// A Little Window takes the keyboard without bringing Cra forward (a non-activating panel). On the click that brings Cra
+/// forward, AppKit tells it "you are key" while the app isn't active yet, and at that moment the window itself still
+/// answers that it isn't. Chromium asks it right then and doesn't believe the news. AppKit often tells it once more when
+/// the app is active, but not always: then the page got every key and drew no text cursor, as if nobody typed in it.
+public struct EarlyKeyNews: Equatable, Sendable {
+    /// Told while it said it wasn't key, and not since.
+    public private(set) var waits = false
+    public init() {}
+
+    /// The window was told that it is key.
+    public mutating func told(saysItIsKey: Bool) { waits = !saysItIsKey }
+
+    /// It lost the keyboard.
+    public mutating func lostKey() { waits = false }
+
+    /// Cra is in front, or a key or click is on its way: whether the window is told once more, now that it says it is key.
+    public mutating func tellsAgain(appActive: Bool, saysItIsKey: Bool) -> Bool {
+        guard waits, appActive, saysItIsKey else { return false }
+        waits = false
+        return true
+    }
+}

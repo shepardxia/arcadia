@@ -40,6 +40,17 @@ struct WindowFullscreenEscapeTests {
         #expect(WindowFullscreenEscape.againText == "again to exit fullscreen")
     }
 
+    @Test func bothEscapeHintsUseTheCurrentLanguageAndKeepTheKeySeparate() {
+        let french = "à nouveau pour quitter le plein écran"
+        let catalog = L10nCatalog(language: "fr", strings: ["again to exit fullscreen": french])
+        L10n.using(catalog) {
+            #expect(KeyboardLockEscape.againText == french)
+            #expect(WindowFullscreenEscape.againText == french)
+            #expect(KeyboardLockEscape.againKeys == "⎋")
+            #expect(WindowFullscreenEscape.againKeys == "⎋")
+        }
+    }
+
     @Test(.bug("https://github.com/crabrowser/cra/issues/1398"))
     func pressesThePageUsesNeverCount() {
         var esc = WindowFullscreenEscape()

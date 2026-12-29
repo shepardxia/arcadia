@@ -1,0 +1,35 @@
+# promise: #3020
+# A page in a Peek opens a pop-up with window.open and goes on using it: Autotask's ticket opens in a Peek, and its
+# Forward window refreshes the ticket and closes itself. The pop-up left the Peek for a tab, as in Arc (#202), but was
+# loaded there afresh, without its opener: window.close() was refused and an empty tab stayed (GitHub #3020, eltyBelgium).
+# The tab now shows the page Chromium made. A link without an opener still gets a tab of its own.
+budget rss=900 stalls50=40
+pace 0.5
+cra://open?url=${ORIGIN}/page.html?n=hub
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://action/pinTab
+wait 0.5
+cra://debug?cdp=Runtime.evaluate&params={"expression":"String(!!window.open('/page.html?n=ticket'))","userGesture":true}
+until-log cra://debug?peeks=open Cra peeks open: shown \S+n=ticket$
+
+# The pop-up: a tab in front, the Peek waiting on its own tab, and the two pages know each other.
+cra://debug?target=little&cdp=Runtime.evaluate&params={"expression":"(window.F=window.open('/page.html?n=forward'),'opened '+!!F)","userGesture":true}
+expect-log "value":"opened true"
+until-log cra://debug?peeks=left Cra peeks left: hidden \S+n=ticket$
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'at '+location.search+' from '+window.opener?.location.search"}
+expect-log "value":"at \?n=forward from \?n=ticket"
+
+# It refreshes the page that opened it and closes itself: the tab goes, and the Peek is back with the refreshed page.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(window.opener.location.href='/page.html?n=refreshed',setTimeout(()=>window.close(),500),'sent')"}
+expect-log GET /page.html\?n=refreshed
+until-log cra://debug?todayOrder=closed today order closed: $
+until-log cra://debug?peeks=back Cra peeks back: shown \S+n=refreshed$
+
+# Without an opener: a tab too, and none to find in it.
+cra://debug?target=little&cdp=Runtime.evaluate&params={"expression":"String(window.open('/page.html?n=alone','_blank','noopener'))","userGesture":true}
+wait 1.5
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'at '+location.search+' opener '+window.opener"}
+expect-log "value":"at \?n=alone opener null"
+until-log cra://debug?peeks=alone Cra peeks alone: hidden \S+n=refreshed$
+reject-log fault:

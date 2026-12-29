@@ -1,0 +1,18 @@
+# promise: #2944
+# A light see-through space imported from Arc shows its second colour (Tracey, Discord): pink to teal, with and without a
+# green overlay, saved as Cra up to 1.0.6 imported them, with a second stop almost the pink of the first. The file is
+# mended as it loads and the space is drawn from pink to teal; the overlay stays the third colour.
+budget rss=700 stalls50=10
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
+seed sidebar.json {"version": 1, "spaceOrder": ["A0000000-0000-0000-0000-000000000001", "A0000000-0000-0000-0000-000000000002"], "spaces": [{"id": "A0000000-0000-0000-0000-000000000001", "title": "Two", "emoji": "🎨", "theme": {"colors": ["#E7C3D8", "#CFC0D2"], "accent": "#F5A3C7", "appearance": "light", "intensity": 0.8, "noise": 0, "vibrant": true}, "favoritesContainerID": "C0000000-0000-0000-0000-000000000011", "pinnedContainerID": "C0000000-0000-0000-0000-000000000012", "todayContainerID": "C0000000-0000-0000-0000-000000000013", "createdAt": "2026-11-06T08:00:00Z"}, {"id": "A0000000-0000-0000-0000-000000000002", "title": "Three", "emoji": "🎨", "theme": {"colors": ["#E7C3D8", "#CFC0D2", "#A5E695"], "accent": "#F5A3C7", "appearance": "light", "intensity": 0.8, "noise": 0, "vibrant": true}, "favoritesContainerID": "C0000000-0000-0000-0000-000000000021", "pinnedContainerID": "C0000000-0000-0000-0000-000000000022", "todayContainerID": "C0000000-0000-0000-0000-000000000023", "createdAt": "2026-11-06T08:00:00Z"}], "items": [{"id": "C0000000-0000-0000-0000-000000000011", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"favorites": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000012", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"pinned": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000013", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"today": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000021", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"favorites": {"spaceID": "A0000000-0000-0000-0000-000000000002"}}}}}, {"id": "C0000000-0000-0000-0000-000000000022", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"pinned": {"spaceID": "A0000000-0000-0000-0000-000000000002"}}}}}, {"id": "C0000000-0000-0000-0000-000000000023", "children": [], "isUnread": false, "createdAt": "2026-11-06T08:00:00Z", "data": {"container": {"_0": {"today": {"spaceID": "A0000000-0000-0000-0000-000000000002"}}}}}]}
+cra://debug?windowSize=1280x800
+wait 2
+cra://debug?spaceGradient=two&swipeTop=0
+expect-log space gradient two: top=2[0-9][0-9]/1[0-9][0-9]/2[0-9][0-9] bottom=1[0-3][0-9]/2[0-9][0-9]/[12][0-9][0-9]$
+cra://debug?spaceGradient=three&swipeTop=1
+expect-log space gradient three: top=2[0-9][0-9]/1[0-9][0-9]/2[0-9][0-9] bottom=1[0-3][0-9]/2[0-9][0-9]/[12][0-9][0-9]$
+cra://action/nextSpace
+wait 2
+cra://debug?spaceGradient=overlay
+expect-log space gradient overlay: .* overlay \d+/\d+/\d+ down top 0\.00 bottom 0\.[3-9]\d$
+reject-log fault:

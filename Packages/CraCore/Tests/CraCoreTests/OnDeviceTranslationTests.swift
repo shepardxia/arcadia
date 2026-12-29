@@ -199,6 +199,35 @@ struct OnDeviceTranslationTests {
         #expect(parts == [[2: "2!"], [0: "0!"]])
     }
 
+    /// GitHub #2991: a text the page has several times is asked for once, and lands in all its places together.
+    @MainActor
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2991"))
+    func aRepeatedTextIsTranslatedOnce() async throws {
+        var parts: [[Int: String]] = [], asked: [Int] = []
+        let out = try await OnDeviceTranslation.collect(["Mehr", "Sport", "Mehr"], now: { 0 }, progress: { parts.append($0) }) { batch in
+            asked += batch
+            return AsyncStream<(index: Int, text: String)> { stream in
+                for index in batch { stream.yield((index, index == 0 ? "More" : "Sports")) }
+                stream.finish()
+            }
+        }
+        #expect(asked == [0, 1])
+        #expect(out == ["More", "Sports", "More"])
+        #expect(parts == [[0: "More", 2: "More"], [1: "Sports"]])
+    }
+
+    /// GitHub #2991: Chromium reads a page that changed its address again and takes the translation for its own words. Arc's
+    /// UI still says what it was translated from.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2991"))
+    func aTranslatedPageKeepsItsOwnLanguage() {
+        let chromium = PageTranslation(url: "https://example.de/2", source: "en", current: "en", target: "en")
+        let page = OnDeviceTranslation.Page(url: "https://example.de/2", target: "en", pending: false, source: "de")
+        let state = OnDeviceTranslation.state(chromium, page: page)
+        #expect(state.translated && state.offersTranslation && state.current == "en")
+        #expect(state.prompt == "Translated from German.")
+        #expect(OnDeviceTranslation.finished(chromium, page: page, succeeded: true).source == "de")
+    }
+
     /// GitHub #2393: the page hears once how the translation ended, a failure included, so it never stays pending.
     @MainActor
     @Test(.bug("https://github.com/crabrowser/cra/issues/2393"))

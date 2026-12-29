@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "requests": [
+    {"id": "0D000000-0000-0000-0000-000000000021", "action": "archive", "createdAt": "2026-12-26T19:00:00Z",
+     "tabID": "0D000000-0000-0000-0000-0000000000E1", "fromURL": "https://en.wikipedia.org/wiki/Crab"},
+    {"id": "0D000000-0000-0000-0000-000000000022", "action": "rename", "createdAt": "2026-12-26T19:01:00Z",
+     "tabID": "0D000000-0000-0000-0000-0000000000C1", "title": "Post"}
+  ]
+}

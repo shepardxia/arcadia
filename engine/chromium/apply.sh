@@ -12,7 +12,9 @@ SRC="$1"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 [ -f "$SRC/chrome/app/chrome_main.cc" ] || { echo "not a Chromium src: $SRC" >&2; exit 1; }
 
-rsync -a --delete "$HERE/cra/" "$SRC/cra/"
+# By content (-c) and without the source's dates (no -t): a changed file gets today's date, so the build compiles it
+# again even when another checkout built this tree after it was edited. An unchanged one keeps its date.
+rsync -rlpc --delete "$HERE/cra/" "$SRC/cra/"
 # The bridge implements the app's header (Sources/CraEngine/include/CraEngine.h).
 cp "$HERE/../../Sources/CraEngine/include/CraEngine.h" "$SRC/cra/CraEngine.h"
 cp "$HERE/../../Sources/CraEngine/CraContentBlocker.h" "$SRC/cra/CraContentBlocker.h"

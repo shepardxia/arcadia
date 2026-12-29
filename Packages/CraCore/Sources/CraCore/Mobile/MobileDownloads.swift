@@ -52,18 +52,35 @@ public struct MobileDownloads: Codable, Equatable {
         return kept
     }
 
+    /// A file moved out of Downloads still has a row. A transfer in progress may have no file yet.
+    public func destination(for name: String, files: [String], pending: [String]) -> String {
+        var reserved = Set(files.lazy.map(Self.nameKey))
+        reserved.formUnion(pending.lazy.map(Self.nameKey))
+        reserved.formUnion(items.lazy.map { Self.nameKey($0.name) })
+        return Self.freeName(for: name, reserved: reserved)
+    }
+
+    /// Fold only for comparison. The numbered name keeps the spelling supplied by the site.
+    private static func nameKey(_ name: String) -> String {
+        name.folding(options: .caseInsensitive, locale: nil)
+    }
+
     /// A name no file in the folder has yet. Arc Search numbers a repeated download instead of
     /// overwriting it: "report.pdf", then "report 2.pdf", "report 3.pdf".
     public static func freeName(for suggested: String, taken: Set<String>) -> String {
+        freeName(for: suggested, reserved: Set(taken.lazy.map(nameKey)))
+    }
+
+    private static func freeName(for suggested: String, reserved: Set<String>) -> String {
         let clean = safeName(suggested)
-        guard taken.contains(clean) else { return clean }
+        guard reserved.contains(nameKey(clean)) else { return clean }
         let url = URL(fileURLWithPath: clean)
         let ext = url.pathExtension
         let stem = ext.isEmpty ? clean : String(clean.dropLast(ext.count + 1))
         var number = 2
         while true {
             let candidate = ext.isEmpty ? "\(stem) \(number)" : "\(stem) \(number).\(ext)"
-            if !taken.contains(candidate) { return candidate }
+            if !reserved.contains(nameKey(candidate)) { return candidate }
             number += 1
         }
     }

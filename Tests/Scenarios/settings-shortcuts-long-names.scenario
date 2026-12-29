@@ -1,0 +1,12 @@
+# Settings ▸ Shortcuts shows its commands' names whole (#2871). The list was Arc's 340 pt wide, and "Allow JavaScript from
+# Apple Events" ended in "…", in English and more so in French. It is 396 pt now, with narrower margins in the same 684 pt
+# pane, and a name that needs it takes a second line.
+budget rss=700 stalls50=10
+seed settings.json {"language": "fr", "hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
+cra://open?url=${PAGE}?n=names
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://debug?settingsPane=shortcuts
+wait 1
+until-log cra://debug?shortcutNames=french shortcut names french: list=396 drawn=some cut=-$
+cra://debug?shortcutsPane=french
+expect-log shortcuts pane french: width=684 

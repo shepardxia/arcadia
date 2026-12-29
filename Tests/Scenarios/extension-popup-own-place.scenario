@@ -1,0 +1,35 @@
+# promise: #2434
+# A popup the user dragged away from its button doesn't move the ones opened without a button: the menu bar's Extensions menu
+# still opens its popup at the window's top left (baptistechretien, 1.0.6: it opened in the middle of the page). The button's
+# popup keeps the place it was dragged to. The two places are ExtensionPopupCorner.Edge.savedPlaceKey.
+requires alone popups need their pages loaded in time (the 30 s watch), as extension-popup-toggle
+budget rss=900 stalls50=30
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": true, "searchSuggestions": false}
+seed extension-popup-offset.txt {-240, -260}
+cra://debug?installExtension=${FIXTURES}/CommandsExtension
+relaunch
+cra://debug?windowSize=1200x800
+cra://open?url=${PAGE}?n=ownplace
+wait 3
+
+# From the menu: at the window's corner, whatever the button's place.
+cra://debug?extensionsMenuPick=${COMMANDS_EXTENSION_ID}
+expect-log extensions menu pick [a-p]{8}: picked
+wait 2
+cra://debug?extensionPopup=menu
+expect-log extension popup menu: shown
+expect-log extension popup menu corner: edge=topLeft x=40 y=10
+cra://debug?extensionsMenuPick=${COMMANDS_EXTENSION_ID}
+wait 1
+cra://debug?extensionPopup=menu-closed
+expect-log extension popup menu-closed: closed
+
+# From its button: 240 pt left and 260 pt down of it, where it was dragged.
+cra://debug?extensionAction=${COMMANDS_EXTENSION_ID}
+wait 2
+cra://debug?extensionPopup=button
+expect-log extension popup button: shown
+expect-log extension popup button corner: edge=topRight
+expect-log extension popup button frame: dx=-240 dy=-260
+reject-log fault:

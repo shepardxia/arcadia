@@ -28,7 +28,10 @@ if [[ ! -d "$APP" ]]; then
     /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable CraClip" -c "Set :CFBundleIdentifier dk.kildahl.cra.clip" -c "Set :CFBundleName CraClip" Info.plist
     /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" Info.plist 2>/dev/null
     cd Frameworks
-    for h in "Cra Helper"*.app; do
+    # Older builds kept the helpers here and needed them renamed. Newer ones keep them in
+    # Cra Framework.framework/Helpers, where Chrome finds them under their own names, so
+    # they stay as they are (the 1.0.5 clips were recorded that way).
+    [[ -d "Cra Helper.app" ]] && for h in "Cra Helper"*.app; do
       n="${h/Cra Helper/CraClip Helper}" && mv "$h" "$n"
       mv "$n/Contents/MacOS/${h%.app}" "$n/Contents/MacOS/${n%.app}"
       id=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$n/Contents/Info.plist")

@@ -96,7 +96,12 @@ public struct PictureInPictureGesture: Sendable {
         switch edge {
         case .left, .right: w = byX
         case .top, .bottom: w = byY
-        default: w = max(byX, byY)   // a corner follows whichever way the pointer went further
+        default:
+            // A corner follows whichever way the pointer went further. Where one way makes the window larger and the other
+            // smaller, they add up: a sideways drag inward that drifts outward still makes it smaller, and nothing jumps as
+            // the pointer crosses over (#2894; the larger of the two sizes won before).
+            let x = byX - s.width, y = byY - s.width
+            w = s.width + max(x, y, 0) + min(x, y, 0)
         }
         let lo = max(minSize.width, minSize.height * aspect)
         let hi = min(maxSize.width, maxSize.height * aspect)

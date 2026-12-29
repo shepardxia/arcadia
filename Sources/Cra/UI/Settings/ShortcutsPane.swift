@@ -18,7 +18,7 @@ struct ShortcutsPane: View {
     @State private var faceStart: Date?
     @Environment(\.colorScheme) private var colorScheme
 
-    private static let listWidth: CGFloat = 340
+    private static let listWidth: CGFloat = 396
     private static let rowHeight: CGFloat = 48
 
     var body: some View {
@@ -31,7 +31,8 @@ struct ShortcutsPane: View {
             }
             .frame(maxHeight: .infinity)
         }
-        .padding(.horizontal, SettingsMetrics.paneInset)
+        // Narrower than Arc's 64 pt, so that long names fit in every language (#2871). The pane keeps Arc's width.
+        .padding(.horizontal, 12)
         .padding(.top, SettingsMetrics.paneTop)
         .padding(.bottom, SettingsMetrics.paneBottom)
         // Arc's width, in the middle of the window, which is wider for the tabs with a list of pages (#2156).
@@ -134,7 +135,7 @@ struct ShortcutsPane: View {
 
     private var tabTargets: [PinnedTabShortcut] {
         let assigned = Dictionary(uniqueKeysWithValues: bindings.tabActions.map { ($0.id, $0.shortcuts) })
-        return PinnedTabShortcut.targets(in: store.orderedSpaces, assigned: assigned, tabs: store.tabs(under:))
+        return PinnedTabShortcut.targets(in: store.orderedSpaces.filter { !store.isLocked(space: $0.id) }, assigned: assigned, tabs: store.tabs(under:))
     }
 
     private func list(_ tabs: [PinnedTabShortcut]) -> some View {
@@ -165,6 +166,7 @@ struct ShortcutsPane: View {
             .id(showingTabs)
         }
         .frame(width: Self.listWidth)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { ShortcutsDetailProbe.list = $0 }
         .frame(maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: SettingsMetrics.cardCorner, style: .continuous).fill(Color(nsColor: SettingsPalette.card)))
         .clipShape(RoundedRectangle(cornerRadius: SettingsMetrics.cardCorner, style: .continuous))
@@ -225,7 +227,10 @@ struct ShortcutsPane: View {
         let tint = a.id == selectedID ? ShortcutChipStyle.rowTint(conflict: conflict != nil) : 0
         return Button { choose(a.id) } label: { HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(tab?.title ?? L10n.lookup(a.name)).font(.system(size: Design.TypeSize.body)).lineLimit(1)
+                Text(tab?.title ?? L10n.lookup(a.name))
+                    .font(.system(size: Design.TypeSize.body)).lineLimit(tab == nil ? 2 : 1)
+                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { if tab == nil { ShortcutsDetailProbe.names[a.id] = (L10n.lookup(a.name), $0) } }
                 if let tab, !tab.subtitle.isEmpty {
                     Text(tab.subtitle).font(.system(size: Design.TypeSize.caption)).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -239,7 +244,7 @@ struct ShortcutsPane: View {
             Color.clear.frame(width: 64, height: 24)
         }
         .padding(.horizontal, 24)
-        .frame(height: Self.rowHeight)
+        .frame(minHeight: Self.rowHeight)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.settingsAccent.opacity(tint))
             .padding(.horizontal, 8).padding(.vertical, 4))
         .contentShape(Rectangle()) }
@@ -377,6 +382,16 @@ enum ShortcutsDetailProbe {
     static var rings = 0
     /// A click on an action's key chip.
     static var record: ((String) -> Void)?
+    /// The list's width, and each command's name with the room its text took.
+    static var list: CGFloat = 0
+    static var names: [String: (name: String, size: CGSize)] = [:]
+    /// The names drawn so far that end in "…": on one line, and wider than it.
+    static var cutNames: [String] {
+        let font = NSFont.systemFont(ofSize: Design.TypeSize.body)
+        let line = font.ascender - font.descender + font.leading
+        return names.values.filter { $0.size.height < line * 1.5 && ($0.name as NSString).size(withAttributes: [.font: font]).width > $0.size.width + 1 }
+            .map(\.name).sorted()
+    }
 
     static func set(_ index: Int, _ glyph: String) { slots[index] = glyph }
     static func remove(_ index: Int) { slots[index] = nil }
@@ -501,6 +516,8 @@ enum ShortcutDescriptions {
         "renameSpace": L10n.key("Give the current space a new name."),
         "changeProfile": L10n.key("Pick the profile the space’s sign-ins, cookies and extensions come from."),
         "deleteSpace": L10n.key("Delete the current space."),
+        SpaceLockCommand.toggle: L10n.key("Lock the current space behind Touch ID or your Mac’s password, or unlock it."),
+        SpaceLockCommand.remove: L10n.key("Take the lock off the current space."),
         "manageSpaces": L10n.key("Open the Library’s Spaces page: every space side by side, to reorder or edit them."),
         "pinTab": L10n.key("Pin the tab or unpin it."),
         "nextTab": L10n.key("Switch to the next tab."),

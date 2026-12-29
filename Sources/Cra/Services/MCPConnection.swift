@@ -5,6 +5,10 @@ import Darwin
 enum MCPConnection {
     static let limit = MCPProtocol.messageLimit
 
+    static func serverVersion(in bundle: Bundle = .main) -> String {
+        MCPSession.normalizedServerVersion(bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+    }
+
     static func address(_ path: String) throws -> sockaddr_un {
         var value = sockaddr_un()
         let bytes = Array(path.utf8) + [0]
@@ -110,6 +114,9 @@ enum MCPConnection {
     static func admit(_ client: Int32, open: Int) -> Bool {
         guard open >= MCPProtocol.clientLimit else { return true }
         Thread.detachNewThread {
+            // It comes non-blocking (MCPServer.acceptClient), and the wait below is only for a socket that blocks: without
+            // this, a first message that hadn't arrived yet was answered without its id.
+            _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) & ~O_NONBLOCK)
             var wait = timeval(tv_sec: 5, tv_usec: 0)
             setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
             let first = Reader().next(client) ?? Data()
@@ -118,6 +125,30 @@ enum MCPConnection {
             close(client)
         }
         return false
+    }
+
+    /// Reads at most `limit + 1` bytes from `fd` so oversized stdin fails fast without draining unbounded input.
+    static func readStdin(fd: Int32 = STDIN_FILENO, limit: Int = limit) -> MCPCommandLine.StdinInput {
+        let safeLimit = max(0, limit)
+        let cap = safeLimit == Int.max ? Int.max : safeLimit + 1
+        var data = Data()
+        let chunkCap = min(cap, 65_536)
+        data.reserveCapacity(chunkCap)
+        var buffer = [UInt8](repeating: 0, count: chunkCap)
+        while data.count < cap {
+            let remaining = cap - data.count
+            let n = buffer.withUnsafeMutableBytes { raw in
+                Darwin.read(fd, raw.baseAddress!, min(raw.count, remaining))
+            }
+            if n < 0 {
+                let code = errno
+                if code == EINTR { continue }
+                return .readError(code)
+            }
+            if n == 0 { break }
+            data.append(contentsOf: buffer.prefix(n))
+        }
+        return MCPCommandLine.StdinInput.decode(data, limit: safeLimit)
     }
 
     /// `Cra --cli`: one MCP session for one command, its answer on stdout (images as files), exit status 1 when it
@@ -146,11 +177,7 @@ enum MCPConnection {
             exit(status.rawValue)
         }
         let invocation: MCPCommandLine.Invocation
-        let stdin = { () -> String? in
-            let data = FileHandle.standardInput.readDataToEndOfFile()
-            return String(data: data, encoding: .utf8)
-        }
-        switch MCPCommandLine.invocation(words, environment: environment, stdin: stdin) {
+        switch MCPCommandLine.invocation(words, environment: environment, stdinInput: { readStdin() }) {
         case .failure(let failure): finish([.text(failure.message)], .usage, json: failure.json)
         case .success(let parsed): invocation = parsed
         }
@@ -575,6 +602,7 @@ enum MCPConnection {
         private let lock = NSLock()
         private var unanswered = MCPUnanswered()
         private var closed: Date?
+        private var refusal: String?
         private var initializeID: String?
         private var initializeReply: Data?
         private var agentLeft = false
@@ -621,22 +649,31 @@ enum MCPConnection {
 
         /// When Cra closed, nil while it is connected.
         var closedAt: Date? { lock.withLock { closed } }
+        /// Why Cra turned this connection away, if it sent a `fullReply` (#459).
+        var refusalMessage: String? { lock.withLock { refusal } }
         /// Cra's own answer to the agent's `initialize`, when it came through this connection.
         var initializeAnswer: Data? { lock.withLock { initializeReply } }
 
-        /// Sends the agent's `line`. False when it can't reach this Cra any more and nobody has answered it: Cra closed.
-        func send(_ line: Data) -> Bool {
+        enum SendResult {
+            case sent
+            case closedHandled
+            case closedUnhandled
+        }
+
+        /// Sends the agent's `line`. `.sent` when written; `.closedHandled` when the write failed after `forward`
+        /// already took or answered the request; `.closedUnhandled` when Cra closed and nobody has answered it.
+        func send(_ line: Data) -> SendResult {
             let open = lock.withLock {
                 guard closed == nil else { return false }
                 unanswered.sent(line)
                 if initializeID == nil, MCPOnDemand.isInitialize(line) { initializeID = MCPOnDemand.requestID(line) }
                 return true
             }
-            guard open else { return false }
-            if write(line + Data([10]), to: fd) { return true }
+            guard open else { return .closedUnhandled }
+            if write(line + Data([10]), to: fd) { return .sent }
             // Its receiving side ends too, which answers whatever else was sent.
             shutdown(fd, SHUT_RDWR)
-            return lock.withLock { MCPOnDemand.requestID(line) != nil && !unanswered.takeBack(line) }
+            return lock.withLock { MCPOnDemand.requestID(line) != nil && !unanswered.takeBack(line) ? .closedHandled : .closedUnhandled }
         }
 
         func received(_ line: Data) {
@@ -647,10 +684,21 @@ enum MCPConnection {
             }
         }
 
+        /// A send which won the lock keeps this connection. The next one uses the on-demand handshake.
+        func releaseIfIdle() -> Bool {
+            lock.withLock {
+                guard unanswered.isEmpty, !agentLeft else { return false }
+                closed = Date()
+                shutdown(fd, SHUT_RDWR)
+                return true
+            }
+        }
+
         /// Cra closed: what it left unanswered.
-        func close() -> [Data] {
+        func close(refusal: String? = nil) -> [Data] {
             lock.withLock {
                 closed = Date()
+                self.refusal = refusal
                 return unanswered.takeAll()
             }
         }
@@ -686,6 +734,13 @@ enum MCPConnection {
                 var first = true
                 var dropping = replayAnswers
                 while let line = reader.next(link.fd) {
+                    if line == MCPOnDemand.idleNotice {
+                        if link.releaseIfIdle() {
+                            link.finished.signal()
+                            return
+                        }
+                        continue
+                    }
                     if first { refusal = MCPProtocol.fullMessage(in: line); first = false }
                     if refusal == nil, !dropping.isEmpty, let id = MCPOnDemand.answerID(line), let at = dropping.firstIndex(of: id) {
                         dropping.remove(at: at)
@@ -701,13 +756,15 @@ enum MCPConnection {
                     toLog("Cra ended this agent's connection (Take Over, or the agent is no longer allowed).")
                     exit(0)
                 }
-                let left = link.close()
+                let left = link.close(refusal: refusal)
                 for line in left {
                     let answer = refusal.map { MCPOnDemand.failedCall(line, message: $0) } ?? MCPOnDemand.closedReply(to: line)
                     if let answer { toAgent(answer) }
                 }
                 // Turned away (Cra is full): the agent got the error, and its log gets the reason.
                 if let refusal {
+                    // `refusal` broke on the first line before forwarding anything, so an empty `left` means `call` was never sent or was taken back.
+                    if left.isEmpty, let call, let answer = MCPOnDemand.failedCall(call, message: refusal) { toAgent(answer) }
                     toLog(refusal)
                     if !again { exit(1) }
                 } else {
@@ -717,9 +774,18 @@ enum MCPConnection {
             }
         }
         do {
-            let handshake = MainActor.assumeIsolated { MCPOnDemand(disabledTools: { disabledTools(socketPath: path) }) }
+            let handshake = MainActor.assumeIsolated {
+                MCPOnDemand(disabledTools: { disabledTools(socketPath: path) }, serverVersion: Self.serverVersion())
+            }
             var link: Link?
             var closedAt: Date?
+            func closeLink(_ dead: Link) {
+                dead.finished.wait()
+                close(dead.fd)
+                closedAt = dead.closedAt
+                link = nil
+                if let answer = dead.initializeAnswer { MainActor.assumeIsolated { handshake.craAnswered(initialize: answer) } }
+            }
             if let fd = try start(path) {
                 try checkPeer(fd)
                 let opened = Link(fd, path: path)
@@ -740,16 +806,17 @@ enum MCPConnection {
                         line = rawLine
                     }
                     if let open = link {
-                        if open.send(line) {
+                        switch open.send(line) {
+                        case .sent:
                             MainActor.assumeIsolated { handshake.passed(line) }
                             continue
+                        case .closedHandled:
+                            closeLink(open)
+                            continue
+                        case .closedUnhandled:
+                            // Cra closed: from here on this is a bridge without one.
+                            closeLink(open)
                         }
-                        // Cra closed: from here on this is a bridge without one.
-                        open.finished.wait()
-                        close(open.fd)
-                        closedAt = open.closedAt
-                        link = nil
-                        if let answer = open.initializeAnswer { MainActor.assumeIsolated { handshake.craAnswered(initialize: answer) } }
                     }
                     switch MainActor.assumeIsolated({ handshake.receive(line) }) {
                     case .answered(let answer):
@@ -771,8 +838,15 @@ enum MCPConnection {
                         forward(opened, replayAnswers: replayAnswers, call: line, again: closedAt != nil)
                         link = opened
                         // A Cra that closes again before it has them all: the call is answered when it does, or here.
-                        let sent = replay.allSatisfy { write($0 + Data([10]), to: fd) } && opened.send(line)
-                        if !sent, let answer = MCPOnDemand.closedReply(to: line) { toAgent(answer) }
+                        let replayed = replay.allSatisfy { write($0 + Data([10]), to: fd) }
+                        let outcome: Link.SendResult = replayed ? opened.send(line) : .closedUnhandled
+                        if outcome != .sent {
+                            if !replayed { shutdown(fd, SHUT_RDWR) }
+                            closeLink(opened)
+                            if outcome == .closedUnhandled, opened.refusalMessage == nil, let answer = MCPOnDemand.closedReply(to: line) {
+                                toAgent(answer)
+                            }
+                        }
                     }
                 case .oversize(let head, let tail):
                     // Answered here and not sent: the agent's other calls go on (MCPLines).

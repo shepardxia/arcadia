@@ -1,0 +1,85 @@
+# Navigation and Spaces follow the sidebar controls menu while their own switch is on (off by default, Victor 28 Dec 2026),
+# including live material and accessibility changes.
+budget rss=900 stalls50=35
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"showToolbar":false,"liquidGlassSidebarControls":false,"liquidGlassSidebarButtons":true,"disabledDefaultDeveloperHosts":["127.0.0.1"]}
+seed sidebar.json {"version":1,"spaceOrder":["B2520000-0000-0000-0000-000000000001","B2520000-0000-0000-0000-000000000002","B2520000-0000-0000-0000-000000000003","B2520000-0000-0000-0000-000000000004"],"spaces":[{"id":"B2520000-0000-0000-0000-000000000001","title":"Lab","emoji":"🧪","theme":{"colors":["#CDB68F","#CDB68F"],"intensity":1,"noise":0,"appearance":"light","accent":"#CDB68F","solid":true},"favoritesContainerID":"D2520000-0000-0000-1000-000000000001","pinnedContainerID":"D2520000-0000-0000-2000-000000000001","todayContainerID":"D2520000-0000-0000-3000-000000000001","createdAt":"2026-11-08T08:00:00Z"},{"id":"B2520000-0000-0000-0000-000000000002","title":"Dot light","emoji":"","theme":{"colors":["#CDB68F","#CDB68F"],"intensity":1,"noise":0,"appearance":"light","accent":"#CDB68F","solid":true},"favoritesContainerID":"D2520000-0000-0000-1000-000000000002","pinnedContainerID":"D2520000-0000-0000-2000-000000000002","todayContainerID":"D2520000-0000-0000-3000-000000000002","createdAt":"2026-11-08T08:00:00Z"},{"id":"B2520000-0000-0000-0000-000000000003","title":"Dot dark","emoji":"","theme":{"colors":["#2A2536","#2A2536"],"intensity":1,"noise":0,"appearance":"dark","accent":"#2A2536","solid":true},"favoritesContainerID":"D2520000-0000-0000-1000-000000000003","pinnedContainerID":"D2520000-0000-0000-2000-000000000003","todayContainerID":"D2520000-0000-0000-3000-000000000003","createdAt":"2026-11-08T08:00:00Z"},{"id":"B2520000-0000-0000-0000-000000000004","title":"Pizza","emoji":"🍕","theme":{"colors":["#2A2536","#2A2536"],"intensity":1,"noise":0,"appearance":"dark","accent":"#2A2536","solid":true},"favoritesContainerID":"D2520000-0000-0000-1000-000000000004","pinnedContainerID":"D2520000-0000-0000-2000-000000000004","todayContainerID":"D2520000-0000-0000-3000-000000000004","createdAt":"2026-11-08T08:00:00Z"}],"items":[{"id":"D2520000-0000-0000-1000-000000000001","children":[],"isUnread":false,"createdAt":"2026-11-08T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"B2520000-0000-0000-0000-000000000001"}}}}},{"id":"D2520000-0000-0000-2000-000000000001","children":[],"isUnread":false,"createdAt":"2026-11-08T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"B2520000-0000-0000-0000-000000000001"}}}}},{"id":"D2520000-0000-0000-3000-000000000001","children":[],"isUnread":false,"createdAt":"2026-11-08T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"B2520000-0000-0000-0000-000000000001"}}}}},{"id":"D2520000-0000-0000-1000-000000000002","children":[],"isUnread":false,"createdAt":"2026-11-08T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"B2520000-0000-0000-0000-000000000002"}}}}},{"id":"D2520000-0000-0000-2000-000000000002","children":[],"isUnread":false,"createdAt":"2026-11-08T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"B2520000-0000-0000-0000-000000000002"}}}}},{"id":"D2520000-0000-0000-3000-000000000002","children":[],"isUnread":false,"createdAt":"2026-11-08T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"B2520000-0000-0000-0000-000000000002"}}}}},{"id":"D2520000-0000-0000-1000-000000000003","children":[],"isUnread":false,"createdAt":"2026-11-08T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"B2520000-0000-0000-0000-000000000003"}}}}},{"id":"D2520000-0000-0000-2000-000000000003","children":[],"isUnread":false,"createdAt":"2026-11-08T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"B2520000-0000-0000-0000-000000000003"}}}}},{"id":"D2520000-0000-0000-3000-000000000003","children":[],"isUnread":false,"createdAt":"2026-11-08T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"B2520000-0000-0000-0000-000000000003"}}}}},{"id":"D2520000-0000-0000-1000-000000000004","children":[],"isUnread":false,"createdAt":"2026-11-08T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"B2520000-0000-0000-0000-000000000004"}}}}},{"id":"D2520000-0000-0000-2000-000000000004","children":[],"isUnread":false,"createdAt":"2026-11-08T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"B2520000-0000-0000-0000-000000000004"}}}}},{"id":"D2520000-0000-0000-3000-000000000004","children":[],"isUnread":false,"createdAt":"2026-11-08T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"B2520000-0000-0000-0000-000000000004"}}}}}]}
+cra://debug?windowSize=1200x800
+cra://debug?sidebarWidth=328
+cra://debug?reduceTransparency=off
+cra://open?url=${PAGE}?n=one
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+until-log cra://debug?titleRow=basic&material=1 basic controls: main0 controls=[^,]+,arrow.left,arrow.right,[^ ]+ glass=none,none,none
+until-log cra://debug?spaceDock=basic&material=1 space dock basic: library=none plus=none rail=none
+cra://debug?glassStyle=tinted
+# Tinted alone leaves the buttons as they are: they have a switch of their own.
+cra://debug?liquidGlassSidebarButtons=off
+cra://debug?liquidGlassSidebarControls=on
+until-log cra://debug?titleRow=own&material=1 own controls: main0 controls=[^,]+,arrow.left,arrow.right,[^ ]+ glass=none,none,none
+until-log cra://debug?spaceDock=own&material=1 space dock own: library=none plus=none rail=none
+cra://debug?liquidGlassSidebarButtons=on
+until-log cra://debug?titleRow=native&material=1 native controls: main0 controls=([^,]+,chevron.left,[^, ]+ glass=36x36@regular,36x36@regular,36x36@regular supported=true|[^,]+,arrow.left,arrow.right,[^ ]+ glass=none,none,none supported=false)$
+until-log cra://debug?spaceDock=native&material=1 space dock native: (library=36x36@regular plus=36x36@regular rail=138x36@regular supported=true|library=none plus=none rail=none supported=false)$
+until-log cra://debug?titleRow=centred centred: main0 glyphs=\+0\.(0|5),\+0\.0,\+0\.0(,\+0\.0)?$
+cra://debug?glassStyle=clear
+until-log cra://debug?titleRow=transparent&material=1 transparent controls: main0 controls=([^,]+,chevron.left,[^, ]+ glass=36x36@clear,36x36@clear,36x36@clear supported=true|[^,]+,arrow.left,arrow.right,[^ ]+ glass=none,none,none supported=false)$
+until-log cra://debug?spaceDock=transparent&material=1 space dock transparent: (library=36x36@clear plus=36x36@clear rail=138x36@clear supported=true|library=none plus=none rail=none supported=false)$
+# Reduce Transparency also removes Clear, including the Spaces rail.
+cra://debug?reduceTransparency=on
+until-log cra://debug?titleRow=clearFlat&material=1 clearFlat controls: main0 controls=[^,]+,arrow.left,arrow.right,[^ ]+ glass=none,none,none
+until-log cra://debug?spaceDock=clearFlat&material=1 space dock clearFlat: library=none plus=none rail=none
+cra://debug?reduceTransparency=off
+until-log cra://debug?titleRow=clearRestored&material=1 clearRestored controls: main0 controls=([^,]+,chevron.left,[^, ]+ glass=36x36@clear,36x36@clear,36x36@clear supported=true|[^,]+,arrow.left,arrow.right,[^ ]+ glass=none,none,none supported=false)$
+until-log cra://debug?spaceDock=clearRestored&material=1 space dock clearRestored: (library=36x36@clear plus=36x36@clear rail=138x36@clear supported=true|library=none plus=none rail=none supported=false)$
+cra://debug?sidebarGlassOpacity=0
+until-log cra://debug?spaceDock=transparentZero&material=1 space dock transparentZero: (library=36x36@clear plus=36x36@clear rail=138x36@clear supported=true|library=none plus=none rail=none supported=false)$
+cra://debug?glassStyle=tinted
+until-log cra://debug?titleRow=zero&material=1 zero controls: main0 controls=[^,]+,arrow.left,arrow.right,[^ ]+ glass=none,none,none
+until-log cra://debug?spaceDock=zero&material=1 space dock zero: library=none plus=none rail=none
+cra://debug?sidebarGlassOpacity=65
+until-log cra://debug?titleRow=retinted&material=1 retinted controls: main0 controls=([^,]+,chevron.left,[^, ]+ glass=36x36@regular,36x36@regular,36x36@regular supported=true|[^,]+,arrow.left,arrow.right,[^ ]+ glass=none,none,none supported=false)$
+until-log cra://debug?spaceDock=retinted&material=1 space dock retinted: (library=36x36@regular plus=36x36@regular rail=138x36@regular supported=true|library=none plus=none rail=none supported=false)$
+# One rail around four cells. Drag the first across two neighbours, keeping the open space selected.
+cra://debug?spaceDockDrag=0,72
+expect-log space dock drag: held cell 0, in front true, re-added 0 times in 3 layout passes, 72 pt from its place$
+cra://debug?spaceDockDrag=release
+expect-log space dock drag: released
+until-log cra://debug?spaceDockFit=moved space dock fit moved: 4 spaces, library itself, plus itself, row between them, open 3 in view$
+# Forward only joins the capsule after Back. Both chevrons keep their own click action.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"location.href='${PAGE}?n=two'","userGesture":true}
+until-log cra://debug?back=second back second: selected=\S+n=two back=1 today=1$
+cra://debug?buttonPress=back
+until-log cra://debug?back=first back first: selected=\S+n=one back=0 today=1$
+until-log cra://debug?titleRow=paired&material=1 paired controls: main0 controls=([^,]+,chevron.left,chevron.right,[^ ]+ glass=36x36@regular,72x36@regular,36x36@regular supported=true|[^,]+,arrow.left,arrow.right,[^ ]+ glass=none,none,none supported=false)$
+# Read the first layout during a drag. A resize must not start the history animation.
+pace 0
+cra://debug?sidebarWidth=280
+cra://debug?titleRow=shrunk&material=1
+expect-log shrunk controls: main0 controls=[^ ]+ glass=(36x36@regular,72x36@regular,36x36@regular|none,none,none) supported=
+pace 0.2
+cra://debug?buttonPress=forward
+until-log cra://debug?back=last back last: selected=\S+n=two back=1 today=1$
+until-log cra://debug?titleRow=collapsed&material=1 collapsed controls: main0 controls=([^,]+,chevron.left,[^, ]+ glass=36x36@regular,36x36@regular,36x36@regular supported=true|[^,]+,arrow.left,arrow.right,[^ ]+ glass=none,none,none supported=false)$
+pace 0
+cra://debug?sidebarWidth=328
+cra://debug?titleRow=widened&material=1
+expect-log widened controls: main0 controls=[^ ]+ glass=(36x36@regular,36x36@regular,36x36@regular|none,none,none) supported=
+pace 0.2
+# Developer Mode adds a menu inside Reload's glass, with an independent hit target.
+cra://action/toggleDeveloperMode
+until-log cra://debug?devRefresh=split split menu: chevron=true rows=[^|]+\|
+until-log cra://debug?titleRow=split&material=1 split controls: main0 controls=[^ ]+ (glass=36x36@regular,36x36@regular,54x36@regular supported=true|glass=none,none,none supported=false)$
+cra://action/toggleDeveloperMode
+until-log cra://debug?devRefresh=normal normal menu: chevron=false rows=
+cra://debug?reduceTransparency=on
+until-log cra://debug?titleRow=flat&material=1 flat controls: main0 controls=[^,]+,arrow.left,arrow.right,[^ ]+ glass=none,none,none
+until-log cra://debug?spaceDock=flat&material=1 space dock flat: library=none plus=none rail=none
+cra://debug?reduceTransparency=off
+until-log cra://debug?titleRow=restored&material=1 restored controls: main0 controls=([^,]+,chevron.left,[^, ]+ glass=36x36@regular,36x36@regular,36x36@regular supported=true|[^,]+,arrow.left,arrow.right,[^ ]+ glass=none,none,none supported=false)$
+until-log cra://debug?spaceDock=restored&material=1 space dock restored: (library=36x36@regular plus=36x36@regular rail=138x36@regular supported=true|library=none plus=none rail=none supported=false)$
+cra://debug?liquidGlassSidebarControls=off
+until-log cra://debug?titleRow=off&material=1 off controls: main0 controls=[^,]+,arrow.left,arrow.right,[^ ]+ glass=none,none,none
+until-log cra://debug?spaceDock=off&material=1 space dock off: library=none plus=none rail=none
+# Turning the material off restores the original button and glyph centres (#2893).
+until-log cra://debug?titleRow=classic classic boxes: main0 boxes=\+1\.0,\+1\.0,\+1\.0,\+1\.0$
+until-log cra://debug?titleRow=classic classic: main0 glyphs=\+0\.5,\+0\.0,\+0\.0,\+0\.0$

@@ -50,20 +50,41 @@ enum KeyBindingsTests {
         priorities(registry, file: file)
         openPasswordsKey(registry)
         openPasswordsArcWords(registry)
+        lockSpaceKey(registry)
         siteDataKey(registry)
         newGroupWithTabKey(registry)
         newTabInGroupKey(registry)
         closeGroupKey(registry)
         sharedNewGroupWithTabShortcut(registry)
+        ownKeysBeforeDefaults(registry)
         notifyMeCommand(registry)
         exitKeys(registry)
         pinnedTabKeys(registry, file: file)
         pinnedTabEditing(registry)
         pinnedTabConflicts(registry)
         recordedTabKeys()
+        damagedShortcutsAndBoostsComeBack(registry, file: file)
 
         print("Key bindings: \(checks) checks, \(failures) failed")
         exit(failures == 0 ? 0 : 1)
+    }
+
+    /// keybindings.json or boosts.json cut short, as after a power cut: the save before it is used, not an empty one.
+    // promise: #2938
+    @MainActor
+    static func damagedShortcutsAndBoostsComeBack(_ registry: KeyBindingRegistry, file: URL) {
+        let mine = Shortcut("j", [.command, .option, .control])
+        try! JSONEncoder().encode(["newFolder": [mine]]).write(to: file.appendingPathExtension("bak"))
+        try! Data("{\"newFol".utf8).write(to: file)
+        registry.reloadOverrides()
+        expect(registry.action("newFolder")?.shortcuts == [mine], "damaged shortcuts come back from their .bak")
+        registry.resetOverrides()
+
+        let boosts = file.deletingLastPathComponent().appendingPathComponent("boosts.json")
+        let boost = Boost(host: "example.com", name: "Mine")
+        try! JSONEncoder().encode([boost]).write(to: boosts.appendingPathExtension("bak"))
+        try! Data("[{".utf8).write(to: boosts)
+        expect(BoostStore.shared.boost(boost.id)?.name == "Mine", "damaged Boosts come back from their .bak")
     }
 
     @MainActor
@@ -215,6 +236,16 @@ enum KeyBindingsTests {
         expect(others.isEmpty, "no other command is ⌥⌘P: \(others)")
     }
 
+    // promise: #929
+    /// Lock Space… has ⌃⌘L of its own (Discussion #929), and Remove Space Lock has no key until one is set.
+    @MainActor
+    static func lockSpaceKey(_ registry: KeyBindingRegistry) {
+        let chord = Shortcut("l", [.command, .control])
+        let holders = registry.actions.filter { $0.shortcuts.contains(chord) }.map(\.id)
+        expect(holders == [SpaceLockCommand.toggle], "⌃⌘L is Lock Space's alone: \(holders)")
+        expect(registry.action(SpaceLockCommand.remove)?.shortcuts == [], "Remove Space Lock has no default shortcut")
+    }
+
     // promise: #1543
     /// Arc's command bar names its password manager "Manage Passwords" and finds it by "manage passwords" (Arc 1.177's
     /// binary): Open Passwords answers to those words too, so typing what Arc taught finds it (#1543).
@@ -334,6 +365,31 @@ enum KeyBindingsTests {
         registry.shortcutContext = { _ in SharedShortcut.Context(canGroupPickedRows: true, findOpen: false, littleWindowInFront: false) }
         let cardsOff = registry.resolvedAction(for: cmdG)
         expect(cardsOff?.action.id == "findNext" && cardsOff?.bypassesMenuBar == false, "⌘G with cards off stays Find Next")
+    }
+
+    /// Keys the user gave a command run it, not a command listed earlier that has them by default: ⇧⌘↑ set for Next
+    /// Recent Tab ran Add Right Split.
+    @MainActor
+    static func ownKeysBeforeDefaults(_ registry: KeyBindingRegistry) {
+        guard let press = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift, .function, .numericPad],
+                                           timestamp: 0, windowNumber: 0, context: nil, characters: Shortcut.up,
+                                           charactersIgnoringModifiers: Shortcut.up, isARepeat: false, keyCode: 126) else {
+            return expect(false, "set up: ⇧⌘↑ event")
+        }
+        let chord = Shortcut(Shortcut.up, [.command, .shift])
+        defer { for id in ["recentTab", "addRightSplit"] { registry.resetShortcuts(for: id) } }
+        expect(registry.resolvedAction(for: press)?.action.id == "addRightSplit", "⇧⌘↑ is Add Right Split's by default")
+
+        registry.setShortcuts([chord], for: "recentTab")
+        let own = registry.resolvedAction(for: press)
+        expect(own?.action.id == "recentTab", "⇧⌘↑ set for Next Recent Tab runs it")
+        expect(own?.bypassesMenuBar == true, "and skips the menu bar, where Add Right Split comes first")
+
+        registry.setShortcuts([chord, Shortcut("u", [.command, .option])], for: "addRightSplit")
+        expect(registry.resolvedAction(for: press)?.action.id == "recentTab", "a second shortcut for Add Right Split leaves ⇧⌘↑ its default")
+
+        registry.resetShortcuts(for: "recentTab")
+        expect(registry.resolvedAction(for: press)?.action.id == "addRightSplit", "and reset, ⇧⌘↑ is Add Right Split's again")
     }
 
     /// Clear Site Data and Refresh has no key of its own, so it can't clash with a hyper-key setup, and takes

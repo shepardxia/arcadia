@@ -112,4 +112,16 @@ struct TabCloseQuestionTests {
         // A Favorite only deselected keeps its page: nothing to ask.
         #expect(TabCloseQuestion.pages(tab: a, pinned: true, unloads: false, panes: [a], loaded: { _ in true }).isEmpty)
     }
+
+    @Test func thePageIsGoingUnlessItsQuestionIsUpOrItStays() {
+        var q = PageCloseQuestion()
+        #expect(q.isGoing)
+        _ = q.handle(.dialogOpened(type: "beforeunload"))
+        #expect(!q.isGoing, "Leave site? is up: it may stay")
+        var leaves = q, stays = q
+        _ = leaves.handle(.dialogClosed(accepted: true))
+        #expect(leaves.isGoing)
+        _ = stays.handle(.dialogClosed(accepted: false))
+        #expect(!stays.isGoing)
+    }
 }

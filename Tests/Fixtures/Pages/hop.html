@@ -1,0 +1,8 @@
+<!doctype html>
+<!-- ?to=<address>: a page with no title whose script sends the tab on at once, as a link wrapper's does (#2928).
+     &quiet=1: it sends no referrer. -->
+<script>
+const q = new URLSearchParams(location.search)
+if (q.get('quiet')) document.head.insertAdjacentHTML('beforeend', '<meta name="referrer" content="no-referrer">')
+location.replace(q.get('to'))
+</script>

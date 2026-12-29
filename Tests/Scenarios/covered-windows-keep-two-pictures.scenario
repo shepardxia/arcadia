@@ -1,0 +1,88 @@
+# promise: #3040
+# A page whose window is out of sight keeps its picture (covered-page-keeps-picture), but only the two covered last:
+# each holds a window of GPU buffers and one of the five frames Chromium saves (cra-occluded-picture-cap.patch, found in
+# review of #3044: nine covered windows held 527 MB more). Eight windows of one size lie on top of each other, so seven
+# are covered, and their pages say so themselves over a BroadcastChannel.
+# Needs the screen: a background test copy reports every window visible, so a cover changes nothing there.
+requires screen
+env CRA_TEST_BACKGROUND=0
+budget rss=1500 stalls50=80 perfcpu=0.2   # eight windows opened in a short run
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "websiteAppearance": "light"}
+cra://debug?windowSize=1728x1050
+cra://debug?windowAtEdge=left
+cra://debug?windowAtTop=1
+wait 0.5
+cra://open?url=${PAGE}?n=win-1
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"window.bc=new BroadcastChannel('v');window.seen=[];bc.onmessage=e=>{if(e.data=='ask')bc.postMessage(document.visibilityState);else seen.push(e.data)};'listening'","returnByValue":true}
+cra://action/newWindow
+wait 1.5
+cra://debug?windowSize=1728x1050
+cra://debug?windowAtEdge=left
+cra://debug?windowAtTop=1
+wait 0.5
+cra://open?url=${PAGE}?n=win-2
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"window.bc=new BroadcastChannel('v');window.seen=[];bc.onmessage=e=>{if(e.data=='ask')bc.postMessage(document.visibilityState);else seen.push(e.data)};'listening'","returnByValue":true}
+cra://action/newWindow
+wait 1.5
+cra://debug?windowSize=1728x1050
+cra://debug?windowAtEdge=left
+cra://debug?windowAtTop=1
+wait 0.5
+cra://open?url=${PAGE}?n=win-3
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"window.bc=new BroadcastChannel('v');window.seen=[];bc.onmessage=e=>{if(e.data=='ask')bc.postMessage(document.visibilityState);else seen.push(e.data)};'listening'","returnByValue":true}
+cra://action/newWindow
+wait 1.5
+cra://debug?windowSize=1728x1050
+cra://debug?windowAtEdge=left
+cra://debug?windowAtTop=1
+wait 0.5
+cra://open?url=${PAGE}?n=win-4
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"window.bc=new BroadcastChannel('v');window.seen=[];bc.onmessage=e=>{if(e.data=='ask')bc.postMessage(document.visibilityState);else seen.push(e.data)};'listening'","returnByValue":true}
+cra://action/newWindow
+wait 1.5
+cra://debug?windowSize=1728x1050
+cra://debug?windowAtEdge=left
+cra://debug?windowAtTop=1
+wait 0.5
+cra://open?url=${PAGE}?n=win-5
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"window.bc=new BroadcastChannel('v');window.seen=[];bc.onmessage=e=>{if(e.data=='ask')bc.postMessage(document.visibilityState);else seen.push(e.data)};'listening'","returnByValue":true}
+cra://action/newWindow
+wait 1.5
+cra://debug?windowSize=1728x1050
+cra://debug?windowAtEdge=left
+cra://debug?windowAtTop=1
+wait 0.5
+cra://open?url=${PAGE}?n=win-6
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"window.bc=new BroadcastChannel('v');window.seen=[];bc.onmessage=e=>{if(e.data=='ask')bc.postMessage(document.visibilityState);else seen.push(e.data)};'listening'","returnByValue":true}
+cra://action/newWindow
+wait 1.5
+cra://debug?windowSize=1728x1050
+cra://debug?windowAtEdge=left
+cra://debug?windowAtTop=1
+wait 0.5
+cra://open?url=${PAGE}?n=win-7
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"window.bc=new BroadcastChannel('v');window.seen=[];bc.onmessage=e=>{if(e.data=='ask')bc.postMessage(document.visibilityState);else seen.push(e.data)};'listening'","returnByValue":true}
+cra://action/newWindow
+wait 1.5
+cra://debug?windowSize=1728x1050
+cra://debug?windowAtEdge=left
+cra://debug?windowAtTop=1
+wait 0.5
+cra://open?url=${PAGE}?n=win-8
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"window.bc=new BroadcastChannel('v');window.seen=[];bc.onmessage=e=>{if(e.data=='ask')bc.postMessage(document.visibilityState);else seen.push(e.data)};'listening'","returnByValue":true}
+wait 40
+cra://debug?gpuMemory=covered
+cra://debug?cdp=Runtime.evaluate&params={"expression":"bc.postMessage('ask');'asked'","returnByValue":true}
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'others: '+seen.join(' ')+', this: '+document.visibilityState","returnByValue":true}
+expect-log "value":"others: hidden hidden hidden hidden hidden hidden hidden, this: visible"
+expect-log gpu memory covered: ([0-9]{1,2}|[123][0-9]{2}) MB$
+reject-log fault:

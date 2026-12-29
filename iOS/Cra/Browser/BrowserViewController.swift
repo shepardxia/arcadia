@@ -119,13 +119,22 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
     var shownPage: WebPage? {
         didSet {
             guard shownPage !== oldValue else { return }
+            // Its tab closed: Unlock goes with it, or it would stay behind the empty home with nothing to open.
+            if shownPage == nil { lockedPage.removeFromSuperview() }
             updateBrowseToggle()
             loadingLine.pickUp(isLoading: shownPage?.isLoading ?? false, progress: shownPage?.progress ?? 0)
         }
     }
     /// The glowing line along the bar's top edge while the page on screen loads.
     let loadingLine = LoadingLineView()
-    var switcher: TabSwitcherView?
+    var switcher: TabSwitcherView? { didSet { if (switcher == nil) != (oldValue == nil) { noteSpaceOnScreen() } } }
+    /// Unlock in place of the page of a locked space (`BrowserSpaceLock`).
+    let lockedPage = LockedPageView()
+    var spaceLockTimer: Timer?
+    /// The Spaces sheet and the Archive while they are up, and the Site Settings sheet, which names the page's site.
+    weak var spacesModel: SpacesModel?
+    weak var archiveModel: ArchiveModel?
+    weak var siteSettingsSheet: UIViewController?
     /// The tab button's cards on their way to the tab row or back.
     var tabStackFlight: TabStackFlight?
     /// A tab's page put in the window under the tab row as a finger comes down on its card
@@ -256,6 +265,7 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
                                   incognito: page.isIncognito)
         if MobilePageFrame.moves(from: page.webView.frame, to: frame) { page.webView.frame = frame }
         updatePageInsets(page)
+        page.room = (sideRailFrames?.page ?? view.bounds).size
     }
 
     /// The shown page's height, its load or its site's switch changed: its view runs under the
@@ -350,6 +360,8 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
     var pagePinchAction: MobilePagePinch.Action?
     /// The fingers have come together enough for the page to follow them.
     var pagePinchUnderWay = false
+    /// The page has let go of the fingers: its own pinch to zoom has started (`MobilePagePinch.isOurs`, #3013).
+    var pagePinchIsOurs = false
     var barSwipePullsSearch = false
     /// How far up the search sheet is being pulled out of the pill, while it is (#623).
     var searchPull: CGFloat?
@@ -364,6 +376,8 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
     var voiceOverlay: VoiceOverlayView?
     /// Whether what is heard opens incognito: the tab's state, or the search sheet's when the mic there started it.
     var voiceIsIncognito = false
+    /// The space whose New Tab the voice search started from.
+    var voiceSpace: UUID?
     // Reader and Summarize (BrowserReading.swift).
     var readerView: ReaderView?
     var summaryHost: UIViewController?
@@ -373,7 +387,7 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
     var browseToggleState: (side: MobileBrowseToggle.Side, query: String)?
     /// Whether the switch is offered on this page, as the chrome's last layout worked out.
     var browseToggleOffered = false
-    var isSearching = false
+    var isSearching = false { didSet { if isSearching != oldValue { noteSpaceOnScreen() } } }
     var incognitoSearch = false
     /// The sheet is editing the address of the page on screen (#572): what it opens loads there.
     var editsShownTab = false
@@ -537,6 +551,7 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
         }
         ContentBlocker.shared.prepare()
         BlockLists.shared.set(addresses: settings.value.customBlocklists)
+        PopupLists.shared.follow(settings.value)
         DownloadManager.shared.load(from: LaunchOptions.dataDirectory)
         DownloadManager.shared.onFinish = { [weak self] item, webView in self?.downloadFinished(item, from: webView) }
         store.archiveStale(after: settings.value.archiveAfter)
@@ -624,7 +639,7 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
             let query = MobileBrowseForMe.query(fromSelection: text)
             guard !query.isEmpty else { return }
             self.incognitoSearch = self.store.tabs.first { $0.id == page.tabID }?.isIncognito ?? false
-            self.open(MobileBrowseForMe.tabAddress(query: query))
+            self.open(MobileBrowseForMe.tabAddress(query: query), from: self.space(of: page))
         }
     }
 
@@ -776,6 +791,7 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
 
     /// The band's colour for a page, as hex: its loader, theme-color or background.
     private func bandFill(for page: WebPage, over: String? = nil) -> String? {
+        if page.isLocked, !page.isIncognito { return Palette.hex(LockedPageView.fill, traits: traitCollection) }
         let theme = Palette.hex(page.webView.themeColor, traits: traitCollection)
         return MobileStatusBand.fill(themeColor: page.isDrawnDark ? theme.flatMap(MobileDarkWebsites.drawn) : theme,
                                      underPage: Palette.hex(page.webView.underPageBackgroundColor, traits: traitCollection),
@@ -1291,16 +1307,18 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
 
     @objc func appDidBecomeActive() {
         liftPrivacyCover()
+        followMac(lookNow: true)
         BrowseForMe.model.refresh()
         takeSharedLinks()
         BlockLists.shared.refreshDue()
+        PopupLists.shared.refreshDue()
     }
 
     @objc func appWillResignActive() {
         captureSnapshot()
         store.saveNow()
         // Before iOS takes its app switcher picture (#1190).
-        coverPrivateScreen()
+        if !SpaceUnlock.isAsking { coverPrivateScreen() }
     }
 
     // MARK: Search
@@ -1493,14 +1511,18 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
     }
 
     private func updateRecentTabs() {
-        let mac: SidebarDocument?
-        if case .spaces(let document) = SyncedSidebar.sheet.opening { mac = document } else { mac = nil }
-        let rows = MobileRecentTabs.rows(open: store.tabs, archived: store.archived, mac: mac,
+        let listed = store.listed
+        let rows = MobileRecentTabs.rows(open: listed.tabs, archived: listed.archived, mac: visibleMac,
                                          dismissed: settings.value.dismissedRecentTabs)
         for row in rows where favicons.icon(for: row.url) == nil {
             favicons.fetchFromHomePage(for: row.url)
         }
         sheet.setRecentTabs(rows.map { ($0, favicons.icon(for: $0.url)) })
+    }
+
+    /// What the sheet lists changed under it: a space locked or opened.
+    func refreshSearchRows() {
+        if sheet.text.isEmpty { updateRecentTabs() } else { searchSheet(sheet, didChangeText: sheet.text) }
     }
 
     /// A Mac tab's icon, asked of its site, arrived while the recent tabs show.
@@ -1536,13 +1558,14 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
     }
 
     /// The pages a typed word can match, most wanted first: favorites, open tabs from the most
-    /// recent, then archived ones.
+    /// recent, then archived ones, without those swiped away (#2978).
     private func knownSites() -> [MobileSuggestions.Site] {
         let favoriteSites = favorites.value.sites.map { MobileSuggestions.Site(title: $0.title, url: $0.url) }
-        let tabs = store.document.suggestedTabs
-        let mac: [MobileSuggestions.Site]
-        if case .spaces(let document) = SyncedSidebar.sheet.opening { mac = MobileSuggestions.macSites(in: document) } else { mac = [] }
-        return favoriteSites + tabs.map { MobileSuggestions.Site(title: $0.displayTitle, url: $0.url) } + mac
+        let mac = visibleMac.map(MobileSuggestions.macSites(in:)) ?? []
+        let tabs = store.listed.suggestedTabs.map {
+            MobileSuggestions.Site(title: $0.displayTitle, url: $0.url, space: $0.space, lastUsed: $0.lastActive)
+        }
+        return MobileSuggestions.leavingOut(settings.value.dismissedRecentTabs, from: favoriteSites + tabs + mac)
     }
 
     /// Browse for Me is the search engine and this device can run it.
@@ -1566,7 +1589,7 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
 
     func searchSheet(_ sheet: SearchSheet, didPick row: MobileSuggestions.Row) {
         noteSearched()
-        go(MobileSuggestions.destination(for: row, engine: settings.value.search, browsesForMe: searchesWithBrowseForMe))
+        go(MobileSuggestions.destination(for: row, engine: settings.value.search, browsesForMe: searchesWithBrowseForMe), from: row.space)
     }
 
     func searchSheet(_ sheet: SearchSheet, didPickRecentTab row: MobileRecentTabs.Row) {
@@ -1580,7 +1603,7 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
             setSearching(false)
             refreshTabStack()
         case .mac:
-            go(row.url)
+            go(row.url, from: row.space)
         }
     }
 
@@ -1588,7 +1611,7 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
     /// editing the page's address (`MobileTabsDocument.tabToSwitchTo(forPinned:incognito:)`); otherwise it opens.
     func searchSheet(_ sheet: SearchSheet, didPickFavorite site: MobileFavorites.Site) {
         guard !sheetLoadsInShownTab,
-              let open = store.document.tabToSwitchTo(forPinned: site.url, incognito: incognitoSearch) else { return go(site.url) }
+              let open = store.listed.tabToSwitchTo(forPinned: site.url, incognito: incognitoSearch) else { return go(site.url) }
         // The page left keeps an up-to-date card, as a new tab's `open` and a closed tab's return take one.
         captureSnapshot()
         store.bringToFront(open.id)
@@ -1612,15 +1635,18 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
 
     /// Where the sheet's choice loads: in the page on screen when its address is being edited
     /// (`MobileAddressEdit`), otherwise in a new tab, as + does. The sheet rises and fades out as it goes.
-    func go(_ address: String) {
+    /// `space`: the Mac's space the choice is from.
+    func go(_ address: String, from space: UUID? = nil) {
         leaveSheetRising()
         guard sheetLoadsInShownTab, let page = shownPage else {
-            open(address)
+            open(address, from: space)
             // A new page has nothing to show until it draws. Browse for Me puts up its own loading at once.
             if MobileBrowseForMe.query(fromTabAddress: address) == nil, let page = shownPage { coverUntilDrawn(page) }
             return
         }
         setSearching(false)
+        store.setSpace(spaceLock.space(of: store.tabs.first { $0.id == page.tabID }?.space, loadingFrom: space), of: page.tabID)
+        noteSpaceOnScreen()
         if let request = MobileBrowseForMe.request(fromTabAddress: address) {
             store.update(page.tabID, url: address, title: request.query)
             browse(for: request, in: page)
@@ -1745,11 +1771,19 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
         updateRecentTabs()
     }
 
+    func searchSheet(_ sheet: SearchSheet, didDismissSuggestedPage url: String) {
+        settings.update { $0.dismissedRecentTabs = MobileRecentTabs.dismissing(page: url, at: Date(), from: $0.dismissedRecentTabs) }
+        // The rows under the empty field as well, which show again once the field is cleared.
+        updateRecentTabs()
+        refreshSearchRows()
+    }
+
     func searchSheetDidAskForVoice(_ sheet: SearchSheet) {
-        let incognito = incognitoSearch
+        let incognito = incognitoSearch, space = spaceTabs.newTabSpace
         setSearching(false)
         beginVoiceSearch(handsFree: true)
         voiceIsIncognito = incognito
+        voiceSpace = space
     }
 
     /// The bar's incognito follows the tab on screen, not an incognito search that was closed.
@@ -1772,10 +1806,11 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
 
     // MARK: Tabs and pages
 
-    /// Opens an address in a new tab and shows it.
-    func open(_ address: String) {
+    /// Opens an address in a new tab and shows it. `space`: the Mac's space it was opened from, or the page it was opened
+    /// from was, else the one whose New Tab started the search.
+    func open(_ address: String, from space: UUID? = nil) {
         captureSnapshot()
-        let tab = store.open(url: address, incognito: incognitoSearch)
+        let tab = store.open(url: address, incognito: incognitoSearch, space: space ?? (isSearching ? spaceTabs.newTabSpace : nil))
         // The tab a Space's New Tab searched for is that Space's.
         if isSearching { spaceTabs.searchOpened(tab.id, incognito: tab.isIncognito) }
         show(tab)
@@ -1791,6 +1826,7 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
         page.siteOptions = { [weak self] host in self?.settings.value.options(for: host) ?? MobileSiteOptions() }
         page.appLinks = { [weak self] in self?.settings.value.openAppLinksIn ?? .nativeApp }
         page.darkWebsites = settings.value.darkWebsites
+        page.isLocked = spaceLock.hides(tab)
         return page
     }
 
@@ -1802,7 +1838,7 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
     /// Starts a page with nothing in it yet on its tab's content: Browse for Me's answer, where
     /// the tab was (#656), or its address.
     func startContent(of page: WebPage, for tab: MobileTab) {
-        guard page.webView.url == nil, !page.isBrowsing, !page.webKitOwnsInitialNavigation else { return }
+        guard page.webView.url == nil, !page.isBrowsing, !page.webKitOwnsInitialNavigation, !page.isLocked else { return }
         page.restoresAtTop = false
         if let request = MobileBrowseForMe.request(fromTabAddress: tab.url) {
             browse(for: request, in: page)
@@ -1821,6 +1857,7 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
     /// asking must not make the page: the tab row asks about every tab in it.
     func bandColour(for tab: MobileTab) -> UIColor? {
         if tab.isIncognito { return Palette.incognitoBar }
+        if spaceLock.hides(tab) { return LockedPageView.fill }
         let picture = store.snapshot(tab.id)
         guard let page = store.existingPage(tab.id) else { return picture?.topBandColor() }
         let fill = MobileStatusBand.tabFill(pageFill: bandFill(for: page),
@@ -1856,7 +1893,7 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
         // and the page's view runs on under the bar where WebKit can lay it out clear of it.
         layoutPageView(page)
         // A page riding in a swipe's card stays there until the card has become the page.
-        if !ridesInSwipeCard(page) { pageContainer.insertSubview(page.webView, belowSubview: pageDim) }
+        if !ridesInSwipeCard(page), !page.isLocked { pageContainer.insertSubview(page.webView, belowSubview: pageDim) }
         page.restoresAtTop = false
         startContent(of: page, for: tab)
         if let browseLoading {
@@ -1864,6 +1901,8 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
             pageContainer.insertSubview(browseLoading, belowSubview: pageDim)
         }
         updateBrowseToggle()
+        updateLockedPage()
+        noteSpaceOnScreen()
         pageShownAt = CACurrentMediaTime()
     }
 
@@ -1897,8 +1936,9 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
 
     func captureSnapshot() {
         guard let page = shownPage else { return }
-        let id = page.tabID
-        page.takeSnapshot(height: pageViewHeight) { [weak self] image in self?.keepSnapshot(image, for: id) }
+        page.takeSnapshot(height: pageViewHeight) { [weak self, weak page] image in
+            if let page { self?.keepSnapshot(image, for: page) }
+        }
     }
 
     /// The page as a picture now, for its tab's preview, taken from the screen and returned.
@@ -1917,15 +1957,14 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
         let image = UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
             pageContainer.drawHierarchy(in: bounds, afterScreenUpdates: false)
         }
-        return keepSnapshot(image, for: page.tabID) ? image : nil
+        return keepSnapshot(image, for: page) ? image : nil
     }
 
     /// Keeps a capture as the tab's picture, unless it came back black: a web view caught between
     /// frames, or hidden, draws nothing, and that would be the tab's preview until the next one.
     @discardableResult
-    private func keepSnapshot(_ image: UIImage?, for id: UUID) -> Bool {
-        guard let image, !image.looksBlank else { return false }
-        store.setSnapshot(image, for: id)
+    private func keepSnapshot(_ image: UIImage?, for page: WebPage) -> Bool {
+        guard let image, !page.isLocked, !image.looksBlank, store.setSnapshot(image, for: page) else { return false }
         refreshTabStack()
         return true
     }
@@ -1941,12 +1980,17 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
         guard switcher == nil, !isSearching, !showsEmptyHome else { return }
         dropBlockerNotices()
         guard let page = shownPage else { return settleSwitcher(prepareSwitcher(), outOfButton: true) }
-        let id = page.tabID
-        page.takeSnapshot(height: pageViewHeight) { [weak self] image in
-            guard let self, self.switcher == nil else { return }
-            if let image { self.store.setSnapshot(image, for: id) }
+        page.takeSnapshot(height: pageViewHeight, within: MobileSnapshot.longestWait) { [weak self, weak page] image in
+            guard let self, self.switcher == nil, !self.isSearching, !self.showsEmptyHome else { return }
+            if let page, self.shownPage === page { self.keepRowPicture(image, for: page) }
             self.settleSwitcher(self.prepareSwitcher(), outOfButton: true)
         }
+    }
+
+    /// The page's picture for its card as the row opens. WebKit gave none in time: what is on screen, drawn without
+    /// asking the page (#2864), and with nothing drawn there the card keeps the picture it had.
+    func keepRowPicture(_ image: UIImage?, for page: WebPage) {
+        if let image { store.setSnapshot(image, for: page) } else if shownPage === page { capturePageSnapshot() }
     }
 
     /// A tab's page background, for whatever stands in for its page under the bar (the floor
@@ -1980,11 +2024,8 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
         // Every page has its card, a private one too: it shrinks into it.
         let onRow = store.selected != nil
         // Private tabs have their site's icon too (kept in memory only), and a frosted card at rest.
-        switcher.setTabs(
-            tabs, focus: focus,
-            snapshot: store.snapshot,
-            favicon: { self.favicons.icon(for: $0.url) },
-            band: { self.bandColour(for: $0) })
+        switcher.setTabs(tabs.map(card(for:)), focus: focus, pictures: cardPictures)
+        showFavorites(in: switcher)
         switcher.expandedID = onRow ? selected : nil
         // A private page fades into its blurred card as the row opens; no other private card does.
         switcher.crossfadeID = store.selected.flatMap { $0.isIncognito ? $0.id : nil }
@@ -2041,7 +2082,7 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
     /// its page back in the window now, at the bottom of the page's container under the row, so
     /// a pick only moves it within the container and it shows from the grow's first frame.
     func tabSwitcher(_ switcher: TabSwitcherView, mayPick id: UUID) {
-        guard let page = store.existingPage(id), page !== shownPage, page !== warmPage else { return }
+        guard let page = store.existingPage(id), page !== shownPage, page !== warmPage, !page.isLocked else { return }
         dropWarmPage()
         guard page.webView.superview == nil else { return }
         layoutPageView(page)
@@ -2068,6 +2109,25 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
         show(tab)
         warmPage = nil
         closeSwitcher(switcher, growing: id, pageInMemory: inMemory, moves: moves)
+    }
+
+    /// App Settings ▸ Favorites in Tab Switcher (Discussion #781): the favorites over the cards, none with it off.
+    func showFavorites(in switcher: TabSwitcherView) {
+        switcher.setFavorites(MobileSwitcherFavorites.sites(favorites.value, isOn: settings.value.favoritesInTabSwitcher)
+            .map { ($0, favicons.icon(for: $0.url)) })
+    }
+
+    /// A favorite's open tab grows out of its card, as if that was tapped; a site with none opens in a new tab.
+    func tabSwitcher(_ switcher: TabSwitcherView, didPickFavorite site: MobileFavorites.Site) {
+        guard let tab = MobileSwitcherFavorites.openTab(for: site, in: store.listed) else {
+            // The last search may have been a private one; a favorite opens an ordinary tab.
+            incognitoSearch = false
+            open(site.url)
+            // It has nothing to show until it draws, as a page from the search sheet (`go`).
+            if let page = shownPage { coverUntilDrawn(page) }
+            return
+        }
+        tabSwitcher(switcher, didSelect: tab.id)
     }
 
     /// A tap on the row's empty background goes back to the page that was on screen, not to the
@@ -2281,15 +2341,20 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
     func presentSpaces(selecting space: UUID?) {
         let model = SpacesModel()
         model.showsNewTab = opensTo == .spaces
-        model.looked = { [weak self] in self?.macToday.change { [id = $0] in $0.looked(at: id) } }
-        model.selected = space
+        model.looked = { [weak self] in
+            self?.macToday.change { [id = $0] in $0.looked(at: id) }
+            self?.noteSpaceOnScreen()
+        }
+        model.locked = { [weak self] in self?.spaceLock.locked ?? [] }
+        model.unlock = { [weak self] in self?.unlockSpace($0) }
+        model.selected = space ?? spaceLock.sheetOpens(on: switcher == nil ? store.selected : nil)
         model.favicon = { [weak self] in self?.favicons.icon(for: $0) }
         model.fetchFavicon = { [weak self] in self?.favicons.fetchFromHomePage(for: $0) }
         model.open = { [weak self] address, space in
             guard let self else { return }
             self.dismiss(animated: true)
             self.incognitoSearch = false
-            self.open(address)
+            self.open(address, from: space)
             if let tab = self.store.selected { self.spaceTabs.opened(tab.id, from: space, page: address) }
         }
         model.newTab = { [weak self] space in
@@ -2306,7 +2371,12 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
         let sheet = UIHostingController(rootView: SpacesView(model: model))
         model.close = { [weak sheet] in sheet?.closeSheet() }
         sheet.view.backgroundColor = .clear
-        CardSheet.present(sheet, from: topPresenter)
+        spacesModel = model
+        noteSpaceOnScreen()
+        CardSheet.present(sheet, from: topPresenter) { [weak self] in
+            self?.spacesModel = nil
+            self?.noteSpaceOnScreen()
+        }
     }
 
     /// Arc Search's "Save to Arc from any app" how-to, over the Spaces sheet; its button opens a
@@ -2330,7 +2400,8 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
     // MARK: Settings and archive
 
     @objc func showArchive() {
-        let model = ArchiveModel(tabs: store.archived)
+        let model = ArchiveModel(tabs: store.listed.archived)
+        archiveModel = model
         model.favicon = { [weak self] in self?.favicons.icon(for: $0.url) }
         model.removeTabs = { [weak self] in self?.store.removeArchived($0) }
         model.restore = { [weak self] id in
@@ -2366,6 +2437,8 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
             // Duo Layout moves the time between the rail and the page's top (#1734).
             self?.setNeedsStatusBarAppearanceUpdate()
             self?.applyDarkWebsites()
+            if let self { PopupLists.shared.follow(self.settings.value) }
+            if let self, let switcher = self.switcher { self.showFavorites(in: switcher) }
         }
         model.showArchive = { [weak self] in self?.showArchive() }
         model.showOnboarding = { [weak self] in self?.showOnboarding() }
@@ -2398,7 +2471,7 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
         }
         model.exportData = { [weak self] rect in
             guard let self else { return }
-            let share = UIActivityViewController(activityItems: [self.store.document.exportText], applicationActivities: nil)
+            let share = UIActivityViewController(activityItems: [self.store.listed.exportText], applicationActivities: nil)
             guard let source = self.topPresenter.view else { return }
             share.popoverPresentationController?.sourceView = source
             share.popoverPresentationController?.sourceRect = source.convert(rect, from: source.window)
@@ -2417,6 +2490,7 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
         let sheet: UIViewController
         if startingAtSite {
             sheet = UIHostingController(rootView: SiteSettingsView(model: model))
+            siteSettingsSheet = sheet
             // Arc Search's Site Settings stops 465 pt up, leaving the page menu's capsule in view above it.
             sheet.sheetPresentationController?.detents = [.custom { _ in 465 }, .large()]
         } else {
@@ -2436,10 +2510,10 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
 
     // MARK: Handoff
 
-    /// Offers the page on screen to the user's other devices. Never an incognito page.
+    /// Offers the page on screen to the user's other devices. Never an incognito page, nor one whose space is locked.
     func offerHandoff(for page: WebPage) {
         let incognito = store.tabs.first { $0.id == page.tabID }?.isIncognito ?? false
-        guard !incognito, let url = page.webView.url, url.scheme == "https" || url.scheme == "http" else {
+        guard !incognito, !page.isLocked, let url = page.webView.url, url.scheme == "https" || url.scheme == "http" else {
             userActivity?.invalidate()
             userActivity = nil
             return
@@ -2532,7 +2606,8 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
     // MARK: Page menu
 
     @objc func showMenu() {
-        guard let page = shownPage, menuHost == nil, !isSearching else { return }
+        // Everything in the menu is about the page: a locked one is opened first.
+        guard let page = shownPage, menuHost == nil, !isSearching, !unlockShownPage() else { return }
         dropBlockTip()
         let menu = PageMenuView(state: menuState(for: page))
         menu.delegate = self
@@ -2640,7 +2715,7 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
 
     /// The page's address as it is handed out: without tracking parameters.
     var shareableAddress: String? {
-        shownPage?.webView.url.map { CleanURL.withoutTrackers($0.absoluteString) }
+        shownPageIsLocked ? nil : shownPage?.webView.url.map { CleanURL.withoutTrackers($0.absoluteString) }
     }
 
     /// What the page's share sheet hands iOS: its address, and for a web page the page itself, so iOS offers Add to
@@ -2686,7 +2761,7 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
     /// The pin menu for the page on the Mac's sidebar as the phone shows it, when the Spaces are on the phone.
     func pinMenuModel(for page: WebPage) -> MobilePinMenu? {
         guard let mac = SyncedSidebar.mac, let address = page.webView.url.map({ CleanURL.withoutTrackers($0.absoluteString) }) else { return nil }
-        return MobilePinMenu.menu(for: address, in: mac.shown)
+        return MobilePinMenu.menu(for: address, in: spaceLock.visible(mac.shown))
     }
 
     /// Arc Search's pin menu (April 2024): "Favorite in App"; "Pin to Space:" and a row per Space, its icon at the right;
@@ -2699,6 +2774,8 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
             self?.pageMenuToggleFavorite()
         }
         func pin(spaceID: UUID, folderID: UUID?, existing: UUID?) {
+            // The menu doesn't say whether a locked Space has the page: it is pinned there unless it is already.
+            if spaceLock.locked.contains(spaceID) { return _ = SyncedSidebar.pin(url: address, title: title, spaceID: spaceID) }
             SyncedSidebar.togglePin(url: address, title: title, spaceID: spaceID, folderID: folderID, existing: existing)
         }
         let spaces = model.spaces.map { row in
@@ -2736,6 +2813,10 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
 
     /// A read of the Mac's sidebar, or a pin: the Pin tile's menu follows, and a link saved to a Space is pinned.
     @objc func syncedSidebarChanged() {
+        if let mac = SyncedSidebar.mac?.document { changeSpaceLock { $0.read(mac) } }
+        followMac(lookNow: false)
+        spacesModel?.refresh()
+        updateLockedPage()
         refreshMenu()
         takeSharedLinks()
     }
@@ -2896,6 +2977,7 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
     func leave(_ tab: MobileTab, readingFirst: Bool = true) {
         let origin = spaceTabs.space(of: tab.id)
         guard settings.value.sendsTabsToMac || origin != nil else { return }
+        let lockedTo = spaceLock.ownSpace(of: tab)
         var leaving = MobileMacToday.Leaving(tab: tab.id, url: tab.url, title: tab.title, incognito: tab.isIncognito)
         if let page = store.existingPage(tab.id), let url = page.webView.url?.absoluteString {
             leaving.url = url
@@ -2905,15 +2987,16 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
         let spaces = SyncedSidebar.macSpaceIDs
         if spaces.isEmpty {
             guard readingFirst else { return }
-            return SyncedSidebar.hasSpaces { [weak self] has in if has { self?.send(leaving, origin: origin) } }
+            return SyncedSidebar.hasSpaces { [weak self] has in if has { self?.send(leaving, origin: origin, lockedTo: self?.spaceLock.ownSpace(of: tab)) } }
         }
-        send(leaving, origin: origin)
+        send(leaving, origin: origin, lockedTo: lockedTo)
     }
 
-    private func send(_ leaving: MobileMacToday.Leaving, origin: UUID?) {
+    private func send(_ leaving: MobileMacToday.Leaving, origin: UUID?, lockedTo: UUID?) {
         var request: PhonePins.Request?
         macToday.change {
-            request = $0.leaving(leaving, sendsAll: settings.value.sendsTabsToMac, origin: origin, macPages: spaceTabs.macPages(of: leaving.tab),
+            request = $0.leaving(leaving, sendsAll: settings.value.sendsTabsToMac, origin: origin, lockedTo: lockedTo,
+                                 macPages: spaceTabs.macPages(of: leaving.tab),
                                  macSpaces: SyncedSidebar.macSpaceIDs, search: settings.value.search, now: Date())
         }
         if let request { SyncedSidebar.send(request) }
@@ -3027,19 +3110,19 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
     /// "Open in Incognito" (#572): a new private tab with the link, shown.
     func webPage(_ page: WebPage, openInIncognito url: URL) {
         incognitoSearch = true
-        open(url.absoluteString)
+        open(url.absoluteString, from: space(of: page))
     }
 
     func webPage(_ page: WebPage, openInNewTab url: URL) {
         incognitoSearch = store.tabs.first(where: { $0.id == page.tabID })?.isIncognito ?? false
-        open(url.absoluteString)
+        open(url.absoluteString, from: space(of: page))
     }
 
     /// Arc Search's "Open in Background Tab": the link loads in a tab at the end of the row and
     /// the page stays on screen. From a private page it is private, and waits unseen in the
     /// private session (`MobileTabsDocument.addInBackground`).
     func webPage(_ page: WebPage, openInBackground url: URL) {
-        let tab = store.addInBackground(url: url.absoluteString, incognito: page.isIncognito)
+        let tab = store.addInBackground(url: url.absoluteString, incognito: page.isIncognito, space: space(of: page))
         let background = self.page(for: tab)
         // Its title and icon reach the row while it loads off screen.
         background.delegate = self
@@ -3063,6 +3146,7 @@ final class BrowserViewController: UIViewController, SearchSheetDelegate, WebPag
     }
 
     func webPageDidClose(_ page: WebPage) {
+        guard store.existingPage(page.tabID) === page else { return }
         let wasShown = page === shownPage
         if wasShown {
             page.webView.removeFromSuperview()

@@ -29,12 +29,13 @@ enum NowPlayingIslandMetrics {
     static let barRowCentreFromBottom: CGFloat = 26
 
     /// How the tray stacks and moves these cards (NowPlayingTrayLayout).
-    /// Arc's motion, not Yab's spring (Victor, 26 Nov 2026): open at once on hover, 0.2 s on Arc's ease-out both
-    /// ways, and the open card as tall as its width needs (NowPlayingIsland.openLayout).
+    /// Arc's motion, not Yab's spring (Victor, 26 Nov 2026): open at once on hover, on the curve measured for Arc's
+    /// own card both ways (PlayerCardMotion; #2878: it kept the one from before #1818), and the open card as tall as its
+    /// width needs (NowPlayingIsland.openLayout).
     static let tray = NowPlayingTrayLayout(collapsedHeight: collapsedHeight, expandedHeight: expandedHeight, drawerHeight: 33,
                                            gap: 6, peek: 6, peekInset: 5, inset: 8, ghostRow: false,
-                                           openDuration: 0.2, openCurve: (0.15, 0.85, 0.3, 1), closeDuration: 0.2,
-                                           closeCurve: (0.15, 0.85, 0.3, 1), hoverDelay: 0,
+                                           openDuration: PlayerCardMotion.duration, openCurve: NowPlayingMetrics.arcCurve,
+                                           closeDuration: PlayerCardMotion.duration, closeCurve: NowPlayingMetrics.arcCurve, hoverDelay: 0,
                                            openHeight: { CGFloat(NowPlayingIsland.openLayout(width: Double($0)).height) },
                                            corner: { corner })
 }
@@ -87,7 +88,7 @@ final class NowPlayingIslandCardView: NSView, NowPlayingCard {
         didSet {
             guard drawerOpen != oldValue else { return }
             volume.highlighted = drawerOpen
-            slider.isHidden = !drawerOpen
+            NowPlayingRide.drawer(open, slider: slider, open: drawerOpen, layout: M.tray)
             needsLayout = true
         }
     }
@@ -343,27 +344,41 @@ final class NowPlayingIslandCardView: NSView, NowPlayingCard {
 
     // MARK: Open and rest
 
-    /// The tray opened or folded the stack: the rest row fades out as the shape grows, then the open card's
-    /// parts come in; folding, they go first.
+    /// The tray opened or folded the stack. As in Arc's card (#2878), the open card's contents ride the card's top edge,
+    /// fading in behind it, and go back down with it, faded out well before; the rest row gives way and comes back on the
+    /// same two fades, so neither shows through the other.
     func setOpened(_ open: Bool, animated: Bool) {
         fill.expandedPlayer = open && model?.call == nil
         guard open != opened else { return }
         opened = open
         // The times waited at rest (tick): right before the open part comes in.
         if open { tick(now: Date().timeIntervalSinceReferenceDate) }
+        NowPlayingRide.stop([self.open])
         guard animated, window != nil, !ReduceMotion.isOn else {
+            holdTexts(false)
             rest.alphaValue = open ? 0 : 1
             self.open.alphaValue = open ? 1 : 0
             return
         }
-        // One crossfade with the shape's 0.2 s, as Arc's title row fades in and out.
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.15
-            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.15, 0.85, 0.3, 1)
-            rest.animator().alphaValue = open ? 0 : 1
-            self.open.animator().alphaValue = open ? 1 : 0
-        }
+        let drop = PlayerCardMotion.titleDrop(openHeight: Double(openHeight(width: bounds.width) ?? M.expandedHeight),
+                                              restingHeight: Double(M.collapsedHeight), progress: 0)
+        holdTexts(!open)
+        NowPlayingRide.run([self.open], open: open, drop: CGFloat(drop), layout: M.tray)
+        NowPlayingRide.fade([rest], in: !open)
     }
+
+    /// The folded card's frame is the resting one from the fold's first frame, which leaves the open card's texts outside
+    /// what it shows, and AppKit drew them again there, blank, while the artwork beside them was still fading (as the plain
+    /// card's title in #1818). Held, a picture of each stands in for it until the card opens again.
+    private func holdTexts(_ held: Bool) {
+        let texts: [NSView] = [title, artist, elapsed, remaining]
+        for s in stills { s.removeFromSuperview() }
+        stills = held ? texts.compactMap(NowPlayingStill.init(of:)) : []
+        for s in stills { open.addSubview(s) }
+        for t in texts { t.alphaValue = held ? 0 : 1 }
+        if !held { texts.forEach { $0.needsDisplay = true } }
+    }
+    private var stills: [NowPlayingStill] = []
 
     // MARK: Layout
 
@@ -438,7 +453,8 @@ final class NowPlayingIslandCardView: NSView, NowPlayingCard {
         for (b, cx) in [(microphone, callAt.microphone), (camera, callAt.camera)] {
             b.frame = NSRect(x: (CGFloat(cx) - size / 2).rounded(), y: (row - size / 2).rounded(), width: size, height: size)
         }
-        if drawerOpen { slider.frame = NSRect(x: 8, y: full + 6.5, width: w - 16, height: 20) }
+        // Closed, it is under the card's bottom edge, from where it comes up with the rest (NowPlayingRide.drawer).
+        slider.frame = NSRect(x: 8, y: full + 6.5, width: w - 16, height: 20)
     }
 
     // The card takes every click its controls don't, and a press on it can't move the window (#1657): the artist, a plain label
@@ -492,10 +508,11 @@ final class NowPlayingIslandCardView: NSView, NowPlayingCard {
     }
 
     /// The open card's arrangement for its width: "beside" (the title beside the artwork) or "stacked", the
-    /// artwork's size, and "pip-under" when Picture in Picture sits under close.
+    /// artwork's size, "pip-under" when Picture in Picture sits under close, and how far the pause button is from the
+    /// card's middle (#2878).
     private var layoutReadout: String {
         let fit = NowPlayingIsland.openLayout(width: Double(bounds.width), progressRow: hasProgressRow)
-        return "\(fit.stacked ? "stacked" : "beside")/\(Int(fit.cover))\(fit.pipUnderClose ? "/pip-under" : "")"
+        return "\(fit.stacked ? "stacked" : "beside")/\(Int(fit.cover))\(fit.pipUnderClose ? "/pip-under" : "")/off=\(Int((playPause.frame.midX - bounds.midX).rounded()))"
     }
 
     /// cra://debug's readout of the card: what it shows and its colour, and applies=<n>, its whole updates since the
@@ -506,6 +523,25 @@ final class NowPlayingIslandCardView: NSView, NowPlayingCard {
         let left = transport.leading, right = transport.trailing
         defer { applies = 0 }
         return "island h=\(Int(frame.height.rounded())) open=\(opened ? 1 : 0) line=\"\(line.stringValue)\" art=\(model?.artwork.map { "\(Int($0.size.width))x\(Int($0.size.height))" } ?? "none") fill=\(colors.fillHex)\(fill.isGlass ? " glass" + (fill.ground == .behindWindow ? "" : "/\(fill.ground.rawValue)") : "") times=\(elapsed.isHidden ? "-" : elapsed.stringValue)/\(remaining.isHidden ? "-" : remaining.stringValue) buttons=\(left)/\(right) layout=\(layoutReadout) call=\(callReadout) applies=\(applies)\(fill.blursReadout) cover=\(fill.coverReadout)\(fill.controlReadout)"
+    }
+
+    var debugContents: String? { NowPlayingRide.contentsReadout(open) }
+
+    /// Where the open card's title is drawn now, in the window's points from its top left, as the ride has it, and how lit
+    /// it is (as the plain card's, #1818), to measure the text itself in the window server's picture.
+    var debugTitleText: (rect: CGRect, alpha: Double)? {
+        guard let window, let root = window.contentView?.layer, let l = title.layer, let own = layer else { return nil }
+        let to = root.presentation() ?? root, p = l.presentation() ?? l, card = own.presentation() ?? own
+        let alpha = Double(open.layer?.presentation()?.opacity ?? Float(open.alphaValue))
+        let r = p.convert(p.bounds, to: to).intersection(card.convert(card.bounds, to: to))
+        guard !r.isNull, r.width >= 1, r.height >= 1 else { return (.zero, alpha) }
+        let flipped = window.contentView?.isFlipped ?? false
+        return (flipped ? r : CGRect(x: r.minX, y: (window.contentView?.bounds.height ?? 0) - r.maxY, width: r.width, height: r.height), alpha)
+    }
+
+    /// The open card's contents and the rest row, as drawn now: "alpha=0.38 drop=41.0 rest=0.12" (#2878).
+    var debugTitle: String? {
+        NowPlayingRide.readout(open) + String(format: " rest=%.2f", Double(rest.layer?.presentation()?.opacity ?? Float(rest.alphaValue)))
     }
 
     /// "none", or what the call's buttons show: "mic:on,camera:off", "-dimmed" where the page has no handler.

@@ -65,4 +65,17 @@ struct CommandBarRelistTests {
         let gone = CommandBarRelist.rows(shown: Self.shown, selected: 3, fresh: Self.fresh, arrowed: false)
         #expect(gone.ids == Self.fresh && gone.selected == 0)
     }
+
+    /// "demo", and only the profile's Chromium history has http://demohost/: its row comes in late, on top, and
+    /// completes the text. Nobody moved the selection off the top row, so it is on the page; it stayed on the search
+    /// one down, and Return searched "demo" while the field showed "demohost".
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2957"))
+    func aLateCompletingRowTakesTheTopSelection() {
+        let late = ["hist:http://demohost/", "typed", "sugg:demo"]
+        let top = CommandBarRelist.rows(shown: ["typed", "sugg:demo"], selected: 0, fresh: late, arrowed: false)
+        #expect(top.ids == late && top.selected == 0)
+        // A row the pointer selected further down still keeps the selection.
+        let hovered = CommandBarRelist.rows(shown: ["typed", "sugg:demo"], selected: 1, fresh: late, arrowed: false)
+        #expect(hovered.selected == 2)
+    }
 }

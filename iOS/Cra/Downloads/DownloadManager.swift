@@ -49,9 +49,11 @@ final class DownloadManager: NSObject, WKDownloadDelegate {
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
                   completionHandler: @escaping (URL?) -> Void) {
-        let taken = Set((try? FileManager.default.contentsOfDirectory(atPath: Self.folder.path)) ?? [])
+        let folder = Self.folder
+        guard let files = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return completionHandler(nil) }
         let name = MobileDownloads.fileName(suggested: suggestedFilename, mimeType: response.mimeType)
-        let file = Self.folder.appendingPathComponent(MobileDownloads.freeName(for: name, taken: taken))
+        let pending = inFlight.values.map { $0.file.lastPathComponent }
+        let file = folder.appendingPathComponent(list.destination(for: name, files: files, pending: pending))
         // Only an incognito tab's page keeps its website data in memory (`WebPage`).
         let incognito = download.webView?.configuration.websiteDataStore.isPersistent == false
         inFlight[ObjectIdentifier(download)] = (file, response.url?.absoluteString ?? download.originalRequest?.url?.absoluteString ?? "",

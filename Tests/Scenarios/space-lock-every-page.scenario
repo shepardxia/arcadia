@@ -1,0 +1,128 @@
+# promise: #2850
+# Every other page Cra opens itself from a locked space: once unlocked, each opens in sight. The Site Control Center's rows,
+# a container's Clear Data… and Release Notes are tried refused as well. Offline: only the address the tab is given counts.
+budget rss=1200 stalls50=60
+arg --host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "searchSuggestions": true}
+cra://open?url=${PAGE}?n=start
+expect-log GET /page\.html\?n=start
+until-log cra://debug?spaceLock=start space lock start: .* pages 1
+cra://debug?addContainer=Vault&profile=Default
+expect-log add container: Vault
+cra://debug?spaceLockDo=lock
+expect-log space lock: asks before it locks
+wait 1
+cra://debug?answerDialog=Lock%20Space
+until-log cra://debug?spaceLock=locked space lock locked: .* locked in front, sidebar lock, page lock, pages 0
+# Refused: still the one tab, and still locked.
+cra://debug?spaceLockAnswer=no
+cra://debug?siteControls=1
+wait 1
+cra://debug?siteControlsPress=More:Manage Extensions…
+cra://debug?siteControlsPress=More:Add Extension…
+expect-log site controls more menu picked Add Extension…
+cra://debug?clearContainerData=Vault
+expect-log clear container data: Vault
+cra://debug?menuPress=Extensions/Add Extension…
+cra://debug?menuPress=Help/Release Notes
+reject-log menu press (Help|Extensions)/.*: no enabled row
+wait 1
+until-log cra://debug?browserWindows=refused Cra browser windows refused: .* tabs=\[\S*n=start\]
+until-log cra://debug?spaceLock=refused space lock refused: .* locked in front, sidebar lock, page lock, pages 0
+# Unlocked: the page is the selected tab of the open space. The next one starts from another page behind the lock again.
+cra://debug?spaceLockAnswer=yes
+cra://action/openPasswords
+until-log cra://debug?selectedTab=passwords selected tab passwords: chrome://password-manager/passwords
+until-log cra://debug?spaceLock=passwords space lock passwords: .* open in front, sidebar list, page page
+cra://open?url=${PAGE}?n=after-passwords
+until-log cra://debug?selectedTab=afterpasswords selected tab afterpasswords: \S+n=after-passwords
+cra://debug?spaceLockDo=lockNow
+until-log cra://debug?spaceLock=relockpasswords space lock relockpasswords: .* locked in front
+cra://action/manageExtensions
+until-log cra://debug?selectedTab=manage selected tab manage: chrome://extensions
+until-log cra://debug?spaceLock=manage space lock manage: .* open in front, sidebar list, page page
+cra://open?url=${PAGE}?n=after-manage
+until-log cra://debug?selectedTab=aftermanage selected tab aftermanage: \S+n=after-manage
+cra://debug?spaceLockDo=lockNow
+until-log cra://debug?spaceLock=relockmanage space lock relockmanage: .* locked in front
+cra://action/languageSettings
+until-log cra://debug?selectedTab=languages selected tab languages: chrome://settings/languages
+until-log cra://debug?spaceLock=languages space lock languages: .* open in front, sidebar list, page page
+cra://open?url=${PAGE}?n=after-languages
+until-log cra://debug?selectedTab=afterlanguages selected tab afterlanguages: \S+n=after-languages
+cra://debug?spaceLockDo=lockNow
+until-log cra://debug?spaceLock=relocklanguages space lock relocklanguages: .* locked in front
+cra://action/clearBrowsingData
+until-log cra://debug?selectedTab=clear selected tab clear: chrome://settings/clearBrowserData
+until-log cra://debug?spaceLock=clear space lock clear: .* open in front, sidebar list, page page
+cra://open?url=${PAGE}?n=after-clear
+until-log cra://debug?selectedTab=afterclear selected tab afterclear: \S+n=after-clear
+cra://debug?spaceLockDo=lockNow
+until-log cra://debug?spaceLock=relockclear space lock relockclear: .* locked in front
+cra://action/releaseNotes
+until-log cra://debug?selectedTab=notes selected tab notes: https://crabrowser\.app/release-notes
+until-log cra://debug?spaceLock=notes space lock notes: .* open in front, sidebar list, page page
+cra://open?url=${PAGE}?n=after-notes
+until-log cra://debug?selectedTab=afternotes selected tab afternotes: \S+n=after-notes
+cra://debug?spaceLockDo=lockNow
+until-log cra://debug?spaceLock=relocknotes space lock relocknotes: .* locked in front
+cra://debug?menuPress=Help/Cra%20Help
+until-log cra://debug?selectedTab=help selected tab help: https://crabrowser\.app/help
+until-log cra://debug?spaceLock=help space lock help: .* open in front, sidebar list, page page
+cra://open?url=${PAGE}?n=after-help
+until-log cra://debug?selectedTab=afterhelp selected tab afterhelp: \S+n=after-help
+cra://debug?spaceLockDo=lockNow
+until-log cra://debug?spaceLock=relockhelp space lock relockhelp: .* locked in front
+cra://debug?menuPress=Extensions/Add Extension…
+until-log cra://debug?selectedTab=menustore selected tab menustore: https://chromewebstore\.google\.com/category/extensions
+until-log cra://debug?spaceLock=menustore space lock menustore: .* open in front, sidebar list, page page
+cra://open?url=${PAGE}?n=after-menustore
+until-log cra://debug?selectedTab=aftermenustore selected tab aftermenustore: \S+n=after-menustore
+cra://debug?spaceLockDo=lockNow
+until-log cra://debug?spaceLock=relockmenustore space lock relockmenustore: .* locked in front
+cra://debug?menuPress=Extensions/Manage Extensions…
+until-log cra://debug?selectedTab=menumanage selected tab menumanage: chrome://extensions
+until-log cra://debug?spaceLock=menumanage space lock menumanage: .* open in front, sidebar list, page page
+cra://open?url=${PAGE}?n=after-menumanage
+until-log cra://debug?selectedTab=aftermenumanage selected tab aftermenumanage: \S+n=after-menumanage
+cra://debug?spaceLockDo=lockNow
+until-log cra://debug?spaceLock=relockmenumanage space lock relockmenumanage: .* locked in front
+cra://debug?siteControls=1
+wait 1
+cra://debug?siteControlsPress=More:Add Extension…
+until-log cra://debug?selectedTab=controlsstore selected tab controlsstore: https://chromewebstore\.google\.com/category/extensions
+until-log cra://debug?spaceLock=controlsstore space lock controlsstore: .* open in front, sidebar list, page page
+cra://open?url=${PAGE}?n=after-controlsstore
+until-log cra://debug?selectedTab=aftercontrolsstore selected tab aftercontrolsstore: \S+n=after-controlsstore
+cra://debug?spaceLockDo=lockNow
+until-log cra://debug?spaceLock=relockcontrolsstore space lock relockcontrolsstore: .* locked in front
+cra://debug?siteControls=1
+wait 1
+cra://debug?siteControlsPress=More:Manage Extensions…
+until-log cra://debug?selectedTab=controlsmanage selected tab controlsmanage: chrome://extensions
+until-log cra://debug?spaceLock=controlsmanage space lock controlsmanage: .* open in front, sidebar list, page page
+cra://open?url=${PAGE}?n=after-controlsmanage
+until-log cra://debug?selectedTab=aftercontrolsmanage selected tab aftercontrolsmanage: \S+n=after-controlsmanage
+cra://debug?spaceLockDo=lockNow
+until-log cra://debug?spaceLock=relockcontrolsmanage space lock relockcontrolsmanage: .* locked in front
+cra://debug?clearContainerData=Vault
+until-log cra://debug?selectedTab=container selected tab container: chrome://settings/clearBrowserData
+until-log cra://debug?spaceLock=container space lock container: .* open in front, sidebar list, page page
+cra://open?url=${PAGE}?n=after-container
+until-log cra://debug?selectedTab=aftercontainer selected tab aftercontainer: \S+n=after-container
+cra://debug?spaceLockDo=lockNow
+until-log cra://debug?spaceLock=relockcontainer space lock relockcontainer: .* locked in front
+cra://debug?installCrx=${FIXTURES}/DroppedMV2.crx
+until-log cra://debug?selectedTab=crx selected tab crx: chrome://extensions
+until-log cra://debug?spaceLock=crx space lock crx: .* open in front, sidebar list, page page
+cra://open?url=${PAGE}?n=after-crx
+until-log cra://debug?selectedTab=aftercrx selected tab aftercrx: \S+n=after-crx
+cra://debug?spaceLockDo=lockNow
+until-log cra://debug?spaceLock=relockcrx space lock relockcrx: .* locked in front
+cra://action/newTab
+until-log cra://debug?browserWindows=bar Cra browser windows bar: .* commandBar=1
+cra://debug?commandBarNotice=badge
+expect-log command bar notice badge: pressed true
+cra://debug?commandBarNotice=learnMore
+until-log cra://debug?selectedTab=learn selected tab learn: https://crabrowser\.app/privacy
+until-log cra://debug?spaceLock=learn space lock learn: .* open in front, sidebar list, page page

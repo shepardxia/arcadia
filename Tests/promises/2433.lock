@@ -1,5 +1,9 @@
+#2433  Packages/CraCore/Tests/CraCoreTests/CommandBarTonesTests.swift::theBarKeepsItsSideOnGlassMacOS26TurnedToThePage  8776093964cb
 #2433  Packages/CraCore/Tests/CraCoreTests/CommandBarTonesTests.swift::theRowsReadOnTheGlassOverAnyPage  9c8f9be686e5
 #2433  Packages/CraCore/Tests/CraCoreTests/CommandBarTonesTests.swift::theSelectedRowStandsOutOnDarkGlassOverAnyPage  9749f9207db2
+#2433  Packages/CraCore/Tests/CraCoreTests/CommandBarTonesTests.swift::theTextCursorStandsOutOnTheGlassOverAnyPage  c94b3bd40744
 #2433  Packages/CraCore/Tests/CraCoreTests/CommandBarTonesTests.swift::withoutGlassTheQuieterWordsAreArcs  565e69d4049d
 #2433  Tests/Scenarios/command-bar-glass-black-space.scenario  4f5371c79e7f
+#2433  Tests/Scenarios/command-bar-glass-cursor.scenario  be519b895a7a
+#2433  Tests/Scenarios/command-bar-glass-front.scenario  94ea11aff4ae
 #2433  Tests/Scenarios/command-bar-liquid-glass.scenario  a2152c4df271

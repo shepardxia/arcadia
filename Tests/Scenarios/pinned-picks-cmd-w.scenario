@@ -1,0 +1,67 @@
+# promise: #2901
+# One ⌘W on pinned tabs picked in the sidebar closes the pages of all of them, the open one's and the ones loaded in the
+# background, and keeps every one pinned in its place (SidebarClose.commandW, as Arc). #2901 asked for a way to close
+# several pinned tabs at once without going to each one. fadedRows says which page isn't loaded (1).
+budget rss=900 stalls50=40
+port 47162
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "autoArchiveEnabled": false, "fadeUnloadedPinnedTabs": true}
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Home","emoji":"🏠","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-12-11T04:00:00Z"}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-12-11T04:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":["E0000000-0000-0000-0000-000000000001","E0000000-0000-0000-0000-000000000002","E0000000-0000-0000-0000-000000000003","E0000000-0000-0000-0000-000000000004"],"isUnread":false,"createdAt":"2026-12-11T04:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":["E0000000-0000-0000-0000-000000000005"],"isUnread":false,"createdAt":"2026-12-11T04:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"E0000000-0000-0000-0000-000000000001","parentID":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-12-11T04:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:47162/page.html?n=one","savedTitle":"Tab one"}}}},{"id":"E0000000-0000-0000-0000-000000000002","parentID":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-12-11T04:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:47162/page.html?n=two","savedTitle":"Tab two"}}}},{"id":"E0000000-0000-0000-0000-000000000003","parentID":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-12-11T04:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:47162/page.html?n=three","savedTitle":"Tab three"}}}},{"id":"E0000000-0000-0000-0000-000000000004","parentID":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-12-11T04:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:47162/page.html?n=stays","savedTitle":"Tab stays"}}}},{"id":"E0000000-0000-0000-0000-000000000005","parentID":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-12-11T04:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:47162/page.html?n=today","savedTitle":"Tab today"}}}}]}
+pace 0.3
+
+# Four pinned tabs, each page loaded: "stays", then two, three and one, which is open.
+wait 2
+cra://debug?selectTab=E0000000-0000-0000-0000-000000000004
+expect-log n=stays HTTP
+cra://debug?selectTab=E0000000-0000-0000-0000-000000000002
+expect-log n=two HTTP
+cra://debug?selectTab=E0000000-0000-0000-0000-000000000003
+expect-log n=three HTTP
+cra://debug?selectTab=E0000000-0000-0000-0000-000000000001
+expect-log n=one HTTP
+wait 1
+cra://debug?fadedRows=before
+expect-log faded rows before: \S+n=one 0 \| \S+n=stays 0 \| \S+n=three 0 \| \S+n=today \d \| \S+n=two 0$
+
+# ⌘-clicks pick two of the others with the open one; the open tab stays in front the whole time.
+cra://debug?clickRow=E0000000-0000-0000-0000-000000000002&mods=1048576
+cra://debug?clickRow=E0000000-0000-0000-0000-000000000003&mods=1048576
+wait 1
+cra://debug?picks=three
+expect-log picks three: 3 \S+n=one, \S+n=three, \S+n=two$
+cra://debug?selectedTab=three
+expect-log selected tab three: \S+n=one$
+
+# One ⌘W: the three pages close, their tabs stay pinned where they were, and the fourth stays loaded.
+cra://action/closeTab
+wait 2
+cra://debug?sectionTabs=after
+expect-log section tabs after: pinned=n=one\|n=two\|n=three\|n=stays today=n=today$
+cra://debug?fadedRows=after
+expect-log faded rows after: \S+n=one 1 \| \S+n=stays 0 \| \S+n=three 1 \| \S+n=today \d \| \S+n=two 1$
+
+# With a Today tab open, its row is among the picks, and ⌘W would archive them all. A ⌘-click on it lets it go (#1972):
+# the pinned picks close and keep their place, and the Today tab stays open.
+cra://debug?selectTab=E0000000-0000-0000-0000-000000000002
+wait 1
+cra://debug?selectTab=E0000000-0000-0000-0000-000000000003
+wait 1
+cra://debug?selectTab=E0000000-0000-0000-0000-000000000005
+expect-log n=today HTTP
+wait 1
+cra://debug?fadedRows=today
+expect-log faded rows today: \S+n=one 1 \| \S+n=stays 0 \| \S+n=three 0 \| \S+n=today 0 \| \S+n=two 0$
+cra://debug?clickRow=E0000000-0000-0000-0000-000000000002&mods=1048576
+cra://debug?clickRow=E0000000-0000-0000-0000-000000000003&mods=1048576
+wait 1
+cra://debug?picks=withToday
+expect-log picks withToday: 3 \S+n=three, \S+n=today, \S+n=two$
+cra://debug?clickRow=E0000000-0000-0000-0000-000000000005&mods=1048576
+wait 1
+cra://debug?picks=pinnedOnly
+expect-log picks pinnedOnly: 2 \S+n=three, \S+n=two$
+cra://action/closeTab
+wait 2
+cra://debug?sectionTabs=afterToday
+expect-log section tabs afterToday: pinned=n=one\|n=two\|n=three\|n=stays today=n=today$
+cra://debug?fadedRows=afterToday
+expect-log faded rows afterToday: \S+n=one 1 \| \S+n=stays 0 \| \S+n=three 1 \| \S+n=today 0 \| \S+n=two 1$

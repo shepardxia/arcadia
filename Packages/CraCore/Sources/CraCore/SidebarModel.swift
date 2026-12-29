@@ -152,6 +152,9 @@ public struct SplitData: Codable, Equatable {
     /// picker's Icon tab. With one, the row shows it and the name (or "N Tabs") instead of the panes.
     public var emoji: String?
     public var symbol: String?
+    /// The user's own picture as the split's icon (not in Arc), PNG bytes as `Space.iconImage` holds them. Older Cra skips
+    /// the key: the split shows its panes there, and saving drops the picture.
+    public var iconImage: Data?
     /// A grid split's column and row sizes (Links ▸ "Show four panes as a grid", Discussion #1050; not
     /// in Arc). Nil until a grid divider is dragged: equal shares. Older Cra skips the key.
     public var grid: SplitGridFactors?
@@ -159,12 +162,13 @@ public struct SplitData: Codable, Equatable {
     /// their panes, with their sizes (`SplitStacks`). Nil for Arc's one row or column. Older Cra skips the key.
     public var stacks: SplitStacks?
 
-    /// The icon as the picker gives it; `.none` clears it. A picture isn't offered for a split.
+    /// The icon as the picker gives it; `.none` clears it.
     public var icon: SpaceIcon {
-        get { SpaceIcon(emoji: emoji ?? "", symbol: symbol) }
+        get { SpaceIcon(emoji: emoji ?? "", symbol: symbol, image: iconImage) }
         set {
             emoji = newValue.emoji.isEmpty ? nil : newValue.emoji
             symbol = newValue.symbol
+            iconImage = newValue.image
         }
     }
 
@@ -178,6 +182,9 @@ public struct SplitData: Codable, Equatable {
         timeLastActiveAt = try c.decodeIfPresent(Date.self, forKey: .timeLastActiveAt)
         emoji = try c.decodeIfPresent(String.self, forKey: .emoji)
         symbol = try c.decodeIfPresent(String.self, forKey: .symbol)
+        // As a space's: bytes far past what the app makes, or not bytes at all, are dropped and the split still loads.
+        iconImage = ((try? c.decodeIfPresent(Data.self, forKey: .iconImage)) ?? nil)
+            .flatMap { $0.count <= Space.maxIconImageBytes ? $0 : nil }
         grid = try? c.decodeIfPresent(SplitGridFactors.self, forKey: .grid)
         stacks = try? c.decodeIfPresent(SplitStacks.self, forKey: .stacks)
     }
@@ -364,6 +371,7 @@ public struct SidebarItem: Identifiable, Codable, Equatable {
             if isEmptyTab { return L10n.tr("New Tab") }
             if let errorPageTitle, !errorPageTitle.isEmpty { return errorPageTitle }
             if let heading = tab.pageHeading { return heading }
+            if tab.isUntitledLiveItem { return L10n.tr("Untitled") }
             if !tab.savedTitle.isEmpty { return tab.savedTitle }
             if let host = URL(string: tab.url)?.host { return host }
             return tab.url
@@ -391,6 +399,17 @@ public struct SidebarItem: Identifiable, Codable, Equatable {
     public static func tab(_ url: String, title: String = "", parent: UUID?) -> SidebarItem {
         SidebarItem(id: UUID(), parentID: parent, title: nil, children: [], isUnread: false,
                     createdAt: Date(), data: .tab(TabData(url: url, title: title)))
+    }
+
+    /// A split copies the current page into a fresh tab. Keep its sign-in if its container is
+    /// available in the destination space, even when that space has a different default.
+    public static func splitPane(copying source: TabData, parent: UUID, previous: UUID?, containers: [TabContainer]) -> SidebarItem {
+        var page = TabData(url: source.url, title: source.savedTitle)
+        page.faviconKey = source.faviconKey
+        page.activeTabBeforeCreationID = previous
+        page.containerID = TabContainerRule.inherited(from: source.containerID, in: containers)
+        return SidebarItem(id: UUID(), parentID: parent, title: nil, children: [], isUnread: false,
+                           createdAt: Date(), data: .tab(page))
     }
 
     public static func folder(_ name: String, parent: UUID?) -> SidebarItem {
@@ -432,8 +451,8 @@ public struct Space: Identifiable, Codable, Equatable {
     /// A picture the user gave as the space's icon (PNG bytes, already scaled small), shown instead
     /// of `emoji` and `symbol` (then empty). Not in Arc.
     public var iconImage: Data? = nil
-    /// Drawn as a template, in the theme's ink as a symbol is (SpaceIconTint); nil draws `iconImage` in its
-    /// own colours. Kept beside the picture, so changing the picture (`icon`) clears it.
+    /// `iconImage` is of one colour, which the iPhone draws in its sheet's ink; the Mac sees that from the picture itself
+    /// (SpaceIconTint). Kept beside the picture, so changing the picture (`icon`) clears it.
     public var iconImageTinted: Bool? = nil
     /// The largest `iconImage` a sidebar.json may carry. The app stores a 96 px PNG, at most ~37 KB.
     public static let maxIconImageBytes = 256 * 1024
@@ -453,6 +472,9 @@ public struct Space: Identifiable, Codable, Equatable {
     /// Discussion #1749, not in Arc: the tab container new tabs in this space open in (SpaceContainerRule.newTab); nil opens
     /// them in none, as before. Only a space on Default uses it; missing from sidebar.json until one is picked.
     public var defaultContainerID: UUID? = nil
+    /// Discussion #929, not in Arc: the space has a lock (SpaceLock). false once its lock was removed, which sync must tell from
+    /// nil: never locked, or written by a Cra that doesn't know locks. Missing from sidebar.json while nil.
+    public var locked: Bool? = nil
 
     public init(id: UUID, title: String, emoji: String, theme: SpaceTheme, favoritesContainerID: UUID, pinnedContainerID: UUID,
                 todayContainerID: UUID, createdAt: Date, profileID: UUID? = nil, symbol: String? = nil, standaloneWindowID: UUID? = nil,
@@ -581,9 +603,9 @@ public struct ArchivedItem: Codable, Identifiable, Equatable {
     /// Its place in that folder, or right in Today or Pinned when it had no folder (⇧⌘T puts
     /// it back there; Arc 1.176.0 does so in Today). An older Cra wrote it for a folder only.
     public var sourceIndex: Int? = nil
-    /// The profile a Little Window's page was on (CommandBarProfileScope.key), which has no space to tell it (#1019):
-    /// the command bar suggests it on that profile only. nil for a tab closed in a space, and for a Little Window's
-    /// page archived before Cra kept it, which is suggested everywhere as before.
+    /// The profile its page was on (CommandBarProfileScope.key), for when no space can tell it: a Little Window's page
+    /// (#1019), or a tab whose space was deleted since (#2811). The command bar suggests it on that profile only. nil for
+    /// one archived before Cra kept it.
     public var sourceProfile: String? = nil
     /// A single Clear invocation. Undo restores its surviving entries together.
     public var clearBatchID: UUID? = nil
@@ -861,6 +883,9 @@ public struct AppSettings: Codable, Equatable {
     /// GitHub #1044, not in Arc: a playing video goes into its automatic Picture in Picture on a space switch too, not
     /// only on a tab switch (AutoPictureInPictureMoment). Off, as Arc (#703).
     public var autoPictureInPictureOnSpaceSwitch: Bool = false
+    /// PR #2863, not in Arc: off, a minimized window's video keeps playing in its tab. On, it goes to Picture in Picture as when
+    /// the window is covered (#533). A call follows either way.
+    public var autoPictureInPictureOnMinimize: Bool = true
     /// GitHub #2680, not in Arc: the Picture in Picture window dragged past the left or right edge of the screen tucks away
     /// there but for a strip (PictureInPictureTuck). Off, it springs into the nearest corner, as Arc's does (#332).
     public var pictureInPictureTucksAway: Bool = false
@@ -936,8 +961,8 @@ public struct AppSettings: Codable, Equatable {
     /// Cra saved `warnBeforeQuitting` off for everyone while it was off by default (Dia's); settings without this mark
     /// turn it on once.
     public var warnBeforeQuittingDefaultMigrated: Bool = true
-    /// GitHub #1068, not in Arc: Advanced ▸ Power saving mode. A see-through window drops the system shadow, which kept
-    /// macOS redrawing an idle window every frame on some Macs (WindowShadow). Off by default: the shadow is Arc's.
+    /// GitHub #1068, not in Arc: Advanced ▸ Power saving mode. Windows are drawn flat and opaque (FlatLook, #2955): a
+    /// see-through one's blur and shadow kept macOS redrawing it (WindowShadow). Off by default: the look is Arc's.
     public var powerSavingMode: Bool = false
     /// With `powerSavingMode` on: only while the Mac runs on its battery (Power saving mode "On battery", #1068).
     public var powerSavingOnBatteryOnly: Bool = false
@@ -977,6 +1002,9 @@ public struct AppSettings: Codable, Equatable {
     /// faint noise to what pages read back from canvas, WebGL and offline audio, and reports 8
     /// processor cores, with a seed per site, profile and launch (fingerprinting-protection.patch).
     public var fingerprintingProtection: Bool = false
+    /// Privacy ▸ "Show the verification code bar" (#2564, not in Arc): off, a page's code field brings up no bar, for
+    /// those whose codes come from a password manager. Edit ▸ AutoFill Verification Code… works either way.
+    public var showVerificationCodeBar: Bool = true
     /// Arc's View ▸ Appearance: what websites see as the colour scheme.
     public var websiteAppearance: WebsiteAppearance = .automatic
     /// Arc's Settings ▸ Advanced "Play Arc sound effects" (the capture shutter), on by default.
@@ -1069,6 +1097,8 @@ public struct AppSettings: Codable, Equatable {
     /// GitHub #1333, not in Arc: rows the ⌘T bar holds with nothing typed, its recent tabs (Arc's five, all in
     /// view) and, past five, a scroll away (CommandBarRowWindow.recentRows).
     public var commandBarRecentRows: Int = CommandBarRowWindow.visibleRows
+    /// Sites explicitly hidden from the Command Bar. Empty by default; history is untouched.
+    public var commandBarExcludedSites: [String] = []
     /// GitHub #1333, not in Arc: rows it holds once something is typed, Arc's fifteen (#805) by default
     /// (CommandBarRowWindow.rows).
     public var commandBarRows: Int = CommandBarRowWindow.maxSuggestions
@@ -1147,6 +1177,9 @@ public struct AppSettings: Codable, Equatable {
     /// Settings ▸ Tabs ▸ Space header (not in Arc; SherpaScott on Discord, 30 Nov 2026): off, no space shows its
     /// header, with any number of spaces (SpaceHeaderVisibility). On by default.
     public var showSpaceHeader: Bool = true
+    /// Settings ▸ Design ▸ Pages ▸ "Normalize space icon sizes" (not in Arc), off by default: optically matches
+    /// the visual size of emojis, symbols and custom images across the space dock and header (SpaceIconSize).
+    public var normalizeSpaceIconSize: Bool = false
     /// Arc's showSpaceHeaderOnSingleUnnamedSpaces: with only one space, its header (and the
     /// dock's lone space icon) can be hidden, for people who don't use spaces.
     public var showSpaceHeaderOnSingleSpace: Bool = true
@@ -1179,6 +1212,9 @@ public struct AppSettings: Codable, Equatable {
     public var translucentSidebar: Bool = false
     /// Native Liquid Glass behind the sidebar’s Favorites and address field.
     public var liquidGlassSidebarControls: Bool = false
+    /// The same glass on the sidebar's navigation buttons, Library, the row of spaces and + (#2900, not in Arc): a switch of
+    /// its own under Liquid Glass sidebar controls, off by default (Victor, 28 Dec 2026).
+    public var liquidGlassSidebarButtons: Bool = false
     /// Settings ▸ Design ▸ Sidebar ▸ Glass style (not in Arc): Tinted, the glass as it shipped, or Clear (ClearGlass).
     public var glassStyle: GlassStyle = .tinted
     /// Settings ▸ Design ▸ Sidebar ▸ Selected tab glow (not in Arc): the open tab's row lit with a hairline and a glow
@@ -1218,6 +1254,11 @@ public struct AppSettings: Codable, Equatable {
     /// Not in Arc: the sidebar and the window's ground take the colour the toolbar takes from the front page, as
     /// Safari's bar does (PageTint). Off by default.
     public var sidebarFollowsPage: Bool = false
+    /// Discussion #1571, not in Arc: Cra's dialogs and permission cards in the space's colour (DialogTint). Off by default.
+    public var dialogsInSpaceColor: Bool = false
+    /// Discussion #1806, not in Arc: a Little Window's strip in the colour of the space "Open in" names (LittleChromeTint).
+    /// Off by default.
+    public var littleWindowInSpaceColor: Bool = false
     /// GitHub #1219 draws a white hairline inside the dark floating sidebar; GitHub #1277 asks to turn it off.
     /// On by default so the line stays as it is until someone changes the setting.
     public var floatingSidebarOutline: Bool = true
@@ -1615,7 +1656,7 @@ public struct RankingData: Codable, Equatable {
 }
 
 /// Arc stores command-bar signals in dataByProfile. Older Cra files held a single RankingData.
-public struct ProfileRankings: Codable {
+public struct ProfileRankings: Codable, Equatable {
     public var dataByProfile: [String: RankingData] = [:]
     public private(set) var legacy: RankingData?
     private enum CodingKeys: String, CodingKey { case dataByProfile }
@@ -1686,6 +1727,7 @@ extension AppSettings {
         extensionPopupsAttachedToIcon = try c.decodeIfPresent(Bool.self, forKey: .extensionPopupsAttachedToIcon) ?? false
         autoPictureInPicture = try c.decodeIfPresent(Bool.self, forKey: .autoPictureInPicture) ?? true
         autoPictureInPictureOnSpaceSwitch = try c.decodeIfPresent(Bool.self, forKey: .autoPictureInPictureOnSpaceSwitch) ?? false
+        autoPictureInPictureOnMinimize = try c.decodeIfPresent(Bool.self, forKey: .autoPictureInPictureOnMinimize) ?? true
         pictureInPictureTucksAway = try c.decodeIfPresent(Bool.self, forKey: .pictureInPictureTucksAway) ?? false
         fullscreenVideosOwnSpace = try c.decodeIfPresent(Bool.self, forKey: .fullscreenVideosOwnSpace) ?? false
         autoPictureInPictureSites = (try? c.decodeIfPresent([String: Bool].self, forKey: .autoPictureInPictureSites)) ?? [:]
@@ -1770,6 +1812,7 @@ extension AppSettings {
         keepActiveSites = (try? c.decodeIfPresent([KeepActiveSite].self, forKey: .keepActiveSites)) ?? []
         httpsOnly = try c.decodeIfPresent(Bool.self, forKey: .httpsOnly) ?? false
         fingerprintingProtection = try c.decodeIfPresent(Bool.self, forKey: .fingerprintingProtection) ?? false
+        showVerificationCodeBar = (try? c.decodeIfPresent(Bool.self, forKey: .showVerificationCodeBar)) ?? true
         websiteAppearance = (try? c.decodeIfPresent(WebsiteAppearance.self, forKey: .websiteAppearance)) ?? .automatic
         soundEffects = try c.decodeIfPresent(Bool.self, forKey: .soundEffects) ?? true
         showLaunchAnimation = try c.decodeIfPresent(Bool.self, forKey: .showLaunchAnimation) ?? true
@@ -1816,6 +1859,7 @@ extension AppSettings {
         reopenClosedTabCurrentSpaceOnly = try c.decodeIfPresent(Bool.self, forKey: .reopenClosedTabCurrentSpaceOnly) ?? false
         reuseExistingTabs = try c.decodeIfPresent(Bool.self, forKey: .reuseExistingTabs) ?? false
         commandBarRecentRows = (try? c.decodeIfPresent(Int.self, forKey: .commandBarRecentRows)) ?? CommandBarRowWindow.visibleRows
+        commandBarExcludedSites = (try? c.decodeIfPresent([String].self, forKey: .commandBarExcludedSites)) ?? []
         commandBarRows = (try? c.decodeIfPresent(Int.self, forKey: .commandBarRows)) ?? CommandBarRowWindow.maxSuggestions
         reopenClosedTabKeepsSelection = try c.decodeIfPresent(Bool.self, forKey: .reopenClosedTabKeepsSelection) ?? false
         fadeUnloadedPinnedTabs = try c.decodeIfPresent(Bool.self, forKey: .fadeUnloadedPinnedTabs) ?? false
@@ -1835,6 +1879,7 @@ extension AppSettings {
         showReaderButton = try c.decodeIfPresent(Bool.self, forKey: .showReaderButton) ?? false
         showSpaceHeaderOnSingleSpace = try c.decodeIfPresent(Bool.self, forKey: .showSpaceHeaderOnSingleSpace) ?? true
         showSpaceHeader = (try? c.decodeIfPresent(Bool.self, forKey: .showSpaceHeader)) ?? true
+        normalizeSpaceIconSize = try c.decodeIfPresent(Bool.self, forKey: .normalizeSpaceIconSize) ?? false
         sharedFavorites = try c.decodeIfPresent(Bool.self, forKey: .sharedFavorites) ?? false
         favoritesInDraggedOutWindows = (try? c.decodeIfPresent(Bool.self, forKey: .favoritesInDraggedOutWindows)) ?? false
         edgeToEdgeContent = try c.decodeIfPresent(Bool.self, forKey: .edgeToEdgeContent) ?? false
@@ -1846,12 +1891,15 @@ extension AppSettings {
             .flatMap(AdaptiveDarkPolicy.normalizedSites)
         translucentSidebar = try c.decodeIfPresent(Bool.self, forKey: .translucentSidebar) ?? false
         liquidGlassSidebarControls = try c.decodeIfPresent(Bool.self, forKey: .liquidGlassSidebarControls) ?? false
+        liquidGlassSidebarButtons = try c.decodeIfPresent(Bool.self, forKey: .liquidGlassSidebarButtons) ?? false
         glassStyle = (try? c.decodeIfPresent(GlassStyle.self, forKey: .glassStyle)) ?? .tinted
         selectedTabGlow = (try? c.decodeIfPresent(SelectedTabGlow.self, forKey: .selectedTabGlow)) ?? .off
         sidebarGlassActiveOnly = try c.decodeIfPresent(Bool.self, forKey: .sidebarGlassActiveOnly) ?? false
         sidebarGlassMonochromeTint = try c.decodeIfPresent(Bool.self, forKey: .sidebarGlassMonochromeTint) ?? false
         sidebarGlassOpacity = Self.clampedSidebarGlassOpacity((try? c.decode(Double.self, forKey: .sidebarGlassOpacity)) ?? Self.defaultSidebarGlassOpacity)
         sidebarFollowsPage = try c.decodeIfPresent(Bool.self, forKey: .sidebarFollowsPage) ?? false
+        dialogsInSpaceColor = try c.decodeIfPresent(Bool.self, forKey: .dialogsInSpaceColor) ?? false
+        littleWindowInSpaceColor = try c.decodeIfPresent(Bool.self, forKey: .littleWindowInSpaceColor) ?? false
         floatingSidebarOutline = try c.decodeIfPresent(Bool.self, forKey: .floatingSidebarOutline) ?? true
         nowPlayingTint = (try? c.decodeIfPresent(NowPlayingTint.self, forKey: .nowPlayingTint)) ?? .arc
         nowPlayingStyle = (try? c.decodeIfPresent(NowPlayingStyle.self, forKey: .nowPlayingStyle)) ?? .arc
@@ -1999,6 +2047,7 @@ extension Space {
         homeBackground = (try? c.decodeIfPresent(HomeBackground.self, forKey: .homeBackground)) ?? nil
         homeSites = (try? c.decodeIfPresent(HomeSpaceSites.self, forKey: .homeSites)) ?? nil
         defaultContainerID = try? c.decodeIfPresent(UUID.self, forKey: .defaultContainerID)
+        locked = try? c.decodeIfPresent(Bool.self, forKey: .locked)
         // Edit Space… → Save in 0.1.31 and older wrote 🌱 beside a space's symbol, and the sidebar
         // drew both stacked (#205). The symbol was the space's icon, so the emoji beside it goes.
         if symbol?.isEmpty == false { emoji = "" }

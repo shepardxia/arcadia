@@ -1,0 +1,21 @@
+# promise: #3056
+# Full screen hides the traffic lights, so a 228 pt sidebar has room for the toggle and Reload beside Back. In a window
+# the lights take that room and both move into the ••• menu.
+# It takes over a Space, so it runs only with CRA_SCENARIO_SCREEN=1 (CI).
+requires screen
+requires macos 26 Navigation glass uses NSGlassEffectView.
+budget rss=900 stalls50=35
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"showToolbar":false,"disabledDefaultDeveloperHosts":["127.0.0.1"],"liquidGlassSidebarControls":true,"liquidGlassSidebarButtons":true,"glassStyle":"tinted"}
+cra://debug?windowSize=1200x800
+cra://debug?sidebarWidth=228
+cra://debug?reduceTransparency=off
+cra://open?url=${PAGE}?n=one
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+until-log cra://debug?titleRow=window&material=1 window.controls:.main0.controls=chevron.left,ellipsis.glass=none,36x36@regular,36x36@regular
+cra://debug?fullscreen=1
+until-log cra://debug?windowState=full window.state.full:.main0.fullscreen=1
+until-log cra://debug?titleRow=full&material=1 full.controls:.main0.controls=sidebar[^,]+,chevron.left,[^,]*arrow[^,]*.glass=36x36@regular,36x36@regular,36x36@regular
+cra://debug?fullscreen=0
+until-log cra://debug?windowState=back window.state.back:.main0.fullscreen=0
+until-log cra://debug?titleRow=back&material=1 back.controls:.main0.controls=chevron.left,ellipsis.glass=none,36x36@regular,36x36@regular
+reject-log fault:

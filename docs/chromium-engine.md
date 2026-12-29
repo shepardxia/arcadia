@@ -810,3 +810,62 @@ on 17 Dec 2026 (#1793); the history below names them as they were.
   - A pop-up from an agent's page that has no tab is dropped in `LinkOpen`: nothing in Cra could take it.
   - A tab a user's page or an extension opens in front still brings Cra forward, asked for by the app
     (`TabActivationRaise.newTabBringsCraForward`). Scenarios `agent-tabs-behind` and `new-tab-brings-cra-forward`.
+- 26 Dec 2026: **engine-159.0.8154.113-30**: a page that fades in shows as its fade starts, not 4 s later (#2818).
+  `cra-paint-holding.patch` only.
+  - Chromium counts nothing drawn at opacity 0 as a contentful paint, so a page whose whole content fades in from 0
+    (squig.link) kept #2070's hold on, and a fade doesn't start before its first frame is shown. Content drawn at
+    opacity 0 while its opacity is animating now ends the hold; content that stays see-through still waits. Scenario
+    `page-fades-in-at-once`.
+- 26 Dec 2026: **engine-159.0.8154.113-31**: extensions see the tabs in the sidebar's order (#2862). `bridge.mm` only, no
+  patch.
+  - The engine holds every page of a profile in one hidden window and put each at the end of its tab strip as it loaded,
+    so an extension that goes to the next tab by `tab.index` (Vimium C's J and K) jumped about.
+  - `+[CraEngineRuntime orderPages:]` puts the pages in the order the app gives, with as few moves as it takes, as
+    extensions hear of each (`chrome.tabs.onMoved`). A tab group or a split moves as one, then the tabs in a group among
+    themselves; tabs an extension pinned stay first and pages the app didn't name go last.
+  - The app sends the order (`ExtensionTabOrder` in CraCore, `ExtensionTabs`) when the sidebar's changes, a page is made
+    or another tab is picked. A tab an extension opened in the background keeps its index until then (#2678). A profile's
+    spaces follow one another in the one window: the tab after a space's last is the next space's first. Scenario
+    `extension-tab-sidebar-order`.
+- 26 Dec 2026: **engine-159.0.8154.113-32**: Cra's one-colour mark in the header of Chrome's own pages (#2865), new
+  `cra-page-logo.patch`.
+  - Settings, history, downloads, bookmarks and extensions share one header (cr_toolbar, and cr_drawer in a narrow
+    window). In Dark it was Chrome's white logo, a file of its own that -7's rebrand left (`chrome_logo_dark.svg`); in
+    Light it was Cra's icon in full colour. Now it's Cra's mark, white in Dark and black in Light, as Arc's header has
+    a white and a dark logo. chrome://theme/current-channel-logo stays Cra's icon. Scenario `chromium-page-logo`.
+- 27 Dec 2026: **engine-159.0.8154.113-33**: the page menu's translate row can read "Use Original" (#2895), `bridge.mm` only.
+  - As the menu opens the engine asks the app for that row's words (`browserPageTranslationMenuTitle:`): "Use Original" on
+    a translated page, nil for Chromium's "Translate to <language>". The press still goes to
+    `browserRequestsPageTranslation:`, which does what the row said. Scenario `translate-page-menu-original`.
+- 27 Dec 2026: **engine-159.0.8154.113-34**: ⌘T's search of the profile's history leaves out addresses that only sent the
+  page on (#2928), `history.mm` and `bridge.mm` only.
+  - Chromium keeps a row for every address of a redirect chain, titled as the page it ended on, and marks the visit that
+    ended there (`PAGE_TRANSITION_CHAIN_END`). chrome://history lists only those. `SearchHistory` now does the same, by an
+    address's latest 20 visits: at least half passed on, and it isn't a page.
+  - `browser:pageSentOnFromURL:` tells the app that a page's script put another in its place, so Cra's own history takes
+    the page's visit back (`HistoryVisits` in CraCore). Scenario `command-bar-no-redirects`.
+- 27 Dec 2026: **engine-159.0.8154.113-36**: two crashes from crash reports. -35 was never published; its change is in -37.
+  - A helper started as an update replaces Cra.app still stopped on its bundle when the whole folder was gone, the
+    helper's own app with it: Chrome resolves the helper's path on disk and got none, which
+    `cra-helper-framework-gone.patch` took for "all is well". It now exits quietly then too. Scenario
+    `helper-framework-gone`, whose `folder` step takes the folder away right after the helper loaded the framework.
+  - A pop-up Cra stopped (a list's `$popup` rule) left the hidden window's blank page active, so extensions saw that as
+    the tab in use. `bridge.mm` gives the page that was active its place back. Scenario
+    `extension-tab-after-stopped-popup`.
+  - Customize Chrome on chrome://new-tab-page looked for its side panel on that blank page and stopped Cra on a `CHECK`. New
+    `cra-side-panel-entry-missing.patch` does nothing then: Cra shows none of Chrome's side panels. Scenario
+    `new-tab-page-customize`.
+- 28 Dec 2026: **engine-159.0.8154.113-37**: an unpacked extension reloads while the version before it runs (#2886, by
+  gwsbhqt), `bridge.mm` and `page_protocol` only.
+  - `reloadUnpackedExtensionAtPath:` loads a folder with Chromium's own UnpackedInstaller. A manifest it refuses comes back
+    as an error and the running version stays. Cra's copies in Extensions/ keep the --load-extension location, so
+    they don't need developer mode.
+  - Every such load of an extension with blocking rules deletes and writes `_metadata` in the extension's own folder, so
+    whatever watches that folder has to leave it out (`HotReloadIgnorePolicy`). Scenario `extension-auto-reload`.
+- 28 Dec 2026: **engine-159.0.8154.113-38**: what an extension deletes with `chrome.history` leaves Cra's own history and
+  archive too (#2946, by dodolereporter, for #2934), and all of -37, which was never published. `history.mm` and `bridge.mm` only.
+  - `+setHistoryDeletionHandler:` watches each regular profile's `HistoryService` and tells the app once a deletion is
+    written: all of it, a time range or a list of pages. `EngineHistoryDeletion` in CraCore decides what Cra forgets.
+    Expired visits and other devices' visits are left out, and so is the page the ✕ in ⌘T deletes, which keeps its
+    archived tabs (#779). Chromium says nothing of a range without a visit of its own. Scenarios
+    `history-deleted-by-extension` and `command-bar-delete-keeps-archived`.

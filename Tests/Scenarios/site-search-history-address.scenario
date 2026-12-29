@@ -1,0 +1,23 @@
+# Two search engines on one machine. Tab on the first must only complete from its own searches.
+# The plus signs in a path are part of the words the engine searched for.
+budget rss=700 stalls50=15
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"searchSuggestions":false,"customSearchEngines":[{"id":"A1000000-0000-0000-0000-000000000001","name":"Books","keyword":"books","address":"https://bücher.example/find?q=%s"}]}
+seed history.json [{"url":"https://docs.test:8443/search/learn%20C++","title":"Docs","lastVisit":"2026-12-01T00:00:00Z","visitCount":1},{"url":"https://docs.test:9443/search/learn%20Swift","title":"Other","lastVisit":"2026-12-02T00:00:00Z","visitCount":1},{"url":"https://xn--bcher-kva.example/find?q=swift%20guide","title":"Books","lastVisit":"2026-12-01T00:00:00Z","visitCount":1}]
+cra://open?url=${PAGE}?n=docs
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://debug?customSearchEngine=add&address=https%3A%2F%2Fdocs.test%3A8443%2Fsearch%2F%25s
+expect-log search engines: added Docs as docs\.test
+cra://commandbar?query=docs.test
+until-log cra://debug?commandBarScope=enter command bar scope enter: Docs
+cra://commandbar?query=lea
+until-log cra://debug?commandBarRows=docs Cra command bar rows docs: open=1 mode=newTab selected=0 other:https://docs\.test:8443/search/learn%20C\+\+ \| other:https://docs\.test:8443/search/lea completion=learn C\+\+$
+until-log cra://debug?commandBarTarget=docs command bar target docs: past:learn C\+\+ lea preview=-
+cra://dismiss
+# Chromium stores the address for bücher.example in Punycode.
+cra://commandbar?query=books
+until-log cra://debug?commandBarScope=enter command bar scope enter: Books
+cra://commandbar?query=swi
+until-log cra://debug?commandBarRows=books Cra command bar rows books: open=1 mode=newTab selected=0 .*completion=swift guide$
+until-log cra://debug?commandBarTarget=books command bar target books: past:swift guide swi preview=-
+cra://dismiss
+reject-log fault:

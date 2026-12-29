@@ -9,6 +9,7 @@ struct EditPinnedURLDialog: View {
     let onCancel: () -> Void
     @State private var text: String
     @FocusState private var focused: Bool
+    @Environment(\.dialogPalette) private var palette
 
     init(url: String, onSave: @escaping (String) -> Void, onCancel: @escaping () -> Void) {
         self.onSave = onSave
@@ -29,12 +30,12 @@ struct EditPinnedURLDialog: View {
             Text(L10n.tr("This is what opens first when you click this tab or its favicon."))
                 .font(.system(size: 14))
                 .lineSpacing(0.8)
-                .foregroundStyle(DialogTheme.body)
+                .foregroundStyle(Color(palette.body))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(width: 304, height: 35, alignment: .topLeading)
                 .padding(.top, 16)
                 .padding(.leading, 37.5)
-            TextField("", text: $text, prompt: Text(L10n.tr("Enter a URL…")).foregroundStyle(Color(hex: "#A6A8B0")))
+            TextField("", text: $text, prompt: Text(L10n.tr("Enter a URL…")).foregroundStyle(palette.shade("#A6A8B0")))
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
                 .foregroundStyle(.white)
@@ -42,8 +43,8 @@ struct EditPinnedURLDialog: View {
                 .onSubmit { if let destination { onSave(destination) } }
                 .padding(.horizontal, 8.5)
                 .frame(width: 318, height: 37)
-                .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(Color(hex: "#383E4F")))
-                .overlay(RoundedRectangle(cornerRadius: 5.5, style: .continuous).strokeBorder(Color(hex: "#737884"), lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(Color(palette.fieldFill)))
+                .overlay(RoundedRectangle(cornerRadius: 5.5, style: .continuous).strokeBorder(Color(palette.fieldEdge), lineWidth: 1))
                 .padding(.top, 15.5)
                 .padding(.leading, 37.5)
             HStack(spacing: 7) {

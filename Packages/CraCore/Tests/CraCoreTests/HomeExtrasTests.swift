@@ -88,18 +88,35 @@ struct HomeExtrasTests {
     /// update replaces it, and a dismissed one stays away.
     @Test func whatsNewStaysUntilDismissed() {
         var c = HomePageChoices()
-        #expect(HomeWhatsNew.version(updatedTo: nil, choices: c) == nil)
+        #expect(HomeWhatsNew.version(running: "1.0.0", updatedTo: nil, choices: c) == nil)
         c.noteUpdate(to: "1.0.0")
-        #expect(HomeWhatsNew.version(updatedTo: "1.0.0", choices: c) == "1.0.0")
+        #expect(HomeWhatsNew.version(running: "1.0.0", updatedTo: "1.0.0", choices: c) == "1.0.0")
         // The next launch: the updater no longer says, the line still shows.
-        #expect(HomeWhatsNew.version(updatedTo: nil, choices: c) == "1.0.0")
+        #expect(HomeWhatsNew.version(running: "1.0.0", updatedTo: nil, choices: c) == "1.0.0")
         c.whatsNewDismissed = "1.0.0"
-        #expect(HomeWhatsNew.version(updatedTo: nil, choices: c) == nil)
-        #expect(HomeWhatsNew.version(updatedTo: "1.0.0", choices: c) == nil)
+        #expect(HomeWhatsNew.version(running: "1.0.0", updatedTo: nil, choices: c) == nil)
+        #expect(HomeWhatsNew.version(running: "1.0.0", updatedTo: "1.0.0", choices: c) == nil)
         c.noteUpdate(to: "1.0.1")
-        #expect(HomeWhatsNew.version(updatedTo: nil, choices: c) == "1.0.1")
+        #expect(HomeWhatsNew.version(running: "1.0.1", updatedTo: nil, choices: c) == "1.0.1")
         c.noteUpdate(to: "")
         #expect(c.whatsNewVersion == "1.0.1")
+    }
+
+    /// nvestor (Discord): the page said "Cra 1.0.2 is here" while About said 1.0.3. The version noted at one update is not
+    /// news once another one runs, however that one came (a disk image, or an update whose card was closed before a home
+    /// page showed).
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2943"))
+    func whatsNewNeverNamesAVersionThatIsNotRunning() {
+        var c = HomePageChoices()
+        c.noteUpdate(to: "1.0.2")
+        #expect(HomeWhatsNew.version(running: "1.0.2", updatedTo: nil, choices: c) == "1.0.2")
+        #expect(HomeWhatsNew.version(running: "1.0.3", updatedTo: nil, choices: c) == nil)
+        #expect(HomeWhatsNew.version(running: "", updatedTo: nil, choices: c) == nil)
+        #expect(HomeWhatsNew.version(running: "1.0.3", updatedTo: "1.0.3", choices: c) == "1.0.3", "the update this launch made")
+        c.noteUpdate(to: "1.0.3")
+        #expect(HomeWhatsNew.version(running: "1.0.3", updatedTo: nil, choices: c) == "1.0.3")
+        c.whatsNewDismissed = "1.0.3"
+        #expect(HomeWhatsNew.version(running: "1.0.3", updatedTo: "1.0.3", choices: c) == nil)
     }
 
     /// Add Website… (right-click the page): what's typed becomes a card at the end of the row, and the row turns on.

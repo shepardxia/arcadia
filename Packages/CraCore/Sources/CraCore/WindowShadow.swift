@@ -15,7 +15,8 @@ public enum WindowShadow {
     /// looks the same; an opaque window keeps the system's, which costs nothing. In full screen there is none to draw, and
     /// while the user drags its size the system's follows every frame where a drawn one would trail by one. The same goes
     /// for `inDock`, from the window starting for the Dock until it has landed again: macOS moves its own shadow with the
-    /// window, where the drawn one stood at full size before the window came out of the Dock (#2673).
+    /// window, where the drawn one stood at full size before the window came out of the Dock (#2673). A window coming out of
+    /// Stage Manager's strip is the same (`WindowStageTrip`, #2887).
     public enum Kind: String, Sendable {
         case none, system, drawn
     }
@@ -237,6 +238,13 @@ public extension AppSettings {
     }
 }
 
+/// Whether Cra draws its windows flat, without blur: with macOS's Reduce transparency, and while Power saving mode saves
+/// (#2955). Behind a see-through window macOS makes the blur again with every frame a page draws, about twice an opaque
+/// window's GPU (docs/speed.md).
+public enum FlatLook {
+    public static func draws(reduceTransparency: Bool, powerSaving: Bool) -> Bool { reduceTransparency || powerSaving }
+}
+
 /// Whether a browser window is opaque: nothing behind it shows through what it draws. Then macOS skips compositing
 /// the windows behind it, counts them as occluded, and a see-through window's costs (#1068) go. A translucent theme
 /// counted as see-through even where its backdrop was the flat fill, under a full black dim with no capture (an
@@ -251,5 +259,64 @@ public enum WindowOpacity {
         if hasSolidBackground || fullScreen { return true }
         guard let backdrop else { return false }
         return backdrop.source == .none && backdrop.dim >= 1
+    }
+}
+
+/// A window's way out of Stage Manager's strip, during which it has the system's shadow too (#2887). A window not in use is
+/// solid, with the system's shadow, and see-through again as Cra comes forward. The drawn shadow then stood at full size
+/// where the window would land, about 0.2 s before the window had flown in (carlopotato-cmyk's recording, macOS 27.3): a
+/// window ordered in during the flight isn't part of it (measured with a test app on macOS 27.0.1). The window server lists
+/// the window as a thumbnail while it is in the strip. On the way out it lists the flight, but with Reduce motion the full
+/// size at once, before the window has faded in (measured on macOS 26.7.3 and 27.0.1, 26 Dec 2026), so the way out goes by
+/// time.
+public struct WindowStageTrip: Equatable, Sendable {
+    /// The flight takes about 0.3 s. As long as the Dock's, for a busy Mac.
+    public static let settle: TimeInterval = WindowDockTrip.settle
+    /// When to look at a window that is no longer in use: it was listed in the strip about 0.13 s after it lost the
+    /// keyboard, and Stage Manager says nothing.
+    public static let looks: [TimeInterval] = [0.15, 0.5, 1.5]
+
+    private enum Place: Equatable, Sendable {
+        case stage, strip
+        /// Out of the strip since this time.
+        case back(TimeInterval)
+    }
+
+    private var place = Place.stage
+
+    public init() {}
+
+    public var isInStrip: Bool { place == .strip }
+
+    /// Whether the window server lists the window, `frame` in size, as a thumbnail in the strip: far smaller, and mostly
+    /// squeezed sideways, as the strip draws windows at an angle (724 × 454 was listed as 91 × 108). A strip that had slid out
+    /// from the display's edge had one shrunk alike both ways (904 × 586 as 146 × 95, #2596), as Mission Control shrinks
+    /// windows (ShadowInMissionControl.shrinks): that one is in the strip with Stage Manager on and Mission Control not up,
+    /// which are asked only then.
+    public static func inStrip(frame: CGSize, listed: CGSize?, stageManagerOn: @autoclosure () -> Bool,
+                               missionControl: @autoclosure () -> Bool) -> Bool {
+        guard let listed, frame.width > 0, frame.height > 0, listed.width > 0, listed.height > 0 else { return false }
+        let across = listed.width / frame.width, down = listed.height / frame.height
+        guard max(across, down) < 0.5 else { return false }
+        return across < down * 0.8 || stageManagerOn() && !missionControl()
+    }
+
+    /// The window was looked at: `active` is it in use, which it can't be in the strip. True when it went to the strip or
+    /// came out of it, so its shadow changes.
+    public mutating func look(listedInStrip: Bool, active: Bool, at now: TimeInterval) -> Bool {
+        if place == .strip {
+            guard active || !listedInStrip else { return false }
+            place = .back(now)
+            return true
+        }
+        guard listedInStrip, !active else { return false }
+        place = .strip
+        return true
+    }
+
+    /// On its way out of the strip: the window has the system's shadow, which moves with it.
+    public func comingOut(at now: TimeInterval) -> Bool {
+        if case .back(let since) = place { return now < since + Self.settle }
+        return false
     }
 }

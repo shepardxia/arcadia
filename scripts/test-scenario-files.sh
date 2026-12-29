@@ -68,6 +68,15 @@ why=$(CRA_FLAGS='x=1&backdrop=material' layer_backdrop_reason "$work/layer.scena
 ! CRA_FLAGS='backdrop=layer' layer_backdrop_reason "$work/layer.scenario" > /dev/null || { echo 'Expected it to run on the layer backdrop' >&2; exit 1; }
 ! CRA_FLAGS= layer_backdrop_reason "$work/layer.scenario" > /dev/null || { echo 'Expected it to run with no flags' >&2; exit 1; }
 ! CRA_FLAGS='backdrop=material' layer_backdrop_reason "$work/screen.scenario" > /dev/null || { echo 'Expected other scenarios to run on the material backdrop' >&2; exit 1; }
+# A "stage" line turns Stage Manager on for the whole Mac: run on GitHub's virtual Mac, elsewhere only when asked to.
+printf 'requires screen\nstage on\ncra://open\n' > "$work/stage.scenario"
+(unset CRA_SCENARIO_VM CRA_SCENARIO_STAGE; stage_manager_reason "$work/stage.scenario" >/dev/null) || { echo "a scenario that turns Stage Manager on ran on a person's Mac"; exit 1; }
+if (CRA_SCENARIO_VM=1 stage_manager_reason "$work/stage.scenario" >/dev/null); then echo "a Stage Manager scenario was skipped on the virtual Mac"; exit 1; fi
+if (unset CRA_SCENARIO_VM; CRA_SCENARIO_STAGE=1 stage_manager_reason "$work/stage.scenario" >/dev/null); then echo "a Stage Manager scenario was skipped though asked for"; exit 1; fi
+printf 'requires screen\nspaces stay\ncra://open\n' > "$work/spaces.scenario"
+(unset CRA_SCENARIO_VM CRA_SCENARIO_STAGE; stage_manager_reason "$work/spaces.scenario" >/dev/null) || { echo "a scenario that changes how macOS switches Spaces ran on a person's Mac"; exit 1; }
+if (unset CRA_SCENARIO_VM CRA_SCENARIO_STAGE; stage_manager_reason "$work/vm.scenario" >/dev/null); then echo "a scenario without a stage line was skipped"; exit 1; fi
+
 # "requires macos <major> <why>": skipped on an older macOS, run on that one and later (#1318: what only macOS 27 does).
 printf 'requires macos 27 types while the new window slides in, which only macOS 27 lets the bar take\ncra://open\n' > "$work/macos.scenario"
 why=$(CRA_SCENARIO_MACOS=26 older_macos_reason "$work/macos.scenario") || { echo 'Expected a reason on macOS 26' >&2; exit 1; }

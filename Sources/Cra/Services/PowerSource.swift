@@ -33,6 +33,12 @@ final class PowerSource: @unchecked Sendable {
         CFRunLoopAddSource(CFRunLoopGetMain(), s, .defaultMode)
     }
 
+    /// Whether `choice` saves power now. Reads what an observation needs to follow the plug and the charge.
+    func saves(_ choice: PowerSaving) -> Bool {
+        _ = lowBattery
+        return choice.isActive(onBattery: onBattery, batteryLevel: batteryLevel)
+    }
+
     @MainActor func force(_ battery: Bool?) {
         forced = battery
         update()

@@ -1,0 +1,33 @@
+# promise: #2135
+# Use Both's hint with Cra in another language (found by shiroemons, PR #3002): it began with English words whatever the
+# language, and when a slow page handed the press back after all, the hint was looked for by the action's English name, so
+# it stayed up over the find bar. In the pseudo-language every text that goes through L10n is in [brackets].
+# The page takes 700 ms over ⌘F and then leaves it alone, so the hint comes first and Cra finds after it.
+budget rss=700 stalls50=10
+env CRA_PSEUDO_L10N=1
+seed keybindings.json {"find":[{"key":"f","modifiers":1048576,"priority":"promptAfterConsumedByWebView"}]}
+expect-log cra language: pseudo
+cra://open?url=${PAGE}?n=slow
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(()=>{window.keep=true;addEventListener('keydown',e=>{if(!e.metaKey||e.code!=='KeyF')return;if(window.keep){e.preventDefault();return}const t=Date.now();while(Date.now()-t<700);},true);return 'listening-'+document.hasFocus()})()"}
+expect-log Cra cdp Runtime\.evaluate .*"value":"listening-
+
+# The page keeps the press: the whole hint is in Cra's language, not only the action's name.
+cra://debug?key=f,3,1048576&page=1
+wait 1
+expect-log shortcut find: the page kept it, Use Both offers the next press
+cra://debug?toastShown=kept
+expect-log toast shown kept: yes '\[⌘F\] \[[^']*\]'$
+wait 6
+cra://debug?toastShown=over
+expect-log toast shown over: no
+
+# A slow page hands the press back late: Cra finds, and the hint goes.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(()=>{window.keep=false;return 'slow-now'})()"}
+expect-log Cra cdp Runtime\.evaluate .*"value":"slow-now"
+cra://debug?key=f,3,1048576&page=1
+wait 1.5
+expect-log shortcut find: the page handed it back late, its toast goes
+cra://debug?toastShown=late
+expect-log toast shown late: no

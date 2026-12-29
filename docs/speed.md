@@ -292,6 +292,27 @@ check a still pointer directly. The timer catches missed events at 2 Hz while hi
 monitor, and 30 Hz only while the pointer waits at the edge (`inFrontEventsBringTheMoves`; #1229's wait still ends
 on its own timer).
 
+### Measured 28 Dec 2026: a see-through window's blur is rebuilt with every frame a page draws
+
+With a solid theme, a page that never stops drawing keeps WindowServer's GPU well above an opaque window's (#2955). All of
+it is the behind-window blur: with the captures hidden the still see-through window costs what an opaque one does.
+Measured on an M2 Max with macOS 26.7.5, a full-page WebGL animation, each change for a few seconds, interleaved:
+
+- The strips around the page cards (#1402) cost what one capture over the whole window does here. They share AppKit's
+  capture group, which seems to be drawn again when a redraw lands anywhere in the box around its strips, page included:
+  even kept 10 pt off the page on every side they cost the same, where the left one alone cost nothing.
+- A group of its own for each strip costs more: the price is mostly one fixed amount per group and frame, whatever its size.
+- The left or top strip alone cost nothing 4 pt off the page, the right or bottom one still did, which fits a box rounded
+  out to the capture's pixels (8 pt at 1/8 scale). Staying clear of the page leaves a ring around it and its
+  rounded corners with no blur, and a wider `marginWidth` costs again.
+- Any filter costs about the same, whatever the blur's radius, quality or scale. `updateRate`, `disablesOccludedBackdropBlurs`,
+  `allowsInPlaceFiltering`, a rasterized host and `CGSSetWindowOpaqueShape` gained nothing.
+- AppKit's own material (`CRA_FLAGS=backdrop=material`) costs the same, so it is the price of the look, not of Cra's layer.
+
+Only a flat window avoids it: a gradient theme, or macOS's Reduce transparency. So Power saving mode draws Cra flat too while
+it saves (`FlatLook`, `ReduceTransparency`; Victor, 28 Dec 2026). The window is opaque then and keeps the system's shadow,
+which costs an opaque window nothing. Not in Arc, and off by default.
+
 ### Done 22 Dec 2026: what a long session adds up
 
 - **Writes**: `history.json` and `commandbar.json` changed at every page or tab switch and were written each time. The

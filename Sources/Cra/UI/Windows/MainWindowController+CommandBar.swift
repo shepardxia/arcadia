@@ -44,9 +44,10 @@ extension MainWindowController {
         // Settings ▸ Tabs ▸ "New tab opens": Home Page makes a New Tab that shows the home page, and the bar opens on its
         // box once it is on screen.
         let newTab = HomePage.newTab(opens: store.settings.newTabOpens, homeShown: homeShown,
-                                     forGroup: group != nil, standalone: isStandalone)
+                                     forGroup: group != nil, standalone: isStandalone, locked: store.isLocked(space: focusedSpaceID))
         // Web Page (#2008): a tab loading the page, an extension's new tab page in Chrome's place, and no bar.
-        if mode == .newTab, !fromSidebarAddress, newTab == .pageTab {
+        // Not for the home page's own box, on a New Tab chrome://newtab was typed for (Discussion #1653).
+        if mode == .newTab, !fromSidebarAddress, !homeSearchFromPage, newTab == .pageTab {
             if commandBar.isOpen { commandBar.close() }
             openWebPageTab()
             return
@@ -119,6 +120,8 @@ extension MainWindowController {
             let address = (prefill ?? "") as NSString
             let textWidth = address.size(withAttributes: [.font: NSFont.systemFont(ofSize: CGFloat(SidebarAddressPanel.fontSize), weight: .medium)]).width
             commandBar.panelWidth = CGFloat(SidebarAddressPanel.width(textWidth: Double(textWidth), available: Double(window.frame.maxX - anchor.minX)))
+        } else {
+            commandBar.panelWidth = Self.centredBarWidth(in: window)
         }
         // The panel keeps no appearance of its own, so it follows macOS like the menus, sheets and
         // popovers (#171): Arc's bar is dark over a light space while the Mac runs dark (#187).
@@ -148,6 +151,10 @@ extension MainWindowController {
         }
     }
 
+    private static func centredBarWidth(in window: NSWindow) -> CGFloat {
+        min(CraMetrics.commandBarWidth, window.frame.width - 80)
+    }
+
     func positionCommandPanel() {
         guard let window else { return }
         if commandBarOverDeveloperBar, let bar = (shell.focusedCard?.toolbarHost as? PaneToolbarView)?.addressBarOnScreen?.bar {
@@ -170,9 +177,11 @@ extension MainWindowController {
             return
         }
         let h = CommandBarView.height(forRows: commandBar.rowPlaces)
+        // The window may have changed size since the bar opened: in a narrower one the bar was cut off at both ends (#2747).
         let wf = window.frame
         if let id = commandBarPaneID, let card = shell.card(for: id) {
-            let w = min(CraMetrics.commandBarWidth, wf.width - 80)
+            let w = Self.centredBarWidth(in: window)
+            if commandBar.panelWidth != w { commandBar.panelWidth = w }
             let pane = window.convertToScreen(card.convert(card.bounds, to: nil))
             let margin = min(80, max(0, (wf.width - w) / 2))
             let x = min(max(wf.minX + margin, pane.midX - w / 2), wf.maxX - w - margin)
@@ -194,6 +203,7 @@ extension MainWindowController {
         // Results hang below a fixed field as their count changes.
         let margin: CGFloat = wf.width < CraMetrics.commandBarWidth ? 10 : 80
         let w = min(CraMetrics.commandBarWidth, wf.width - 2 * margin)
+        if commandBar.panelWidth != w { commandBar.panelWidth = w }
         let top = wf.midY + 169
         commandPanel.setFrame(NSRect(x: wf.midX - w / 2, y: top - h, width: w, height: h), display: true)
         commandShadow.place(under: commandPanel, inside: window)
@@ -319,7 +329,11 @@ extension MainWindowController {
             return w === self.window || self.peeks.contains { $0.peekWindows.contains { $0 === w } }
         }, finish: { [weak self] holder in
             guard let self, self.commandBar.isOpen, !self.commandPanel.isKeyWindow else { return }
-            guard CommandBarClosing.closesBar(lostKeysTo: holder) else { self.commandBarWaitsForCra(); return }
+            guard CommandBarClosing.closesBar(lostKeysTo: holder) else {
+                // Another app's panel hands the keys back itself as it goes (#2793); until then the bar is as it was.
+                if holder != .otherAppsPanel { self.commandBarWaitsForCra() }
+                return
+            }
             self.commandBarClosingClick.panelClosed(byMouseDownAt: clickAt)
             self.commandBarLostKeysTo = holder
             self.commandBar.close()
@@ -341,7 +355,8 @@ extension MainWindowController {
         let query = commandBar.query
         commandBar.engine.recordActionSelection(s, query: query, profile: store.profileID(space: focusedSpaceID), window: windowID)
         // address: what opens is an address entered, not a search; counted for the completion (#667).
-        func open(_ url: String, address: Bool = false) {
+        // unlocked: the space was locked and opened for this page, which gets a tab of its own there (#929).
+        func open(_ url: String, address: Bool = false, unlocked: Bool = false) {
             // cra://design is Cra's own page, the design system's gallery, in a window of its own (no tab).
             if DesignGallery.isGallery(url) {
                 DesignGalleryWindow.shared.show()
@@ -354,21 +369,63 @@ extension MainWindowController {
             case .openApp, .refuse: return
             case .search: url = commandBar.engine.searchURL(typed); entered = false
             }
-            store.recordQuerySelection(query: query, target: url, profile: store.profileID(space: focusedSpaceID), window: windowID)
-            if entered { store.recordTyped(url: url, profile: store.profileID(space: focusedSpaceID), window: windowID) }
-            let fillsEmptyPane = selectedTab?.isEmptyTab == true
+            let fillsEmptyPane = !unlocked && selectedTab?.isEmptyTab == true
+            // The home page's New Tab: a new tab, whose address Air Traffic Control may send elsewhere (#3024).
+            let onHomePage = fillsEmptyPane && mode == .newTab && onEmptyHomeTab
+            if opensTypedNewTab(url, fillsSelected: mode == .editURL || fillsEmptyPane) { return }
             // A pinned tab keeps to its host: another host's address opens a Today tab (Arc).
             let leavesPinned = !fillsEmptyPane && selectedTabID.map(store.isPinned) == true
                 && PinnedNavigation.typedURLOpensNewTab(url, from: selectedTab?.tab?.url ?? "")
-            if mode == .editURL || fillsEmptyPane, selectedTabID != nil, !leavesPinned {
+            // Air Traffic Control routes a typed URL too (#421): the tab opens in the route's space and the window
+            // goes there, as in Arc.
+            let route = s?.keepsSearchProfile == true ? nil : typedRoute(url)
+            // A group's + row asked for a tab at the group's end, while the group is still there.
+            let group = commandBar.group.flatMap { store.item($0)?.isFolder == true ? $0 : nil }
+            let destination = TypedDestination.of(loadsInSelectedTab: ((mode == .editURL && !unlocked) || fillsEmptyPane) && selectedTabID != nil && !leavesPinned,
+                                                  route: route, focused: focusedSpaceID, group: group, onHomePage: onHomePage)
+            // Its route may be a Little Window, which leaves this window's tab as it is, as in Arc (#2320).
+            if mode == .newTab, destination != .selectedTab || onHomePage, !isStandalone, s?.keepsSearchProfile != true,
+               case .littleWindow(let space)? = store.settings.littleWindow(forTypedURL: url) {
+                store.recordQuerySelection(query: query, target: url, profile: store.profileID(space: focusedSpaceID), window: windowID)
+                let space = app.openableSpace(space)
+                if entered { store.recordTyped(url: url, profile: store.profileID(space: space ?? focusedSpaceID), window: windowID) }
+                app.openLittleWindow(url: url, space: space)
+                if onHomePage { closeEmptyHomeTab() }
+                return
+            }
+            // Behind the lock the page would open unseen: macOS asks first, and it opens once the space has.
+            let space = destination.space(focused: focusedSpaceID)
+            if store.isLocked(space: space) {
+                app.unlockSpace(space) { [weak self] in
+                    guard let self, !store.isLocked(space: space) else { return }
+                    open(url, address: address, unlocked: true)
+                }
+                return
+            }
+            store.recordQuerySelection(query: query, target: url, profile: store.profileID(space: focusedSpaceID), window: windowID)
+            // Counted in the profile it opens in, not the one it was typed in (#864).
+            if entered { store.recordTyped(url: url, profile: store.profileID(space: destination.space(focused: focusedSpaceID)), window: windowID) }
+
+            // Editing a pinned address can create a Today tab, but remains an address edit, not a reuse request.
+            if mode == .newTab, destination != .selectedTab,
+               let existing = store.reusableTab(for: url, in: destination.space(focused: focusedSpaceID),
+                                                fresh: true, window: windowID) {
+                store.selectTab(existing, in: destination.space(focused: focusedSpaceID), window: windowID)
+                return
+            }
+
+            switch destination {
+            case .selectedTab:
                 loadInSelectedTab(url)
-            } else if !isStandalone, s?.keepsSearchProfile != true, let space = store.settings.space(forTypedURL: url), space != focusedSpaceID,
-                      store.orderedSpaces.contains(where: { $0.id == space }) {
-                // Air Traffic Control routes a typed URL too (#421): the tab opens in the route's
-                // space and the window goes there, as in Arc.
-                store.createTab(url: url, in: space, window: windowID)
-            } else {
-                store.createTab(url: url, window: windowID)
+                if onHomePage, let id = selectedTabID { browsers.beginRedirectRouting(for: id, space: focusedSpaceID) }
+            case .routed(let space): store.createTab(url: url, in: space, window: windowID, fresh: true)
+            case .newTab:
+                let tab = store.createTab(url: url, window: windowID, fresh: true)
+                if !isStandalone { browsers.beginRedirectRouting(for: tab.id, space: focusedSpaceID) }
+            case .group(let id):
+                let tab = store.createTab(url: url, in: store.spaceID(ofItem: id), parent: id, index: store.item(id)?.children.count,
+                                          window: windowID, fresh: true)
+                if !isStandalone { browsers.beginRedirectRouting(for: tab.id, space: focusedSpaceID) }
             }
         }
         guard let s else {
@@ -432,11 +489,16 @@ extension MainWindowController {
     }
 
     /// Shift-Return on a search in the bar (Instant Links, #407): the row, the plan and the results go to
-    /// the space this window shows.
+    /// the space this window shows. A locked one is unlocked before anything is searched (#2850).
     func runInstantLinks(_ phrase: String, engine: ChromiumSearchEngine) {
-        InstantLinksService.shared.run(phrase: phrase, space: focusedSpaceID, engine: engine, store: store,
+        let space = focusedSpaceID, asNewTab = sidebarUI.newTabPlaceholderActive
+        app.unlockSpace(space) { [weak self] in self?.runInstantLinks(phrase, engine: engine, in: space, asNewTab: asNewTab) }
+    }
+
+    private func runInstantLinks(_ phrase: String, engine: ChromiumSearchEngine, in space: UUID, asNewTab: Bool) {
+        InstantLinksService.shared.run(phrase: phrase, space: space, engine: engine, store: store,
                                        host: .init(windowID: windowID, load: { [weak self] id in self?.browsers.ensureRuntime(for: id) }),
-                                       asNewTab: sidebarUI.newTabPlaceholderActive)
+                                       asNewTab: asNewTab)
         // Its row is at the top of Today at once, under the Library. The bar, still open, gives the page the keys as it closes.
         closeLibrary(focusingPage: false)
     }
@@ -444,9 +506,17 @@ extension MainWindowController {
     /// ⌘Return in the bar (Arc): the row's page in a new background tab, the current tab staying
     /// in front; an open tab's row opens its address again rather than switching (GitHub #85).
     func openInBackground(_ s: Suggestion?, typed: String) -> Bool {
-        guard let url = pageURL(s, typed: typed) else { return false }
+        // In a locked space it opens as Return does, which asks to unlock it first (#929).
+        guard !store.isLocked(space: focusedSpaceID), let url = pageURL(s, typed: typed) else { return false }
         store.recordQuerySelection(query: commandBar.query, target: url, profile: store.profileID(space: focusedSpaceID), window: windowID)
-        let tab = store.createTab(url: url, select: false, window: windowID)
+        if let existing = store.reusableTab(for: url, in: focusedSpaceID, fresh: true, window: windowID) {
+            store.selectTab(existing, in: focusedSpaceID, window: windowID)
+            if sidebarUI.libraryPage != nil { closeLibrary(focusingPage: false) }
+            // The bar's own pick: ⌘Return keeps it open.
+            shownUnderCommandBar = shownNow
+            return true
+        }
+        let tab = store.createTab(url: url, select: false, window: windowID, fresh: true)
         store.markUnread(tab.id, false)  // Arc saves these read, unlike a link opened in the background
         // Creating the page takes key from the bar; it takes key back and stays open, as while
         // opening (windowDidResignKey).
@@ -521,6 +591,15 @@ extension MainWindowController {
         toast.show(text, action: ShinyToast.Action(title: action) {}, page: page, in: window, theme: focusedSpace.theme,
                    onClose: {})
         CraLog.note("sticky toast shown: \(text)")
+    }
+
+    /// A toast that stays until its button or its ✕ is pressed. False without a window to show it in.
+    func showAnsweredToast(_ text: String, action: String, run: @escaping () -> Void) -> Bool {
+        guard let window, window.isVisible else { return false }
+        protectedVideoPromptUp = false
+        toast.show(text, action: ShinyToast.Action(title: action, run: run, answers: true),
+                   page: shell.webContainer.convert(shell.webContainer.bounds, to: nil), in: window, theme: focusedSpace.theme, onClose: {})
+        return true
     }
 
     /// cra://debug?toastShown=<label>: whether a toast is up in this window.

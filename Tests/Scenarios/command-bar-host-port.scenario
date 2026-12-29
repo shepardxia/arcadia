@@ -1,0 +1,28 @@
+# promise: #3039
+# A device's short name with its port ("openwrt:8080") typed in ⌘T: it was searched, or handed to macOS as a link of the
+# kind "openwrt:". It opens over HTTP, as in Chrome. The rule is TypedURLTests; this is the bar: its row, Return, and the
+# page. The test server stands in for the device. The name alone, never entered, and a time are still searched.
+budget rss=900 stalls50=40
+port 47361
+arg --host-resolver-rules=MAP openwrt 127.0.0.1
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "searchSuggestions": false, "searchEngine": "duckduckgo"}
+pace 0.5
+
+cra://open?url=${PAGE}?n=start
+expect-log loaded 127\.0\.0\.1
+cra://commandbar?query=openwrt
+until-log cra://debug?commandBarRows=name Cra.command.bar.rows.name:.open=1.mode=newTab.selected=0.other:https://duckduckgo\.com/\S*
+cra://dismiss
+wait 1
+cra://commandbar?query=12:30
+until-log cra://debug?commandBarRows=time Cra.command.bar.rows.time:.open=1.mode=newTab.selected=0.other:https://duckduckgo\.com/\S*
+cra://dismiss
+wait 1
+
+cra://commandbar?query=openwrt:47361/page.html?n=device
+until-log cra://debug?commandBarRows=device Cra.command.bar.rows.device:.open=1.mode=newTab.selected=0.other:http://openwrt:47361/page\.html\?n=device
+cra://debug?commandBarCommands=insertNewline
+expect-log loaded openwrt \(HTTP 200\)
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'page:'+location.href"}
+expect-log Cra cdp Runtime.evaluate .*"value":"page:http://openwrt:47361/page\.html\?n=device"

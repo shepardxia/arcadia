@@ -51,6 +51,8 @@ public struct DialogPalette: Equatable, Sendable {
     /// 30 Nov 2026), 5 % white over the card. On Arc's cards, 5 % of the title ink over the card.
     public var listFill: RGB
     public var isDark: Bool
+    /// The space's colour the sheet is drawn in (DialogTint, Discussion #1571); nil, Arc's own, by default.
+    public internal(set) var tint: RGB?
 
     public static let dark = DialogPalette(dark: true)
     public static let light = DialogPalette(dark: false)

@@ -88,7 +88,7 @@ public enum SettingsSearch {
                 else { all = false; break }
             }
             guard all else { continue }
-            let titles = Set([words(e.title), words(L10n.lookup(e.title))].map { $0.joined(separator: " ") })
+            let titles = Set([words(e.title), words(localized(e.title))].map { $0.joined(separator: " ") })
             if titles.contains(where: { $0.hasPrefix(phrase) }) { score += 6 } else if titles.contains(where: { $0.contains(phrase) }) { score += 3 }
             scored.append((e, score, order))
         }
@@ -101,9 +101,23 @@ public enum SettingsSearch {
             .map { $0 }
     }
 
+    /// `text` in Cra's language. Indexed rows replace interpolated values with `…`, so when no exact entry exists,
+    /// fall back to the matching `%@` template key and put `…` back in each slot.
+    public static func localized(_ text: String) -> String {
+        let direct = L10n.lookup(text)
+        guard direct == text, text.contains("…") else { return direct }
+        let catalog = L10n.catalog
+        guard !catalog.isPseudo, !catalog.strings.isEmpty else { return direct }
+        let parts = text.components(separatedBy: "…")
+        let key = parts.map(L10nString.escape).joined(separator: "%@")
+        guard catalog.strings[key] != nil else { return direct }
+        let args = Array(repeating: "…", count: parts.count - 1)
+        return catalog.text(L10nString(key: key, args: args))
+    }
+
     /// The words of `s` and of its translation into Cra's language, when it has one.
     static func bothWords(_ s: String) -> [String] {
-        let translated = L10n.lookup(s)
+        let translated = localized(s)
         return translated == s ? words(s) : words(s) + words(translated)
     }
 

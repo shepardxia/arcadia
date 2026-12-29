@@ -45,6 +45,7 @@ section.
 | `design-raw-font-size` | a font size written as a number |
 | `design-raw-ink` | a grey ink or fill written as an opacity (`.primary.opacity(0.08)`, `withAlphaComponent(0.1)`, `NSColor(white:alpha:)`) |
 | `design-circular-corner` | `NSBezierPath(roundedRect:)`, `CGPath(roundedRect:)`, or a layer's `cornerRadius` with no `cornerCurve` (circles and capsules, `… / 2`, are fine). SwiftUI's `RoundedRectangle` is continuous by default |
+| `settings-footnote-colour` | a colour put on a `SettingsFootnote` from outside, which only tints its grey; an error is `SettingsFootnote(error:)` |
 | `reduce-motion-direct-read` | macOS's Reduce Motion read from `NSWorkspace` or SwiftUI's `accessibilityReduceMotion`, which miss `cra://debug?reduceMotion` and `CRA_TEST_REDUCE`; use `ReduceMotion.isOn` |
 
 The miniature drawings in `UI/Settings/Pictures` are drawn to scale and exempt. Code older than the

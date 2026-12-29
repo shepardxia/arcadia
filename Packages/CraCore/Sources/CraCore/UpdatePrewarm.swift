@@ -59,6 +59,17 @@ public enum UpdatePrewarm {
         outcome != .warm
     }
 
+    /// What the warm-up does when one of its programs has ended.
+    public enum Next: Equatable, Sendable { case runNext, renewFiles, nothing }
+
+    /// `quitting`: Cra quits, and Sparkle moves the staged copy to /Applications as soon as Cra is gone. Nothing more of
+    /// the copy runs then and its files stay as they are. The warm-up outlived Cra before: a helper that was starting
+    /// lost its app under it and crashed on its missing bundle, or on libaperitif (crash-update-warm-up-quit).
+    public static func next(after outcome: Outcome, quitting: Bool) -> Next {
+        guard !quitting else { return .nothing }
+        return renewsFiles(after: outcome) ? .renewFiles : .runNext
+    }
+
     /// A copy of Cra Sparkle extracted: where it is, its version and when it was written.
     public struct Candidate: Equatable, Sendable {
         public var path: String

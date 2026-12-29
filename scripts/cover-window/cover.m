@@ -9,6 +9,8 @@
 //                   window's display, as cra://debug?littleFrame=), clear of Cra's window: Slack beside it (#659)
 // With CRA_COVER_RESTART=1 it first restarts itself in place (execv), as Discord does after an update: macOS then
 // reports its process id as -1 (NSRunningApplication.processIdentifier), and it prints "restarted: pid=<that>" (#2570).
+// With CRA_COVER_DOCK=1 it has a Dock icon, as an app needs for a stage of its own in Stage Manager.
+// With CRA_COVER_FULL=1 its window goes full screen, on a Space of its own, once the app is in front (#2888).
 // It is the app a link is clicked in (Slack): once Cra hands it the front (cra://debug?yieldTo=<its pid>), SIGUSR1
 // hands the front back to Cra, as LaunchServices brings Cra forward for a link clicked in Slack, before the link
 // arrives. macOS lets only the app in front do that. Built by scripts/scenario.sh's `cover` lines.
@@ -51,7 +53,10 @@ int main(int argc, const char* argv[]) {
     if (argc < 2) { fprintf(stderr, "usage: cover <pid> [front | x,y,w,h]\n"); return 2; }
     pid_t pid = atoi(argv[1]);
     NSApplication* app = [NSApplication sharedApplication];
-    [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    // Stage Manager gives a stage only to an app with a Dock icon.
+    BOOL full = getenv("CRA_COVER_FULL") != NULL;
+    BOOL dock = full || getenv("CRA_COVER_DOCK") != NULL;
+    [app setActivationPolicy:dock ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyAccessory];
     const char* restart = getenv("CRA_COVER_RESTART");
     if (restart && strcmp(restart, "1") == 0) {
       // Known to LaunchServices first: the process id it has is the one that goes.
@@ -82,7 +87,7 @@ int main(int argc, const char* argv[]) {
                          n[2].doubleValue, n[3].doubleValue);
       placed = YES;
     }
-    NSWindow* w = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled
+    NSWindow* w = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled | (full ? NSWindowStyleMaskResizable : 0)
                                                 backing:NSBackingStoreBuffered defer:NO];
     w.title = @"Cra Test Cover";
     w.releasedWhenClosed = NO;
@@ -91,6 +96,12 @@ int main(int argc, const char* argv[]) {
     NSInteger number = [(overAll ? FrontWindow(pid) : target)[(id)kCGWindowNumber] integerValue];
     if (placed) [w orderFront:nil];
     else [w orderWindow:NSWindowAbove relativeTo:number];
+    if (full) {
+      w.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
+      [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification* n) {
+        if (!(w.styleMask & NSWindowStyleMaskFullScreen)) { [w makeKeyAndOrderFront:nil]; [w toggleFullScreen:nil]; }
+      }];
+    }
     signal(SIGUSR1, SIG_IGN);
     dispatch_source_t link = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGUSR1, 0, dispatch_get_main_queue());
     dispatch_source_set_event_handler(link, ^{

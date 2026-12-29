@@ -17,11 +17,17 @@ public enum WholeHistoryImport {
     public static let table = "pages"
 
     /// Copies the visible pages of a Chromium History (attached as `main`) into `schema`'s `pages`.
-    public static func copyChromium(into schema: String) -> String {
+    public static func copyChromium(into schema: String) -> String { copyChromium(into: schema, marksRedirects: false) }
+
+    /// The same without the addresses that only sent the page on, when the History says which those are: the pages are
+    /// taken in without their redirects, so nothing could tell them apart afterwards (HistoryVisits, #2928).
+    public static func copyChromium(into schema: String, marksRedirects: Bool) -> String {
         """
         CREATE TABLE \(schema).\(table) AS
-        SELECT url, title, visit_count, typed_count, last_visit_time FROM main.urls
-        WHERE hidden = 0 AND visit_count > 0 AND last_visit_time > 0
+        SELECT url, title, visits AS visit_count, typed_count, last_visit_time FROM (
+          SELECT url, title, \(HistoryVisits.chromiumVisits(marksRedirects: marksRedirects)) AS visits, typed_count, last_visit_time FROM main.urls
+          WHERE hidden = 0 AND visit_count > 0 AND last_visit_time > 0
+        ) WHERE visits > 0
         """
     }
 

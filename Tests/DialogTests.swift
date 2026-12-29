@@ -23,6 +23,7 @@ enum DialogTests {
         if let directory = ProcessInfo.processInfo.environment["CRA_DIALOG_SNAPSHOTS"] { try snapshots(in: directory) }
         checkEaselDeletion()
         checkArchiveClearing()
+        checkLocalizedButtonRow()
         checkKeyBadges()
         checkReturnGlyphAtEveryScale()
         checkLightSheet()
@@ -105,6 +106,8 @@ enum DialogTests {
         checkShareWarning(over: parent)
         checkExtensionInstallSheet(over: parent)
         checkPasswordSaveSheet(over: parent)
+        checkPasswordSaveSheetOnChildPanel(over: parent)
+        checkExtensionInstallSheetOnChildPanel(over: parent)
 
         let confirmation = AppDialog(title: "Quit Cra?", actions: [DialogAction("Quit"), .cancel])
         RunLoop.current.perform(inModes: [.modalPanel]) {
@@ -212,6 +215,23 @@ enum DialogTests {
             expect(window.handleKey?(key(code, window: window)) == true, "Easel deletion handles Return, Escape and keypad Enter")
             expect(window.isDismissing, "a keyboard choice closes the dialog")
         }
+    }
+
+    @MainActor
+    private static func checkLocalizedButtonRow() {
+        let dialog = AppDialog(title: "Quitter Cra ?", actions: [
+            DialogAction("Quitter"), DialogAction("Annuler", role: .cancel),
+            DialogAction("Quitter et ne plus demander", role: .secondary)
+        ], icon: .application, buttonSpacing: 45.5)
+        let window = dialog.prepareWindow()
+        defer { window.close() }
+        expect((window.contentView?.bounds.width ?? 0) > dialog.width, "the French quit buttons widen the card to keep their margins")
+        let english = AppDialog(title: "Quit Cra?", actions: [
+            DialogAction("Quit"), .cancel, DialogAction("Quit, and don’t ask again", role: .secondary)
+        ], icon: .application, buttonSpacing: 45.5)
+        let arcs = english.prepareWindow()
+        defer { arcs.close() }
+        expect(arcs.contentView?.bounds.width == 450, "the English Quit card keeps Arc's 450 pt")
     }
 
     // promise: #876
@@ -513,6 +533,60 @@ enum DialogTests {
         expect(answers == [.save, .notNow, .never, .dismissed, .dismissed], "closing the window under the sheet is no answer, once")
     }
 
+    @MainActor
+    private static func checkPasswordSaveSheetOnChildPanel(over host: NSWindow) {
+        let child = NSPanel(contentRect: NSRect(x: -9900, y: -9900, width: 420, height: 320),
+                            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        child.isReleasedWhenClosed = false
+        host.addChildWindow(child, ordered: .above)
+        defer { host.removeChildWindow(child); child.close() }
+        let prompts = PasswordSavePrompts()
+        var firstAnswers: [PasswordSavePrompt.Answer] = [], childAnswers: [PasswordSavePrompt.Answer] = []
+        guard let first = prompts.offer(PasswordSavePrompt(host: "first.test"), over: host, answer: { firstAnswers.append($0) }) else {
+            fatalError("a save prompt on the host shows Cra's sheet")
+        }
+        let firstSheet = sheet(over: host)
+        expect(child.attachedSheet == nil && DialogPanel.host(for: child) === host, "a child panel has no sheet of its own")
+        expect(prompts.offer(PasswordSavePrompt(host: "second.test"), over: child, answer: { childAnswers.append($0) }) == nil,
+               "a child panel leaves the prompt to Chromium when its host already has a sheet")
+        expect(childAnswers.isEmpty && prompts.readout().contains("first.test") && host.attachedSheet === firstSheet,
+               "declining a child panel prompt neither answers it nor clobbers the host's sheet")
+        first.close()
+        expect(firstAnswers == [.dismissed] && host.attachedSheet == nil, "the host's sheet still closes once")
+        guard let overChild = prompts.offer(PasswordSavePrompt(host: "child.test"), over: child, answer: { childAnswers.append($0) }) else {
+            fatalError("a child panel whose host has no sheet can present a save prompt")
+        }
+        expect(sheet(over: host).sheetParent === host, "the child panel's prompt hangs on its host")
+        overChild.close()
+        expect(childAnswers == [.dismissed] && host.attachedSheet == nil, "closing it answers once")
+    }
+
+    /// A page in a panel (a Peek) asks for an install: its sheet hangs on the browser window, so with one up there the
+    /// question is left to Chromium, unanswered.
+    @MainActor
+    private static func checkExtensionInstallSheetOnChildPanel(over host: NSWindow) {
+        let child = NSPanel(contentRect: NSRect(x: -9900, y: -9900, width: 420, height: 320),
+                            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        child.isReleasedWhenClosed = false
+        host.addChildWindow(child, ordered: .above)
+        defer { host.removeChildWindow(child); child.close() }
+        let prompts = ExtensionInstallPrompts(clock: ManualScheduler())
+        var hostAnswers: [Bool] = [], childAnswers: [Bool] = []
+        guard let first = prompts.offer(ExtensionInstallAsk(name: "Snake"), icon: nil, over: host, answer: { hostAnswers.append($0) }) else {
+            fatalError("an install on the host shows Cra's sheet")
+        }
+        expect(prompts.offer(ExtensionInstallAsk(name: "Claude"), icon: nil, over: child, answer: { childAnswers.append($0) }) == nil,
+               "a panel leaves the install to Chromium when its host already has a sheet")
+        expect(childAnswers.isEmpty && prompts.readout().contains("Snake"), "that is no answer, and the host's sheet is still the one shown")
+        first.close()
+        guard let second = prompts.offer(ExtensionInstallAsk(name: "Claude"), icon: nil, over: child, answer: { childAnswers.append($0) }) else {
+            fatalError("a panel whose host has no sheet shows Cra's sheet")
+        }
+        expect(sheet(over: host).sheetParent === host, "the panel's install question hangs on its host")
+        second.close()
+        expect(hostAnswers == [false] && childAnswers == [false] && host.attachedSheet == nil, "closing each answers no, once")
+    }
+
     // promise: #2320
     /// Arc's sheet before Clear Archive: its words over the archive box's tile, Clear Archive red on Return, Cancel on Escape.
     @MainActor
@@ -539,6 +613,9 @@ enum DialogTests {
             ("long-message", AppDialog(title: "Move these spaces to their Arc profiles?", message: Array(repeating: "Work → Work Profile", count: 80).joined(separator: "\n"),
                                        actions: [DialogAction("Move and Restart"), .cancel])),
             ("last-space", AppDialog(title: "You need at least one space.")),
+            ("quit-fr", AppDialog(title: "Quitter Cra ?", actions: [DialogAction("Quitter"), DialogAction("Annuler", role: .cancel),
+                                                                      DialogAction("Quitter et ne plus demander", role: .secondary)],
+                                  icon: .application, buttonSpacing: 49.5, buttonOutset: 10.5)),
             ("share-link", .shareLink()),
             ("share-link-ticked", { let d = AppDialog.shareLink(); d.isSuppressed = true; return d }()),
             ("extension-install", ExtensionInstallPrompts.sheet(for: ExtensionInstallAsk(name: "Snake"), icon: nil)),

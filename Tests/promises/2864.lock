@@ -1,0 +1,4 @@
+#2864  Packages/CraCore/Tests/CraCoreTests/MobileAnswerInTimeTests.swift::aPictureInTimeGoesOnAtOnceAndOnlyOnce  6def4a08f7ba
+#2864  Packages/CraCore/Tests/CraCoreTests/MobileAnswerInTimeTests.swift::aPictureThatNeverComesHoldsNothingUp  1fdf96ec107a
+#2864  iOS/CraUITests/StuckPageTests.swift::testTheTabButtonOpensTheRowOverASiteThatNeverAnswers  50b355de84ec
+#2864  iOS/CraUITests/StuckPageTests.swift::testTheTabButtonOpensTheRowWhenThePageGivesNoPicture  c68373c670c9

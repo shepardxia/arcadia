@@ -54,6 +54,17 @@ enum WindowColourProbe {
         return out
     }
 
+    /// What `window` shows in `rect`, a rect on the screen, whatever is over it; nil when the window server has no picture
+    /// of the window or the rect isn't in it (FloatingSidebarReturnPicture).
+    static func picture(of window: NSWindow, in rect: NSRect) -> CGImage? {
+        let frame = window.frame
+        guard window.windowNumber > 0, !frame.isEmpty, !rect.isEmpty, frame.contains(rect.insetBy(dx: 1, dy: 1)), let capture,
+              let image = capture(.null, 1 << 3, UInt32(window.windowNumber), 1 << 0 | 1 << 3)?.takeRetainedValue() else { return nil }
+        let scale = CGFloat(image.width) / frame.width
+        return image.cropping(to: CGRect(x: (rect.minX - frame.minX) * scale, y: (frame.maxY - rect.maxY) * scale,
+                                         width: rect.width * scale, height: rect.height * scale))
+    }
+
     /// Five probe points spanning `view.bounds` (center plus 4 corners inset by `inset`) to detect partial-pane shrinks.
     static func fivePoints(in view: NSView, inset: CGFloat = 24) -> [NSPoint] {
         let b = view.bounds

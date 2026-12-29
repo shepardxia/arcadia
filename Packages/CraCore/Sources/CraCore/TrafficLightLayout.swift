@@ -49,9 +49,18 @@ public enum TrafficLightLayout {
     ///   - barBottom: the title bar's lower edge.
     public static func pressHeight(x: Double, y: Double, lights: [Light], barBottom: Double) -> Double? {
         guard y < barBottom,
-              let light = lights.first(where: { x >= $0.x && x < $0.x + $0.width && y >= $0.y && y < $0.y + $0.height }) else { return nil }
+              let light = light(atX: x, y: y, in: lights) else { return nil }
         let top = light.y + light.height
         return top > barBottom ? (barBottom + top) / 2 : nil
+    }
+
+    /// Whether a press is on one of the lights that show, so it is the button's and never the start of a window drag. The
+    /// sidebar's title row lies under them, and with the window filling its screen a press on that row drags it (GitHub
+    /// #3030). Between two lights it still does, as in AppKit's own title bar.
+    public static func takesPress(x: Double, y: Double, lights: [Light]) -> Bool { light(atX: x, y: y, in: lights) != nil }
+
+    private static func light(atX x: Double, y: Double, in lights: [Light]) -> Light? {
+        lights.first { x >= $0.x && x < $0.x + $0.width && y >= $0.y && y < $0.y + $0.height }
     }
 
     /// Whether the buttons AppKit drew are that macOS's own. AppKit picks them by the SDK a binary records: 0.1.59

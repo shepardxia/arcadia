@@ -924,6 +924,7 @@ extension SidebarStore {
             updateWindow(lastNormalWindowID) { $0[folder: folder] = disclosure }
         }
 
+        var folderIDs: [UUID: [String: UUID]] = [:]
         func insert(_ items: [ImportedItem], into parent: UUID, skip: Set<String>, pinned: Bool) {
             var skip = skip
             var priorTabs = !skip.isEmpty && items.contains { $0.arcItemID != nil } ? children(of: parent).filter(\.isTab) : []
@@ -964,16 +965,19 @@ extension SidebarStore {
                     self.items[row.id]?.data = .split(data)
                 } else if it.isFolder || it.isTabGroup {
                     let name = it.customTitle ?? it.pageTitle
-                    // Re-importing must not duplicate folders: reuse one with the same name.
+                    if folderIDs[parent] == nil {
+                        let existing = children(of: parent).compactMap { $0.isFolder ? ($0.title ?? "", $0.id) : nil }
+                        folderIDs[parent] = Dictionary(existing, uniquingKeysWith: { first, _ in first })
+                    }
                     let folder: SidebarItem
                     if it.arcItemID != nil, let index = priorFolders.firstIndex(where: { $0.title == name }) {
                         folder = priorFolders.remove(at: index)
-                    } else if it.arcItemID == nil, let existing = children(of: parent).first(where: { $0.isFolder && ($0.title ?? "") == name }) {
+                    } else if it.arcItemID == nil, let id = folderIDs[parent]?[name], let existing = self.items[id] {
                         folder = existing
                     } else {
-                        folder = createFolder(named: name, in: parent)
+                        folder = createFolder(named: name, in: parent, open: false)
                         self.items[folder.id]?.folderSymbol = it.folderSymbol
-                        setExpanded(folder.id, false)
+                        if it.arcItemID == nil { folderIDs[parent]?[name] = folder.id }
                         result.folders += 1
                     }
                     if let pick = it.folderIconPick, self.items[folder.id]?.folderIconPick == nil {
@@ -1024,7 +1028,9 @@ extension SidebarStore {
             if let existing = self.liveFolder(live.source, inSpace: sid) {
                 folder = existing
             } else {
-                folder = createFolder(named: it.customTitle ?? it.pageTitle, in: parent, open: false)
+                let name = it.customTitle ?? it.pageTitle
+                folder = createFolder(named: name, in: parent, open: false)
+                if folderIDs[parent]?[name] == nil { folderIDs[parent]?[name] = folder.id }
                 self.items[folder.id]?.liveFolder = live
                 result.folders += 1
             }

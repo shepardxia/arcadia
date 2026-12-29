@@ -102,6 +102,13 @@ extension WindowPrefs {
         if windows[i].folders != before { lastFolders = windows[i].folders }
     }
 
+    /// The tab a folder of `space` keeps in sight when it closes in window `id`: the one open in the folder's own space
+    /// there, also while another space is in front. nil when that tab is not in the folder.
+    public func openTab(in id: UUID, space: UUID?, isInside: (UUID) -> Bool) -> UUID? {
+        guard let space, let open = windows.first(where: { $0.id == id })?.selectedTabPerSpace[space], isInside(open) else { return nil }
+        return open
+    }
+
     /// Closes again, in window `id`, a folder a drag opened there (SidebarSpring): the tabs it kept in sight before are in
     /// sight again, those still inside it (`tabsInside`, in sidebar order), and so is the window's open tab. When the
     /// window went away during the drag nothing closes: the other windows' folders are not the drag's.

@@ -1,0 +1,27 @@
+# Add Split View takes over the pin's live page. Loading its copy in Default instead of Work
+# discards both the page's sessionStorage and its back entry when the window refreshes.
+budget rss=900 stalls50=30
+pace 0.5
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"showToolbar":false}
+cra://open?url=${PAGE}?n=mail
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://debug?rowContainer=move&row=n=mail&move=Work
+until-log cra://debug?rowContainer=ready&row=n=mail row container ready: Work .*folder=container Work$
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"document.readyState"} "value":"complete"
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(sessionStorage.setItem('kept','yes'),history.pushState({},'','?n=inbox'),'held '+history.length)"}
+expect-log "value":"held 2"
+cra://action/pinTab
+cra://action/addSplitView
+expect-log hands its page to its split copy
+cra://navigate?url=${PAGE}?n=right
+expect-log GET /page.html\?n=right
+until-log cra://debug?splitPanes=copy&eval=sessionStorage.getItem('kept')+':'+history.length+':'+location.search split pane copy 0: .*inbox → .*"value":"yes:2:\?n=inbox"
+
+# Give the copied pane an address of its own so its row can't be mistaken for the pin.
+cra://action/previousSplitPane
+cra://navigate?url=${PAGE}?n=left
+expect-log GET /page.html\?n=left
+until-log cra://debug?rowContainer=left&row=n=left row container left: Work bar=split folder=container Work$
+relaunch
+until-log cra://debug?rowContainer=restored&row=n=left row container restored: Work bar=split folder=container Work$
+reject-log fault:

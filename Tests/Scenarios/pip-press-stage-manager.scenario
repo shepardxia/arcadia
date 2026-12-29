@@ -1,0 +1,29 @@
+# promise: #1411 #2888
+# Stage Manager on, another app on the stage and Cra's window in the strip beside it (SARRAF on Discord, 1.0.4, 23 Dec
+# 2026): a click on the Picture in Picture window brought Cra forward, and macOS put its browser window on the stage in
+# that app's place. The click leaves Cra behind and gives the window the keyboard, for the playback keys.
+requires screen
+env CRA_TEST_BACKGROUND=0
+budget rss=900 stalls50=60
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false}
+cra://debug?windowSize=1000x700
+cra://open?url=file://${FIXTURES}/Pages/video.html
+expect-log loaded file:
+wait 1
+cra://debug?activate=1
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"document.getElementById('v').requestPictureInPicture().then(()=>'pip:open')","awaitPromise":true,"userGesture":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"pip:open"
+wait 1
+cover stage
+stage on
+cra://debug?yieldTo=${COVER}
+until-log cra://debug?stage=away stage away: main=strip
+
+click pip
+wait 2
+cra://debug?stage=clicked
+expect-log stage clicked: main=strip .*pipKey=1 pipUp=1
+expect-log pip: a press on the window leaves Cra behind
+reject-log pip: a press on the window brings Cra forward

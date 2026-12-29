@@ -1,7 +1,8 @@
 # Change Space Icon… with Cra in Russian: Эмодзи | Значок | Изображение is wider than Arc's Emoji | Icon | Image, and
-# its last word ran under the trash button. The picker and its popover are wider there, and the tabs end 14 pt before the
+# its last word ran under the trash button. The picker and its popover are wider there, and the tabs end 8 pt before the
 # button. Without the fix the popover is 272x272 and the tabs keep the 160 pt that English has. FolderIconLookTests has
-# the rule, and that English stays as in Arc.
+# the rule, and that English stays as in Arc. Each tab is as wide as its word needs: at one width for all three, macOS
+# 27.0.1 (CI's runners) drew them from -31 to 305, past both edges of the picker. Then each tab opens what it names.
 budget rss=800 stalls50=20
 arg -AppleLanguages
 arg (ru)
@@ -13,4 +14,11 @@ wait 1
 cra://debug?listMenu=space&run=%D0%98%D0%B7%D0%BC%D0%B5%D0%BD%D0%B8%D1%82%D1%8C%20%D0%B7%D0%BD%D0%B0%D1%87%D0%BE%D0%BA%20%D0%BF%D1%80%D0%BE%D1%81%D1%82%D1%80%D0%B0%D0%BD%D1%81%D1%82%D0%B2%D0%B0%E2%80%A6
 wait 1
 cra://debug?iconPickerSize=space
-expect-log icon picker size space: popover=303x272 picker=303x272 tabs=1[3-6]-2(5[7-9]|60)$
+expect-log icon picker size space: popover=303x272 picker=303x272 tabs=1[3-6]-2(5[2-9]|60)$
+until-log cra://debug?symbolPicker=first symbol picker first: closed space=
+cra://debug?iconPickerTab=1
+expect-log icon picker tab 1: picked$
+until-log cra://debug?symbolPicker=icon symbol picker icon: scope=suggested search= count=\d+ first=
+cra://debug?iconPickerTab=0
+expect-log icon picker tab 0: picked$
+until-log cra://debug?symbolPicker=emoji symbol picker emoji: closed space=

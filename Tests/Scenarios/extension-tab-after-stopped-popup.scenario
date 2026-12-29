@@ -1,0 +1,25 @@
+# promise: crash-new-tab-page-customize
+# A pop-up Cra stops (an ad's, by the lists' $popup rules) left the hidden window's blank page as the active tab, so an
+# extension asking for the tab in use got none, and Chrome's own pages found the wrong one behind them. The page the
+# person is on stays the active one.
+# No & in a script: it ends the cra:// query.
+budget rss=1100 stalls50=40
+port 47252
+arg --host-resolver-rules=MAP popads.example 127.0.0.1, MAP *.popads.example 127.0.0.1
+pace 0.5
+cra://debug?installExtension=${FIXTURES}/TabsQueryExtension
+relaunch
+cra://open?url=${ORIGIN}/extension-context.html?n=page
+expect-log GET /extension-context\.html\?n=page
+cra://debug?personalFilters=%7C%7Cpopads.example%5E%24popup
+expect-log block lists: .*rules in use from 3,
+wait 1 # a script's answer, which until-log would ask for again
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Promise(r=>{document.addEventListener('cra-context-result',e=>r(e.detail),{once:true});document.dispatchEvent(new CustomEvent('cra-context-request',{detail:'before'}))})","awaitPromise":true,"returnByValue":true}
+expect-log "value":"before current=true .*active=page"
+cra://debug?cdp=Runtime.evaluate&params={"expression":"String(!!window.open('http://ads.popads.example:47252/page.html?probe=ad'))","userGesture":true}
+expect-log pop-up to ads\.popads\.example stopped by a \$popup rule
+wait 1.5 # the stopped page closes after its line; asked before that, the answer says nothing
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Promise(r=>{document.addEventListener('cra-context-result',e=>r(e.detail),{once:true});document.dispatchEvent(new CustomEvent('cra-context-request',{detail:'after'}))})","awaitPromise":true,"returnByValue":true}
+expect-log "value":"after current=true .*active=page"
+cra://debug?removeExtension=${TABS_QUERY_EXTENSION_ID}
+reject-log fault:

@@ -66,7 +66,7 @@ final class LittleExtensionsPopup: NSView {
     private var rowViews: [NSView] = []
     private(set) var selected = 0 { didSet { refreshSelection(); reveal() } }
 
-    init(rows: [Row], arrowX: CGFloat, tones: LittleChromeTones, onRun: @escaping (String) -> Void,
+    init(rows: [Row], arrowX: CGFloat, tones: LittleChromeTones, highlight dark: RGB, onRun: @escaping (String) -> Void,
          onMenu: @escaping (String, NSEvent, NSView) -> Void, onClose: @escaping () -> Void) {
         self.rows = rows
         self.arrowX = arrowX
@@ -75,7 +75,7 @@ final class LittleExtensionsPopup: NSView {
         self.onClose = onClose
         // Arc's navy menu on a dark strip, whatever the space's colours; on a light one the light "Open in" menu's.
         fill = NSColor(tones.button)
-        highlight = tones.light ? NSColor(tones.buttonHover) : NSColor(M.darkHighlight)
+        highlight = tones.light ? NSColor(tones.buttonHover) : NSColor(dark)
         text = tones.light ? NSColor(tones.menuTitle) : .white
         super.init(frame: .zero)
         wantsLayer = true

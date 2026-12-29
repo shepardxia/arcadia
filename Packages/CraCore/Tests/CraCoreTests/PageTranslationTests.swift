@@ -74,10 +74,24 @@ struct TranslateURLLineTests {
         #expect(PageTranslation(source: "en", current: "en").urlLine(narrow: false) == nil)
     }
 
+    /// While Cra works the line says so; it kept saying "Translation Available" (#2991).
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2991")) func theLineSaysThatThePageIsBeingTranslated() {
+        #expect(PageTranslation(source: "de", available: true, pending: true).urlLine(narrow: false) == "Translating…")
+        #expect(PageTranslation(source: "de", available: true, pending: true).urlLine(narrow: true) == "Translating…")
+    }
+
     @Test(.bug("https://github.com/crabrowser/cra/issues/942"))
     func translatedPopoverOffersUseOriginal() {
         #expect(PageTranslation(source: "fr", available: true).primaryButton == "Translate")
         #expect(PageTranslation(source: "fr", current: "en", translated: true).primaryButton == "Use Original")
+    }
+
+    /// The page menu's row reads as the popover's button on a translated page, and stays Chromium's until then.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2895"))
+    func translatedPageMenuOffersUseOriginal() {
+        #expect(PageTranslation(source: "fr", available: true).pageMenuTitle == nil)
+        #expect(PageTranslation(source: "fr", available: true, pending: true).pageMenuTitle == nil)
+        #expect(PageTranslation(source: "fr", current: "en", available: true, translated: true).pageMenuTitle == "Use Original")
     }
 
     /// The field keeps its height; the address goes up and dims, the line takes the brighter ink.

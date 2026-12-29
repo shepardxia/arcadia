@@ -11,6 +11,28 @@ extension WebPage: WKDownloadDelegate, UIGestureRecognizerDelegate {
         return top
     }
 
+    /// Shows one of the page's questions; `cancel` answers it when its space locks under it (`closeDialog`).
+    private func present(_ alert: UIAlertController, from presenter: UIViewController, cancel: @escaping () -> Void) {
+        openDialog = { [weak alert] in
+            guard let alert, let shower = alert.presentingViewController, !alert.isBeingDismissed else { return }
+            shower.dismiss(animated: false)
+            cancel()
+        }
+        presenter.present(alert, animated: true)
+    }
+
+    /// The same for a question WebKit waits for. Only the alert's buttons hold `answer`, so it goes, and answers the page,
+    /// when the alert does: iOS can close the window under it.
+    private func present<Answer>(_ alert: UIAlertController, from presenter: UIViewController, answer: MobilePageAnswer<Answer>) {
+        present(alert, from: presenter) { [weak answer] in answer?.cancel() }
+    }
+
+    /// Puts the page's question away, answered as Cancel does: it names the site.
+    func closeDialog() {
+        openDialog?()
+        openDialog = nil
+    }
+
     private var pageName: String {
         webView.url?.host.map(MobileSettings.siteKey) ?? L10n.tr("This page")
     }
@@ -20,28 +42,31 @@ extension WebPage: WKDownloadDelegate, UIGestureRecognizerDelegate {
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping () -> Void) {
         guard let presenter else { return completionHandler() }
+        let answer = MobilePageAnswer<Void>(cancelled: ()) { completionHandler() }
         let alert = UIAlertController(title: pageName, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: L10n.tr("OK"), style: .default) { _ in completionHandler() })
-        presenter.present(alert, animated: true)
+        alert.addAction(UIAlertAction(title: L10n.tr("OK"), style: .default) { _ in answer.give(()) })
+        present(alert, from: presenter, answer: answer)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping (Bool) -> Void) {
         guard let presenter else { return completionHandler(false) }
+        let answer = MobilePageAnswer(cancelled: false) { completionHandler($0) }
         let alert = UIAlertController(title: pageName, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: L10n.tr("Cancel"), style: .cancel) { _ in completionHandler(false) })
-        alert.addAction(UIAlertAction(title: L10n.tr("OK"), style: .default) { _ in completionHandler(true) })
-        presenter.present(alert, animated: true)
+        alert.addAction(UIAlertAction(title: L10n.tr("Cancel"), style: .cancel) { _ in answer.cancel() })
+        alert.addAction(UIAlertAction(title: L10n.tr("OK"), style: .default) { _ in answer.give(true) })
+        present(alert, from: presenter, answer: answer)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
         guard let presenter else { return completionHandler(nil) }
+        let answer = MobilePageAnswer<String?>(cancelled: nil) { completionHandler($0) }
         let alert = UIAlertController(title: pageName, message: prompt, preferredStyle: .alert)
         alert.addTextField { $0.text = defaultText }
-        alert.addAction(UIAlertAction(title: L10n.tr("Cancel"), style: .cancel) { _ in completionHandler(nil) })
-        alert.addAction(UIAlertAction(title: L10n.tr("OK"), style: .default) { _ in completionHandler(alert.textFields?.first?.text ?? "") })
-        presenter.present(alert, animated: true)
+        alert.addAction(UIAlertAction(title: L10n.tr("Cancel"), style: .cancel) { _ in answer.cancel() })
+        alert.addAction(UIAlertAction(title: L10n.tr("OK"), style: .default) { [weak alert] _ in answer.give(alert?.textFields?.first?.text ?? "") })
+        present(alert, from: presenter, answer: answer)
     }
 
     // MARK: Sign-in prompts and certificates
@@ -58,15 +83,18 @@ extension WebPage: WKDownloadDelegate, UIGestureRecognizerDelegate {
             completionHandler(.performDefaultHandling, nil)
         case NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest:
             guard let presenter, challenge.previousFailureCount < 3 else { return completionHandler(.cancelAuthenticationChallenge, nil) }
+            let answer = MobilePageAnswer<(URLSession.AuthChallengeDisposition, URLCredential?)>(cancelled: (.cancelAuthenticationChallenge, nil)) {
+                completionHandler($0.0, $0.1)
+            }
             let alert = UIAlertController(title: L10n.tr("Sign in to \(space.host)"), message: space.realm, preferredStyle: .alert)
             alert.addTextField { $0.placeholder = L10n.tr("User Name"); $0.autocapitalizationType = .none; $0.autocorrectionType = .no }
             alert.addTextField { $0.placeholder = L10n.tr("Password"); $0.isSecureTextEntry = true }
-            alert.addAction(UIAlertAction(title: L10n.tr("Cancel"), style: .cancel) { _ in completionHandler(.cancelAuthenticationChallenge, nil) })
-            alert.addAction(UIAlertAction(title: L10n.tr("Sign In"), style: .default) { _ in
-                let credential = URLCredential(user: alert.textFields?[0].text ?? "", password: alert.textFields?[1].text ?? "", persistence: .forSession)
-                completionHandler(.useCredential, credential)
+            alert.addAction(UIAlertAction(title: L10n.tr("Cancel"), style: .cancel) { _ in answer.cancel() })
+            alert.addAction(UIAlertAction(title: L10n.tr("Sign In"), style: .default) { [weak alert] _ in
+                let fields = alert?.textFields ?? []
+                answer.give((.useCredential, URLCredential(user: fields.first?.text ?? "", password: fields.last?.text ?? "", persistence: .forSession)))
             })
-            presenter.present(alert, animated: true)
+            present(alert, from: presenter, answer: answer)
         default:
             completionHandler(.performDefaultHandling, nil)
         }
@@ -122,7 +150,7 @@ extension WebPage: WKDownloadDelegate, UIGestureRecognizerDelegate {
         let alert = UIAlertController(title: MobileExternalLinks.question(app: app), message: nil, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: MobileExternalLinks.cancelButton, style: .cancel))
         alert.addAction(UIAlertAction(title: MobileExternalLinks.openButton, style: .default) { [weak self] _ in self?.openInApp(url) })
-        presenter.present(alert, animated: true)
+        present(alert, from: presenter) {}
     }
 
     /// A page whose certificate can't be verified: say so, and let the user go on if they insist
@@ -136,7 +164,7 @@ extension WebPage: WKDownloadDelegate, UIGestureRecognizerDelegate {
             self?.certificateExceptions.allow(host)
             self?.webView.load(URLRequest(url: url))
         })
-        presenter.present(alert, animated: true)
+        present(alert, from: presenter) {}
         return true
     }
 

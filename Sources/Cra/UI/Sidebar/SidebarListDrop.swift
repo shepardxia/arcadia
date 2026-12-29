@@ -158,7 +158,7 @@ final class CombineDropPreview: NSView {
         target.addSubview(icon)
         target.addSubview(title)
         slot.wantsLayer = true
-        slot.layer?.cornerRadius = CraMetrics.rowCorner
+        slot.layer?.cornerRadius = CraMetrics.rowFillCorner
         slot.layer?.cornerCurve = .continuous
         slot.layer?.backgroundColor = colors.textPrimary.withAlphaComponent(0.35).cgColor
         addSubview(target)

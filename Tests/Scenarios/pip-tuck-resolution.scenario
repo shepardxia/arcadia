@@ -1,0 +1,85 @@
+# Settings ▸ Tabs & Links ▸ Behavior ▸ "Tuck Picture in Picture away at the screen’s edge": a stream that switches quality
+# while the window is tucked away has Chromium size and place the window again (VideoOverlayWindowViews), no smaller than
+# its own smallest, 284 × 160, and inside the screen. A window smaller than that grew, and came back as large; a larger one
+# came out onto the screen while still tucked away (#534). Tucked away it keeps its width and its strip at either edge,
+# and comes back as wide. The canvas behind video.html's stream switches between 640 × 360 and 1280 × 720. Each case sizes
+# the window first, so one that grew doesn't carry its size into the next.
+# No pointer: the window is let go past the edge by cra://debug, the way the gestures end.
+# promise: #534
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "pictureInPictureTucksAway": true}
+
+cra://open?url=file://${FIXTURES}/Pages/video.html
+expect-log loaded file:
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(v=>{v.loop=true;return v.play().then(()=>v.requestPictureInPicture()).then(w=>{window.pip=w;return 'pip:open'})})(document.getElementById('v'))","awaitPromise":true,"userGesture":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"pip:open"
+wait 1
+
+# Larger than Chromium's smallest: Chromium keeps the size and moves the window inside the screen.
+cra://debug?pipSize=0.25
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"window.before=pip.width;'normal-right:'+(pip.width>284)"} Cra cdp Runtime.evaluate .*"value":"normal-right:true"
+cra://debug?pipDrop=right
+expect-log pip: tucked away past the right edge
+until-log cra://debug?pip=normal-right Cra pip normal-right: windows=1 .*share=0\.25 .* onScreen=0 tucked=right .* inSight=24$
+cra://debug?cdp=Runtime.evaluate&params={"expression":"c.width=1280;c.height=720;new Promise(r=>{const t=setInterval(()=>{if(v.videoWidth===1280){clearInterval(t);r('normal right: 1280')}},50)})","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"normal right: 1280"
+wait 2   # Chromium sizes and places the window for the new size: the readout below would pass before that too
+cra://debug?pip=normal-right-1280
+expect-log Cra pip normal-right-1280: windows=1 .*share=0\.25 .* onScreen=0 tucked=right .* inSight=24$
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'normal right grew by '+(pip.width-before)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"normal right grew by 0"
+cra://debug?pipClick=1
+expect-log pip: back from the edge
+until-log cra://debug?pip=normal-right-back Cra pip normal-right-back: windows=1 .*share=0\.25 .* onScreen=1 tucked=-
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'normal right back grew by '+(pip.width-before)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"normal right back grew by 0"
+
+cra://debug?pipSize=0.25
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"window.before=pip.width;'normal-left:'+(pip.width>284)"} Cra cdp Runtime.evaluate .*"value":"normal-left:true"
+cra://debug?pipDrop=left
+expect-log pip: tucked away past the left edge
+until-log cra://debug?pip=normal-left Cra pip normal-left: windows=1 .*share=0\.25 .* onScreen=0 tucked=left .* inSight=24$
+cra://debug?cdp=Runtime.evaluate&params={"expression":"c.width=640;c.height=360;new Promise(r=>{const t=setInterval(()=>{if(v.videoWidth===640){clearInterval(t);r('normal left: 640')}},50)})","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"normal left: 640"
+wait 2   # Chromium sizes and places the window for the new size: the readout below would pass before that too
+cra://debug?pip=normal-left-640
+expect-log Cra pip normal-left-640: windows=1 .*share=0\.25 .* onScreen=0 tucked=left .* inSight=24$
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'normal left grew by '+(pip.width-before)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"normal left grew by 0"
+cra://debug?pipClick=1
+until-log cra://debug?pip=normal-left-back Cra pip normal-left-back: windows=1 .*share=0\.25 .* onScreen=1 tucked=-
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'normal left back grew by '+(pip.width-before)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"normal left back grew by 0"
+
+# Smaller than Chromium's smallest on any display up to 2840 pt wide: Arc's smallest, 224 × 126.
+cra://debug?pipSize=0.1
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"window.before=pip.width;'small-right:'+(pip.width<284)"} Cra cdp Runtime.evaluate .*"value":"small-right:true"
+cra://debug?pipDrop=right
+until-log cra://debug?pip=small-right Cra pip small-right: windows=1 .* onScreen=0 tucked=right .* inSight=24$
+cra://debug?cdp=Runtime.evaluate&params={"expression":"c.width=1280;c.height=720;new Promise(r=>{const t=setInterval(()=>{if(v.videoWidth===1280){clearInterval(t);r('small right: 1280')}},50)})","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"small right: 1280"
+wait 2   # Chromium sizes and places the window for the new size: the readout below would pass before that too
+cra://debug?pip=small-right-1280
+expect-log Cra pip small-right-1280: windows=1 .* onScreen=0 tucked=right .* inSight=24$
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'small right grew by '+(pip.width-before)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"small right grew by 0"
+cra://debug?pipClick=1
+until-log cra://debug?pip=small-right-back Cra pip small-right-back: windows=1 .* onScreen=1 tucked=-
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'small right back grew by '+(pip.width-before)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"small right back grew by 0"
+
+cra://debug?pipSize=0.1
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"window.before=pip.width;'small-left:'+(pip.width<284)"} Cra cdp Runtime.evaluate .*"value":"small-left:true"
+cra://debug?pipDrop=left
+until-log cra://debug?pip=small-left Cra pip small-left: windows=1 .* onScreen=0 tucked=left .* inSight=24$
+cra://debug?cdp=Runtime.evaluate&params={"expression":"c.width=640;c.height=360;new Promise(r=>{const t=setInterval(()=>{if(v.videoWidth===640){clearInterval(t);r('small left: 640')}},50)})","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"small left: 640"
+wait 2   # Chromium sizes and places the window for the new size: the readout below would pass before that too
+cra://debug?pip=small-left-640
+expect-log Cra pip small-left-640: windows=1 .* onScreen=0 tucked=left .* inSight=24$
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'small left grew by '+(pip.width-before)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"small left grew by 0"
+cra://debug?pipClick=1
+until-log cra://debug?pip=small-left-back Cra pip small-left-back: windows=1 .* onScreen=1 tucked=-
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'small left back grew by '+(pip.width-before)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"small left back grew by 0"

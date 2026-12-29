@@ -1,0 +1,36 @@
+# promise: #3037
+# Spotify in Safari's engine, left for another tab: its track is an element never added to the page, and the page loops a
+# silent clip. WebKit writes the page's media session state itself as media in the page plays or stops, and it stops the
+# silent clip once the page is out of sight: the state said "paused" with the track playing, so Pause in the sidebar
+# player played it again. Pause stops the track, a second press plays it. Back on the tab, with the track paused, the clip
+# plays again and the state says "playing": Play still plays the track.
+budget rss=800 stalls50=30
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false}
+pace 0.5
+
+cra://open?url=${WEBKIT}/sounds.html%3Fn%3Dlooping
+wait 3
+cra://debug?cdp=Runtime.evaluate&params={"userGesture":true,"awaitPromise":true,"returnByValue":true,"expression":"outsideLooping(300)"}
+expect-log "value":"looping outside:playing clip:playing"
+cra://open?url=${PAGE}?n=other
+expect-log GET /page\.html\?n=other
+wait 3
+cra://debug?nowPlaying=state&label=left
+expect-log Cra nowPlaying\[left\] localhost playing=1
+
+cra://debug?nowPlaying=toggle
+wait 3
+cra://debug?nowPlaying=state&label=paused
+expect-log Cra nowPlaying\[paused\] localhost playing=0
+cra://debug?selectTab=n=looping
+cra://debug?cdp=Runtime.evaluate&params={"returnByValue":true,"expression":"'first ' + outsideState()"}
+expect-log "value":"first outside:paused"
+
+# The tab is in front, its clip looping again.
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"returnByValue":true,"expression":"'state ' + navigator.mediaSession.playbackState"}
+expect-log "value":"state playing"
+cra://debug?nowPlaying=toggle
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"returnByValue":true,"expression":"'second ' + outsideState()"}
+expect-log "value":"second outside:playing"

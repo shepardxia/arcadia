@@ -50,7 +50,7 @@ import JavaScriptCore
         var asked = [], answer = 'pending', chromium = \(chromium);
         const video = o => Object.assign({
           disablePictureInPicture: false, readyState: 4, paused: false, ended: false, muted: false, volume: 1, videoWidth: 1920,
-          width: 1280, height: 720, refuses: null, webkit: true,
+          width: 1280, height: 720, refuses: null, webkit: true, isConnected: true,
           getBoundingClientRect() { return { width: this.width, height: this.height }; },
           on: {},
           addEventListener(event, f) { this.on[event] = f; },
@@ -64,7 +64,10 @@ import JavaScriptCore
           webkitSetPresentationMode(mode) { asked.push('webkit:' + this.name + ':' + mode); },
         }, o);
         const videos = (\(videos)).map(video);
-        var document = { pictureInPictureElement: \(inPictureInPicture ? "videos[0]" : "null"), querySelectorAll: () => videos };
+        var document = {
+          pictureInPictureElement: \(inPictureInPicture ? "videos[0]" : "null"),
+          querySelectorAll: () => videos.filter(v => v.isConnected)
+        };
         """)
         context.evaluateScript("Promise.resolve(\(script)).then(v => { answer = v; });")
         if !after.isEmpty { context.evaluateScript(after) }
@@ -153,6 +156,27 @@ import JavaScriptCore
         #expect(run(ask, videos: "[{ name: 'film', muted: true }]") == ("ok", "std:film"))
         #expect(run(ask, videos: "[{ name: 'preview', muted: true, paused: true }]") == ("none", ""))
         #expect(PictureInPictureSite(url: "https://example.com/youtube.com/") == .other)
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2210"))
+    func webKitCanStillNameThePreviousEpisodeAfterItsWindowClosed() {
+        let episodes = "[{ name: 'first', isConnected: false, readyState: 0, webkitPresentationMode: 'inline' }, { name: 'next' }]"
+        for automatic in [true, false] {
+            let look = PictureInPictureRequest.script(engine: .webKit, automatic: automatic, request: false)
+            let ask = PictureInPictureRequest.script(engine: .webKit, automatic: automatic, request: true)
+            #expect(run(look, videos: episodes, inPictureInPicture: true) == ("video", ""))
+            #expect(run(ask, videos: episodes, inPictureInPicture: true) == ("ok", "std:next"))
+            // Removing the video alone can leave its window playing.
+            let live = "[{ name: 'first', isConnected: false, webkitPresentationMode: 'picture-in-picture' }, { name: 'next' }]"
+            #expect(run(ask, videos: live, inPictureInPicture: true) == ("ok", ""))
+            // On a normal return WebKit says inline before the window finishes moving back (#1844).
+            let returning = "[{ name: 'first', webkitPresentationMode: 'inline' }]"
+            #expect(run(ask, videos: returning, inPictureInPicture: true) == ("ok", ""))
+            let loading = "[{ name: 'first', readyState: 0, webkitPresentationMode: 'picture-in-picture' }, { name: 'next' }]"
+            #expect(run(ask, videos: loading, inPictureInPicture: true) == ("ok", ""))
+        }
+        let chrome = PictureInPictureRequest.script(engine: .chromium, automatic: true, request: true)
+        #expect(run(chrome, videos: episodes, inPictureInPicture: true) == ("ok", ""))
     }
 
     @Test func leavingATabTakesOnlyAVideoPlayingAloud() {

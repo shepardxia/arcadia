@@ -23,6 +23,12 @@
     const getOwnDescriptor = O.getOwnPropertyDescriptor;
     const apply = R.apply;
     const ownKeys = R.ownKeys;
+    const MO = win.MutationObserver;
+    const nativeSetTimeout = typeof win.setTimeout === 'function' ? win.setTimeout.bind(win) : null;
+    const nativeClearTimeout = typeof win.clearTimeout === 'function' ? win.clearTimeout.bind(win) : null;
+    const ET = typeof win.EventTarget === 'function' ? win.EventTarget : null;
+    const nativeAddListener = ET && ET.prototype && ET.prototype.addEventListener;
+    const nativeRemoveListener = ET && ET.prototype && ET.prototype.removeEventListener;
 
     // The text after "\n<key>\t" up to the line's end, or null.
     const lookup = (text, key) => {
@@ -471,11 +477,23 @@
     const fetchBlocks = [];  // {match(props), body}
     const xhrBlocks = [];
 
+    // What the browser itself reads from a Request or a URL. A page can put another address on the object: YouTube does,
+    // on a Request for an answer of its own, to see whether a rule for its player changes it (#2667).
+    const nativeGet = (type, name) => {
+        const desc = type && type.prototype && getOwnDescriptor(type.prototype, name);
+        const get = desc && desc.get;
+        return object => { try { return get ? S(apply(get, object, [])) : ''; } catch (_) { return ''; } };
+    };
+    const requestURL = nativeGet(win.Request, 'url'), requestMethod = nativeGet(win.Request, 'method'), urlHref = nativeGet(win.URL, 'href');
+
     function fetchProps(args) {
         const [input, init] = args;
         const props = { url: '', method: 'GET' };
-        if (typeof input === 'string' || (input && typeof input.href === 'string')) props.url = S(input.href || input);
-        else if (input && typeof input.url === 'string') { props.url = input.url; props.method = input.method || 'GET'; }
+        if (typeof input === 'string') props.url = input;
+        else if (input && typeof input === 'object') {
+            props.url = requestURL(input) || urlHref(input);
+            props.method = requestMethod(input) || 'GET';
+        }
         if (init && init.method) props.method = S(init.method).toUpperCase();
         props.written = props.url;
         try { props.url = new win.URL(props.url, loc.href).href; } catch (_) {}
@@ -635,6 +653,54 @@
 
     // ---- DOM ----------------------------------------------------------------------------------------------------
 
+    // Defer browser-broker calls (document.cookie, localStorage, sessionStorage) until the navigation has committed:
+    // DidCreateNewDocument() runs before RenderFrameImpl resets its BrowserInterfaceBroker, so calling them while
+    // document.documentElement is still null trips RestrictedCookieManager checks and crashes NetworkService.
+    // A microtask drains before commit returns; MutationObserver on <html> insertion fires after commit and before
+    // any inline <head> script runs, with DOMContentLoaded and setTimeout(0) as fallbacks for empty/non-HTML docs.
+    let commitQueue = null;
+    let committed = false;
+    function afterCommit(fn) {
+        const doc = win.document;
+        if (!doc) return;
+        const run = f => { try { f(); } catch (_) {} };
+        if (committed || doc.documentElement) { run(fn); return; }
+        if (commitQueue) { commitQueue.push(fn); return; }
+        let useNativeET = false;
+        try { useNativeET = typeof nativeAddListener === 'function' && ET !== null && doc instanceof ET; } catch (_) {}
+        commitQueue = [fn];
+        let done = false, obs = null, timer = 0;
+        const finish = () => {
+            if (done) return;
+            done = true;
+            committed = true;
+            if (obs) { try { obs.disconnect(); } catch (_) {} obs = null; }
+            if (timer && nativeClearTimeout) { try { nativeClearTimeout(timer); } catch (_) {} timer = 0; }
+            if (useNativeET) {
+                if (typeof nativeRemoveListener === 'function') {
+                    try { apply(nativeRemoveListener, doc, ['DOMContentLoaded', finish]); } catch (_) {}
+                }
+            } else if (typeof doc.removeEventListener === 'function') {
+                try { doc.removeEventListener('DOMContentLoaded', finish); } catch (_) {}
+            }
+            const queue = commitQueue;
+            commitQueue = null;
+            for (const f of queue) run(f);
+        };
+        if (typeof MO === 'function') {
+            try {
+                obs = new MO(() => { if (doc.documentElement) finish(); });
+                obs.observe(doc, { childList: true });
+            } catch (_) { obs = null; }
+        }
+        if (useNativeET) {
+            try { apply(nativeAddListener, doc, ['DOMContentLoaded', finish, { once: true }]); } catch (_) {}
+        } else if (typeof doc.addEventListener === 'function') {
+            try { doc.addEventListener('DOMContentLoaded', finish, { once: true }); } catch (_) {}
+        }
+        if (nativeSetTimeout) { try { timer = nativeSetTimeout(finish, 0); } catch (_) {} }
+    }
+
     function whenDOM(fn, behavior) {
         const doc = win.document;
         if (!doc) return;
@@ -684,6 +750,7 @@
                 if (e.name !== name && e.name !== '*') continue;
                 const text = node.textContent;
                 if (!e.condition.test(text)) continue;
+                if (e.excludes && e.excludes.test(text)) continue;
                 const next = e.edit(text);
                 if (next == null || next === text) continue;
                 if (next === '' && e.empties) emptied.add(node);
@@ -769,6 +836,19 @@
             wrapXHR();
             fetchEdits.push(edit);
             xhrEdits.push(edit);
+        },
+        // Cra's own. A page that loads an ad server's script to see whether it's blocked gets what the script would
+        // have set, and a load in place of the error (YouTube's ad_status.js, #2667).
+        'script-stand-in': (address, name, value) => {
+            const parsed = safeValue(value);
+            if (!address || !name || !parsed || typeof win.addEventListener !== 'function') return;
+            win.addEventListener('error', event => {
+                const script = event.target;
+                if (!script || S(script.nodeName).toUpperCase() !== 'SCRIPT' || !S(script.src).startsWith(address)) return;
+                event.stopImmediatePropagation();
+                if (!(name in win)) win[name] = parsed.v;
+                script.dispatchEvent(new win.Event('load'));
+            }, true);
         },
         // Cra's own. A player that reads its HLS playlist itself (Safari's engine) gives a page script nothing to edit,
         // so the ads stitched into it are jumped over: the segments whose address matches `segment`, at their place in time.
@@ -994,7 +1074,16 @@
         'set-cookie': (name, value, path) => {
             const v = safeValue(value);
             if (!name || !v || typeof v.v === 'function' || typeof v.v === 'object' && v.v !== null) return;
-            try { win.document.cookie = encodeURIComponent(name) + '=' + encodeURIComponent(S(v.v)) + '; path=' + (path === 'none' ? '' : (path || '/')); } catch (_) {}
+            let pathAttr = '; path=/';
+            if (path === 'none') {
+                pathAttr = '';
+            } else if (path != null && path !== '') {
+                const p = S(path);
+                if (!/^\/[^;\r\n\x00-\x1f\x7f]*$/.test(p)) return;
+                pathAttr = '; path=' + p;
+            }
+            const cookie = encodeURIComponent(name) + '=' + encodeURIComponent(S(v.v)) + pathAttr;
+            afterCommit(() => { win.document.cookie = cookie; });
         },
         'set-local-storage-item': (key, value) => storage('localStorage', key, value),
         'set-session-storage-item': (key, value) => storage('sessionStorage', key, value),
@@ -1120,6 +1209,7 @@
         nodeTextEdits.push({
             name: S(name || '').toLowerCase(),
             condition: extra.condition ? pattern(extra.condition) : /^/,
+            excludes: extra.excludes ? pattern(extra.excludes) : null,
             empties: replacement === null,
             edit: text => {
                 if (limit && count >= limit) return null;
@@ -1134,15 +1224,17 @@
     }
     function storage(which, key, value) {
         if (!key) return;
-        let store;
-        try { store = win[which]; } catch (_) { return; }
-        if (!store) return;
-        try {
-            if (value === '$remove$') { store.removeItem(key); return; }
-            const v = safeValue(value);
-            if (!v || typeof v.v === 'function') return;
-            store.setItem(key, typeof v.v === 'object' ? jsonStringify(v.v) : S(v.v));
-        } catch (_) {}
+        const remove = value === '$remove$';
+        const v = remove ? null : safeValue(value);
+        if (!remove && (!v || typeof v.v === 'function')) return;
+        const serialized = remove ? '' : (typeof v.v === 'object' ? jsonStringify(v.v) : S(v.v));
+        afterCommit(() => {
+            let store;
+            try { store = win[which]; } catch (_) { return; }
+            if (!store) return;
+            if (remove) store.removeItem(key);
+            else store.setItem(key, serialized);
+        });
     }
 
     for (const call of calls) {

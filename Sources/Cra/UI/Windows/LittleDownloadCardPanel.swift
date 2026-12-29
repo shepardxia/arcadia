@@ -26,7 +26,8 @@ final class LittleDownloadCardPanel {
     func report(_ download: CraDownloadInfo) {
         let live = DownloadHistory.shared.live.first { $0.id == download.identifier }
         // A download that ended has no live row that runs (finished ones become files, the others are marked).
-        let running = download.state == .inProgress && live?.running != false
+        // One Chromium holds stays for its Keep or Discard (#3051).
+        let running = download.state == .inProgress && live?.running != false || live?.hold != nil
         state.report(download.identifier, running: running)
         refresh()
     }
@@ -75,7 +76,7 @@ final class LittleDownloadCardPanel {
         p.becomesKeyOnlyIfNeeded = true
         p.animationBehavior = .none
         // Arc's card is dark on every page, #1C1C1C on the video's black page, with Arc's corners and a faint rim.
-        let card = NSView(frame: NSRect(origin: .zero, size: size))
+        let card = LittleDownloadCardView(frame: NSRect(origin: .zero, size: size))
         card.appearance = NSAppearance(named: .darkAqua)
         card.wantsLayer = true
         card.layer?.backgroundColor = NSColor(srgbRed: 0.11, green: 0.11, blue: 0.11, alpha: 0.97).cgColor
@@ -115,4 +116,8 @@ final class LittleDownloadCardPanel {
     /// The pointer over the card or off it; the ✕ pressed.
     func debugHover(_ on: Bool) { row?.debugPointer(hovered: on, pressed: false) }
     func debugPressCancel() -> Bool { row?.debugPressCancel() ?? false }
+    func debugAnswer(_ name: String) -> Bool { row?.debugAnswer(name) ?? false }
 }
+
+/// Named, so `snapshot LittleDownloadCardView` finds the card.
+private final class LittleDownloadCardView: NSView {}

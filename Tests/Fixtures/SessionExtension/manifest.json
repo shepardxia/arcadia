@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Cra Session Fixture",
+  "version": "1.0",
+  "description": "Keeps a value in chrome.storage.session, as a password manager keeps its unlocked vault (#3000).",
+  "permissions": [
+    "storage"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "page.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

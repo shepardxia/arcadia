@@ -1,7 +1,7 @@
 # On macOS 27 a see-through window keeps the system's shadow instead of the one Cra draws under it (#1672). The drawn
 # shadow is fitted to macOS 26; on 27.2.1 its window came out as a light box with hard edges that brightened the desktop
 # and the windows behind, taller under the key window, where a dark fade belongs. Arc's windows cast the system's.
-# Power saving still drops it, and macOS 26 keeps drawing it (window-drawn-shadow, #1068).
+# Power saving makes the window opaque with the same shadow (#2955), and macOS 26 keeps drawing it (window-drawn-shadow, #1068).
 # promise: #1672
 budget rss=900 stalls50=40
 seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
@@ -25,7 +25,7 @@ expect-log drawn shadow resized27: system=true drawn=none window=\d+ shadowWindo
 cra://debug?powerSaving=1
 wait 1
 cra://debug?windowShadow=saving27
-expect-log window shadow saving27: shadow=false opaque=false$
+expect-log window shadow saving27: shadow=true opaque=true$
 cra://debug?powerSaving=0
 wait 1
 cra://debug?drawnShadow=back27

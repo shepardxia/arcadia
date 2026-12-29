@@ -1,0 +1,38 @@
+# promise: #3000
+# A tab container is a Chromium profile with every shared extension in it, and its extensions kept running after its last
+# tab closed, until Cra quit: three containers opened for a minute held 17 extension processes and 1.2 GB (fairrog).
+# With no page open they stop, the space's own keep running, and they are back before the container's next page loads. The
+# fixture has a background page that never sleeps by itself, as uBlock Origin's.
+budget rss=1100 stalls50=40
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
+extension ${FIXTURES}/BusyExtension
+cra://open?url=${ORIGIN}/extension-context.html?n=plain
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://open?url=${ORIGIN}/extension-context.html?n=boxed
+wait 3
+cra://debug?rowContainer=moved&row=n=boxed&move=Work
+wait 4
+until-log cra://debug?extensionBackgrounds=both extension backgrounds both: 2$
+# A container with a page open keeps its extensions.
+cra://debug?restContainers=open
+wait 1
+until-log cra://debug?extensionBackgrounds=still-open extension backgrounds still-open: 2$
+# Its last tab closes: they stop, and Default's stays.
+cra://debug?selectTab=n=boxed
+wait 1
+cra://action/closeTab
+wait 2
+cra://debug?restContainers=closed
+expect-log container extensions: 1 at rest in Container [0-9A-F-]+, no page open: [a-p]{32}$
+until-log cra://debug?extensionBackgrounds=at-rest extension backgrounds at-rest: 1$
+# The next page in the container has them again.
+cra://open?url=${ORIGIN}/extension-context.html?n=again
+wait 3
+cra://debug?rowContainer=again&row=n=again&move=Work
+wait 4
+until-log cra://debug?extensionBackgrounds=awake extension backgrounds awake: 2$
+cra://debug?selectTab=n=again
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'again '+new URL(location).searchParams.get('n')+' '+document.readyState","returnByValue":true}
+expect-log "value":"again again complete"
+reject-log fault:

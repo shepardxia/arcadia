@@ -10,6 +10,7 @@ enum DevToolsWindowChrome {
     /// Not resizable: the edge zone outside a resizable window would take drags meant for the
     /// frontend's splitter (undocking makes it resizable again).
     static func dock(_ w: NSWindow) {
+        frameKeepers.removeObject(forKey: w)
         w.styleMask.remove([.titled, .resizable])
         w.styleMask.insert(.fullSizeContentView)
         ChromiumWindowCorners.setSquare(true, for: w)
@@ -25,8 +26,9 @@ enum DevToolsWindowChrome {
         w.backgroundColor = .clear
     }
 
-    /// A normal titled window, like Chrome's undocked "DevTools - <address>", centred a little off
-    /// `parent` (the frontend draws under a real title bar; `dock` strips all of this again).
+    /// A normal titled window, like Chrome's undocked "DevTools - <address>", where the last one was left
+    /// (DevToolsWindowFrame), the first a little off `parent`'s centre (the frontend draws under a real title bar;
+    /// `dock` strips all of this again).
     static func undock(_ w: NSWindow, over parent: NSWindow, pageURL: String?) {
         w.styleMask.remove(.fullSizeContentView)
         w.styleMask.insert([.titled, .closable, .miniaturizable, .resizable])
@@ -46,9 +48,56 @@ enum DevToolsWindowChrome {
             cv.layer?.cornerRadius = 0
             cv.layer?.masksToBounds = false
         }
-        let f = parent.frame
-        let size = NSSize(width: min(1100, f.width * 0.8), height: min(760, f.height * 0.8))
-        w.setFrame(NSRect(x: f.midX - size.width / 2 + 40, y: f.midY - size.height / 2 - 20, width: size.width, height: size.height), display: true)
+        w.setFrame(DevToolsWindowFrame.opening(saved: savedFrame, over: parent.frame, screens: NSScreen.screens.map(\.visibleFrame)), display: true)
+        frameKeepers.setObject(FrameKeeper(w), forKey: w)
+    }
+
+    /// The undocked windows, each saving its frame as it is moved and resized. The engine makes a new window at every
+    /// open, so the frame can't stay with the window.
+    private static let frameKeepers = NSMapTable<NSWindow, FrameKeeper>.weakToStrongObjects()
+
+    /// A test copy (CRA_DATA_DIR) keeps it in its own data folder: test copies share the app's defaults.
+    private static let testFile = ProcessInfo.processInfo.environment["CRA_DATA_DIR"]
+        .map { URL(fileURLWithPath: $0).appendingPathComponent(DevToolsWindowFrame.savedFile) }
+
+    private static var savedFrame: NSRect? {
+        let text = testFile.map { try? String(contentsOf: $0, encoding: .utf8) } ?? UserDefaults.standard.string(forKey: DevToolsWindowFrame.savedKey)
+        return text.flatMap(DevToolsWindowFrame.frame)
+    }
+
+    private static func save(_ frame: NSRect) {
+        let text = DevToolsWindowFrame.text(frame)
+        guard let testFile else { return UserDefaults.standard.set(text, forKey: DevToolsWindowFrame.savedKey) }
+        try? text.write(to: testFile, atomically: true, encoding: .utf8)
+    }
+
+    /// Saves its window's frame at every move and resize, not while it is in full screen or on its way in or out.
+    /// Also forwards window closes (red traffic-light button, AX, AppleScript, direct `close()`) to `performClose:`.
+    /// (Not an ObserverBag: those are counted as open browser windows, `cra://debug?windowsHeld=`.)
+    @MainActor private final class FrameKeeper {
+        private var fullScreen = false
+        nonisolated(unsafe) private var tokens: [NSObjectProtocol] = []
+
+        init(_ w: NSWindow) {
+            func on(_ name: Notification.Name, _ run: @escaping @MainActor (FrameKeeper, NSWindow) -> Void) {
+                tokens.append(NotificationCenter.default.addObserver(forName: name, object: w, queue: nil) { [weak self, weak w] _ in
+                    MainActor.assumeIsolated { if let self, let w { run(self, w) } }
+                })
+            }
+            for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
+                on(name) { if !$0.fullScreen { DevToolsWindowChrome.save($1.frame) } }
+            }
+            on(NSWindow.willEnterFullScreenNotification) { keeper, _ in keeper.fullScreen = true }
+            on(NSWindow.didExitFullScreenNotification) { keeper, _ in keeper.fullScreen = false }
+            on(NSWindow.willCloseNotification) { _, window in
+                DevToolsWindowChrome.frameKeepers.removeObject(forKey: window)
+                // AppKit's _close: calls -[NSWindow close] directly, bypassing CraDevToolsHostWindow.performClose:.
+                // Run after close() unwinds; when Chromium initiated the close, devToolsClosed: already cleared page = nil.
+                DispatchQueue.main.async { [weak window] in window?.performClose(nil) }
+            }
+        }
+
+        deinit { for token in tokens { NotificationCenter.default.removeObserver(token) } }
     }
 
     /// CEF's frame view kept a frameless window's content view at full window size, so an

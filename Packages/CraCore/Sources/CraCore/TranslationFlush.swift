@@ -16,8 +16,11 @@ public struct TranslationFlush: Sendable {
     public init(interval: TimeInterval = TranslationFlush.interval) { self.interval = interval }
 
     /// One translation is in (the collected text's index): what to write now, or nil to keep it for the next part.
-    public mutating func add(_ index: Int, _ text: String, now: TimeInterval) -> [Int: String]? {
-        pending[index] = text
+    public mutating func add(_ index: Int, _ text: String, now: TimeInterval) -> [Int: String]? { add([index], text, now: now) }
+
+    /// The same for a text the page has in several places.
+    public mutating func add(_ indices: [Int], _ text: String, now: TimeInterval) -> [Int: String]? {
+        for index in indices { pending[index] = text }
         if let last = lastWrite, now - last < interval { return nil }
         lastWrite = now
         defer { pending = [:] }

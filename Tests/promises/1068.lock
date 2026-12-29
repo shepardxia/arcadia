@@ -20,11 +20,11 @@
 #1068  Tests/Scenarios/grain-too-faint-hidden.scenario  30e611e90df4
 #1068  Tests/Scenarios/hidden-tabs-give-gpu-back.scenario  9f63995b372a
 #1068  Tests/Scenarios/idle-window-no-animations.scenario  5b105fb3719a
-#1068  Tests/Scenarios/loading-still-in-background-window.scenario  a30477f63ff7
-#1068  Tests/Scenarios/power-saving-mode.scenario  fa7bf43d218c
-#1068  Tests/Scenarios/power-saving-on-battery.scenario  848c3752be15
+#1068  Tests/Scenarios/loading-still-in-background-window.scenario  dd15f6b3a130
+#1068  Tests/Scenarios/power-saving-mode.scenario  c36b3867aa6f
+#1068  Tests/Scenarios/power-saving-on-battery.scenario  5fb014836a7b
 #1068  Tests/Scenarios/window-drawn-shadow-menu-bar.scenario  e8cece32b554
 #1068  Tests/Scenarios/window-drawn-shadow-screen.scenario  9a1214666800
 #1068  Tests/Scenarios/window-drawn-shadow-top.scenario  e6ba4f5c20db
-#1068  Tests/Scenarios/window-drawn-shadow.scenario  3f8b59e9b965
-#1068  Tests/Scenarios/window-opaque-when-flat.scenario  ddd2dbb4d709
+#1068  Tests/Scenarios/window-drawn-shadow.scenario  deb8e544e88d
+#1068  Tests/Scenarios/window-opaque-when-flat.scenario  287dd6ed3541

@@ -12,17 +12,20 @@ public struct MobileTab: Codable, Equatable, Identifiable {
     /// swipe along the bar changes it for no tab (`MobileTabsDocument.walk`).
     public var lastPicked: Date
     public var isIncognito: Bool
+    /// The Mac's space the tab was opened from, or the tab it was opened from was: it locks with it (`MobileSpaceLock`).
+    public var space: UUID?
 
-    public init(id: UUID = UUID(), url: String, title: String = "", lastActive: Date, isIncognito: Bool = false) {
+    public init(id: UUID = UUID(), url: String, title: String = "", lastActive: Date, isIncognito: Bool = false, space: UUID? = nil) {
         self.id = id
         self.url = url
         self.title = title
         self.lastActive = lastActive
         self.lastPicked = lastActive
         self.isIncognito = isIncognito
+        self.space = space
     }
 
-    private enum CodingKeys: String, CodingKey { case id, url, title, lastActive, lastPicked, isIncognito }
+    private enum CodingKeys: String, CodingKey { case id, url, title, lastActive, lastPicked, isIncognito, space }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -32,6 +35,7 @@ public struct MobileTab: Codable, Equatable, Identifiable {
         lastActive = try c.decode(Date.self, forKey: .lastActive)
         lastPicked = try c.decodeIfPresent(Date.self, forKey: .lastPicked) ?? lastActive
         isIncognito = try c.decodeIfPresent(Bool.self, forKey: .isIncognito) ?? false
+        space = (try? c.decodeIfPresent(UUID.self, forKey: .space)) ?? nil
     }
 
     /// What a card or a row shows: the page's title, or its host until there is one.
@@ -70,6 +74,24 @@ extension AutoArchiveChoice {
     }
 }
 
+/// Closing an intermediate popup must release its page without losing the tab to return to.
+public struct MobilePopupOpeners {
+    private var parents: [UUID: UUID] = [:]
+
+    public init() {}
+
+    public subscript(tab: UUID) -> UUID? { parents[tab] }
+
+    public mutating func opened(_ popup: UUID, from opener: UUID) {
+        parents[popup] = opener
+    }
+
+    public mutating func closed(_ tab: UUID) {
+        let parent = parents.removeValue(forKey: tab)
+        for (child, opener) in parents where opener == tab { parents[child] = parent }
+    }
+}
+
 /// `tabs.json` in the iPhone app's data folder: the open tabs, oldest first, the one on screen,
 /// and the tabs that were archived.
 public struct MobileTabsDocument: Codable, Equatable {
@@ -77,6 +99,8 @@ public struct MobileTabsDocument: Codable, Equatable {
     public var selected: UUID?
     /// Newest first.
     public var archived: [MobileTab]
+    /// The Mac's spaces with a lock, as last read (`MobileSpaceLock.withLock`).
+    public var lockedSpaces: Set<UUID> = []
 
     public init(tabs: [MobileTab] = [], selected: UUID? = nil, archived: [MobileTab] = []) {
         self.tabs = tabs
@@ -84,13 +108,21 @@ public struct MobileTabsDocument: Codable, Equatable {
         self.archived = archived
     }
 
-    private enum CodingKeys: String, CodingKey { case tabs, selected, archived }
+    private enum CodingKeys: String, CodingKey { case tabs, selected, archived, lockedSpaces }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         tabs = try c.decodeIfPresent([MobileTab].self, forKey: .tabs) ?? []
         selected = try c.decodeIfPresent(UUID.self, forKey: .selected)
-        archived = try c.decodeIfPresent([MobileTab].self, forKey: .archived) ?? []
+        do {
+            archived = try c.decodeIfPresent([MobileTab].self, forKey: .archived) ?? []
+        } catch {
+            // A damaged archived tab need not cost the open session or the rest of the archive.
+            let rows = try c.decode([Lossy<MobileTab>].self, forKey: .archived)
+            archived = rows.compactMap(\.value)
+            if tabs.isEmpty && archived.isEmpty { throw error }
+        }
+        lockedSpaces = (try? c.decodeIfPresent(Set<UUID>.self, forKey: .lockedSpaces)) ?? []
         if let selected, !tabs.contains(where: { $0.id == selected }) { self.selected = nil }
     }
 
@@ -184,14 +216,19 @@ public struct MobileTabsDocument: Codable, Equatable {
     /// how many went. The tab on screen stays, and incognito tabs are never kept in the archive:
     /// they close. Never leaves every tab open.
     @discardableResult
-    public mutating func archiveStale(after: AutoArchiveChoice, now: Date, archiveLimit: Int = 500) -> Int {
+    public mutating func archiveStale(after: AutoArchiveChoice, now: Date, archiveLimit: Int = 500,
+                                      evicted: (Set<UUID>) -> Void = { _ in }) -> Int {
         let ids = Set(AutoArchive.due(tabs.map { .init(id: $0.id, lastActive: $0.lastActive) },
                                       selected: selected.map { [$0] } ?? [], choice: after, now: now))
         guard !ids.isEmpty else { return 0 }
         let stale = tabs.filter { ids.contains($0.id) }
         tabs.removeAll { ids.contains($0.id) }
-        let kept = stale.filter { !$0.isIncognito }.sorted { $0.lastActive > $1.lastActive }
-        archived = Array((kept + archived).sorted { $0.lastActive > $1.lastActive }.prefix(archiveLimit))
+        let ordered = (stale.filter { !$0.isIncognito } + archived).sorted { $0.lastActive > $1.lastActive }
+        archived = Array(ordered.prefix(archiveLimit))
+        if ordered.count > archiveLimit {
+            let dropped = Set(ordered.dropFirst(archiveLimit).map(\.id))
+            evicted(dropped.subtracting(archived.map(\.id)).subtracting(tabs.map(\.id)))
+        }
         return stale.count
     }
 
@@ -248,14 +285,25 @@ extension MobileTabsDocument {
     /// button: a second flick comes back, as Arc Search 1.0 toggled.
     public var previousTab: MobileTab? { buttonPreview.first }
 
+    /// The document as the search, the Archive and Export Data may list it: without the tabs a locked space hides.
+    public func visible(with lock: MobileSpaceLock) -> MobileTabsDocument {
+        var shown = self
+        shown.tabs = lock.visible(tabs)
+        shown.archived = lock.visible(archived)
+        return shown
+    }
+
     /// What the tab button previews: the two tabs to the left of the page in the tab switcher,
     /// nearest first, the one in front the tab a swipe right along the bar brings (asked for on
     /// Nov 28; the flick up still goes to `previousTab`). The page itself never shows; with no
     /// page from the row on screen, the row's newest two.
-    public var buttonPreview: [MobileTab] {
+    public var buttonPreview: [MobileTab] { buttonPreview(with: MobileSpaceLock()) }
+
+    /// Without the tabs a locked space hides: the button previews the ones before them, and the flick up goes there.
+    public func buttonPreview(with lock: MobileSpaceLock) -> [MobileTab] {
         let row = rowTabs
-        guard let index = rowIndexOfSelected(in: row) else { return Array(row.reversed().prefix(2)) }
-        return Array(row[..<index].reversed().prefix(2))
+        let left = rowIndexOfSelected(in: row).map { row[..<$0] } ?? row[...]
+        return Array(lock.visible(Array(left)).reversed().prefix(2))
     }
 
     /// The tab `step` along the row from the page on screen, the switcher's order (-1 the one to

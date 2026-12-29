@@ -67,6 +67,8 @@ final class MCPReply: @unchecked Sendable {
 @MainActor
 final class MCPClientChannel {
     private let fd: Int32
+    private let now: () -> Date
+    private var lastActivity: Date
     private let inFlightLimit: Int
     private let onLine: (MCPClientChannel, Data, Any?) -> Void
     private let onCancel: (String) -> Void
@@ -91,11 +93,14 @@ final class MCPClientChannel {
 
     init(fd: Int32,
          inFlightLimit: Int = MCPProtocol.inFlightLimit,
+         now: @escaping () -> Date = Date.init,
          onLine: @escaping (MCPClientChannel, Data, Any?) -> Void,
          onCancel: @escaping (String) -> Void = { _ in },
          onEOF: @escaping () -> Void = {},
          onDisconnected: @escaping () -> Void) {
         self.fd = fd
+        self.now = now
+        lastActivity = now()
         self.inFlightLimit = inFlightLimit
         self.onLine = onLine
         self.onCancel = onCancel
@@ -114,10 +119,23 @@ final class MCPClientChannel {
         source.resume()
     }
 
-    func completeRequest(_ data: Data?) {
+    func completeRequest(_ data: Data?, isPing: Bool = false) {
+        if !isPing { lastActivity = now() }
         inFlight = max(0, inFlight - 1)
         if let data { enqueueWrite(data) }
         checkDrain()
+    }
+
+    /// When the agent last had an answer, or connected; nil while a request or an answer is on its way.
+    var quietSince: Date? {
+        !eofReached && inFlight == 0 && writeQueue.isEmpty && pieces.isEmpty ? lastActivity : nil
+    }
+
+    /// Asks the bridge to let go rather than cutting off a call still on its way (#459). One that stays connected, an
+    /// older bridge or a client without one, counts as quiet from now, so the next time others are asked first.
+    func askToRelease() {
+        lastActivity = now()
+        enqueueWrite(MCPOnDemand.idleNotice)
     }
 
     private func enqueueWrite(_ line: Data) {
@@ -325,6 +343,7 @@ final class MCPChannelDispatcher {
             return
         }
         let request = parsed as? [String: Any]
+        let isPing = request?["method"] as? String == "ping"
         let rawID = request?["id"]
         let key = rawID.flatMap(MCPProtocol.requestKey)
         if let key, state.requests[key] != nil {
@@ -344,7 +363,7 @@ final class MCPChannelDispatcher {
             cancelTimeout?(); cancelTimeout = nil
             if let self, let key, self.state.requests[key] === reply { self.state.requests.removeValue(forKey: key) }
             completedSync = true
-            channel?.completeRequest(data)
+            channel?.completeRequest(data, isPing: isPing)
         }
         handle(line, parsed, reply, finishReply)
         if !completedSync && reply.isPending {

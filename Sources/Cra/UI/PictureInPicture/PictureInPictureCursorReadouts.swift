@@ -31,4 +31,33 @@ enum PictureInPictureCursorReadouts {
         }
         return resize.contains(where: same) ? "resize" : "other"
     }
+
+    /// `cra://debug?pipResize=<label>&edge=<edge>&by=<dx>,<dy>;<dx>,<dy>…`: the video's window pressed on that edge or corner
+    /// ("bottomLeft") and dragged to each point in turn, a refresh apart, y going up, then let go. Each logs "pip drag
+    /// <label> <n>: <width>x<height> wider=<by, since the press> together=<1 where the overlay is on the video's frame>" (#2894).
+    @MainActor
+    static func resize(_ label: String, edge: String, by steps: [CGPoint]) {
+        guard let o = NSApp.windows.first(where: { $0 is PictureInPictureOverlay && $0.isVisible }), let target = o.parent,
+              let view = o.contentView as? PictureInPictureOverlayView, let top = NSScreen.screens.first?.frame.maxY else {
+            return CraLog.note("pip drag \(label): no window")
+        }
+        let f = target.frame, name = edge.lowercased()
+        let start = NSPoint(x: name.contains("left") ? f.minX + 2 : name.contains("right") ? f.maxX - 2 : f.midX,
+                            y: name.contains("bottom") ? f.minY + 2 : name.contains("top") ? f.maxY - 2 : f.midY)
+        func event(_ type: CGEventType, _ p: NSPoint) -> NSEvent? {
+            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: p.x, y: top - p.y), mouseButton: .left)
+                .flatMap(NSEvent.init(cgEvent:))
+        }
+        guard let down = event(.leftMouseDown, start) else { return }
+        view.mouseDown(with: down)
+        Task { @MainActor in
+            for (n, by) in steps.enumerated() {
+                view.dragged(to: NSPoint(x: start.x + by.x, y: start.y + by.y))
+                let now = target.frame
+                CraLog.note("pip drag \(label) \(n): \(Int(now.width))x\(Int(now.height)) wider=\(Int(now.width - f.width)) together=\(o.frame == now ? 1 : 0)")
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            if let last = steps.last, let up = event(.leftMouseUp, NSPoint(x: start.x + last.x, y: start.y + last.y)) { view.mouseUp(with: up) }
+        }
+    }
 }

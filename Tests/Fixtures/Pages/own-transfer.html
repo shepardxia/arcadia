@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Own transfer</title>
+<p id="state">idle</p>
+<script>
+  // A site that downloads inside its own page, as MEGA does (#2909): the browser sees no download until the file is
+  // saved at the end, and leaving the page loses what it got. The page says so on beforeunload only while it runs,
+  // with its handler there all the time.
+  var got = 0, timer = 0, asked = 0;
+  function show() { document.getElementById('state').textContent = timer ? 'got ' + got : 'idle'; }
+  function start() { timer = setInterval(function () { got++; show(); }, 200); show(); return 'transfer started'; }
+  function finish() { clearInterval(timer); timer = 0; show(); return 'transfer finished'; }
+  window.onbeforeunload = function () { asked++; if (timer) return 'Your transfers will be lost.'; };
+</script>

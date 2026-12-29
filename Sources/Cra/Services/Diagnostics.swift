@@ -173,13 +173,12 @@ enum Diagnostics {
                                       builtIn: CGDisplayIsBuiltin(id) != 0, main: screen == NSScreen.screens.first)
         }
         // Chromium switches part of its window tracking off under Stage Manager (crbug 448103577).
-        let stageManager = UserDefaults.standard.persistentDomain(forName: "com.apple.WindowManager")?["GloballyEnabled"] as? Bool ?? false
         var lines = [
             "Cra \(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))",
             EngineVersion.label(chromium: CraEngineRuntime.chromiumVersion()),
             "macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion), \(String(cString: model)), \(ProcessInfo.processInfo.physicalMemory >> 30) GB, \(ProcessInfo.processInfo.activeProcessorCount) cores",
             DisplayDiagnostics.summary(displays),
-            "Stage Manager: \(stageManager ? "on" : "off")",
+            "Stage Manager: \(StageManager.isOn ? "on" : "off")",
             // The sidebar goes opaque under it, like AppKit's materials (GitHub #156).
             "Reduce transparency: \(NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? "on" : "off"), increase contrast: \(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? "on" : "off")",
             "Running from: \(Bundle.main.bundlePath)",
@@ -219,5 +218,12 @@ enum Diagnostics {
             lines.append("  \(profile): " + ExtensionStore.proxyLine(proxies[profile] ?? []))
         }
         return lines.joined(separator: "\n") + "\n"
+    }
+}
+
+/// macOS's own setting, read each time: the user turns it on and off in Control Center.
+enum StageManager {
+    static var isOn: Bool {
+        UserDefaults.standard.persistentDomain(forName: "com.apple.WindowManager")?["GloballyEnabled"] as? Bool ?? false
     }
 }

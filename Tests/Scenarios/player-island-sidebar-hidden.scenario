@@ -1,0 +1,57 @@
+# promise: #2962
+# The island media poll pauses when the sidebar is collapsed (⌘S) and resumes when docked or revealed as a floating
+# sidebar. A same-origin storage event updates the background tab's mediaSession title and currentTime so the check
+# does not depend on the card's extrapolated clock.
+budget rss=800 stalls50=30
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "nowPlayingStyle": "island"}
+pace 0.5
+
+cra://open?url=${ORIGIN}/now-playing.html
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"userGesture":true,"awaitPromise":true,"returnByValue":true,"expression":"play()"}
+expect-log "value":"song:playing"
+cra://debug?cdp=Runtime.evaluate&params={"returnByValue":true,"expression":"window.addEventListener('storage', e => { if (e.key === 'cra-pr3') { const [t, p] = e.newValue.split('|'); navigator.mediaSession.metadata = new MediaMetadata({ title: t, artist: 'Harbour Lights' }); song.currentTime = Number(p); } }); 'listening'"}
+expect-log "value":"listening"
+
+cra://open?url=${ORIGIN}/page.html?n=other
+expect-log GET /page\.html\?n=other
+wait 3
+cra://debug?nowPlaying=state&label=docked
+expect-log Cra nowPlaying\[docked\] media 127\.0\.0\.1 title="Slow Tides"
+
+# Hide sidebar: updates after >2 poll intervals stay unread until the sidebar comes back.
+cra://action/toggleSidebar
+wait 1.5
+cra://debug?cdp=Runtime.evaluate&params={"returnByValue":true,"expression":"localStorage.setItem('cra-pr3','Track Hidden|40'); 'sent-hidden'"}
+expect-log "value":"sent-hidden"
+wait 5
+cra://debug?nowPlaying=state&label=hidden
+expect-log Cra nowPlaying\[hidden\] media 127\.0\.0\.1 title="Slow Tides"
+
+# Docked reveal catches up immediately.
+cra://action/toggleSidebar
+wait 1.5
+cra://debug?nowPlaying=state&label=shown
+expect-log Cra nowPlaying\[shown\] media 127\.0\.0\.1 title="Track Hidden" artist="Harbour Lights" pos=[4-5][0-9]
+
+# Hide again, update media, confirm still paused, then reveal as floating sidebar and verify catch-up + recurring poll.
+cra://action/toggleSidebar
+wait 1.5
+cra://debug?cdp=Runtime.evaluate&params={"returnByValue":true,"expression":"localStorage.setItem('cra-pr3','Track Floating|70'); 'sent-floating'"}
+expect-log "value":"sent-floating"
+wait 5
+cra://debug?nowPlaying=state&label=hidden2
+expect-log Cra nowPlaying\[hidden2\] media 127\.0\.0\.1 title="Track Hidden"
+
+cra://debug?floatingSidebar=hold
+wait 1.5
+cra://debug?nowPlaying=state&label=floating
+expect-log Cra nowPlaying\[floating\] media 127\.0\.0\.1 title="Track Floating" artist="Harbour Lights" pos=[7-8][0-9]
+
+cra://debug?cdp=Runtime.evaluate&params={"returnByValue":true,"expression":"localStorage.setItem('cra-pr3','Track Recurring|95'); 'sent-recurring'"}
+expect-log "value":"sent-recurring"
+wait 3
+cra://debug?nowPlaying=state&label=recurring
+expect-log Cra nowPlaying\[recurring\] media 127\.0\.0\.1 title="Track Recurring" artist="Harbour Lights" pos=(9[5-9]|10[0-9])
+cra://debug?floatingSidebar=0

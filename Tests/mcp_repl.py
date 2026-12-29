@@ -230,6 +230,20 @@ def make_handler(station: StationState):
                 self._send(200, html)
                 return
 
+            if parsed.path == "/repl-form":
+                html = (
+                    "<!doctype html><meta charset='utf-8'><title>REPL Form</title>"
+                    "<form onsubmit=\"event.preventDefault(); document.title='submitted'\">"
+                    "<label>Full name <input id='name'></label>"
+                    "<label>Company <input id='company' oninput=\"document.querySelector('#more').innerHTML="
+                    "'<label>VAT number <input id=vat></label>'\"></label><div id='more'></div>"
+                    "<label>Phone <input id='phone1'></label><label>Phone <input id='phone2'></label>"
+                    "<label>Locked <input id='locked' disabled></label>"
+                    "<button>Send</button></form>"
+                )
+                self._send(200, html)
+                return
+
             if parsed.path == "/repl-page2":
                 self._send(200, "<!doctype html><meta charset='utf-8'><title>REPL Page 2</title><h1>Page Two</h1>")
                 return
@@ -658,6 +672,13 @@ class CraInstance:
 # ---------------------------------------------------------------------------
 # Regression Suite
 # ---------------------------------------------------------------------------
+
+def documented_form_script():
+    """The fill.js of docs/mcp.md, "Filling a form from the shell"."""
+    docs = (Path(__file__).resolve().parent.parent / "docs/mcp.md").read_text(encoding="utf-8")
+    section = docs.split("#### Filling a form from the shell", 1)[1]
+    return section.split("```js\n", 1)[1].split("```", 1)[0]
+
 
 def run_regressions(cra: CraInstance, base_url: str, station: StationState):
     checks = []
@@ -1459,6 +1480,55 @@ def run_regressions(cra: CraInstance, base_url: str, station: StationState):
                 tool_json(client.tool("tab_close", {"tabId": tid}))
             except Exception:
                 pass
+
+    # 12. The form script in docs/mcp.md, run from the shell as the docs say (discussion #1888)
+    script = documented_form_script()
+    form_tab = tool_json(client.tool("tab_open", {"url": f"{base_url}/repl-form"}))["tabId"]
+    try:
+        tool_json(client.tool("page_wait", {"tabId": form_tab, "text": "Full name"}))
+
+        def fill(*fields):
+            run = subprocess.run(
+                [str(cra.executable), "--cli", "--json", "browser_repl", f"code={script}",
+                 "args=" + json.dumps({"tabId": form_tab, "fields": fields})],
+                env=cra.cli_env(), capture_output=True, text=True, timeout=60,
+            )
+            assert run.returncode == 0, {"rc": run.returncode, "out": run.stdout, "err": run.stderr}
+            return json.loads(run.stdout)["result"]["value"]
+
+        def form():
+            return tool_json(client.tool("page_evaluate", {"tabId": form_tab, "expression":
+                "({title: document.title, values: Object.fromEntries("
+                "[...document.querySelectorAll('input')].map(i => [i.id, i.value]))})"}))["result"]["value"]
+
+        done = fill(["Full name", "Ada Lovelace"], ["Company", "Engines"], ["VAT number", "DK123"])
+        state = form()
+        check(
+            "12a: the documented form script fills each field, one that appears after an answer too, and doesn't submit",
+            done == {"filled": ["Full name", "Company", "VAT number"]}
+            and state["title"] == "REPL Form"
+            and (state["values"]["name"], state["values"]["company"], state["values"]["vat"])
+            == ("Ada Lovelace", "Engines", "DK123"),
+            {"result": done, "form": state},
+        )
+        twice = fill(["Full name", "Grace"], ["Phone", "1"], ["Company", "Never"])
+        state = form()
+        check(
+            "12b: it stops at a name two fields share, and says which field and step",
+            twice["filled"] == ["Full name"]
+            and twice["stopped"]["field"] == "Phone" and twice["stopped"]["step"] == "find"
+            and state["values"]["phone1"] == state["values"]["phone2"] == ""
+            and state["values"]["company"] == "Engines",
+            {"result": twice, "form": state},
+        )
+        locked = fill(["Locked", "x"])
+        check(
+            "12c: a field that can't be filled stops it at the fill step",
+            locked["filled"] == [] and locked["stopped"]["field"] == "Locked" and locked["stopped"]["step"] == "fill",
+            locked,
+        )
+    finally:
+        client.tool("tab_close", {"tabId": form_tab})
 
     compact_client.close()
     other.close()

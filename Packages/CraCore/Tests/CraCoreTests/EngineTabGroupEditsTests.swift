@@ -258,6 +258,24 @@ struct EngineTabGroupEditsTests {
         #expect(cra.send() == .init(add: [cra.b]))
     }
 
+    /// The group's last tabs close, and ⇧⌘T brings one back in it before the engine tells that its group closed: that late
+    /// word is about the pages that went, so the group stays, the person's now, with its tab, whether its new page is
+    /// there yet or not.
+    @Test(arguments: [true, false])
+    func aGroupBroughtBackStaysWhenTheEnginesCloseComesLate(hasItsPage: Bool) {
+        let cra = Sidebar()
+        let back = cra.items[cra.a]!
+        for tab in [cra.b, cra.a] {
+            cra.closePage(of: tab)
+            cra.remove(tab)
+        }
+        #expect(cra.send() == nil)
+        _ = cra.add(back)
+        if hasItsPage { cra.asleep = [] }
+        #expect(cra.hear(title: "", color: 0, []) == .init(link: nil))
+        #expect(cra.items[cra.group]?.children == [cra.a])
+    }
+
     /// A tab with no page yet joins once it has one. A tab dragged out asleep has nothing to take out, and a tab that is
     /// gone from the sidebar closes its page itself.
     @Test(.bug("https://github.com/crabrowser/cra/issues/2622"))

@@ -32,6 +32,8 @@ struct SettingsGateTests {
     @Test func eachGateFollowsItsSetting() {
         #expect(SettingsGate.siteIconsOnFolders.isOpen(state { $0.folderCards = true }))
         #expect(!SettingsGate.siteIconsOnFolders.isOpen(state { $0.folderCards = false }))
+        #expect(SettingsGate.sidebarGlassButtons.isOpen(state { $0.liquidGlassSidebarControls = true }))
+        #expect(!SettingsGate.sidebarGlassButtons.isOpen(state { $0.liquidGlassSidebarControls = false }))
         #expect(SettingsGate.roundedCorners.isOpen(state { $0.edgeToEdgeContent = true }))
         #expect(!SettingsGate.roundedCorners.isOpen(state { $0.edgeToEdgeContent = false }))
         for gate in [SettingsGate.toolbarFullURL, .toolbarSuggestions, .toolbarAutoHide] {

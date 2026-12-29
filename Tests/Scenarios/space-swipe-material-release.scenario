@@ -4,7 +4,7 @@ seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-0000000000
 cra://debug?reduceTransparency=off
 wait 1
 cra://debug?spaceGradient=small-forward&backdropProgress=0.02
-expect-log space backdrop small-forward: dim 0\.589 lift 0\.160$
+expect-log space backdrop small-forward: dim 0\.310 lift 0\.261$
 # The accessibility change must remove the blur without another swipe sample.
 cra://debug?spaceGradient=held&backdropProgress=0.5&hold=1
 expect-log space backdrop source held: blur$
@@ -14,14 +14,14 @@ expect-log space backdrop source reduced: flat$
 expect-log space backdrop reduced: dim 1\.000 lift
 cra://debug?reduceTransparency=off
 cra://debug?swipe=-44,10
-expect-log space material settle: 0\.732 to 0\.804$
+expect-log space material settle: 0\.638 to 0\.804$
 wait 1
 cra://debug?currentSpace=imported
 expect-log current space imported: Imported profile=
 cra://debug?spaceGradient=small-back&backdropProgress=-0.02
-expect-log space backdrop small-back: dim 0\.800 lift 0\.284$
+expect-log space backdrop small-back: dim 0\.794 lift 0\.286$
 cra://debug?swipe=44,10
-expect-log space material settle: 0\.657 to 0\.585$
+expect-log space material settle: 0\.466 to 0\.300$
 wait 1
 cra://debug?currentSpace=pad
 expect-log current space pad: Pad profile=

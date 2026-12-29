@@ -1,20 +1,40 @@
-# A space's own picture of one colour takes the theme's ink, as a symbol does (Change Space Icon… ▸ Image ▸ Tint with
-# theme); one of several colours keeps them, and the switch turns either way. Choosing an emoji after a tinted picture
-# leaves only the emoji in the dock: the picture went on showing behind it while the tint was what changed.
+# A space's own picture (Change Space Icon… ▸ Image) of one colour takes the theme's ink, open or closed, as a symbol does.
+# One of several colours has them while its space is open and is in two shades of the ink while it's closed (#2014).
+# Choosing an emoji after a picture leaves only the emoji in the dock.
 pace 0.5
 cra://debug?windowSize=1280x800
-cra://debug?spaceIconImage=${FIXTURES}/SpaceIcons/one-colour.svg
-expect-log space icon image: tinted=true$
+cra://debug?spaceIconImage=${FIXTURES}/../../brand/cra-segments-mono.svg
+expect-log space icon image: one colour=true$
 cra://debug?spaceDockPictures=one
 expect-log space dock pictures one: image picture tinted$
-cra://debug?spaceIconImage=${FIXTURES}/SpaceIcons/two-colour.svg
-expect-log space icon image: tinted=false$
+cra://action/newSpace
+wait 1
+cra://debug?spaceCreation=type:Other
+cra://debug?spaceCreation=create
+expect-log space creation made "Other"
+cra://debug?spaceDockPictures=one-closed
+expect-log space dock pictures one-closed: image picture tinted, 
+cra://action/space1
+wait 1
+cra://debug?spaceIconImage=${FIXTURES}/../../brand/cra-segments.svg
+expect-log space icon image: one colour=false$
 cra://debug?spaceDockPictures=two
-expect-log space dock pictures two: image picture$
-cra://debug?spaceIconImage=${FIXTURES}/SpaceIcons/two-colour.svg&tint=1
-expect-log space icon image: tinted=true$
-cra://debug?spaceDockPictures=switched
-expect-log space dock pictures switched: image picture tinted$
+expect-log space dock pictures two: image picture, 
+cra://action/space2
+wait 1
+cra://debug?spaceDockPictures=two-closed
+expect-log space dock pictures two-closed: image picture two shades, 
+cra://action/space1
+wait 1
+cra://debug?spaceDockPictures=two-again
+expect-log space dock pictures two-again: image picture, 
 cra://debug?spaceEmoji=🍎
 cra://debug?spaceDockPictures=emoji
-expect-log space dock pictures emoji: 🍎$
+expect-log space dock pictures emoji: 🍎, 
+
+# Change Space Icon… on a space with a picture shows it Closed and Open.
+cra://debug?spaceIconImage=${FIXTURES}/../../brand/cra-segments.svg
+cra://debug?listMenu=picker&run=Change%20Space%20Icon%E2%80%A6
+until-log cra://debug?iconPickerStage=space icon picker stage space: closed and open$
+cra://debug?key=%1B,53,0
+until-log cra://debug?iconPicker=stage-closed icon picker stage-closed: closed$

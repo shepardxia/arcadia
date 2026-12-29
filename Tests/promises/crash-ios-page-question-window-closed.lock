@@ -1,0 +1,5 @@
+crash-ios-page-question-window-closed Packages/CraCore/Tests/CraCoreTests/MobilePageAnswerTests.swift::aQuestionIsAnsweredOnlyOnce  8bd70b8d651b
+crash-ios-page-question-window-closed Packages/CraCore/Tests/CraCoreTests/MobilePageAnswerTests.swift::aQuestionThatGoesAwayIsAnsweredAsCancel  e4a6818ba911
+crash-ios-page-question-window-closed Packages/CraCore/Tests/CraCoreTests/MobilePageAnswerTests.swift::cancelAnswersAtOnce  995e13ac0596
+crash-ios-page-question-window-closed iOS/CraUITests/PageQuestionTests.swift::testAPromptAnswersThePage  79a2962fd8ba
+crash-ios-page-question-window-closed iOS/CraUITests/PageQuestionTests.swift::testAWindowClosedUnderAPagesAlertLeavesCraRunning  b89f7fa22958

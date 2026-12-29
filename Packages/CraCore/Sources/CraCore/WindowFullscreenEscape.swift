@@ -71,7 +71,7 @@ public struct WindowFullscreenEscape: Equatable, Sendable {
 
     /// The key cap and the words after it, as Arc's hint has them.
     public static let againKeys = KeyboardLockEscape.againKeys
-    public static let againText = KeyboardLockEscape.againText
+    public static var againText: String { KeyboardLockEscape.againText }
 
     /// Arc's toast when the window's full screen comes on: when the user put it there (⌃⌘F, the green button, the
     /// menu). None when a page took the window there (the page's own toast says it, #1373), nor when Cra put it back

@@ -512,4 +512,62 @@ struct ReopenClosedGroupTests {
         records.keep(goingFirst)
         #expect(records.all == [close], "the ✕'s record stays the only one")
     }
+
+    /// The row's ✕ on the last tab of an extension's group, or the extension closing that tab: the engine closes its group,
+    /// and the sidebar's goes. The record brings back the group in its place with its name, color and maker, and the tab in
+    /// it. None while the group keeps another tab, and none for a person's group, which stays. ⌘W on that tab has kept its
+    /// own record by then, with the group around it that goes too, and it stays the only one.
+    @Test func anExtensionsGroupThatWentWithItsLastTabComesBackWithIt() {
+        var today = SidebarItem.container(.today(spaceID: space))
+        let pinned = SidebarItem.container(.pinned(spaceID: space))
+        var agent = SidebarItem.folder("Agent", parent: today.id)
+        agent.groupColor = .orange
+        agent.groupMaker = "fixtureextension"
+        var trip = SidebarItem.folder("Trip", parent: today.id), inner = SidebarItem.folder("Research", parent: trip.id)
+        let last = tab(agent.id), alone = tab(inner.id), above = tab(today.id), below = tab(today.id)
+        agent.children = [last.id]
+        inner.children = [alone.id]
+        trip.children = [inner.id]
+        today.children = [above.id, agent.id, below.id, trip.id]
+        let before = lookup([today, pinned, agent, last, trip, inner, alone, above, below])
+        func going(_ tab: UUID, item: (UUID) -> SidebarItem?, held: Set<UUID>) -> ReopenClosedGroup.Record? {
+            ReopenClosedGroup.goingWith(tab, item: item, isOpen: { _ in true }, isExtensions: held.contains)
+        }
+
+        guard let closed = going(last.id, item: before, held: [agent.id]) else {
+            Issue.record("the ✕ on Agent's last tab keeps no record")
+            return
+        }
+        #expect(going(last.id, item: before, held: []) == nil, "a person's group stays, so it needs none")
+        var two = agent
+        let other = tab(agent.id)
+        two.children = [last.id, other.id]
+        #expect(going(last.id, item: lookup([today, pinned, two, last, other, above, below]), held: [agent.id]) == nil,
+                "Agent keeps its other tab")
+
+        today.children = [above.id, below.id, trip.id]
+        #expect(ReopenClosedGroup.reopened(closed, today: today.id, pinned: pinned.id,
+                                           item: lookup([today, pinned, trip, inner, alone, above, below]), inSpace: anywhere,
+                                           inArchive: { $0 == last.id })
+                == ReopenClosedGroup.Reopened(frames: [agent], rows: [last.id: agent.id], top: [agent.id], parent: today.id, index: 1),
+                "one ⇧⌘T: Agent between above and below, orange, its extension's, with its tab")
+
+        guard let commandW = ReopenClosedGroup.closing(trip.id, item: before, isOpen: { _ in true }),
+              let byTheTab = going(alone.id, item: before, held: [inner.id]) else {
+            Issue.record("set up: ⌘W on Research's last tab takes Trip too")
+            return
+        }
+        var records = ReopenClosedGroup.Records()
+        records.keep(commandW)
+        records.keep(byTheTab)
+        #expect(records.all == [commandW], "⌘W's record, with Trip around Research, stays the only one")
+
+        // The tab was in another group before, whose record is still there: this one's is the newest.
+        var old = agent
+        old.id = UUID()
+        records = ReopenClosedGroup.Records()
+        records.keep(.init(frames: [old], archived: [other.id, last.id], open: [], parent: pinned.id, index: 0, pinned: true))
+        records.keep(closed)
+        #expect(records.all.first == closed, "⇧⌘T brings back the group the tab closed in, not one it was in before")
+    }
 }

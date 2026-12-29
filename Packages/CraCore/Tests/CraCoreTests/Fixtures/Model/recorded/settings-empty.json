@@ -48,6 +48,7 @@
   "showSpaceHeaderOnSingleSpace" : true,
   "showStatusBar" : true,
   "showToolbar" : true,
+  "showVerificationCodeBar" : true,
   "tabSleepAfter" : "fourHours",
   "tabSleepAtCriticalMemory" : true,
   "tabSleepOnMemoryPressure" : false,

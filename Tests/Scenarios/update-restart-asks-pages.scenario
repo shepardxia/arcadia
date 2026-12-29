@@ -1,0 +1,49 @@
+# An automatic update restarts Cra by itself once nobody is at the Mac. It waited for the downloads Cra lists, but a site
+# that downloads inside its own page (MEGA) is no download to the browser until its file is saved at the end: the
+# restart began, "Leave site?" came up with nobody there, and leaving lost hours of progress (#2909). Now the pages are
+# asked first, without leaving them, as Arc's update stops when "one of the web contents reported unsaved work".
+# The page has its beforeunload handler all the time and holds the restart only while its transfer runs.
+# promise: #2909
+home
+budget rss=900 stalls50=40
+cra://open?url=${ORIGIN}/own-transfer.html
+expect-log GET /own-transfer.html
+wait 2
+cra://debug?restartHold=idle
+expect-log restart hold idle: none$
+cra://debug?cdp=Runtime.evaluate&params={"expression":"start()","userGesture":true}
+expect-log "value":"transfer started"
+cra://debug?restartHold=transferring
+expect-log restart hold transferring: a page has unsaved work$
+# Nothing was left and nothing shows: the page goes on, asked once.
+cra://debug?pageDialogs=transferring
+expect-log page dialogs transferring: n=0
+cra://debug?cdp=Runtime.evaluate&params={"expression":"timer>0?'going on, asked '+asked:'stopped'"}
+expect-log "value":"going on, asked 1"
+# From another tab as well: the person left it running and read something else.
+cra://open?url=${PAGE}?n=other
+expect-log GET /page.html\?n=other
+wait 2
+cra://debug?restartHold=behind
+expect-log restart hold behind: a page has unsaved work$
+cra://action/closeTab
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"finish()"}
+expect-log "value":"transfer finished"
+cra://debug?restartHold=finished
+expect-log restart hold finished: none$
+# A download that ended a moment ago may be followed by the next of many: the restart came between two.
+cra://open?url=${TRICKLE}/trickle.bin
+wait 3
+cra://debug?restartHold=downloading
+expect-log restart hold downloading: a download is in progress$
+cra://debug?download=cancel
+wait 2
+cra://debug?restartHold=ended
+expect-log restart hold ended: a download just ended$
+# An incognito window is never saved, so a restart would close it for good.
+cra://debug?incognitoWindow=${PAGE}?n=private
+expect-log GET /page.html\?n=private
+wait 1
+cra://debug?restartHold=incognito
+expect-log restart hold incognito: an incognito window is open$

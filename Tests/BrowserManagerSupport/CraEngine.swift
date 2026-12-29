@@ -61,7 +61,12 @@ open class CraBrowser {
         if key == "isInPictureInPicture" { isInPictureInPicture = value as? Bool ?? false }
     }
     public var isPictureInPicturePlaying = false
-    public var isCapturingMedia = false
+    private var capturingMedia = false
+    public private(set) var mediaCaptureReads = 0
+    public var isCapturingMedia: Bool {
+        get { mediaCaptureReads += 1; return capturingMedia }
+        set { capturingMedia = newValue }
+    }
     public var isAudible = false
     public var hasUncontrollableSound = false
     public var reportsMediaSession = false
@@ -143,7 +148,8 @@ open class CraBrowser {
     public var devToolsWindow: NSWindow?
     public func applyDevToolsAction() { devToolsRequests.append("apply \(devToolsAction ?? "")"); devToolsAction = nil }
     public func closeDevTools() { hasDevTools = false; devToolsRequests.append("close") }
-    public func setAudioMuted(_ muted: Bool) {}
+    public private(set) var audioMuted = false
+    public func setAudioMuted(_ muted: Bool) { audioMuted = muted }
     /// What BrowserManager gave the engine for a Boost's colours (#602).
     public private(set) var boostTint: String?
     public func setBoostTint(_ tint: String?) { boostTint = tint }

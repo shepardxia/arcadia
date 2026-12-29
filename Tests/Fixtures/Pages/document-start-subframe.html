@@ -1,0 +1,14 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Document-start subframe</title>
+<script>
+(document.__order = document.__order || []).push('page');
+window.__result = { order: document.__order.slice(), cookie: document.cookie };
+</script>
+</head>
+<body>
+<p>Document-start subframe</p>
+</body>
+</html>

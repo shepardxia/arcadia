@@ -31,6 +31,39 @@ struct SidebarGlassTests {
         #expect(light.dim < dark.dim)
     }
 
+    /// GitHub #2979: a third colour covered the glass more and more toward the bottom, 90 % of it at intensity 0.9 where
+    /// the glass's colours cover 41 %, so under the moon a light theme was a pale sidebar with white text. The two layers
+    /// cover `alpha` everywhere now, and the third colour keeps its share of them.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2979"))
+    func aThirdColourLeavesTheGlassAsThinAsTwoDo() {
+        for intensity in [0.0, 0.5, 0.9, 1.0] {
+            let a = SidebarGlass.alpha(intensity: intensity)
+            for t in [0.0, 0.25, 0.5, 1.0] {
+                let b = SpaceGradient.overlayLayerOpacity(at: t, baseOpacity: a)
+                let m = SidebarGlass.overlayThinning(at: t, alpha: a)
+                #expect(abs(m * (1 - (1 - a) * (1 - b)) - a) < 1e-9, "covers \(a) at \(t)")
+                #expect(abs(m * b - a * SpaceGradient.overlayOpacity(at: t)) < 1e-9, "the third colour's share at \(t)")
+            }
+        }
+        #expect(SidebarGlass.overlayThinning(at: 1, alpha: 1) == 1, "nothing to thin over an opaque theme")
+    }
+
+    /// The mask that thins them: none for one or two colours, and together with the fade of a page's colour while a swipe
+    /// has both.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2979"))
+    func theMaskIsTheThinningTimesThePagesFade() throws {
+        #expect(SidebarGlass.mask(height: 1000, fadeBottom: nil, thinning: []) == nil)
+        #expect(SidebarGlass.mask(height: 1000, fadeBottom: nil, thinning: [1, 1, 1]) == nil)
+        let thin = try #require(SidebarGlass.mask(height: 1000, fadeBottom: nil, thinning: [1, 0.7, 0.4]))
+        #expect(thin.map(\.location) == [0, 0.5, 1] && thin.map(\.alpha) == [1, 0.7, 0.4])
+        let fade = try #require(SidebarGlass.mask(height: 1000, fadeBottom: 0.4, thinning: []))
+        #expect(fade.map(\.alpha) == PageTint.glassFade(height: 1000, bottom: 0.4).map(\.alpha))
+        let both = try #require(SidebarGlass.mask(height: 1000, fadeBottom: 0.4, thinning: [1, 0.7, 0.4]))
+        #expect(both.map(\.location) == both.map(\.location).sorted() && both.first?.alpha == 1)
+        #expect(abs((both.last?.alpha ?? 0) - 0.16) < 1e-9)
+        #expect(abs((both.first { $0.location == 0.5 }?.alpha ?? 0) - 0.28) < 1e-9)
+    }
+
     /// Full screen has nothing behind the window to blur: the desktop tint stands in, as for Arc's material.
     @Test func fullScreenUsesTheDesktopTint() {
         #expect(SidebarGlass.backdrop(dark: true, fullscreen: true, reduceTransparency: false, tintAvailable: true).source == .desktopTint)

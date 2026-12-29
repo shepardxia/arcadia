@@ -1,7 +1,7 @@
 # promise: #2150
 # ⌘W in DevTools undocked into a window of their own closes DevTools, not the tab they inspect, as in Chrome and
 # Arc. Cra's File ▸ Close Tab took the key before the window did and closed the tab, leaving the DevTools window
-# blank over nothing (#2150). The window's own close (its red button) already closed DevTools; ⌘W now does the same.
+# blank over nothing (#2150). The red button closes them too (devtools-undocked-red-close).
 # The key goes through the app's event queue with Cra in front, as a typed ⌘W does, so the menu bar sees it.
 requires screen
 env CRA_TEST_BACKGROUND=0

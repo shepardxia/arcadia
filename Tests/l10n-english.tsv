@@ -9,6 +9,7 @@ Packages/CraCore/Sources/CraCore/Mobile/MobileBrowseForMe.swift	Answer in %@.\n\
 Packages/CraCore/Sources/CraCore/Mobile/MobileBrowseForMe.swift	Write the search query in %@.\n\n%@\n\nFOLLOW-UP QUESTION: %@	what the model is told
 Packages/CraCore/Sources/CraCore/Mobile/MobileBrowseForMe.swift	Write the search query in %@.\n\nQUESTION: %@	what the model is told
 Packages/CraCore/Sources/CraCore/Mobile/MobileBrowseForMe.swift	what about next year	a made-up answer for tests
+Packages/CraCore/Sources/CraCore/Mobile/MobileCloudSidebar.swift	Entitlements	a key in a provisioning profile
 Packages/CraCore/Sources/CraCore/Mobile/MobileDarkWebsites.swift	window.__craDarkWebsites && window.__craDarkWebsites.off();	a script
 Packages/CraCore/Sources/CraCore/Mobile/MobileExternalLinks.swift	App Store	a product name
 Packages/CraCore/Sources/CraCore/Mobile/MobileOnboarding.swift	-Preview	part of an asset's name
@@ -29,6 +30,7 @@ Packages/CraCore/Sources/CraCore/Mobile/MobileSummary.swift	Point %@	a made-up a
 Packages/CraCore/Sources/CraCore/Mobile/MobileSummary.swift	\\nTitle: %@\\n%@\\n	what the model is told
 Packages/CraCore/Sources/CraCore/Mobile/MobileUsageDescriptions.swift	WebKit's Save to Photos on a long-pressed image (#713)	a note for tests on why Info.plist has the key; the text iOS shows is Info.plist's
 Packages/CraCore/Sources/CraCore/Mobile/MobileUsageDescriptions.swift	WebKit's Take Photo or Video in a file upload, and a page's camera	a note for tests on why Info.plist has the key; the text iOS shows is Info.plist's
+Packages/CraCore/Sources/CraCore/Mobile/MobileUsageDescriptions.swift	a locked space's prompt (#929)	a note for tests on why Info.plist has the key; the text iOS shows is Info.plist's
 Packages/CraCore/Sources/CraCore/Mobile/MobileUsageDescriptions.swift	search by voice	a note for tests on why Info.plist has the key; the text iOS shows is Info.plist's
 Packages/CraCore/Sources/CraCore/Mobile/MobileUsageDescriptions.swift	search by voice, and a page's microphone	a note for tests on why Info.plist has the key; the text iOS shows is Info.plist's
 Packages/CraCore/Sources/CraCore/Mobile/MobileUserAgent.swift	 Safari/	part of a web request
@@ -124,6 +126,7 @@ iOS/Cra/Tabs/TabStackFlight.swift	page into the button	only a UI test reads it (
 iOS/Cra/Tabs/TabSwitcherView.swift	favicon alone	only a UI test reads it (a trace or readout behind a -Cra launch option)
 iOS/Cra/Tabs/TabSwitcherView.swift	kept, let go at %%.0f pt/s, %%.0f pt up, %%@	only a UI test reads it: it is on a view that holds the cards, not one VoiceOver stops on
 iOS/Cra/Tabs/TabSwitcherView.swift	let go at %%.0f pt/s, %%.2f to %%d	only a UI test reads it: it is on a view that holds the cards, not one VoiceOver stops on
+iOS/Cra/Tabs/TabSwitcherView.swift	no picture	only a UI test reads it (a trace or readout behind a -Cra launch option)
 iOS/Cra/Tabs/TabSwitcherView.swift	thrown at %%.0f pt/s, swiped at %%.0f, %%@	only a UI test reads it: it is on a view that holds the cards, not one VoiceOver stops on
 iOS/Cra/Tabs/TabSwitcherView.swift	title to %@	only a UI test reads it (a trace or readout behind a -Cra launch option)
 iOS/Cra/Theme/FidgetLogoView.swift	Cra	a product name

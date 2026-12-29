@@ -153,9 +153,10 @@ public enum WindowCoverage {
         public init(_ reading: Reading) { self = !reading.onScreen ? .offScreen : reading.offDisplays ? .offDisplays : .covered }
 
         /// Whether the video comes home with the window not key, by what the window server shows now.
-        /// `videoWindowHasKeys`: the video's Picture in Picture window has the keyboard.
-        public func comesHomeWithoutKey(now: Reading, videoWindowHasKeys: Bool = false) -> Bool {
-            guard now.onScreen, !now.offDisplays, !now.covered else { return false }
+        /// `videoWindowHasKeys`: the video's Picture in Picture window has the keyboard. `inStageManagersStrip`: a thumbnail
+        /// there is no window the user is back at (#2888).
+        public func comesHomeWithoutKey(now: Reading, videoWindowHasKeys: Bool = false, inStageManagersStrip: Bool = false) -> Bool {
+            guard !inStageManagersStrip, now.onScreen, !now.offDisplays, !now.covered else { return false }
             return switch self {
             case .covered: false
             case .offScreen: videoWindowHasKeys

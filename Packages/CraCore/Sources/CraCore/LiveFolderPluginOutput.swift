@@ -150,6 +150,7 @@ extension LiveFolderPluginConfiguration {
         c.signInWarning = signInWarning.map(L10n.lookup)
         c.emptyText = emptyText.map(L10n.lookup)
         c.failureText = failureText.map(L10n.lookup)
+        c.snapshot?.items = snapshot?.items.map(\.localized) ?? []
         c.snapshot?.actions = snapshot?.actions.map(\.localized) ?? []
         c.snapshot?.actionMessage = snapshot?.actionMessage.map(L10n.lookup)
         c.snapshot?.warning = snapshot?.warning.map(L10n.lookup)
@@ -246,12 +247,24 @@ public struct LiveFolderPluginItem: Codable, Equatable, Identifiable {
     }
 
     public func validate() throws {
-        guard !id.isEmpty, !title.isEmpty, let components = URLComponents(string: url),
+        guard !id.isEmpty, let components = URLComponents(string: url),
               ["https", "http"].contains(components.scheme?.lowercased() ?? ""),
               let host = components.host, !host.isEmpty,
               components.user == nil, components.password == nil else {
             throw LiveFolderPluginError.invalidManifest("Invalid folder item")
         }
+    }
+}
+
+extension LiveFolderPluginItem {
+    /// Only an empty or whitespace-only title falls back to Cra's localized "Untitled"; a real title
+    /// (even "Settings" or "History") stays verbatim.
+    public var localized: Self {
+        var item = self
+        if item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            item.title = L10n.tr("Untitled")
+        }
+        return item
     }
 }
 
@@ -288,6 +301,9 @@ public struct LiveFolderPluginSnapshot: Codable, Equatable {
         }
         for item in items { try item.validate() }
         for action in actions {
+            guard !action.title.isEmpty else {
+                throw LiveFolderPluginError.invalidManifest("Invalid folder item")
+            }
             let item = LiveFolderPluginItem(id: action.title, url: action.url, title: action.title)
             try item.validate()
         }

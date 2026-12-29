@@ -56,7 +56,9 @@ final class VideoSpaceWindow: NSObject, NSWindowDelegate {
         self.page = page
         page.removeFromSuperview()
         content.addSubview(page)
-        page.isHidden = false
+        page.isHidden = AppHiddenPages.viewHidden(appHidden: NSApp?.isHidden == true,
+                                                  displaysAsleep: DisplaySleepMonitor.shared.isAsleep,
+                                                  inOwnSpace: true)
         content.needsLayout = true
         content.layoutSubtreeIfNeeded()
         window.makeKeyAndOrderFront(nil)

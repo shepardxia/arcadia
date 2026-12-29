@@ -1,0 +1,3 @@
+#2863  Packages/CraCore/Tests/CraCoreTests/AutoPictureInPictureMomentTests.swift::minimizingOpensPictureInPictureUnlessSwitchedOff  5122d2e4d699
+#2863  Tests/BrowserManagerLifecycleTests.swift::minimizedVideoCase  8aea879aea75
+#2863  Tests/Scenarios/pip-minimized-background-playback.scenario  a9a62e5abe17

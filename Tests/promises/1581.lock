@@ -1,3 +1,4 @@
+#1581  Packages/CraCore/Tests/CraCoreTests/ArcThemeImportTests.swift::vibrantLightGradient  8c7348015079
 #1581  Packages/CraCore/Tests/CraCoreTests/ArcThreeColourTests.swift::anImportFromBeforeStillFindsItsDots  993858e6a1a5
 #1581  Packages/CraCore/Tests/CraCoreTests/ArcThreeColourTests.swift::importKeepsTheThirdColour  c12f512dfda0
 #1581  Packages/CraCore/Tests/CraCoreTests/ArcThreeColourTests.swift::overASeeThroughBaseTheOverlayKeepsItsShare  30cfa988a5d4

@@ -18,6 +18,8 @@ protocol SearchSheetDelegate: AnyObject {
     func searchSheet(_ sheet: SearchSheet, didUnpinFavorite site: MobileFavorites.Site)
     /// A recent tab under the empty field was swiped away (#1407): it leaves the list until its page is used again.
     func searchSheet(_ sheet: SearchSheet, didDismissRecentTab row: MobileRecentTabs.Row)
+    /// A page suggested while typing was swiped away (#2978): it leaves the suggestions until it is used again.
+    func searchSheet(_ sheet: SearchSheet, didDismissSuggestedPage url: String)
 }
 
 /// The sheet that rises with the keyboard: the search field and four suggestions under it.
@@ -324,7 +326,7 @@ final class SearchSheet: UIView, UITextFieldDelegate, UIScrollViewDelegate {
             : MobileSuggestions.Scroll.contentHeight(count: count, rowHeight: MobileSearchSheet.rowHeight, visibleHeight: list.bounds.height))
         for (index, view) in rowViews.enumerated() {
             if showsStarters {
-                view.swipeDeletes = false
+                view.removes = nil
                 if index < min(starters.count, rowsInView) {
                     view.configure(starters[index])
                     view.emphasizesChip = index == 0
@@ -335,8 +337,9 @@ final class SearchSheet: UIView, UITextFieldDelegate, UIScrollViewDelegate {
                 continue
             }
             view.emphasizesChip = false
-            // Favorites unpin; the recent tabs under them are swiped away from the list (#1407), as in Arc Search.
-            view.swipeDeletes = showsFavorites && index < favoriteCount + recentTabs.count
+            // Favorites unpin; the recent tabs under them (#1407) and the pages suggested while typing (#2978) are
+            // swiped away from the list, as in Arc Search. What was typed and the engine's completions have no Remove.
+            view.removes = removablePage(index)
             if showsFavorites, index < favoriteCount {
                 view.configure(favorite: favorites[index].0, icon: favorites[index].1)
                 view.isHidden = false
@@ -357,6 +360,17 @@ final class SearchSheet: UIView, UITextFieldDelegate, UIScrollViewDelegate {
         }
     }
 
+    /// The page a row's Remove takes away; nil for a row without one.
+    private func removablePage(_ index: Int) -> String? {
+        guard showsFavorites else {
+            guard rows.indices.contains(index), case .site(let url) = rows[index].kind else { return nil }
+            return url
+        }
+        if favorites.indices.contains(index) { return favorites[index].0.url }
+        let recentIndex = index - favorites.count
+        return recentTabs.indices.contains(recentIndex) ? recentTabs[recentIndex].0.url : nil
+    }
+
     private func pick(_ index: Int) {
         if showsStarters {
             guard index < starters.count else { return }
@@ -374,9 +388,17 @@ final class SearchSheet: UIView, UITextFieldDelegate, UIScrollViewDelegate {
     }
 
     /// A row's Remove, swiped out: a favorite leaves the list at once, and the store; a recent tab leaves the list
-    /// until its page is used again (#1407), and the next one moves up.
+    /// until its page is used again (#1407), and the next one moves up; so does a page suggested while typing (#2978).
     private func unpin(_ index: Int) {
-        guard showsFavorites, !showsStarters else { return }
+        guard showsFavorites else {
+            guard let url = removablePage(index) else { return }
+            rowViews.forEach { $0.closeSwipe(animated: false) }
+            // Scrolled, the field shows a row's text: the list is made again for what was typed.
+            resetScroll()
+            delegate?.searchSheet(self, didDismissSuggestedPage: url)
+            return
+        }
+        guard !showsStarters else { return }
         if index >= favorites.count {
             let recentIndex = index - favorites.count
             guard recentTabs.indices.contains(recentIndex) else { return }
@@ -1122,7 +1144,7 @@ private final class PassThroughView: UIView {
     }
 }
 
-final class SuggestionRowView: UIControl {
+final class SuggestionRowView: UIControl, UIGestureRecognizerDelegate {
     var onPick: (() -> Void)?
     var onBrowseForMe: (() -> Void)?
     var showsBrowseForMe = false { didSet { chip.isHidden = !showsBrowseForMe; setNeedsLayout() } }
@@ -1150,8 +1172,9 @@ final class SuggestionRowView: UIControl {
     var onSwipeBegan: (() -> Void)?
     var onSwipeMoved: ((CGFloat) -> Void)?
     var onSwipeEnded: ((Bool) -> Void)?
-    /// A favorite: swiped left, its row shows a red Remove, as iOS lists do.
-    var swipeDeletes = false { didSet { if !swipeDeletes { closeSwipe(animated: false) } } }
+    /// The page the row's red Remove takes away, uncovered by a swipe left as iOS lists do; nil for a row without one.
+    /// A row swiped open closes as it takes another page, so Remove never stands on one that wasn't swiped (#2978).
+    var removes: String? { didSet { if removes != oldValue { closeSwipe(animated: false) } } }
     private let deleteButton = UIButton(type: .custom)
     private lazy var swipe = UIPanGestureRecognizer(target: self, action: #selector(swiped(_:)))
     /// How far the contents are slid left: 0 closed, `MobileSwipe.FavoriteRow.removeWidth` open.
@@ -1208,6 +1231,8 @@ final class SuggestionRowView: UIControl {
         deleteButton.isHidden = true
         deleteButton.addTarget(self, action: #selector(deleteTapped), for: .touchUpInside)
         addSubview(deleteButton)
+        // Asked through the delegate: iOS 27.2 never asked the view itself (seen in the simulator), so every row swiped open.
+        swipe.delegate = self
         addGestureRecognizer(swipe)
         addTarget(self, action: #selector(tapped), for: .touchUpInside)
         isAccessibilityElement = false
@@ -1349,9 +1374,9 @@ final class SuggestionRowView: UIControl {
     }
     @objc private func browseTapped() { onBrowseForMe?() }
 
-    /// Only a favorite's row, and only a sideways drag: leftwards to open, either way once open.
+    /// Only a row with a Remove, and only a sideways drag: leftwards to open, either way once open.
     override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         guard gesture === swipe else { return super.gestureRecognizerShouldBegin(gesture) }
-        return swipeDeletes && MobileSwipe.FavoriteRow.starts(velocity: swipe.velocity(in: self), isOpen: isSwipeOpen)
+        return removes != nil && MobileSwipe.FavoriteRow.starts(velocity: swipe.velocity(in: self), isOpen: isSwipeOpen)
     }
 }

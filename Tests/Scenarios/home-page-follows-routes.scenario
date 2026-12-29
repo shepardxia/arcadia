@@ -1,0 +1,60 @@
+# promise: #3024
+# New tab opens ▸ Home Page and Air Traffic Control (#3024, EzraNz on #2320): ⌘T makes an empty New Tab with the home
+# page, and an address typed there loaded in it, in the space in use, whatever the rules said: the empty tab was taken
+# for an empty split pane to fill. It opens where the rule says, as from the command bar (command-bar-route), the window
+# goes along, and the New Tab left empty closes. So does a site's card on the page. No rule: the New Tab takes the page.
+# ⌘T goes to the browser window itself (newTabPaste): a Little Window just opened may have the keyboard.
+budget rss=800 stalls50=20
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "searchSuggestions": false, "newTabOpens": "homePage", "defaultLinkDestination": {"littleWindow": {}}, "homePage": {"sites": true, "pinnedSites": [{"host": "127.0.0.1", "url": "http://127.0.0.1:9/?n=routed-card", "title": "Card"}, {"host": "localhost", "url": "http://localhost:9/?n=card-little", "title": "Little"}]}, "linkRoutes": [{"id": "E0000000-0000-0000-0000-000000000001", "match": "contains", "text": "n=routed", "destination": {"space": {"_0": "A0000000-0000-0000-0000-000000000002"}}}, {"id": "E0000000-0000-0000-0000-000000000002", "match": "contains", "text": "-little", "destination": {"littleWindow": {}}}]}
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001","A0000000-0000-0000-0000-000000000002"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Home","emoji":"🏠","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-11-06T08:00:00Z"},{"id":"A0000000-0000-0000-0000-000000000002","title":"Work","emoji":"💼","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000021","pinnedContainerID":"C0000000-0000-0000-0000-000000000022","todayContainerID":"C0000000-0000-0000-0000-000000000023","createdAt":"2026-11-06T08:00:00Z"}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000021","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000022","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000023","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}}]}
+cra://open?url=${PAGE}?n=home
+until-log cra://debug?browserWindows=start Cra browser windows start: kind=normal space=Home .*tabs=\[\S*n=home\] open=\S*n=home 
+
+# A rule for a space: Work, with the page in front.
+cra://debug?newTabPaste=${PAGE}?n=routed
+until-log cra://debug?homePage=one home page one: shown=1 on=newtab .* onBox=1
+wait 1
+cra://debug?commandBarReturn=routed
+expect-log command bar return routed: pressed
+until-log cra://debug?browserWindows=routed Cra browser windows routed: kind=normal space=Work .*tabs=\[\S*n=routed\] open=\S*n=routed 
+# Home has its one tab again: the New Tab is gone.
+cra://action/previousSpace
+until-log cra://debug?browserWindows=left Cra browser windows left: kind=normal space=Home .*tabs=\[\S*n=home\] open=\S*n=home 
+
+# A rule for a Little Window: the browser window is back on its page, without the New Tab.
+cra://debug?newTabPaste=${PAGE}?n=a-little
+until-log cra://debug?homePage=two home page two: shown=1 on=newtab .* onBox=1
+wait 1
+cra://debug?commandBarReturn=little
+until-log cra://debug?littleShown=little little shown little: windows=1 
+until-log cra://debug?browserWindows=little Cra browser windows little: kind=normal space=Home .*tabs=\[\S*n=home\] open=\S*n=home 
+
+# No rule: the New Tab takes the page, and no other tab is made.
+cra://debug?newTabPaste=${PAGE}?n=plain
+until-log cra://debug?homePage=three home page three: shown=1 on=newtab .* onBox=1
+wait 1
+cra://debug?commandBarReturn=plain
+until-log cra://debug?browserWindows=plain Cra browser windows plain: kind=normal space=Home .*tabs=\[\S*n=plain \S*n=home\] open=\S*n=plain 
+
+# An address that only redirects to a ruled one: the New Tab that took it moves to Work, as a tab from the command bar.
+cra://debug?newTabPaste=${ORIGIN}/redirect?to=%252Fpage.html%253Fn%253Drouted302
+until-log cra://debug?homePage=hop home page hop: shown=1 on=newtab .* onBox=1
+wait 1
+cra://debug?commandBarReturn=hop
+until-log cra://debug?browserWindows=hop Cra browser windows hop: kind=normal space=Work .*tabs=\[\S*n=routed302 \S*n=routed\] open=\S*n=routed302 
+cra://action/previousSpace
+until-log cra://debug?browserWindows=hopped Cra browser windows hopped: kind=normal space=Home .*tabs=\[\S*n=plain \S*n=home\] 
+
+# A site's card follows its rule too.
+cra://debug?newTabPaste=
+until-log cra://debug?homePage=four home page four: shown=1 on=newtab .* tiles=127\.0\.0\.1,localhost$
+cra://debug?homePageTile=127.0.0.1
+until-log cra://debug?browserWindows=card Cra browser windows card: kind=normal space=Work .*tabs=\[\S*n=routed-card \S*n=routed302 \S*n=routed\] open=\S*n=routed-card 
+cra://action/previousSpace
+until-log cra://debug?browserWindows=end Cra browser windows end: kind=normal space=Home .*tabs=\[\S*n=plain \S*n=home\] open=\S*n=plain 
+cra://debug?newTabPaste=
+until-log cra://debug?homePage=five home page five: shown=1 on=newtab .* tiles=127\.0\.0\.1,localhost$
+cra://debug?homePageTile=localhost
+until-log cra://debug?littleShown=card little shown card: windows=2 
+until-log cra://debug?browserWindows=last Cra browser windows last: kind=normal space=Home .*tabs=\[\S*n=plain \S*n=home\] open=\S*n=plain 
+reject-log fault:

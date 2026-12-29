@@ -56,10 +56,11 @@ public enum DownloadsTrayRow {
     /// What stands in a row's picture (#1747). Arc's running download shows the Library button's progress badge
     /// there (a pale disc under its blue ring, about 24 pt), a cancelled or failed one nothing, and a file its
     /// picture. Cra showed the file type's icon on running, cancelled and failed rows alike.
-    public enum Picture: Equatable, Sendable { case file, badge, none }
+    /// A held one waits for an answer (#3051), so it shows what it is: its file type's icon, as in the Library.
+    public enum Picture: Equatable, Sendable { case file, badge, typeIcon, none }
 
-    public static func picture(finished: Bool, running: Bool) -> Picture {
-        finished ? .file : running ? .badge : .none
+    public static func picture(finished: Bool, running: Bool, held: Bool = false) -> Picture {
+        finished ? .file : running ? .badge : held ? .typeIcon : .none
     }
 
     /// Arc's ✕ on a running download's row, which cancels it (#1747): a 10 pt cross in the age line's grey,

@@ -116,10 +116,11 @@ public enum MCPCommandLine {
                  cra https://example.com
                  cra tab_open url=https://example.com
                  cra page_read tabId=<id from tab_open>
-        Commands one after another share a session for 30 seconds: the windowless pages, split panes and console logs
-        they started stay. --session NAME (or CRA_SESSION) keeps independent work apart.
+        Commands one after another share a session for 30 seconds: the windowless pages, split panes, console logs
+        and browser_headers overrides they started stay (tab_handoff requires a persistent MCP connection, not CLI).
+        --session NAME (or CRA_SESSION) keeps independent work apart.
         Options: --json          one JSON object: {"ok": true, "result", "images"} or {"ok": false, "code", "error"}
-                 --compact       token-efficient plain text for tabs_list, page_read and page_snapshot (or CRA_COMPACT=1)
+                 --compact       token-efficient plain text for tabs_list, tabs_search, page_read and page_snapshot (or CRA_COMPACT=1; ignored with --json)
                  --session NAME  a session of its own (or CRA_SESSION)
                  --keep S        keep session alive S seconds after command exits (default 30, max 1800; or CRA_SESSION_KEEP)
                  --timeout S     seconds to wait for Cra's answer (default 630)
@@ -175,7 +176,10 @@ public enum MCPCommandLine {
         subcommands.first { $0.allNames.contains(name) }
     }
 
-    private static func hasJSONOption(_ slice: ArraySlice<String>) -> Bool {
+    private static func hasJSONOption(_ slice: ArraySlice<String>,
+                                      currentDirectory: String,
+                                      homeDirectory: String,
+                                      fileExists: (String) -> Bool) -> Bool {
         var remaining = slice
         while let word = remaining.first, word.hasPrefix("--"), word != "--help" {
             remaining = remaining.dropFirst()
@@ -184,12 +188,90 @@ public enum MCPCommandLine {
                 remaining = remaining.dropFirst()
             }
         }
-        return false
+        var restWords = Array(remaining)
+        var json = false, compact = false, nonVersionOption = false
+        peelTrailingSubcommandOptions(&restWords, json: &json, compact: &compact, nonVersionOption: &nonVersionOption,
+                                      currentDirectory: currentDirectory, homeDirectory: homeDirectory, fileExists: fileExists)
+        return json
+    }
+
+    private static func peelTrailingSubcommandOptions(_ restWords: inout [String],
+                                                      json: inout Bool,
+                                                      compact: inout Bool,
+                                                      nonVersionOption: inout Bool,
+                                                      currentDirectory: String,
+                                                      homeDirectory: String,
+                                                      fileExists: (String) -> Bool) {
+        guard let first = restWords.first, subcommand(first) != nil else { return }
+        if first == "open", restWords.dropFirst().first == "--" { return }
+        while restWords.count > 1, let last = restWords.last, last == "--json" || last == "--compact" {
+            if first == "open", fileExists(localFileURL(for: last, currentDirectory: currentDirectory, homeDirectory: homeDirectory).path) {
+                break
+            }
+            restWords.removeLast()
+            if last == "--json" {
+                json = true
+            } else {
+                compact = true
+                nonVersionOption = true
+            }
+        }
+    }
+
+    /// What reading `-` from stdin produced, keeping size-limit overflow, invalid UTF-8 and read errors distinct from empty input.
+    public enum StdinInput: Equatable, Sendable {
+        case empty
+        case text(String)
+        case tooLarge
+        case invalidUTF8
+        case readError(Int32)
+
+        /// Classifies raw stdin bytes against `limit`, checking size before UTF-8 decoding.
+        public static func decode(_ data: Data, limit: Int = MCPProtocol.messageLimit) -> StdinInput {
+            if data.count > limit { return .tooLarge }
+            if data.isEmpty { return .empty }
+            guard let text = String(data: data, encoding: .utf8) else { return .invalidUTF8 }
+            return .text(text)
+        }
+    }
+
+    private static let tooLargeMessage = "The arguments are over 1 MB, more than Cra takes in one call. Send long text in parts."
+
+    private static func isJSONWhitespace(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x20, 0x09, 0x0A, 0x0D: return true
+        default: return false
+        }
+    }
+
+    private static func trimmingJSONWhitespace(_ string: String) -> Substring {
+        let scalars = string.unicodeScalars
+        var start = scalars.startIndex
+        var end = scalars.endIndex
+        while start < end, isJSONWhitespace(scalars[start]) {
+            scalars.formIndex(after: &start)
+        }
+        while end > start {
+            let previous = scalars.index(before: end)
+            guard isJSONWhitespace(scalars[previous]) else { break }
+            end = previous
+        }
+        return string[start..<end]
     }
 
     /// The options before the tool, then the command. CRA_SESSION names the session when `--session` doesn't.
     public static func invocation(_ words: [String], environment: [String: String],
                                   stdin: () -> String? = { nil },
+                                  currentDirectory: String = FileManager.default.currentDirectoryPath,
+                                  homeDirectory: String = NSHomeDirectory(),
+                                  fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Result<Invocation, Failure> {
+        invocation(words, environment: environment, stdinInput: { stdin().map(StdinInput.text) ?? .empty },
+                   currentDirectory: currentDirectory, homeDirectory: homeDirectory, fileExists: fileExists)
+    }
+
+    /// Variant of `invocation` that preserves bounded-read, UTF-8 and I/O errors from stdin.
+    public static func invocation(_ words: [String], environment: [String: String],
+                                  stdinInput: () -> StdinInput,
                                   currentDirectory: String = FileManager.default.currentDirectoryPath,
                                   homeDirectory: String = NSHomeDirectory(),
                                   fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Result<Invocation, Failure> {
@@ -217,7 +299,7 @@ public enum MCPCommandLine {
                 if word == "--timeout" { rest = rest.dropFirst() }
                 guard let seconds = value.flatMap(TimeInterval.init), seconds > 0, seconds <= 3600 else {
                     return .failure(Failure(message: "--timeout is seconds, more than 0 and up to 3600: \(value ?? "")",
-                                            json: json || hasJSONOption(rest)))
+                                            json: json || hasJSONOption(rest, currentDirectory: currentDirectory, homeDirectory: homeDirectory, fileExists: fileExists)))
                 }
                 timeout = seconds
                 nonVersionOption = true
@@ -228,7 +310,7 @@ public enum MCPCommandLine {
                 if word == "--session" { rest = rest.dropFirst() }
                 guard let name, !name.isEmpty else {
                     return .failure(Failure(message: "--session needs a name: cra --session research <tool> ...",
-                                            json: json || hasJSONOption(rest)))
+                                            json: json || hasJSONOption(rest, currentDirectory: currentDirectory, homeDirectory: homeDirectory, fileExists: fileExists)))
                 }
                 session = name
                 nonVersionOption = true
@@ -239,14 +321,14 @@ public enum MCPCommandLine {
                 if word == "--keep" { rest = rest.dropFirst() }
                 guard let seconds = value.flatMap(TimeInterval.init), seconds.isFinite, seconds >= 0 else {
                     return .failure(Failure(message: "--keep must be non-negative seconds: \(value ?? "")",
-                                            json: json || hasJSONOption(rest)))
+                                            json: json || hasJSONOption(rest, currentDirectory: currentDirectory, homeDirectory: homeDirectory, fileExists: fileExists)))
                 }
                 keep = seconds
                 nonVersionOption = true
                 continue
             }
             return .failure(Failure(message: "cra has no option \(word). Options go before the tool: --json, --compact, --session NAME, --keep S, --timeout S, --no-wait, --version.",
-                                    json: json || hasJSONOption(rest)))
+                                    json: json || hasJSONOption(rest, currentDirectory: currentDirectory, homeDirectory: homeDirectory, fileExists: fileExists)))
         }
         if version {
             guard rest.isEmpty, !nonVersionOption else {
@@ -254,7 +336,9 @@ public enum MCPCommandLine {
             }
             return .success(Invocation(command: .version, json: json))
         }
-        let restWords = Array(rest)
+        var restWords = Array(rest)
+        peelTrailingSubcommandOptions(&restWords, json: &json, compact: &compact, nonVersionOption: &nonVersionOption,
+                                      currentDirectory: currentDirectory, homeDirectory: homeDirectory, fileExists: fileExists)
         let isOpenRequest = isDirectOpenInvocation(restWords, currentDirectory: currentDirectory,
                                                    homeDirectory: homeDirectory, fileExists: fileExists)
         if isOpenRequest {
@@ -262,7 +346,7 @@ public enum MCPCommandLine {
                 return .failure(Failure(message: "Options --compact, --session, --keep, --timeout and --no-wait apply to MCP commands, not opening files or URLs.",
                                         json: json))
             }
-            return parse(restWords, stdin: stdin, currentDirectory: currentDirectory,
+            return parse(restWords, stdinInput: stdinInput, currentDirectory: currentDirectory,
                          homeDirectory: homeDirectory, fileExists: fileExists)
                 .map { Invocation(command: $0, json: json) }
                 .mapError { Failure(message: $0.message, json: json) }
@@ -274,7 +358,7 @@ public enum MCPCommandLine {
             return .failure(Failure(message: "A session name is letters, digits, '.', '_' and '-', up to 64, starting with a letter or digit: \(session)",
                                     json: json))
         }
-        return parse(restWords, stdin: stdin, currentDirectory: currentDirectory,
+        return parse(restWords, stdinInput: stdinInput, currentDirectory: currentDirectory,
                      homeDirectory: homeDirectory, fileExists: fileExists)
             .map { Invocation(command: $0, json: json, compact: compact && !json, session: session, keep: keep, timeout: timeout, waitsForApproval: waits) }
             .mapError { Failure(message: $0.message, json: json) }
@@ -285,8 +369,20 @@ public enum MCPCommandLine {
                              currentDirectory: String = FileManager.default.currentDirectoryPath,
                              homeDirectory: String = NSHomeDirectory(),
                              fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Result<Command, Failure> {
+        parse(words, stdinInput: { stdin().map(StdinInput.text) ?? .empty },
+              currentDirectory: currentDirectory, homeDirectory: homeDirectory, fileExists: fileExists)
+    }
+
+    /// Variant of `parse` that preserves bounded-read, UTF-8 and I/O errors from stdin.
+    public static func parse(_ words: [String], stdinInput: () -> StdinInput,
+                             currentDirectory: String = FileManager.default.currentDirectoryPath,
+                             homeDirectory: String = NSHomeDirectory(),
+                             fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Result<Command, Failure> {
         guard let first = words.first else { return .success(.help) }
         if let sub = subcommand(first) {
+            if sub.name != "help", words.count == 2, words[1] == "-h" || words[1] == "--help" {
+                return .success(.usage(sub.name))
+            }
             switch sub.name {
             case "help":
                 if words.count == 1 { return .success(.help) }
@@ -295,7 +391,6 @@ public enum MCPCommandLine {
                 if let targetSub = subcommand(target) { return .success(.usage(targetSub.name)) }
                 return schema(target) == nil ? .failure(unknown(target)) : .success(.usage(target))
             case "open":
-                if words == ["open", "-h"] || words == ["open", "--help"] { return .success(.usage("open")) }
                 var targets = Array(words.dropFirst())
                 if targets.first == "--" { targets.removeFirst() }
                 guard !targets.isEmpty else { return .failure(Failure(message: sub.usage)) }
@@ -367,10 +462,28 @@ public enum MCPCommandLine {
         // `-`: one JSON object on stdin, for long text and JSON a shell would mangle.
         let fromStdin = rest == ["-"]
         if fromStdin {
-            guard let input = stdin(), !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            switch stdinInput() {
+            case .empty:
                 return .failure(Failure(message: "No arguments on stdin. `-` reads one JSON object: echo '{\"tabId\": \"…\"}' | cra \(first) -"))
+            case .tooLarge:
+                return .failure(Failure(message: Self.tooLargeMessage))
+            case .invalidUTF8:
+                return .failure(Failure(message: "The arguments on stdin aren't valid UTF-8."))
+            case .readError(let code):
+                let detail = POSIXErrorCode(rawValue: code).map { POSIXError($0).localizedDescription } ?? "POSIX error \(code)"
+                return .failure(Failure(message: "Couldn't read arguments from stdin (\(detail))."))
+            case .text(let input):
+                let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else {
+                    return .failure(Failure(message: "No arguments on stdin. `-` reads one JSON object: echo '{\"tabId\": \"…\"}' | cra \(first) -"))
+                }
+                rest = [trimmed]
             }
-            rest = [input.trimmingCharacters(in: .whitespacesAndNewlines)]
+        } else if rest.count == 1 {
+            let trimmed = Self.trimmingJSONWhitespace(rest[0])
+            if trimmed.hasPrefix("{") {
+                rest = [String(trimmed)]
+            }
         }
         if fromStdin || (rest.count == 1 && rest[0].hasPrefix("{")) {
             guard let object = try? JSONSerialization.jsonObject(with: Data(rest[0].utf8)) as? [String: Any] else {
@@ -414,7 +527,7 @@ public enum MCPCommandLine {
         }
         // Cra rejects lines over messageLimit with an error rather than running them: say so here, where nothing has run.
         guard data.count <= MCPProtocol.messageLimit - 1024 else {
-            return .failure(Failure(message: "The arguments are over 1 MB, more than Cra takes in one call. Send long text in parts."))
+            return .failure(Failure(message: Self.tooLargeMessage))
         }
         return .success(.call(first, arguments: json))
     }
@@ -856,20 +969,24 @@ public enum MCPCommandLine {
         }
         var object: [String: Any] = ["ok": exit == .ok]
         let text = texts.joined(separator: "\n")
+        let parsedStructured = structuredContent.flatMap {
+            try? JSONSerialization.jsonObject(with: Data($0.utf8))
+        }
         if exit == .ok {
-            if case .call("page_batch", _) = command, let steps = parsedBatchSteps(texts) {
+            if case .call("page_batch", _) = command,
+               let steps = structuredBatchSteps(printed: printed, structured: parsedStructured as? [String: Any])
+                   ?? parsedBatchSteps(texts) {
                 object["result"] = steps
             } else {
-                object["result"] = texts.count == 1 ? ((try? JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed])) ?? text) : text
+                object["result"] = texts.count == 1 ? parsedJSONOrText(text) : text
             }
         } else {
             object["code"] = ["failed", "failed", "usage", "unreachable"][Int(exit.rawValue)]
             object["error"] = text
         }
         if !files.isEmpty { object["images"] = files }
-        if let structuredContent,
-           let parsed = try? JSONSerialization.jsonObject(with: Data(structuredContent.utf8)) {
-            object["structuredContent"] = parsed
+        if let parsedStructured {
+            object["structuredContent"] = parsedStructured
         }
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
         // JSONSerialization escapes C0 but leaves DEL and C1 (U+009B is a terminal's CSI) raw: escape them too.
@@ -878,6 +995,62 @@ public enum MCPCommandLine {
             if (0x7F...0x9F).contains(scalar.value) { safe += String(format: "\\u%04x", scalar.value) } else { safe.unicodeScalars.append(scalar) }
         }
         return safe
+    }
+
+    private static func exactInt(_ value: Any?) -> Int? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        return Int(exactly: number)
+    }
+
+    private static func parsedJSONOrText(_ text: String) -> Any {
+        (try? JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed])) ?? text
+    }
+
+    private static func structuredBatchSteps(printed: [Printed], structured: [String: Any]?) -> [[String: Any]]? {
+        guard let rows = structured?["steps"] as? [[String: Any]], !rows.isEmpty else { return nil }
+        var steps: [[String: Any]] = []
+        steps.reserveCapacity(rows.count)
+        var expectedStart = 0
+        for row in rows {
+            guard let step = exactInt(row["step"]), step >= 1,
+                  let tool = row["tool"] as? String, !tool.isEmpty,
+                  let status = row["status"] as? String, !status.isEmpty,
+                  let start = exactInt(row["contentStart"]),
+                  let count = exactInt(row["contentCount"]),
+                  start >= 0, count >= 0,
+                  start == expectedStart,
+                  start <= printed.count,
+                  count <= printed.count - start else {
+                return nil
+            }
+            expectedStart = start + count
+            let prefix = "\(step). \(tool)\(status == "failed" || status == "unknown" ? " failed" : ""): "
+            var stepTexts: [String] = []
+            var stepFiles: [String] = []
+            for piece in printed[start ..< start + count] {
+                switch piece {
+                case .text(let text):
+                    stepTexts.append(text.hasPrefix(prefix) ? String(text.dropFirst(prefix.count)) : text)
+                case .file(let path):
+                    stepFiles.append(path)
+                }
+            }
+            let payload: Any
+            switch stepTexts.count {
+            case 0: payload = NSNull()
+            case 1: payload = parsedJSONOrText(stepTexts[0])
+            default: payload = stepTexts.map(parsedJSONOrText)
+            }
+            var entry: [String: Any] = [
+                "step": step,
+                "tool": tool,
+                "ok": status == "succeeded",
+                "result": payload,
+            ]
+            if !stepFiles.isEmpty { entry["images"] = stepFiles }
+            steps.append(entry)
+        }
+        return steps
     }
 
     private static func parsedBatchSteps(_ texts: [String]) -> [[String: Any]]? {
@@ -892,7 +1065,7 @@ public enum MCPCommandLine {
             let tool = failed ? String(header.dropLast(" failed".count)) : header
             guard tool.hasPrefix("page_") else { return nil }
             let payloadText = String(rest[colon.upperBound...])
-            let payload = (try? JSONSerialization.jsonObject(with: Data(payloadText.utf8), options: [.fragmentsAllowed])) ?? payloadText
+            let payload = parsedJSONOrText(payloadText)
             steps.append(["step": step, "tool": tool, "ok": !failed, "result": payload])
         }
         return steps
@@ -1091,7 +1264,7 @@ public enum MCPCommandLine {
 
         - `tab_open` prints `tabId`. `tabs_list` lists tabs (`active`: the user sees it). `tabs_search query=mail` finds one.
         - `page_snapshot` gives refs (`e12`) to click, type and fill; narrow big pages with `viewport=true`, `compact=true`,
-          `maxElements`, or `rootRef`. Each action prints what changed, so another snapshot is rarely needed.
+          `maxElements`, or `rootRef`. Actions print what changed: rarely snapshot again.
         - Several steps in one command:
 
         ```sh
@@ -1104,19 +1277,20 @@ public enum MCPCommandLine {
         \(c) browser_repl code='return await cra.page_screenshot({tabId: "<id>"});'
         ```
 
-        - JS dialogs (alert, confirm, prompt) block tools on that tab until answered: `\(c) page_dialog tabId=<id> action=accept`
+        - JS dialogs block tools on that tab until answered: `\(c) page_dialog tabId=<id> action=accept`
           (`dismiss`, `promptText=...`). Native prompts (`permission`, `bubble`, `external_app`) report read-only as `blocker` in
           `tabs_list` and action replies; `page_dialog` doesn't handle them.
-        - Long text or JSON the shell would mangle goes on stdin: `\(c) page_fill -` reads one JSON object.
+        - Long text or JSON goes on stdin: `\(c) page_fill -` reads one JSON object.
         - `tab_open windowless=true` makes a hidden page outside the sidebar (needed for `page_download`).
-        - `page_console` and `page_network` show logs and requests; `page_mock` stubs or fails loopback HTTP(S) (`localhost`,
-          `127.0.0.1`, `::1`) when Settings ▸ AI ▸ Agents ▸ Let agents run JavaScript in pages is on.
+        - Act, then `page_wait event=console` (response, dialog, download, closed).
+        - `page_console`/`page_network` show logs/requests; `page_mock` (loopback HTTP(S)) and `browser_headers` require
+          Settings ▸ AI ▸ Agents ▸ Let agents run JavaScript in pages.
 
         ## Sessions
 
-        Commands share a session for 30 s after each (`--keep S` or `CRA_SESSION_KEEP`, max 1800 s; `0` ends now),
-        keeping windowless pages, split panes and console logs. Isolate work with `--session`, or manage via `sessions`,
-        `keepalive` and `close`:
+        Commands share a session for 30 s (`--keep S` or `CRA_SESSION_KEEP`, max 1800 s; `0` ends now), keeping windowless
+        pages, split panes, logs and `browser_headers` rules. `tab_handoff` requires persistent MCP (refused on CLI). Use
+        `--session`, `sessions`, `keepalive` and `close`:
 
         ```sh
         \(c) --session research --keep 300 tab_open url=https://example.com windowless=true
@@ -1132,9 +1306,8 @@ public enum MCPCommandLine {
           local agents to control Cra.
         - First command asks the user to allow it and waits up to 90 s. If it fails with "Cra is asking the user to allow", tell
           the user and retry once allowed.
-        - `\(c) --json <tool> ...` prints one JSON object: `{"ok": true, "result": ..., "images": [...]}` or
-          `{"ok": false, "code": ..., "error": ...}`.
-        - `\(c) --compact <tool> ...` (or `CRA_COMPACT=1`) prints compact text for `tabs_list`, `page_read` and `page_snapshot`.
+        - `\(c) --json <tool> ...` prints `{"ok": true, "result": ..., "images": [...]}` or `{"ok": false, "code": ..., "error": ...}`.
+        - `\(c) --compact <tool> ...` (or `CRA_COMPACT=1`) compacts `tabs_list`, `tabs_search`, `page_read`, `page_snapshot` (ignored with `--json`).
 
         ## Rules
 

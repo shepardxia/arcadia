@@ -12,6 +12,15 @@ struct RecordingDotTests {
         #expect(l.iconX - (l.dotX! + RecordingDot.diameter) == RecordingDot.gap)
     }
 
+    /// Arc 1.178.2's own numbers: a red 6 pt dot on a white 8 pt disc, the red's opacity from 0.4 up and back in 0.75 s
+    /// each way. Cra drew one 7 pt dot whose red went a third of the way to white.
+    @Test func itDrawsArcsDiscsAndPulse() {
+        #expect(RecordingDot.discDiameter == 8)
+        #expect(RecordingDot.redDiameter == 6)
+        #expect(RecordingDot.pulseOpacity == 0.4)
+        #expect(RecordingDot.pulseHalfPeriod == 0.75)
+    }
+
     /// Without a recording nothing moves.
     @Test func noDotNoShift() {
         let l = RecordingDot.leading(iconX: 26, recording: false)

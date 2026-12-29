@@ -14,11 +14,14 @@ public enum ImportedVisitHistory {
     public static let limit = 3000
 
     /// The query a Chromium History answers with the rows to bring: more than `limit`, as rows that aren't web pages
-    /// (chrome://, file://, a search engine's own scheme) are left out after it.
-    public static let query = """
-        SELECT url, title, typed_count, visit_count, last_visit_time FROM urls
-        WHERE hidden = 0 AND visit_count > 0 ORDER BY last_visit_time DESC LIMIT \(limit * 2)
+    /// (chrome://, file://, a search engine's own scheme) and addresses that only sent the page on, which have no visits
+    /// (HistoryVisits, #2928), are left out after it.
+    public static func query(marksRedirects: Bool) -> String {
         """
+        SELECT url, title, typed_count, \(HistoryVisits.chromiumVisits(marksRedirects: marksRedirects)) AS visit_count, last_visit_time FROM urls
+        WHERE hidden = 0 AND urls.visit_count > 0 ORDER BY last_visit_time DESC LIMIT \(limit * 2)
+        """
+    }
 
     /// The same rows from a Firefox or Zen places.sqlite: every page visited, its typed count left at 0.
     public static let firefoxQuery = """

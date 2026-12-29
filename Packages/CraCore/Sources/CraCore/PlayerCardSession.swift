@@ -34,11 +34,20 @@ public struct PlayerCardSession: Equatable, Sendable {
     /// The session the tab last reported was controllable.
     public private(set) var controllable = false
 
+    /// The session the tab last reported is controllable and plays, whether or not it makes a sound right now.
+    public private(set) var playing = false
+
+    /// A tab goes to a new address: a quiet page takes its card along, as one that was left. A page whose session plays on
+    /// keeps it (#2878): a music site changes its own address for the next song in the quiet between two, and as its session
+    /// never stopped, nothing would bring the card back. A page really left ends its session, which removes the card.
+    public func keepsCard(atNewAddressWhileAudible audible: Bool) -> Bool { audible || playing }
+
     public init() {}
 
     public mutating func update(_ state: State, controllable now: Bool) -> Change {
         let was = controllable
         controllable = now
+        playing = now && (state == .active || state == .ducking)
         guard now else {
             // Only the end of the session that had the card removes it: a ding's session
             // ending after a pause leaves the paused card.

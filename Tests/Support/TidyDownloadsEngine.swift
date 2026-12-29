@@ -1,7 +1,7 @@
 import Foundation
 
 // Engine boundaries needed by production download history/destination code; no Chromium runs.
-public enum CraDownloadControl: Int { case pause, resume, cancel }
+public enum CraDownloadControl: Int { case pause, resume, cancel, keep, discard }
 public final class CraEngineRuntime: NSObject {
     /// The handlers the app installed, so a test can ask them as Chromium would.
     nonisolated(unsafe) public static var destinationHandler: ((String?, String, @escaping (String?) -> Void) -> Void)?
@@ -12,5 +12,10 @@ public final class CraEngineRuntime: NSObject {
     @objc public static func setSaveAsDownloadDestinationHandler(_ handler: @escaping (String?, String, Bool, @escaping (String?) -> Void) -> Void) {
         saveAsDestinationHandler = handler
     }
-    public static func controlDownload(_ id: UInt32, action: CraDownloadControl) -> Bool { false }
+    /// What the app asked of its downloads.
+    nonisolated(unsafe) public static var controls: [(id: UInt32, action: CraDownloadControl)] = []
+    public static func controlDownload(_ id: UInt32, action: CraDownloadControl) -> Bool {
+        controls.append((id, action))
+        return false
+    }
 }

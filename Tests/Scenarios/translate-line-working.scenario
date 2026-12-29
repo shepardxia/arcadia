@@ -1,0 +1,20 @@
+# promise: #2991
+# GitHub #2991: nothing showed that a page was being translated: the line under the address said "Translation Available"
+# until it was done. It says "Translating…" now, with a soft light crossing it, and "Translated" at the end. Not in Arc.
+# Capitals stand in for Apple's model, 150 ms a text.
+env GOOGLE_API_KEY=cra-scenario
+env CRA_TEST_REDUCE=off
+env CRA_TEST_FAKE_TRANSLATE=1
+env CRA_TEST_FAKE_TRANSLATE_MS=150
+cra://open?url=${PAGE}/../translate-app.html
+expect-log translate: offer de→en
+wait 1
+cra://debug?translate=line
+expect-log translate line: Translation Available$
+cra://debug?translate=open
+wait 0.5
+cra://debug?translate=press:Translate
+until-log cra://debug?translate=line translate line: Translating… shining$
+expect-log translate: translated de→en on the Mac
+until-log cra://debug?translate=line translate line: Translated$
+reject-log fault:

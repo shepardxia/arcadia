@@ -26,7 +26,20 @@ async function moved(tab, index) {
   return `${right ? 'right' : 'wrong'} was=${was} asked=${index} from=${event?.from} to=${event?.to} answer=${answer.index} is=${is}`;
 }
 
+const nameOf = (tab) => new URL(tab.url || tab.pendingUrl).searchParams.get('n');
+
 const checks = {
+  // The window's tabs as an extension lists them, by their ?n= (#2862).
+  async order(own) {
+    return (await chrome.tabs.query({ windowId: own.windowId })).map(nameOf).join(' ');
+  },
+  // What Vimium C's J does (#2862): the tab after this one by index, the first after the last.
+  async next(own) {
+    const tabs = await chrome.tabs.query({ windowId: own.windowId });
+    const next = tabs[((await at(own.id)) + 1) % tabs.length];
+    await chrome.tabs.update(next.id, { active: true });
+    return `${nameOf(own)} to ${nameOf(next)}`;
+  },
   async move(own) {
     const tabs = await chrome.tabs.query({ windowId: own.windowId });
     const last = tabs[tabs.length - 1];
@@ -44,6 +57,18 @@ const checks = {
     const after = await listed(own.windowId);
     await chrome.tabs.remove(tab.id);
     return `${tab.index === 1 && is === 1 ? 'right' : 'wrong'} answer=${tab.index} is=${is} tabs=${after} opened=${opened} moves=${moves.map((m) => `${m.id}:${m.from}>${m.to}`)}`;
+  },
+  // Two tabs with another between them in one group, which Chrome keeps together (#2862); then out of it again.
+  async pair(own) {
+    const tabs = await chrome.tabs.query({ windowId: own.windowId });
+    const pair = tabs.filter((t) => ['beta', 'alpha'].includes(nameOf(t))).map((t) => t.id);
+    await chrome.tabs.group({ tabIds: pair });
+    return checks.order(own);
+  },
+  async unpair(own) {
+    const tabs = await chrome.tabs.query({ windowId: own.windowId });
+    await chrome.tabs.ungroup(tabs.filter((t) => t.groupId !== -1).map((t) => t.id));
+    return 'done';
   },
   async highlight(own) {
     const index = await at(own.id);

@@ -1,0 +1,30 @@
+# promise: #2943
+# The home page's What's New line names the version that runs, never an older one (nvestor, Discord: "Cra 1.0.2 is here"
+# while About said 1.0.3). An update was noted for the line only when a home page came in before its "Cra updated!" card
+# was closed, so the version noted at an earlier update stayed up. Here Cra starts as after an update, with an older version
+# still noted and no home page (New tab opens ▸ Command Bar); its card is closed before a home page shows.
+env CRA_TEST_UPDATED_LAUNCH=1
+budget rss=700 stalls50=10
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "newTabOpens": "commandBar", "homePage": {"whatsNewVersion": "0.9.9"}}
+cra://debug?windowSize=1280x800
+wait 2
+cra://debug?homePage=launch
+expect-log home page launch: shown=0 
+cra://debug?updatedCard=launch
+expect-log updated card launch: What.s new 
+cra://debug?banner=none
+wait 1
+cra://debug?newTabOpens=homePage
+wait 2
+cra://debug?homePageLook=updated
+expect-log home page look updated: .*whatsNew=under whatsNewVersion=(0\.0\.0-dev|[1-9][0-9]*\.[0-9.]+) 
+# A version that doesn't run (as after a later update from a disk image) has no line.
+cra://debug?banner=0.9.8
+wait 1
+cra://debug?banner=none
+wait 1
+cra://action/newTab
+wait 2
+cra://debug?homePageLook=older
+expect-log home page look older: .*whatsNew=0 whatsNewVersion=- 
+reject-log fault:

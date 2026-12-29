@@ -199,4 +199,15 @@ struct TrafficLightPressTests {
         // Wholly under the bar there is no part to press.
         #expect(TrafficLightLayout.pressHeight(x: 25, y: 837, lights: lights(centre: 43, pitch: 20), barBottom: 852) == nil)
     }
+
+    /// A window that fills its screen drags from a press on its title row, which lies under the lights.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3030"))
+    func aPressOnALightIsNeverADragOfTheWindow() {
+        let lights = [13.0, 36, 59].map { TrafficLightLayout.Light(x: $0, y: 769, width: 14, height: 14, alpha: 1) }
+        for x in [13.0, 20, 43, 66] { #expect(TrafficLightLayout.takesPress(x: x, y: 776, lights: lights)) }
+        #expect(!TrafficLightLayout.takesPress(x: 31, y: 776, lights: lights), "between two lights")
+        #expect(!TrafficLightLayout.takesPress(x: 120, y: 776, lights: lights), "the row beside them")
+        #expect(!TrafficLightLayout.takesPress(x: 20, y: 760, lights: lights), "under them")
+        #expect(!TrafficLightLayout.takesPress(x: 20, y: 776, lights: []), "none showing: the sidebar is hidden")
+    }
 }

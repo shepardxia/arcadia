@@ -126,6 +126,82 @@ struct WindowShadowKindTests {
         #expect(trip.inDock(at: 202))
     }
 
+    /// #2887: as Cra came out of Stage Manager's strip its drawn shadow stood at full size where the window would land, and
+    /// the window flew in after it. As the window server listed them on macOS 26.7.3 and 27.0.1, 26 Dec 2026.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2887"))
+    func aThumbnailInStageManagersStripIsSqueezedSideways() {
+        let frame = CGSize(width: 724, height: 454)
+        for listed in [CGSize(width: 82, height: 97), CGSize(width: 91, height: 108), CGSize(width: 81, height: 95)] {
+            #expect(WindowStageTrip.inStrip(frame: frame, listed: listed, stageManagerOn: false, missionControl: false))
+        }
+        #expect(WindowStageTrip.inStrip(frame: CGSize(width: 864, height: 436), listed: CGSize(width: 109, height: 106), stageManagerOn: false, missionControl: false))
+        // At rest, not listed at all.
+        #expect(!WindowStageTrip.inStrip(frame: frame, listed: frame, stageManagerOn: true, missionControl: false))
+        #expect(!WindowStageTrip.inStrip(frame: frame, listed: nil, stageManagerOn: true, missionControl: false))
+        #expect(!WindowStageTrip.inStrip(frame: .zero, listed: frame, stageManagerOn: true, missionControl: false))
+        // Mission Control shrinks both sides alike, however small, and a resize may be listed late.
+        #expect(!WindowStageTrip.inStrip(frame: frame, listed: CGSize(width: 181, height: 113), stageManagerOn: true, missionControl: true))
+        #expect(!WindowStageTrip.inStrip(frame: frame, listed: CGSize(width: 300, height: 454), stageManagerOn: true, missionControl: false))
+        // And the strip isn't taken for Mission Control, which would ask ten times a second for as long as it lasts.
+        #expect(!ShadowInMissionControl.shrinks(frame: frame, listed: CGSize(width: 91, height: 108)))
+    }
+
+    /// A strip that slid out from the display's edge (macOS 27.0.1, measured for #2596) had its thumbnail shrunk alike both
+    /// ways, as Mission Control shrinks a window.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2887"))
+    func aThumbnailShrunkAlikeBothWaysIsInTheStripWithStageManagerOn() {
+        let frame = CGSize(width: 904, height: 586), listed = CGSize(width: 146, height: 95)
+        #expect(ShadowInMissionControl.shrinks(frame: frame, listed: listed))
+        #expect(WindowStageTrip.inStrip(frame: frame, listed: listed, stageManagerOn: true, missionControl: false))
+        #expect(!WindowStageTrip.inStrip(frame: frame, listed: listed, stageManagerOn: true, missionControl: true))
+        #expect(!WindowStageTrip.inStrip(frame: frame, listed: listed, stageManagerOn: false, missionControl: false))
+        // Half its size or more is no thumbnail.
+        #expect(!WindowStageTrip.inStrip(frame: frame, listed: CGSize(width: 542, height: 352), stageManagerOn: true, missionControl: false))
+    }
+
+    /// That one would keep the questions about Mission Control going, ten a second, for as long as the window is in the strip.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2887"))
+    func theQuestionsAboutMissionControlEndInTheStrip() {
+        var asked = ShadowInMissionControl(macOSMajor: 27)
+        #expect(asked.tick(missionControl: true) == .takeOut)
+        #expect(asked.tick(missionControl: true) == .wait)
+        #expect(asked.tick(missionControl: true, inStrip: true) == .stop)
+        // The strip keeps the shadow out from here, and nothing holds it back once the window is out of it.
+        #expect(!asked.isOut)
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2887"))
+    func aWindowOutOfTheStripHasTheSystemShadowUntilItHasLanded() {
+        var trip = WindowStageTrip()
+        #expect(!trip.isInStrip && !trip.comingOut(at: 0))
+        // In use, or behind another window on the stage: nothing changes.
+        #expect(trip.look(listedInStrip: false, active: true, at: 0) == false)
+        #expect(trip.look(listedInStrip: false, active: false, at: 1) == false)
+        #expect(trip.look(listedInStrip: true, active: false, at: 2) == true)
+        #expect(trip.isInStrip && !trip.comingOut(at: 2))
+        #expect(trip.look(listedInStrip: true, active: false, at: 3600) == false)
+        // Clicked: on macOS 27 it had the keyboard while it was still listed as a thumbnail.
+        #expect(trip.look(listedInStrip: true, active: true, at: 4000) == true)
+        #expect(!trip.isInStrip && trip.comingOut(at: 4000) && trip.comingOut(at: 4000.5))
+        #expect(!trip.comingOut(at: 4001))
+        // Still listed as a thumbnail a moment later, in use: not in the strip again.
+        #expect(trip.look(listedInStrip: true, active: true, at: 4000.02) == false)
+        // Back to the strip before it landed, and out without the keyboard.
+        #expect(trip.look(listedInStrip: true, active: false, at: 4000.4) == true)
+        #expect(!trip.comingOut(at: 4000.5))
+        #expect(trip.look(listedInStrip: false, active: false, at: 5000) == true)
+        #expect(trip.comingOut(at: 5000.9) && !trip.comingOut(at: 5001))
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2887"))
+    func noDrawnShadowInTheStrip() {
+        func place(_ inStrip: Bool) -> DrawnShadowPlacement {
+            .of(windowShown: true, minimized: false, windowOnSpaceInFront: true, shadowOnSpaceInFront: true, inStrip: inStrip)
+        }
+        #expect(place(true) == .out)
+        #expect(place(false) == .under)
+    }
+
     /// #1672: on macOS 27.0 to 27.2 the drawn shadow's window lightened what was behind it in a hard-edged box, taller
     /// under the key window, instead of darkening it. There the window keeps the system's shadow; power saving still
     /// drops it. (Victor, 18 Dec 2026: 27.0 to 27.2 only; 27.3 draws it again, `macOS27_3DrawsTheShadowAgain`.)

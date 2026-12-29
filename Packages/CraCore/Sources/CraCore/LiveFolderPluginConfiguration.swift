@@ -61,12 +61,35 @@ public struct LiveFolderPluginConfiguration: Codable, Equatable {
 }
 
 extension LiveFolderPluginConfiguration {
+    /// A folder's sites: the plugin's own origins, plus the origin of the address its setup asked for. Run again with the
+    /// folder's `settings` after the plugin is updated, so the folder gets the new manifest's origins and keeps the
+    /// address its user typed. Throws when the setup address is missing or isn't a valid origin.
+    public static func origins(for manifest: LiveFolderPluginManifest, settings: [String: String]) throws -> [String] {
+        var origins = manifest.sessionOrigins
+        if let key = manifest.sessionSetting {
+            guard let value = settings[key], var url = URLComponents(string: value), url.user == nil, url.password == nil else {
+                throw LiveFolderPluginError.invalidManifest("Missing session address")
+            }
+            url.path = ""; url.query = nil; url.fragment = nil
+            guard let origin = url.string else { throw LiveFolderPluginError.invalidManifest("Invalid session address") }
+            _ = try LiveFolderSessionOrigin(origin)
+            origins.append(origin)
+        }
+        return origins
+    }
+
     /// The origins a refresh may ask. A folder saves its plugin's origins when it's made; when an update of Cra gives
     /// one of its own plugins another site (Documents: Notion, #1918), the folders made before get it too. An installed
-    /// plugin keeps what its folder was made with: the user agreed to those sites.
-    public func allowedOrigins(_ manifest: LiveFolderPluginManifest, bundled: Bool) -> [String] {
-        guard bundled else { return sessionOrigins }
-        return sessionOrigins + manifest.sessionOrigins.filter { !sessionOrigins.contains($0) }
+    /// plugin may use only sites that remain in both its current setup and the consent saved with the folder.
+    public func allowedOrigins(_ manifest: LiveFolderPluginManifest, bundled: Bool) throws -> [String] {
+        if bundled {
+            return sessionOrigins + manifest.sessionOrigins.filter { !sessionOrigins.contains($0) }
+        }
+        let current = Set(try Self.origins(for: manifest, settings: settings).map { try LiveFolderSessionOrigin($0) })
+        return sessionOrigins.filter { origin in
+            guard let normalized = try? LiveFolderSessionOrigin(origin) else { return false }
+            return current.contains(normalized)
+        }
     }
 
     /// Whether a refresh asks the plugin for its sign-in link and labels first. Once they're known a routine poll skips

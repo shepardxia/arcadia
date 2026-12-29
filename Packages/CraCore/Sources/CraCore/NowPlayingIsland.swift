@@ -70,6 +70,51 @@ public struct NowPlayingMedia: Equatable, Sendable {
     })
     """
 
+    /// Where the song shown is in the element `choose` picks, as a JS function: it takes the element and answers `{start,
+    /// duration}`, the element's time at the song's start and the song's length. That is 0 and the element's own nearly
+    /// everywhere. YouTube Music with Premium plays without a gap: it appends the next song to the same element in the last
+    /// 10 s, so the length grows while the first still plays, and at the change the clock goes on (71.3 s for a song 0.3 s
+    /// in, measured 27 Dec 2026), and the player began each song where the last one ended (#2878). Its own slider is right,
+    /// also in a tab out of sight. It says whole seconds, so the start is the smallest difference seen while a song plays,
+    /// and the clock between is the element's. A difference under 2 s is the slider running late. `window.__craSong` keeps
+    /// the start in PageScript's world; after a seek of ours (`seekScript`) it holds until the slider has followed.
+    static let song = """
+    (m => {
+      const own = { start: 0, duration: m.duration };
+      const bar = document.querySelector('ytmusic-player-bar #progress-bar');
+      const length = bar ? Number(bar.getAttribute('aria-valuemax')) : 0, now = bar ? Number(bar.getAttribute('aria-valuenow')) : NaN;
+      if (!(length > 0) || !isFinite(now) || document.querySelector('#movie_player.ad-showing')) return own;
+      const md = navigator.mediaSession ? navigator.mediaSession.metadata : null;
+      const key = length + ' ' + (md ? md.title : ''), last = window.__craSong && window.__craSong.key === key ? window.__craSong : null;
+      const ahead = m.currentTime - now;
+      let start = ahead < 2 ? 0 : ahead, until = 0;
+      if (last && Date.now() < last.until) { start = last.start; until = last.until; }
+      else if (last && last.start > 0 && Math.abs(ahead - last.start) < 2) start = Math.min(ahead, last.start);
+      window.__craSong = { key, start, until };
+      return { start, duration: Math.abs(length - m.duration) < 1.5 ? m.duration : length };
+    })
+    """
+
+    /// Moves the media the island shows (its skips and progress bar), inside the song shown: `delta` seconds, or to
+    /// `target` seconds from the song's start. Answers "seeked", or "none" without an element.
+    public static func seekScript(by delta: Double, to target: Double?) -> String {
+        """
+        ((by, to) => {
+          const inPage = [...document.querySelectorAll('video,audio')];
+          const outside = window.__cra && window.__cra.outside ? window.__cra.outside() : [];
+          const i = \(choose)(inPage.concat(outside));
+          if (i >= inPage.length) { window.__cra.seekOutside(i - inPage.length, by, to); return 'seeked'; }
+          const m = inPage[i];
+          if (!m) return 'none';
+          const s = \(song)(m);
+          const end = isFinite(s.duration) ? s.start + s.duration : Infinity;
+          m.currentTime = Math.max(s.start, Math.min(end, to === null ? m.currentTime + by : s.start + to));
+          if (window.__craSong) window.__craSong.until = Date.now() + 1500;
+          return 'seeked';
+        })(\(delta), \(target.map { "\($0)" } ?? "null"))
+        """
+    }
+
     /// Compact cards only need the cover. Bound the reply here, before a large inline
     /// image crosses the browser bridge and is parsed on the main thread every two seconds.
     public static let artworkScript = """
@@ -110,11 +155,12 @@ public struct NowPlayingMedia: Equatable, Sendable {
       if (!art.length && og && og.content) art = [{ src: new URL(og.content, location.href).href, sizes: '' }];
       // YouTube gives a live stream a finite length (its rewind window, hours long); its player's Live badge shows.
       const badge = document.querySelector('.ytp-live-badge');
-      const d = m ? (badge && badge.getClientRects().length ? Infinity : m.duration) : NaN;
+      const s = m ? \(song)(m) : null;
+      const d = s ? (badge && badge.getClientRects().length ? Infinity : s.duration) : NaN;
       return JSON.stringify({
         title: md ? String(md.title || '') : '', artist: md ? String(md.artist || '') : '', album: md ? String(md.album || '') : '',
         artwork: art.slice(0, 16),
-        position: m && isFinite(m.currentTime) ? m.currentTime : null,
+        position: m && isFinite(m.currentTime) ? Math.max(0, m.currentTime - s.start) : null,
         duration: m ? (d === Infinity ? -1 : isFinite(d) && d > 0 ? d : null) : null,
         rate: m ? m.playbackRate : 1, paused: m ? m.paused : true
       });
@@ -254,17 +300,20 @@ public enum NowPlayingIsland {
         func needs(_ button: Double, _ pitch: Double, back: Bool, volume: Bool) -> Double {
             2 * sideMargin + (back ? sideButton + sideGap : 0) + (volume ? sideButton + sideGap : 0) + 2 * pitch + button
         }
-        let options: [(Double, Double, Bool, Bool)] = [(36, 48, true, true), (32, 40, true, true), (32, 40, false, true),
-                                                       (32, 40, false, false), (28, 34, false, false)]
-        let pick = options.first { needs($0.0, $0.1, back: $0.2, volume: $0.3) <= w } ?? options[options.count - 1]
-        let left = sideMargin + (pick.2 ? sideButton + sideGap : 0)
-        let right = w - sideMargin - (pick.3 ? sideButton + sideGap : 0)
+        // The tab's icon and the volume button come and go together, so the three buttons are in the card's middle: the
+        // icon went first, and they stood 17 pt left of it (#2878). Under 200 pt they are smaller and closer, and under
+        // 184 pt the gap beside the end buttons gives way too.
+        let tight = max(28, min(34, (w - 2 * (sideMargin + sideButton) - 28) / 2))
+        let options: [(Double, Double, Bool, Bool)] = stacked ? [(32, 40, false, false), (28, 34, false, false)]
+            : [(36, 48, true, true), (32, 40, true, true)]
+        let pick = options.first { needs($0.0, $0.1, back: $0.2, volume: $0.3) <= w }
+            ?? (stacked ? options[options.count - 1] : (28, tight, true, true))
         let cover: Double = wide ? 48 : 40
         let height: Double = (wide ? 144 : stacked ? 178 : 138) - (progressRow ? 0 : progressRowHeight)
         return OpenLayout(stacked: stacked, height: height, cover: cover,
                           textLeading: stacked ? padding : padding + cover + (wide ? padding : 10),
                           pipUnderClose: !wide && !stacked, scrubberTop: wide ? 66 : 60,
-                          button: pick.0, pitch: pick.1, showsBack: pick.2, showsVolume: pick.3, transportCentre: (left + right) / 2)
+                          button: pick.0, pitch: pick.1, showsBack: pick.2, showsVolume: pick.3, transportCentre: w / 2)
     }
 
     /// A call (#1054) swaps the transport for its microphone and camera, as Arc's call card swaps its music
@@ -400,5 +449,14 @@ public enum NowPlayingIsland {
         let marks: Set<UInt32> = [0x25B6, 0x25BA, 0x25B8, 0x23F5, 0x1F50A, 0x1F509, 0x266A, 0x266B, 0xFE0E, 0xFE0F, 0x20, 0xA0]
         let rest = title.unicodeScalars.drop { marks.contains($0.value) }
         return rest.isEmpty ? title : String(String.UnicodeScalarView(rest))
+    }
+}
+
+/// Whether the 2 s Now Playing media poll should pause.
+/// Polling stops when Cra is hidden, the window is occluded, or the sidebar is collapsed off screen (a floating sidebar
+/// counts as visible while filling `slider`, including when tucked away during staging).
+public enum NowPlayingMediaPoll {
+    public static func pauses(appHidden: Bool, windowOccluded: Bool, sidebarVisible: Bool) -> Bool {
+        appHidden || windowOccluded || !sidebarVisible
     }
 }

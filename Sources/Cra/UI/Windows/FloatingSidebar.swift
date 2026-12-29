@@ -103,6 +103,11 @@ final class FloatingSidebarController {
     }
     private var gradientHost: NSView?
     private(set) var trafficLights: FloatingTrafficLights?
+    var rowCenter = CraMetrics.titleRowCenter {
+        didSet {
+            if rowCenter != oldValue { trafficLights?.align(in: slider.bounds, center: rowCenter) }
+        }
+    }
     /// The floating sidebar's right edge drags its width, like the anchored sidebar's handle.
     private let resizeHandle = ResizeHandleView()
 
@@ -421,8 +426,35 @@ final class FloatingSidebarController {
             return
         }
         let screenPoint = mouseLocation
+        var resolvedCover: Int?
+        var layerCache: [Int: (owner: String, layer: Int, dock: Bool)?] = [:]
+        func layer(of number: Int) -> (owner: String, layer: Int, dock: Bool)? {
+            if let cached = layerCache[number] { return cached }
+            let info = windowLayer(number)
+            layerCache.updateValue(info, forKey: number)
+            return info
+        }
+        func cover() -> Int {
+            if let resolvedCover { return resolvedCover }
+            let found = coverNumber(at: screenPoint, layer: layer)
+            resolvedCover = found
+            return found
+        }
+        let isOver = { [self] () -> Bool in
+            if let pointerOverWindow { return pointerOverWindow(screenPoint) }
+            return owns(NSApp.window(withWindowNumber: cover()))
+        }
+        let coverLabel = { [self] () -> String in
+            if pointerOverWindow != nil { return "a test's window" }
+            let number = cover()
+            if let w = NSApp.window(withWindowNumber: number) {
+                return "Cra's \(type(of: w)) (level \(w.level.rawValue)\(w.parent == nil ? ", no parent" : ""))"
+            }
+            guard let w = layer(of: number) else { return number > 0 ? "window \(number), owner unknown" : "no window" }
+            return "\(w.owner) (layer \(w.layer))"
+        }
         pointerSample(at: shell.convert(window.convertPoint(fromScreen: screenPoint), from: nil),
-                      isOverWindow: pointerHitsWindow(at: screenPoint), coveredBy: coverName(at: screenPoint))
+                      isOverWindow: isOver(), coveredBy: coverLabel())
     }
 
     /// Whether the pointer at a screen point is over this window; the tests stand one in for a window off every screen.
@@ -431,43 +463,41 @@ final class FloatingSidebarController {
     /// The window server's topmost window at a screen point below a window number (0: all of them); the tests stand in
     /// a stack of their own.
     var windowNumberAt: (CGPoint, Int) -> Int = { NSWindow.windowNumber(at: $0, belowWindowWithWindowNumber: $1) }
+    private var isDockBarOverride: ((Int) -> Bool)?
     /// Whether a window number is the Dock's bar; the tests stand one in.
-    var isDockBar: (Int) -> Bool = FloatingSidebarController.isDockBar
+    var isDockBar: (Int) -> Bool {
+        get { isDockBarOverride ?? FloatingSidebarController.isDockBar }
+        set { isDockBarOverride = newValue }
+    }
     /// Another app's window by its number: its owner, its layer, and whether the Dock owns it; the tests stand one in.
     var windowLayer: (Int) -> (owner: String, layer: Int, dock: Bool)? = FloatingSidebarController.windowLayer
-
-    private func pointerHitsWindow(at screenPoint: CGPoint) -> Bool {
-        if let pointerOverWindow { return pointerOverWindow(screenPoint) }
-        return owns(NSApp.window(withWindowNumber: coverNumber(at: screenPoint)))
-    }
 
     /// The window that decides at a screen point. AppKit accounts for windows of other apps and panels that let clicks
     /// through. The Dock's bar is seen through (#1528): with the Dock hidden on the sidebar's side, the push to the edge
     /// brings it up over the strip, and Arc's sidebar comes out under it. Cra's own windows stop the walk before the
     /// window server is asked about them.
     /// In full screen, another app's window on the floating layer or above lets the edge under it decide too (#2001).
-    private func coverNumber(at screenPoint: CGPoint) -> Int {
+    private func coverNumber(at screenPoint: CGPoint,
+                             layer: (Int) -> (owner: String, layer: Int, dock: Bool)?) -> Int {
         let fullScreen = windowFullScreen()
         return FloatingSidebarCover.cover(top: windowNumberAt(screenPoint, 0),
                                           below: { [windowNumberAt] in windowNumberAt(screenPoint, $0) },
-                                          seesThrough: { [isDockBar, windowLayer] n in
+                                          seesThrough: { [isDockBarOverride] n in
             guard NSApp.window(withWindowNumber: n) == nil else { return false }
-            if isDockBar(n) { return true }
-            guard fullScreen, let w = windowLayer(n) else { return false }
-            return FloatingSidebarCover.seesThroughInFullScreen(ownedByDock: w.dock, layer: w.layer)
+            if let isDockBarOverride {
+                if isDockBarOverride(n) { return true }
+                guard fullScreen, let w = layer(n) else { return false }
+                return FloatingSidebarCover.seesThroughInFullScreen(ownedByDock: w.dock, layer: w.layer)
+            }
+            guard let w = layer(n) else { return false }
+            if FloatingSidebarCover.seesThrough(ownedByDock: w.dock, layer: w.layer) { return true }
+            return fullScreen && FloatingSidebarCover.seesThroughInFullScreen(ownedByDock: w.dock, layer: w.layer)
         })
     }
 
-    /// What covers the edge at a screen point, for the log (#2001): one of Cra's own windows by its kind, another app's
-    /// by its owner and layer (neither needs screen recording permission; no window titles).
-    private func coverName(at screenPoint: CGPoint) -> String {
-        if pointerOverWindow != nil { return "a test's window" }
-        let number = coverNumber(at: screenPoint)
-        if let w = NSApp.window(withWindowNumber: number) {
-            return "Cra's \(type(of: w)) (level \(w.level.rawValue)\(w.parent == nil ? ", no parent" : ""))"
-        }
-        guard let w = windowLayer(number) else { return number > 0 ? "window \(number), owner unknown" : "no window" }
-        return "\(w.owner) (layer \(w.layer))"
+    private func pointerHitsWindow(at screenPoint: CGPoint) -> Bool {
+        if let pointerOverWindow { return pointerOverWindow(screenPoint) }
+        return owns(NSApp.window(withWindowNumber: coverNumber(at: screenPoint, layer: windowLayer)))
     }
 
     private static var cachedDockPID: (pid: pid_t?, at: TimeInterval) = (nil, -.infinity)
@@ -696,10 +726,15 @@ final class FloatingSidebarController {
         slider.layer?.cornerRadius = d.corner * (1 - k)
         slider.layer?.borderWidth = Metrics.borderWidth * (1 - k)
         CATransaction.commit()
-        shadowPanel?.alphaValue = 1 - k
+        fadeShadow(1 - k)
         if let s = dockLightsShift, let w = window as? FloatingLightsWindow {
             w.floatingLightsShift = k >= 1 ? nil : CGSize(width: s.width * (1 - k), height: s.height * (1 - k))
         }
+    }
+
+    /// The shadow's panel, or drawn in the browser window, its host there: that panel is never on screen.
+    private func fadeShadow(_ alpha: CGFloat) {
+        if Self.inWindow { host(of: shadowPanel)?.alphaValue = alpha } else { shadowPanel?.alphaValue = alpha }
     }
 
     /// Whether it handed the sidebar back docked: false when another transition took it over meanwhile.
@@ -714,7 +749,7 @@ final class FloatingSidebarController {
         CATransaction.setDisableActions(true)
         roundSlider(cornerRadius, radii: cornerRadii)
         CATransaction.commit()
-        shadowPanel?.alphaValue = 1
+        fadeShadow(1)
         // Hidden or shown again while it docked: that transition owns the sidebar now.
         guard d.generation == transitionGeneration else { return false }
         detachPanels()
@@ -1251,6 +1286,8 @@ final class FloatingSidebarController {
     /// The level the panels had before a video coming back from the system's Picture in Picture lifted them (#1844).
     private var levelBeforeLift: NSWindow.Level?
     private var liftResignObserver: NSObjectProtocol?
+    /// What goes over it while the sidebar is drawn in the browser window.
+    private(set) var returnPicture: FloatingSidebarReturnPicture?
 
     /// A video on Safari's engine is coming back from the system's Picture in Picture window (`returning`), or has
     /// come back: the panels go over that window for the moment it grows into the page, then back to their level
@@ -1258,12 +1295,20 @@ final class FloatingSidebarController {
     func liftOverPictureInPicture(_ returning: Bool) {
         let normal = levelBeforeLift ?? panel?.level ?? .normal
         let level = NSWindow.Level(rawValue: PictureInPictureReturn.sidebarLevel(
-            returning: returning && panel?.parent === window, sidebarOut: isShown,
+            returning: returning && panel.map(attached) == true, sidebarOut: isShown,
             appActive: craInFront(), normal: normal.rawValue))
         let lifted = level != normal
         guard lifted != (levelBeforeLift != nil) else { return }
+        if Self.inWindow {
+            // Drawn in the browser window, which can't go over it: a picture of the sidebar does.
+            returnPicture?.end()
+            returnPicture = lifted ? FloatingSidebarReturnPicture(over: window, level: level, radius: cornerRadius, radii: cornerRadii,
+                                                                  place: { [weak self] in self?.targetFrame ?? .zero }) : nil
+            guard lifted == (returnPicture != nil) else { return }
+        } else {
+            for w in [shadowPanel, panel].compactMap({ $0 }) { w.level = level }
+        }
         levelBeforeLift = lifted ? normal : nil
-        for w in [shadowPanel, panel].compactMap({ $0 }) { w.level = level }
         if lifted {
             liftResignObserver = NotificationCenter.default.addObserver(
                 forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -1275,6 +1320,14 @@ final class FloatingSidebarController {
             liftResignObserver = nil
             CraLog.note("floating sidebar: back to level \(level.rawValue)")
         }
+    }
+
+    /// Where the sidebar shows on screen: its panel, or drawn in the browser window, that window (its picture while a video
+    /// comes back) and the sidebar's place in it.
+    /// For cra://debug?floatingSidebarPiP.
+    var drawnIn: (window: NSWindow, frame: NSRect)? {
+        guard let panel else { return nil }
+        return Self.inWindow ? (returnPicture?.window ?? window, targetFrame) : (panel, panel.frame)
     }
 
     /// The panel's collection behaviour for its role in full screen (TrafficLightLayout.floatingPanelRole, #1175).
@@ -1975,7 +2028,7 @@ final class FloatingSidebarController {
         p.collectionBehavior = Self.collection(p.collectionBehavior, role: TrafficLightLayout.floatingPanelRole(windowFullScreen: windowFullScreen()))
         if let lights = trafficLights {
             lights.adopt()
-            lights.align(in: slider.bounds)
+            lights.align(in: slider.bounds, center: rowCenter)
             lights.isHidden = windowFullScreen() || usesWindowLights
             slider.addSubview(lights, positioned: .above, relativeTo: host)
         }
@@ -2040,6 +2093,8 @@ final class FloatingSidebarController {
             PointerHover.sweep(window: self.window)
         }
         guard animated else { finish(); return }
+        // A picture of it (liftOverPictureInPicture) would stay behind while it slides away.
+        if Self.inWindow { liftOverPictureInPicture(false) }
         slide(shown: false) { finish() }
     }
 
@@ -2433,9 +2488,9 @@ final class FloatingTrafficLights: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func align(in sidebar: NSRect) {
+    func align(in sidebar: NSRect, center: CGFloat) {
         setFrameOrigin(NSPoint(x: TrafficLightLayout.leading - buttonFrame.minX,
-                               y: sidebar.maxY - CraMetrics.titleRowCenter - buttonFrame.midY))
+                               y: sidebar.maxY - center - buttonFrame.midY))
     }
 
     /// Scenarios (#1175): the green button pressed, as a click on it does.

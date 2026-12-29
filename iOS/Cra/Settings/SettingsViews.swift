@@ -331,6 +331,12 @@ struct AppSettingsList: View {
                     SettingLabel(title: L10n.tr("Auto-Open Keyboard"), symbol: "keyboard.fill", color: .yellow)
                 }
                 .accessibilityIdentifier("setting-keyboard-on-launch")
+                // Discussion #781, not in Arc Search, which has favorites only under the empty search field.
+                Toggle(isOn: model.binding(\.favoritesInTabSwitcher)) {
+                    SettingLabel(title: L10n.tr("Favorites in Tab Switcher"), symbol: "star.fill", color: .orange,
+                                 subtitle: L10n.tr("Your favorite sites above your tabs"))
+                }
+                .accessibilityIdentifier("setting-switcher-favorites")
                 // Discussion #751, not in Arc Search: light-only pages drawn dark while the iPhone is dark.
                 Toggle(isOn: model.binding(\.darkWebsites)) {
                     SettingLabel(title: L10n.tr("Dark Websites"), symbol: "moon.fill", color: .indigo,
@@ -362,7 +368,7 @@ struct AppSettingsList: View {
             // Arc Search's "Sync with Arc Desktop / Sign in": Cra's Mac shares its Spaces through iCloud.
             Section {
                 ActionRow(label: SettingLabel(title: L10n.tr("Sync with Cra for Mac"), symbol: "arrow.triangle.2.circlepath", color: Color(red: 0.55, green: 0.1, blue: 0.5),
-                                              subtitle: FileManager.default.ubiquityIdentityToken == nil ? L10n.tr("Sign in to iCloud") : L10n.tr("Through iCloud"))) { model.showSpaces() }
+                                              subtitle: FileManager.default.ubiquityIdentityToken == nil && SyncedSidebar.mac == nil ? L10n.tr("Sign in to iCloud") : L10n.tr("Through iCloud"))) { model.showSpaces() }
                     .accessibilityIdentifier("setting-sync")
             }
             .settingsRow()

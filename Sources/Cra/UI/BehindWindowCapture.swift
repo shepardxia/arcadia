@@ -58,4 +58,17 @@ enum BehindWindowCapture {
         if b.responds(to: NSSelectorFromString("setAllowsSubstituteColor:")) { b.setValue(true, forKey: "allowsSubstituteColor") }
         return b
     }
+
+    static let keeperSize = CGSize(width: 1, height: 1)
+
+    /// A capture so small it is never seen, which stays in the window while the sidebar's own is out. A window that goes
+    /// opaque with no capture in it (a swipe to a space with an opaque gradient) never gets its blur back on macOS 26.7.5:
+    /// back on a see-through space, the window behind showed sharp through the sidebar until the window closed. A new
+    /// layer, another order or a wait changed nothing; one point of capture left in the window did. Only the display and
+    /// a screen recording show it, a screenshot has the blur (space-swipe-keeps-blur).
+    static func makeKeeper() -> CALayer? {
+        guard let keeper = makeLayer() else { return nil }
+        keeper.frame = CGRect(origin: .zero, size: keeperSize)
+        return keeper
+    }
 }

@@ -743,6 +743,20 @@ struct MobileTabsTests {
         #expect(document.selected == c.id, "with no opener the tab before it takes its place")
     }
 
+    @Test func evictionReportsOnlyTabsOutsideTheNewArchiveAndTheRow() {
+        let old = Self.tab("old", hoursAgo: 50), older = Self.tab("older", hoursAgo: 80)
+        let added = Self.tab("added", hoursAgo: 30), fresh = Self.tab("fresh", hoursAgo: 1)
+        let privateTab = Self.tab("secret", hoursAgo: 65, incognito: true)
+        var openCopy = fresh, keptCopy = added
+        openCopy.lastActive = old.lastActive
+        keptCopy.lastActive = older.lastActive
+        var document = MobileTabsDocument(tabs: [added, older, privateTab, fresh], selected: fresh.id, archived: [old, openCopy, keptCopy])
+        var evicted = Set<UUID>()
+        document.archiveStale(after: .after(.twentyFourHours), now: Self.start, archiveLimit: 1) { evicted = $0 }
+        #expect(evicted == [old.id, older.id])
+        #expect(document.archived == [added] && document.tabs == [fresh])
+    }
+
     @Test func staleTabsGoToTheArchiveNewestFirst() {
         var document = MobileTabsDocument()
         let old = Self.tab("old", hoursAgo: 50), older = Self.tab("older", hoursAgo: 80), fresh = Self.tab("fresh", hoursAgo: 2)
@@ -863,6 +877,48 @@ struct MobileTabsTests {
         document.select(plain.id, now: Self.start)
         #expect(document.rowTabs.contains { $0.id == secret.id }, "left, the private tab is in the row")
         #expect(document.suggestedTabs.map(\.title) == ["plain", "closed"], "but never in normal search's suggestions")
+    }
+
+    @Test func aDamagedArchiveEntryLeavesTheRestOfTheSessionInOrder() throws {
+        let space = UUID()
+        let first = Self.tab("first", hoursAgo: 1), selected = Self.tab("selected", hoursAgo: 0)
+        var hidden = Self.tab("hidden", hoursAgo: 5)
+        hidden.space = space
+        let broken = Self.tab("damaged", hoursAgo: 4), kept = Self.tab("kept", hoursAgo: 2)
+        var session = MobileTabsDocument(tabs: [first, selected], selected: selected.id, archived: [hidden, broken, kept])
+        session.lockedSpaces = [space]
+        let json = String(decoding: try JSONEncoder().encode(session), as: UTF8.self)
+        let data = Data(json.replacingOccurrences(of: broken.id.uuidString, with: "broken").utf8)
+        let loaded = try JSONDecoder().decode(MobileTabsDocument.self, from: data)
+        session.archived = [hidden, kept]
+        #expect(loaded.forDisk == session)
+        #expect(loaded.selectedTab == selected)
+        let lock = MobileSpaceLock(withLock: loaded.lockedSpaces)
+        #expect(loaded.visible(with: lock).archived == [kept])
+    }
+
+    @Test func aReadableOpenTabSurvivesEvenIfNoArchivedTabDoes() throws {
+        let row = #"{"id":"00000000-0000-0000-0000-000000000001","url":"https://open.example/","lastActive":0}"#
+        let data = Data(#"{"tabs":[\#(row)],"archived":[null,{}]}"#.utf8)
+        let loaded = try JSONDecoder().decode(MobileTabsDocument.self, from: data)
+        #expect(loaded.tabs.map(\.url) == ["https://open.example/"])
+        #expect(loaded.archived.isEmpty)
+    }
+
+    @Test func theArchiveCanBeTheOnlyListWithAReadableTab() throws {
+        let row = #"{"id":"00000000-0000-0000-0000-000000000001","url":"https://closed.example/","lastActive":0}"#
+        let data = Data(#"{"archived":[null,\#(row)]}"#.utf8)
+        let loaded = try JSONDecoder().decode(MobileTabsDocument.self, from: data)
+        #expect(loaded.archived.map(\.url) == ["https://closed.example/"])
+    }
+
+    @Test func aBrokenOpenTabOrAnUnreadableSessionStillFailsToLoad() {
+        for text in [#"{"tabs":[{"id":"broken"}]}"#, #"{"selected":"broken"}"#,
+                     #"{"archived":[{"id":"broken"}]}"#, #"{"archived":{}}"#] {
+            #expect(throws: DecodingError.self) {
+                try JSONDecoder().decode(MobileTabsDocument.self, from: Data(text.utf8))
+            }
+        }
     }
 
     @Test func aSavedDocumentLoadsBack() throws {
@@ -2046,6 +2102,24 @@ struct MobileBrowseForMeTests {
 }
 
 struct MobileSpacesTests {
+    @Test func unpinnedTabsHaveTheirOwnLabel() {
+        let document = Self.sidebar().0
+        let french = L10nCatalog(language: "fr", strings: [
+            "Today": "Aujourd’hui", "Today tab group": "Onglets non épinglés", "Today in %@": "Non épinglé dans %@"
+        ])
+        L10n.using(french) {
+            let header = MobileSpaces.spaces(in: document)[0].rows.first { $0.kind == .todayHeader }
+            #expect(header?.title == "Onglets non épinglés")
+            let site = MobileSuggestions.macSites(in: document).first { $0.url == "https://news.example/story" }
+            #expect(site?.place?.text == "Non épinglé dans Personal")
+
+            let tab = MobileArchiveTests.tab("News", hoursAgo: 1)
+            let archive = MobileArchive.sections([tab], matching: "", now: MobileArchiveTests.now,
+                                                 calendar: MobileArchiveTests.calendar, locale: Locale(identifier: "fr_FR"))
+            #expect(archive.first?.title == "AUJOURD’HUI")
+        }
+    }
+
     /// A Mac sidebar: one space with a pinned tab, a folder holding a tab, and a Today tab; and
     /// a second, empty space.
     static func sidebar() -> (SidebarDocument, folder: UUID) {
@@ -2069,6 +2143,19 @@ struct MobileSpacesTests {
                                      pinnedContainerID: containers[1].id, todayContainerID: containers[2].id, createdAt: Date()))
         document.spaceOrder.append(secondID)
         return (document, folder.id)
+    }
+
+    @Test func theShareSheetOffersTheSameSpacesInTheSameOrder() {
+        var (document, _) = Self.sidebar()
+        var blank = document.spaces[0]
+        blank.id = UUID()
+        blank.standaloneWindowID = UUID()
+        document.spaces.append(blank)
+        let first = document.spaces[0].id, second = document.spaces[1].id
+        document.spaceOrder = [blank.id, second, UUID()]
+        let spaces = MobileSpaces.orderedSpaces(in: document)
+        #expect(spaces.map(\.id) == [second, first])
+        #expect(spaces.map(\.id) == MobileSpaces.spaces(in: document).map(\.id))
     }
 
     /// Arc Search's Spaces sheet (Victor's screenshots, 13 Nov): the pinned tabs and folders,
@@ -2644,6 +2731,29 @@ struct MobileOnboardingTests {
 }
 
 struct MobileDownloadsTests {
+    @Test func missingFilesAndPendingTransfersStillReserveTheirNames() throws {
+        var list = MobileDownloads()
+        let old = MobileDownloads.Item(name: "report.pdf", source: "", date: .distantPast, bytes: 1)
+        let newer = MobileDownloads.Item(name: "report.pdf", source: "", date: .distantFuture, bytes: 2)
+        list.items = [newer, old]
+        let loaded = try JSONDecoder().decode(MobileDownloads.self, from: JSONEncoder().encode(list))
+        let name = loaded.destination(for: "report.pdf", files: ["report 2.pdf"], pending: ["Report 3.PDF"])
+        #expect(name == "report 4.pdf")
+        #expect(loaded.saved.items == [newer, old])
+        #expect(loaded.destination(for: "photo.png", files: [], pending: ["Photo.PNG"]) == "photo 2.png")
+        #expect(loaded.destination(for: "REPORT.PDF", files: [], pending: []) == "REPORT 2.PDF")
+        #expect(loaded.destination(for: "file.txt", files: ["File.TXT"], pending: []) == "file 2.txt")
+        #expect(loaded.destination(for: "report.pdf", files: [], pending: []) == "report 2.pdf")
+        #expect(loaded.destination(for: "photo.png", files: [], pending: []) == "photo.png")
+    }
+
+    @Test func numberingKeepsTheSuggestedSpellingAndAccents() {
+        #expect(MobileDownloads.freeName(for: "Straße.pdf", taken: ["STRASSE.PDF", "Straße 2.pdf"]) == "Straße 3.pdf")
+        #expect(MobileDownloads.freeName(for: "ος.pdf", taken: ["ΟΣ.pdf"]) == "ος 2.pdf")
+        #expect(MobileDownloads.freeName(for: "café.txt", taken: ["cafe\u{301}.txt"]) == "café 2.txt")
+        #expect(MobileDownloads.freeName(for: "café.txt", taken: ["cafe.txt"]) == "café.txt")
+    }
+
     /// Arc Search 1.16: downloads get sequential numbers so files aren't overwritten.
     @Test func aRepeatedDownloadIsNumberedNotOverwritten() {
         #expect(MobileDownloads.freeName(for: "report.pdf", taken: []) == "report.pdf")
@@ -2819,8 +2929,8 @@ struct MobileFidgetTests {
             (angle, speed) = MobileFidget.step(angle: angle, speed: speed, elapsed: 1.0 / 60)
             seconds += 1.0 / 60
         }
-        #expect(seconds > 4 && seconds < 7)
-        #expect(angle > 60)
+        #expect(seconds > 1.5 && seconds < 2.5)
+        #expect(angle > 25)
     }
 
     @Test func itSettlesUprightOnTheTurnItWasHeadingFor() {
@@ -2828,6 +2938,100 @@ struct MobileFidgetTests {
         #expect(abs(MobileFidget.restAngle(from: 7, speed: -1) - 2 * Double.pi) < 1e-9)
         #expect(MobileFidget.restAngle(from: -1, speed: -1) == -2 * Double.pi)
         #expect(MobileFidget.quarterTurns(from: 0, to: 3.3) == 2)
+    }
+
+    /// Turned slowly and let go, it takes the short way to upright; it always went on clockwise, up to a whole turn.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3015")) func aSlowDragSettlesAtTheNearestUprightAngle() {
+        let turn = 2 * Double.pi
+        for slow in [0, 0.5, -0.5, 1.19, -1.19] {
+            let speed = MobileFidget.launchSpeed(angularVelocity: slow)
+            #expect(MobileFidget.restAngle(from: 0.54, speed: speed) == 0, "\(slow)")
+            #expect(MobileFidget.restAngle(from: -0.54, speed: speed) == 0, "\(slow)")
+            #expect(MobileFidget.restAngle(from: turn - 0.54, speed: speed) == turn, "\(slow)")
+            #expect(MobileFidget.restAngle(from: 0.54 - turn, speed: speed) == -turn, "\(slow)")
+        }
+        // As fast as a spin gets before it settles is a flick, and finishes its turn.
+        #expect(MobileFidget.restAngle(from: 0.54, speed: MobileFidget.launchSpeed(angularVelocity: 1.2)) == turn)
+        #expect(MobileFidget.restAngle(from: -0.54, speed: MobileFidget.launchSpeed(angularVelocity: -1.2)) == -turn)
+    }
+
+    /// The finger lifts after the frame then on screen began, so the first step's time can be negative; it stepped back.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3015")) func theSpinNeverStepsBack() {
+        #expect(MobileFidget.step(angle: 1.26, speed: 4, elapsed: -0.016) == (1.26, 4))
+        #expect(MobileFidget.step(angle: -1.11, speed: -4, elapsed: -0.016) == (-1.11, -4))
+    }
+
+    /// The settle takes the spin over at its own speed. A counter-clockwise spin turned back for a frame.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3015")) func itSettlesFromTheSpeedItWasSpinningAt() {
+        for direction in [1.0, -1] {
+            var angle = (2 * .pi - 0.54) * direction, speed = 1.19 * direction
+            let rest = MobileFidget.restAngle(from: angle, speed: speed)
+            let first = MobileFidget.settle(angle: angle, speed: speed, rest: rest, elapsed: 1e-6)
+            #expect(abs(first.speed - speed) < 0.001)
+            #expect(MobileFidget.settle(angle: angle, speed: speed, rest: rest, elapsed: -0.016) == (angle, speed))
+            var frames = 0, furthest = 0.0
+            while !MobileFidget.isSettled(angle: angle, speed: speed, rest: rest), frames < 600 {
+                let next = MobileFidget.settle(angle: angle, speed: speed, rest: rest, elapsed: 1.0 / 60)
+                if furthest < 2 * .pi { #expect((next.angle - angle) * direction > 0, "it turned back at \(angle)") }
+                (angle, speed) = next
+                furthest = max(furthest, angle * direction)
+                frames += 1
+            }
+            #expect(furthest > 2 * .pi + 0.05 && furthest < 2 * .pi + 0.5, "a small bounce past upright")
+            #expect(frames > 60 && frames < 180)
+            #expect(abs(angle - rest) < 0.001)
+        }
+    }
+
+    /// However it is flicked, it slows down in every frame until it is upright, then bounces a little. It
+    /// slowed to a crawl, then sped up to 25 radians a second for the rest of its turn.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3015"), arguments: [1.2, 1.5, 3, 6, 12, 25, 40, 60])
+    func aFlickOnlySlowsDownUntilItIsUpright(launch: Double) {
+        for direction in [1.0, -1] {
+            for start in stride(from: -6.2, through: 6.2, by: 0.31) {
+                var spin = MobileFidget.Spin(angle: start, speed: launch * direction), seconds = 0.0, furthest = -9.0
+                #expect(abs(spin.rest.remainder(dividingBy: 2 * .pi)) < 1e-9)
+                while !spin.isSettling, seconds < 10 {
+                    let before = spin
+                    spin.advance(elapsed: 1.0 / 60)
+                    seconds += 1.0 / 60
+                    #expect((spin.angle - before.angle) * direction > 0, "it turned back from \(before.angle)")
+                    #expect(abs(spin.speed) < abs(before.speed), "it got faster at \(before.angle)")
+                }
+                #expect(seconds < 7)
+                #expect(abs(abs(spin.speed) - MobileFidget.arrivalSpeed) < 0.05, "it comes upright slowly")
+                while !spin.isSettled, seconds < 10 {
+                    spin.advance(elapsed: 1.0 / 60)
+                    seconds += 1.0 / 60
+                    furthest = max(furthest, (spin.angle - spin.rest) * direction)
+                    #expect(abs(spin.speed) < MobileFidget.arrivalSpeed)
+                }
+                #expect(furthest > 0.02 && furthest < 0.08, "a small bounce: \(furthest)")
+                #expect(spin.isSettled)
+            }
+        }
+    }
+
+    /// Let go while still, it settles from there: nothing to slow down.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3015")) func aSlowDragSettlesWithoutSpinning() {
+        let spin = MobileFidget.Spin(angle: 0.54, speed: 0)
+        #expect(spin.isSettling && spin.rest == 0 && !spin.isSettled)
+    }
+
+    /// One long frame or two short ones: the same place.
+    @Test func theSettleIsTheSameAtAnyFrameRate() {
+        let whole = MobileFidget.settle(angle: 0.5, speed: -1, rest: 0, elapsed: 1.0 / 60)
+        let half = MobileFidget.settle(angle: 0.5, speed: -1, rest: 0, elapsed: 1.0 / 120)
+        let halves = MobileFidget.settle(angle: half.angle, speed: half.speed, rest: 0, elapsed: 1.0 / 120)
+        #expect(abs(whole.angle - halves.angle) < 1e-9 && abs(whole.speed - halves.speed) < 1e-9)
+    }
+
+    /// At the centre half a turn of the finger's angle goes by in a moment, so it counts for nothing there.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3015")) func theFingerHasNoAngleAtTheCentre() {
+        #expect(MobileFidget.fingerAngle(x: 0, y: 0) == nil)
+        #expect(MobileFidget.fingerAngle(x: -10, y: 10) == nil)
+        #expect(MobileFidget.fingerAngle(x: 15, y: 0) == 0)
+        #expect(MobileFidget.fingerAngle(x: 0, y: -40) == -.pi / 2)
     }
 }
 
@@ -3027,6 +3231,83 @@ struct MobileShareInboxTests {
         #expect(inbox.items.isEmpty && inbox.lastDestination == .tabs)
         for index in 0..<(MobileShareInbox.limit + 5) { inbox.save(url: "https://e.example/\(index)", title: "", to: .tabs, at: now) }
         #expect(inbox.items.count == MobileShareInbox.limit && inbox.items.first?.url == "https://e.example/5")
+    }
+
+    @Test func anInboxThatCannotBeReadIsLeftAlone() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inbox-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent(MobileShareInbox.fileName)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        let result = MobileShareInbox.update(in: folder) { $0.items.count }
+        #expect(result == nil)
+    }
+
+    /// The unreadable entry goes, the other link and the new one stay, and the app can take both.
+    @Test func oneInvalidItemDoesNotDiscardAnotherLink() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inbox-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(MobileShareInbox.fileName)
+        try Data(#"{"items":[{"url":"https://a.example/","title":"A","destination":"tabs","savedAt":"2026-11-20T10:00:00Z"},{"url":1}]}"#.utf8).write(to: file)
+        #expect(MobileShareInbox.hasLinks(in: folder))
+        let saved = MobileShareInbox.update(in: folder) { $0.save(url: "https://b.example/", title: "B", to: .tabs, at: Date()) }
+        #expect(saved == true)
+        let taken = MobileShareInbox.update(in: folder) { $0.take() }
+        #expect(taken?.map(\.url) == ["https://a.example/", "https://b.example/"])
+    }
+
+    @Test func aFileThatIsNoInboxDoesNotKeepLaterLinksOut() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inbox-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: folder.appendingPathComponent(MobileShareInbox.fileName))
+        let saved = MobileShareInbox.update(in: folder) { $0.save(url: "https://a.example/", title: "A", to: .tabs, at: Date()) }
+        #expect(saved == true)
+        #expect(MobileShareInbox.read(in: folder)?.items.map(\.url) == ["https://a.example/"])
+    }
+
+    /// The sheet says a link wasn't saved instead of pushing out the oldest one, or pinning to a Space that is gone.
+    @Test func theSheetSavesOnlyWhatFitsAndHasAPlace() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let work = MobileShareInbox.MacSpace(id: UUID(), title: "Work", emoji: "", symbol: nil)
+        var inbox = MobileShareInbox()
+        #expect(inbox.saveFromSheet(url: "https://a.example/", title: "", to: .space(work.id), at: now) == nil)
+        inbox.macSpaces = [work]
+        #expect(inbox.saveFromSheet(url: "https://a.example/", title: "", to: .space(work.id), at: now) == true)
+        #expect(inbox.saveFromSheet(url: "file:///etc/hosts", title: "", to: .phone(.tabs), at: now) == false)
+        for i in 1..<MobileShareInbox.limit {
+            #expect(inbox.saveFromSheet(url: "https://e.example/\(i)", title: "", to: .phone(.tabs), at: now) == true)
+        }
+        let full = inbox
+        #expect(inbox.saveFromSheet(url: "https://new.example/", title: "", to: .phone(.tabs), at: now) == nil)
+        #expect(inbox == full)
+        #expect(inbox.saveFromSheet(url: "https://e.example/1", title: "", to: .phone(.tabs), at: now) == true, "waiting already")
+        #expect(inbox.items.count == MobileShareInbox.limit)
+    }
+
+    @Test func aFailedWriteNeitherAddsNorTakesALink() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("inbox-\(UUID().uuidString)")
+        let files = FileManager.default
+        defer {
+            try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            try? files.removeItem(at: folder)
+        }
+        let saved = MobileShareInbox.update(in: folder) {
+            $0.save(url: "https://example.com/", title: "", to: .tabs, at: Date(timeIntervalSince1970: 0))
+        }
+        try #require(saved == true)
+        try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        let added = MobileShareInbox.update(in: folder) {
+            $0.save(url: "https://example.com/other", title: "", to: .favorites, at: Date(timeIntervalSince1970: 0))
+        }
+        #expect(added == nil)
+        let taken = MobileShareInbox.update(in: folder) { $0.take() }
+        #expect(taken == nil)
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        let retry = MobileShareInbox.update(in: folder) { $0.take() }
+        #expect(retry?.map(\.url) == ["https://example.com/"])
+        let next = MobileShareInbox.update(in: folder) { $0.take() }
+        #expect(next?.isEmpty == true)
     }
 
     /// The extension writes, the app takes: one file in the shared folder, read back whole.
@@ -3625,6 +3906,39 @@ struct MobileRecentTabsTests {
         let used = Self.sidebar(pinned: [Self.mac("https://pin.example", "Pin", 150), Self.mac("https://never.example", "Never", nil)])
         #expect(MobileRecentTabs.rows(open: [], archived: [Self.tab("https://closed.example", "Closed", 120)], mac: used,
                                       dismissed: dismissed, limit: 4).map(\.title) == ["Pin", "Closed"])
+    }
+
+    /// A page suggested while typing is swiped away as the rows under the empty field are (#2978): it leaves the typed
+    /// matches however it is listed or spelled, the next match takes its place, and it leaves the empty field's list too.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2978")) func aPageSwipedAwayWhileTypingLeavesTheSuggestions() {
+        let used = Date(timeIntervalSince1970: 50)
+        let sites = [MobileSuggestions.Site(title: "Zebra haul", url: "https://haul.example/"),
+                     MobileSuggestions.Site(title: "Zebra haul", url: "http://www.haul.example/#top", lastUsed: used),
+                     MobileSuggestions.Site(title: "Zebra econ", url: "https://econ.example/", lastUsed: used),
+                     MobileSuggestions.Site(title: "Zebra last", url: "https://last.example/", lastUsed: used)]
+        let titles = { (dismissed: [String: Date]) in
+            MobileSuggestions.rows(typed: "zebra", completions: ["zebra crossing"],
+                                   sites: MobileSuggestions.leavingOut(dismissed, from: sites)).map(\.text)
+        }
+        #expect(titles([:]) == ["zebra", "Zebra haul", "Zebra econ", "zebra crossing"])
+        let dismissed = MobileRecentTabs.dismissing(page: "https://haul.example/", at: Date(timeIntervalSince1970: 100), from: [:])
+        #expect(titles(dismissed) == ["zebra", "Zebra econ", "Zebra last", "zebra crossing"])
+        let closed = [Self.tab("https://haul.example/", "Zebra haul", 50), Self.tab("https://econ.example/", "Zebra econ", 50)]
+        #expect(MobileRecentTabs.rows(open: [], archived: closed, mac: nil, dismissed: dismissed).map(\.title) == ["Zebra econ"])
+    }
+
+    /// It is suggested again once used after the swipe (#2978): a tab of the phone's, or the Mac's, opened on it. That
+    /// brings back a favorite of the same page as well, which keeps no date. A use before the swipe doesn't.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2978")) func aPageSwipedAwayWhileTypingComesBackWhenUsedAgain() {
+        let dismissed = MobileRecentTabs.dismissing(page: "https://a.example/", at: Date(timeIntervalSince1970: 100), from: [:])
+        let favorite = MobileSuggestions.Site(title: "Favorite", url: "https://a.example")
+        let tab = { (date: Double) in MobileSuggestions.Site(title: "Tab", url: "https://www.a.example/", lastUsed: Date(timeIntervalSince1970: date)) }
+        #expect(MobileSuggestions.leavingOut(dismissed, from: [favorite]).isEmpty)
+        #expect(MobileSuggestions.leavingOut(dismissed, from: [favorite, tab(90)]).isEmpty)
+        #expect(MobileSuggestions.leavingOut(dismissed, from: [favorite, tab(90), tab(110)]).map(\.title) == ["Favorite", "Tab", "Tab"])
+        let mac = { (date: Double) in MobileSuggestions.macSites(in: Self.sidebar(pinned: [Self.mac("https://a.example", "Pin", date)])) }
+        #expect(MobileSuggestions.leavingOut(dismissed, from: mac(90)).isEmpty)
+        #expect(MobileSuggestions.leavingOut(dismissed, from: mac(110)).map(\.title) == ["Pin"])
     }
 
     /// What was swiped away is kept for the newest `maxDismissed` pages only, so the list can't grow without end.

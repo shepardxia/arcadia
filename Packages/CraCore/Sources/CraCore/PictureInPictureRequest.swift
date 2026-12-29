@@ -6,6 +6,11 @@ public enum PictureInPictureRequest {
     /// The engine the page runs in. They treat a video's `disablePictureInPicture` differently.
     public enum Engine: Equatable, Sendable { case chromium, webKit }
 
+    /// WebKit can still name a video after the player released its source (#2210). Checking
+    /// inline alone would lower the sidebar while a loaded video is still moving back to the
+    /// page (#1844). Both scripts call the video in Picture in Picture `pip`.
+    public static let webKitReleasedVideo = "pip.readyState === 0 && pip.webkitPresentationMode === 'inline'"
+
     // A video its page made with `disablePictureInPicture` is taken like any other, for the user's ask (View ▸ Picture
     // in Picture, the sidebar player's button) and as its tab is left; the Site Control Center still turns leaving the
     // tab off for a site. Arc floats such a video too (#2320). Netflix's player makes its video that way
@@ -27,6 +32,7 @@ public enum PictureInPictureRequest {
     /// A WebKit that does refuse an opted-out video is asked again through WebKit's own
     /// presentation mode, the call Safari's menu ends in.
     public static func script(engine: Engine, automatic: Bool, request: Bool, startsWhenInaudible: Bool = false) -> String {
+        let active = engine == .webKit ? "pip && !(\(webKitReleasedVideo))" : "pip"
         let refused = engine == .webKit
             ? """
             e => {
@@ -51,7 +57,8 @@ public enum PictureInPictureRequest {
             """
         return """
         ((auto, request) => {
-          if (document.pictureInPictureElement) return 'ok';
+          const pip = document.pictureInPictureElement;
+          if (\(active)) return 'ok';
           const area = v => { const r = v.getBoundingClientRect(); return r.width * r.height; };
           const v = [...document.querySelectorAll('video')].filter(v => v.readyState >= 1)
             .filter(v => !auto || (!v.paused && !v.ended && (\(startsWhenInaudible) || (!v.muted && v.volume > 0)) && v.videoWidth > 0 && area(v) >= 20000))

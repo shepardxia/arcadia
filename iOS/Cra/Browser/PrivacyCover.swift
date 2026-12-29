@@ -3,9 +3,17 @@ import UIKit
 
 /// What covers the whole window, bar included, while the app is not active and something private is on screen, so the
 /// picture iOS takes for its app switcher shows no private page (#1190, `MobilePrivacyCover`): the incognito bar's
-/// dark with the incognito mask, its eyes shut, in the middle.
+/// dark with the incognito mask, its eyes shut, in the middle. Over a space with a lock (Discussion #929) a lock stands there.
 final class PrivacyCover: UIView {
     private let eyes = IncognitoEyesView()
+    private let lock = UIImageView(image: UIImage(systemName: "lock.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 34, weight: .medium)))
+    var showsLock = false {
+        didSet {
+            eyes.isHidden = showsLock
+            lock.isHidden = !showsLock
+            accessibilityLabel = showsLock ? L10n.tr("Locked") : MobileStatusBand.incognitoLabel
+        }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -17,6 +25,9 @@ final class PrivacyCover: UIView {
         eyes.setClosed(true, animated: false)
         eyes.transform = CGAffineTransform(scaleX: MobilePrivacyCover.maskScale, y: MobilePrivacyCover.maskScale)
         addSubview(eyes)
+        lock.tintColor = .white
+        lock.isHidden = true
+        addSubview(lock)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -25,6 +36,7 @@ final class PrivacyCover: UIView {
         super.layoutSubviews()
         eyes.bounds = CGRect(origin: .zero, size: IncognitoEyesView.size)
         eyes.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        lock.center = eyes.center
     }
 }
 
@@ -41,11 +53,11 @@ final class PrivacyCoverTrace: UIView {
 extension BrowserViewController {
     /// Covers the window if anything private is on screen, as the app stops being active.
     func coverPrivateScreen() {
-        guard let window = view.window,
-              MobilePrivacyCover.covers(pageIsIncognito: shownPage?.isIncognito ?? false,
-                                        searchIsIncognito: isSearching && incognitoSearch,
-                                        rowShowsIncognito: switcher != nil && store.tabs.contains(where: \.isIncognito))
-        else { return }
+        let incognito = MobilePrivacyCover.covers(pageIsIncognito: shownPage?.isIncognito ?? false,
+                                                  searchIsIncognito: isSearching && incognitoSearch,
+                                                  rowShowsIncognito: switcher != nil && store.tabs.contains(where: \.isIncognito))
+        guard let window = view.window, incognito || showsSpaceWithLock else { return }
+        privacyCover.showsLock = !incognito
         privacyCover.layer.removeAllAnimations()
         privacyCover.alpha = 1
         privacyCover.frame = window.bounds
@@ -62,6 +74,7 @@ extension BrowserViewController {
     }
 
     @objc func appDidEnterBackground() {
+        lockSpacesForBackground()
         privacyCoverTraceView.atBackground = privacyCover.superview != nil && privacyCover.alpha == 1 ? "covered" : "shown"
     }
 }

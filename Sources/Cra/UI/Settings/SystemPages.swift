@@ -44,7 +44,7 @@ struct SystemAboutPage: View {
             SettingsFeatureCard {
                 // Arc's General ▸ "Automatically update my Arc".
                 SettingsToggleRow("Automatically update Cra",
-                                  detail: "Download updates in the background and install them on restart.",
+                                  detail: "Download updates in the background and restart Cra while you’re away.",
                                   isOn: $updater.automaticallyUpdates)
                     .disabled(!updater.isAvailable).opacity(updater.isAvailable ? 1 : 0.5)
                 SettingsCardDivider()
@@ -197,9 +197,9 @@ struct SystemEnvironmentPage: View {
 
             SettingsHeader("Power").padding(.top, 20)
             SettingsFeatureCard {
-                // GitHub #1068, not in Arc: the see-through window's shadow kept macOS redrawing an idle window on some Macs.
+                // GitHub #1068 and #2955, not in Arc: a see-through window's shadow and blur keep macOS redrawing it.
                 SettingsPlainRow("Power saving mode",
-                                 detail: "Windows drop their shadow to save power, like Arc’s Battery Saver.",
+                                 detail: "Windows are drawn flat, without blur, to save power.",
                                  trailing: {
                                      SettingsMenu("Power saving mode", selection: $store.settings.powerSaving, values: PowerSaving.allCases) { $0.title }
                                  })

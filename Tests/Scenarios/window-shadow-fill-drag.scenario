@@ -1,0 +1,53 @@
+# Dragging out of Window > Fill ends live resize before the move ends. While the pointer is still moving, a
+# detached shadow trails the left edge. Play that resize-end notification with the button held, then release it
+# without another move. A refresh in between must not put the drawn shadow back early.
+budget rss=900 stalls50=40
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "translucentSidebar": true}
+cra://open?url=${PAGE}?n=fill-drag
+expect-log loaded 127\.0\.0\.1
+# The drawn shadow needs a translucent window. GitHub's virtual Mac has Reduce Transparency on.
+cra://debug?reduceTransparency=off
+cra://debug?state=active
+cra://debug?shadowMacOS=27.3
+until-log cra://debug?drawnShadow=before drawn shadow before: system=false drawn=(active|inactive) visible=true below=true
+cra://debug?shadowResizeDrag=held
+cra://debug?drawnShadow=held
+expect-log drawn shadow held: system=true drawn=none
+cra://debug?windowSize=1070x621
+cra://debug?powerSaving=1
+until-log cra://debug?windowShadow=saving window shadow saving: shadow=true opaque=true$
+cra://debug?powerSaving=0
+until-log cra://debug?drawnShadow=moving drawn shadow moving: system=true drawn=none
+cra://debug?shadowResizeDrag=up
+until-log cra://debug?drawnShadow=after drawn shadow after: system=false drawn=(active|inactive) visible=true below=true
+cra://debug?drawnShadowFits=after
+expect-log drawn shadow fits after: true
+cra://debug?windowOutline=after
+expect-log window outline after: hugs=true left=0 right=0 top=0 bottom=0$
+
+# WindowServer must leave the sidebar header and the strip above the page to Cra, so it can
+# attach the shadow before either starts a drag. Check the restored window without resizing it.
+cra://debug?hitAt=158,24
+expect-log hit at 158,24: SidebarTopBarView <
+until-log cra://debug?titlebarDragAt=158,24 titlebar drag at 158,24: false$
+until-log cra://debug?titlebarDragAt=631,6 titlebar drag at 631,6: false$
+
+# Grab the restored window in the empty sidebar. A nudge under 3 pt stays a click. A real
+# drag must attach the panel before the first move, even without a windowWillMove notification.
+cra://debug?shadowResizeDrag=down
+cra://debug?dragAt=120,470&by=-2,0
+cra://debug?windowOutline=nudge
+expect-log window outline nudge: hugs=true left=0 right=0 top=0 bottom=0$
+reject-log window drag from sidebar empty space
+cra://debug?dragAt=120,470&by=-20,0
+expect-log window drag from sidebar empty space
+until-log cra://debug?windowOutline=regrab window outline regrab: hugs=false left=(34|56) right=(34|56)
+cra://debug?drawnShadow=regrab
+expect-log drawn shadow regrab: system=false drawn=(active|inactive) visible=true
+cra://debug?shadowResizeDrag=up
+until-log cra://debug?drawnShadow=rest drawn shadow rest: system=false drawn=(active|inactive) visible=true below=true
+cra://debug?drawnShadowFits=rest
+expect-log drawn shadow fits rest: true
+until-log cra://debug?windowOutline=rest window outline rest: hugs=true left=0 right=0 top=0 bottom=0$
+cra://debug?shadowResizeDrag=real
+reject-log fault:

@@ -262,6 +262,108 @@ enum ExtensionStoreMigrationTests {
         }
     }
 
+    /// An extension a descriptor in "External Extensions" names: at the launch after Cra let go of its copy, Chromium
+    /// changed the profile's store install from location 1 to 6. Cra listed a profile's installs only at 1 and 4, so the
+    /// extension ran and chrome://extensions had it, but the toolbar, the Extensions menu and Settings didn't.
+    // promise: #3080
+    static func externalInstallsAreListed() throws {
+        func entry(_ install: Install, location: Int, off: [Int] = [], fromStore: Bool = true) -> [String: Any] {
+            ["location": location, "from_webstore": fromStore, "path": install.relativePath, "disable_reasons": off]
+        }
+
+        try run("store-install-becomes-external") { install in
+            try install.installStoreCopy()
+            try install.writeSettings(install.settings())
+            try JSONSerialization.data(withJSONObject: ["shared": [String](), "profiles": ["Default": [install.id]]])
+                .write(to: AppPaths.file("pinned-extensions.json"))
+            check(ExtensionStore.loadList().paths.isEmpty, "the store's install replaces the copy before Chromium starts")
+            // Chromium starts: the descriptor's install takes over the profile's own. Its own component extensions sit
+            // beside it (5, and 10 for the ones it fetches).
+            let folder = install.destination.path
+            try install.liveSettings([install.id: entry(install, location: 6),
+                                      "component": ["location": 5, "path": folder],
+                                      "fetched": ["location": 10, "path": folder]])
+            let store = ExtensionStore()
+            check(store.entries.map(\.extensionID) == [install.id],
+                  "an install Chromium made external stays listed, Chromium's own stay out: \(store.entries.map(\.extensionID))")
+            check(store.entries.first?.managedByChrome == true && store.entries.first?.url == install.destination,
+                  "it is the profile's own install, removed in chrome://extensions")
+            check(store.entries(inProfile: "Default").map(\.extensionID) == [install.id], "the toolbar and the Extensions menu have it")
+            check(store.pinnedIDs(inProfile: "Default") == [install.id], "its pin stays")
+            check(store.entries.first?.source == .webStore && store.installableIDsByProfile == ["Default": [install.id]],
+                  "the store still has it: Settings can share it, and a container keeps it")
+
+            try install.liveSettings([install.id: entry(install, location: 6, off: [1])])
+            store.reload()
+            check(store.entries.map(\.extensionID) == [install.id] && store.entries(inProfile: "Default").isEmpty,
+                  "turned off, it stays in Settings as off and leaves the toolbar")
+
+            // The next launch reads the files, before the profile loads.
+            try install.writeSettings([install.id: entry(install, location: 6)])
+            CraEngineRuntime.settingsByProfile = [:]
+            let restarted = ExtensionStore()
+            check(restarted.entries(inProfile: "Default").map(\.extensionID) == [install.id], "still listed after a restart")
+            check(restarted.pinnedIDs(inProfile: "Default") == [install.id], "and still pinned")
+
+            try install.liveSettings([:])
+            restarted.reload()
+            check(restarted.entries.isEmpty, "removed in chrome://extensions, it leaves the list")
+        }
+
+        // Another profile still loads the copy: one row, with both profiles.
+        try run("external-beside-a-copy") { install in
+            try install.installStoreCopy()
+            try install.writeSettings([install.id: entry(install, location: 6)])
+            try install.writeSettings([install.id: ["location": 8, "path": install.copy.path]],
+                                      in: AppPaths.chromiumCache.appendingPathComponent("Profile 1", isDirectory: true))
+            try JSONSerialization.data(withJSONObject: [install.id: ["Profile 1"]]).write(to: AppPaths.file("extension-profiles.json"))
+            let store = ExtensionStore()
+            check(store.entries.count == 1 && store.entries.first?.profiles == ["Default", "Profile 1"],
+                  "the profile whose install Chromium made external has it too: \(store.entries.map { $0.profiles ?? [] })")
+            check(ExtensionStore.loadList().profiles == "Profile 1", "the copy keeps loading only where it did")
+        }
+
+        // A descriptor that names a .crx: location 2, off until the person turns it on (DISABLE_EXTERNAL_EXTENSION).
+        try run("external-crx") { install in
+            try FileManager.default.removeItem(at: install.copy)
+            try install.installStoreCopy()
+            try install.liveSettings([install.id: entry(install, location: 2, off: [1 << 13], fromStore: false)])
+            let store = ExtensionStore()
+            check(store.entries.map(\.extensionID) == [install.id] && store.entries(inProfile: "Default").isEmpty,
+                  "a .crx Chromium installed from a descriptor is listed, off until it is turned on")
+            check(store.entries.first?.fromWebStore == false && store.installableIDsByProfile.isEmpty,
+                  "the store doesn't have it: nothing to share it from")
+            try install.liveSettings([install.id: entry(install, location: 2, fromStore: false)])
+            store.reload()
+            check(store.entries(inProfile: "Default").map(\.extensionID) == [install.id], "turned on, the toolbar has it")
+        }
+    }
+
+    /// chrome://newtab opens Cra's home page only where no extension that's turned on has a new tab page of its own
+    /// (Discussion #1653, #2008): not one turned off, and not one of another profile.
+    // promise: #1653
+    static func newTabPageReplacedPerProfile() throws {
+        try run("new-tab-page-replaced") { install in
+            let file = install.copy.appendingPathComponent("manifest.json")
+            let on: [String: Any] = [install.id: ["location": 8, "path": install.copy.path, "state": 1]]
+            try install.liveSettings(on)
+            let store = ExtensionStore()
+            store.reload()
+            check(!store.entries.isEmpty && !store.replacesNewTab(inProfile: "Default"), "an extension without a new tab page leaves chrome://newtab to Cra")
+
+            var manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
+            manifest["chrome_url_overrides"] = ["newtab": "newtab.html"]
+            try JSONSerialization.data(withJSONObject: manifest).write(to: file)
+            store.reload()
+            check(store.replacesNewTab(inProfile: "Default"), "an extension's own new tab page shows at chrome://newtab")
+
+            try install.liveSettings([install.id: ["location": 8, "path": install.copy.path, "disable_reasons": [1]]])
+            store.reload()
+            check(store.entries.first?.isEnabled(inProfile: "Default") == false && !store.replacesNewTab(inProfile: "Default"),
+                  "turned off, it no longer has chrome://newtab")
+        }
+    }
+
     /// An incognito window lists, pins and runs only the extensions its profile allows in incognito
     /// (chrome://extensions ▸ Allow in Incognito, `incognito` in extensions.settings), as Chrome's toolbar
     /// does for an off-the-record profile. Cra listed every turned-on one there, and those did nothing.
@@ -495,6 +597,77 @@ enum ExtensionStoreMigrationTests {
         }
     }
 
+    static func uBlockOriginShareChangesDuringDownload() throws {
+        let first = "Profile 1", second = "Profile 2", separate = "Profile 3", closed = "Profile 4", deleted = "Profile 5"
+        let id = UBlockOrigin.extensionID
+        let folder = fixture.deletingLastPathComponent().appendingPathComponent("UBlockOriginExtension")
+        let previous = ExtensionStore.profileFoldersSource
+        setenv("CRA_UBLOCK_PACKAGE", "/tmp/uBlock0.chromium.crx", 1)
+        defer {
+            unsetenv("CRA_UBLOCK_PACKAGE")
+            ExtensionStore.profileFoldersSource = previous
+            CraEngineRuntime.heldPackages = nil
+        }
+        func drain() {
+            DispatchQueue.main.async { CFRunLoopStop(CFRunLoopGetMain()) }
+            CFRunLoopRun()
+        }
+        for legacy in [false, true] {
+            try run("ublock-share-changes-\(legacy)") { install in
+                try FileManager.default.removeItem(at: install.copy)
+                let settings = [id: ["location": 1, "from_webstore": false, "path": folder.path] as [String: Any]]
+                try install.liveSettings(settings)
+                let recipients = [first, second, separate, closed, deleted]
+                for profile in recipients {
+                    try install.writeSettings([:], in: AppPaths.chromiumCache.appendingPathComponent(profile))
+                    try install.liveSettings([:], profile: profile)
+                }
+                ExtensionStore.profileFoldersSource = { ["Default"] + recipients }
+                CraEngineRuntime.heldPackages = []
+                let store = ExtensionStore()
+                guard let e = store.entries.first(where: { $0.extensionID == id }) else { return check(false, "uBlock Origin is listed") }
+                let asked = { (CraEngineRuntime.heldPackages ?? []).map(\.profile).sorted() }
+
+                if legacy { store.share(e) } else { store.share(e, from: "Default", with: recipients) }
+                store.setShared(e, profile: first, included: false)
+                try install.liveSettings(settings, profile: separate)
+                CraEngineRuntime.settingsByProfile[ExtensionStore.profilePath(closed)!] = nil
+                ExtensionStore.profileFoldersSource = { ["Default", first, second, separate, closed] }
+                drain()
+                check(asked() == [second], "only the loaded profile still waiting for a copy gets the package")
+
+                try install.liveSettings([:], profile: closed)
+                store.reconcileShared(profile: closed)
+                drain()
+                check(asked() == [second, closed], "a closed profile gets the package when it loads again")
+                store.setShared(e, profile: first, included: true)
+                store.setShared(e, profile: first, included: false)
+                store.setShared(e, profile: first, included: true)
+                drain()
+                check(asked() == [first, second, closed], "checking again requests one install and leaves pending installs alone")
+
+                for profile in asked() { try install.liveSettings(settings, profile: profile) }
+                for request in CraEngineRuntime.heldPackages ?? [] { request.finish(nil) }
+                let entry = store.entries.first { $0.extensionID == id }
+                check(entry?.profiles == ["Default", first, second, separate, closed], "the selected profiles have uBlock Origin")
+
+                CraEngineRuntime.heldPackages = []
+                store.setShared(e, profile: first, included: false)
+                store.setShared(e, profile: first, included: true)
+                drain()
+                check(asked() == [first], "sharing a removed copy again asks for a fresh install")
+
+                store.setShared(e, profile: first, included: false)
+                try install.liveSettings([id: ["location": 1, "path": folder.path, "disable_reasons": [1]]], profile: first)
+                CraEngineRuntime.switched = []
+                for request in CraEngineRuntime.heldPackages ?? [] { request.finish(nil) }
+                let copy = store.entries.first { $0.extensionID == id }
+                check(CraEngineRuntime.managed[first] == nil && CraEngineRuntime.switched.isEmpty
+                      && copy?.disabledProfiles.contains(first) == true, "a late reply leaves a separate, disabled copy alone")
+            }
+        }
+    }
+
     /// A tab container's folder (one for every space) has the profiles' Web Store extensions, switched as there and using
     /// a profile's data, and loses one no profile has any more that Cra put there (Macstein23, Discord 15 Dec 2026:
     /// 1Password in a container).
@@ -622,14 +795,42 @@ enum ExtensionStoreMigrationTests {
         check(ExtensionStore.debugBadgeFontBuilds == before + 2, "another size builds its own once")
     }
 
+    // promise: #3000
+    /// Containers with no page open for five minutes put their extensions to rest, and their spare page goes; one with a
+    /// page, one Chromium never loaded and the profiles are left alone.
+    static func emptyContainersRest() throws {
+        let boxes = TabContainer.starters().prefix(3).map(\.directoryName)
+        try run("empty-containers-rest") { _ in
+            let path = { (folder: String) in AppPaths.chromiumCache.appendingPathComponent(folder, isDirectory: true).path }
+            let source = ExtensionStore.profileFoldersSource
+            defer { ExtensionStore.profileFoldersSource = source; CraEngineRuntime.withPages = [] }
+            ExtensionStore.profileFoldersSource = { ["Default", "Profile W"] + boxes }
+            for key in ["Default", path("Profile W"), path(boxes[0]), path(boxes[1])] { CraEngineRuntime.settingsByProfile[key] = "{}" }
+            CraEngineRuntime.withPages = [path(boxes[1])]
+            CraEngineRuntime.rested = []
+            SparePages.shared.dropped = []
+            let store = ExtensionStore(), start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+            store.restEmptyContainers(now: start)
+            store.restEmptyContainers(now: start + 299)
+            check(CraEngineRuntime.rested.isEmpty, "nothing rests before five minutes without a page")
+            store.restEmptyContainers(now: start + 300)
+            check(CraEngineRuntime.rested == [path(boxes[0])], "only the empty container rests: \(CraEngineRuntime.rested)")
+            check(SparePages.shared.dropped == [path(boxes[0])], "its spare page goes with them")
+        }
+    }
+
     static func main() throws {
+        try emptyContainersRest()
         badgeFontIsBuiltOncePerSize()
         try logoDecodesWhenFirstRead()
         try sharedExtensions()
         try uBlockOriginIsShared()
+        try uBlockOriginShareChangesDuringDownload()
         try containerExtensions()
         try removedCopiesStayRemoved()
         try removedCopyWithEmptyEntry()
+        try newTabPageReplacedPerProfile()
+        try externalInstallsAreListed()
         try pinnedComeOnlyFromAnImportedBrowser()
 
         try run("live-reload") { install in

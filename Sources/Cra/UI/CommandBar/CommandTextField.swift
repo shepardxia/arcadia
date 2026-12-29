@@ -43,6 +43,19 @@ final class CommandTextField {
         if cell.selection != selection { cell.selection = selection }
     }
 
+    /// The text cursor's colour on Liquid Glass, nil for macOS' own (#2433).
+    func setCursor(_ colour: NSColor?) {
+        guard let cell, cell.cursor != colour else { return }
+        cell.cursor = colour
+    }
+
+    /// cra://debug?commandBarCursor: the colour the field's editor draws its text cursor in, "#RRGGBB", or "system".
+    var debugCursor: String {
+        guard let colour = cell?.editor.insertionPointColor, colour != .textInsertionPointColor else { return "system" }
+        guard let c = colour.usingColorSpace(.sRGB) else { return "?" }
+        return String(format: "#%02X%02X%02X", Int((c.redComponent * 255).rounded()), Int((c.greenComponent * 255).rounded()), Int((c.blueComponent * 255).rounded()))
+    }
+
     func takeKeys() {
         guard let window = field.window, field.currentEditor() == nil else { return }
         window.makeFirstResponderTakingKeys(field)
@@ -207,8 +220,9 @@ final class CommandTextField {
         /// (switch to a tab, restore an archived tab, or visit a history entry). Rebuilding
         /// the list from the completed host can replace that row with a new navigation.
         private func acceptSelectedCompletion(_ textView: NSTextView) {
-            guard controller.selectedIndex == 0, let pendingCompletion, hasSelectedCompletion(textView) else { return }
-            if controller.result.inlineCompletion == pendingCompletion { return }
+            guard controller.selectedIndex == 0, let completion = pendingCompletion, hasSelectedCompletion(textView) else { return }
+            if controller.result.inlineCompletion == completion, let first = controller.result.items.first,
+               TypedCompletion.returnRunsRow(completion: completion, openTab: first.tabID != nil) { return }
             lastTyped = textView.string
             controller.update(query: textView.string, allowCompletion: false)
         }

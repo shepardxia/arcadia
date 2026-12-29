@@ -54,6 +54,35 @@ struct CommandBarScoreTests {
         }
     }
 
+    @Test func asciiHitsInsideUnicodeTitlesKeepTheirCharacterAndWordBoundaries() {
+        for title in ["atelier | équipe", "déjà mon atelier", "étéatelier", "méta atelier", "xa atelier",
+                      "éa a", "q\u{303}abc", "a\u{FE0F}b", "🇫🇷atelier", "é a…t…e", "café\r\natelier", "\u{0600}ab"] {
+            let row = key(title, "example.org/path", "example.org")
+            for q in ["a", "at", "ate", "atelier", "ta", "b", "ab", "q", "é", "a a", "m-", "exa", "path"] {
+                #expect(CommandBarScore.score(q, row) == CommandBarScore.stringScore(q, row), "\(q) in \(title)")
+            }
+        }
+    }
+
+    @Test func unicodeWordPrefixesUseCompleteCharactersAndKeepLookingPastInfixes() {
+        let cases: [(String, String, Double)] = [
+            ("café équipe", "é", 85),
+            ("café—e\u{301}quipe", "équ", 85),
+            ("café", "é", 65),
+            ("n° 2écoles", "éco", 65),
+            ("un 🇫🇷été", "été", 85),
+            ("deux 中文", "中", 85),
+            ("un été-fête", "été-f", 65),
+            ("un q\u{303}", "q", 0),
+            ("un \u{0600}é", "é", 0),
+        ]
+        for (title, query, expected) in cases {
+            let row = key(title, "", "")
+            #expect(CommandBarScore.score(query, row) == expected, "\(query) in \(title)")
+            #expect(CommandBarScore.score(query, row) == CommandBarScore.stringScore(query, row))
+        }
+    }
+
     @Test func knownScores() {
         let k = key("React Hooks Guide - GitHub", "github.com/facebook/react", "www.github.com")
         #expect(CommandBarScore.score("react", k) == 100)

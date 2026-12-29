@@ -1,25 +1,32 @@
 import AppKit
 import SwiftUI
 
-/// Arc 1.171's space icon picker (SpaceIconPickerState): a popover under the header's icon with
-/// Emoji / Icon tabs and a trash button, a search field, an 8-wide grid that opens on the current
-/// emoji's row, and a category bar. Measured from 2x captures (1 Nov): content 272 × 272 pt,
-/// cells on a 31 pt pitch, the current emoji on a 27.5 pt rounded tile. A folder's under More folder icons is the same
-/// picker with its Icon tab on the folder's list and a footer (FolderIconPicker.showMore).
+/// The space icon picker: Emoji, Icon (every SF Symbol, Arc's 56 first), and Image (a PNG or SVG with a live
+/// Closed/Open dock preview). Opens in an `NSPopover` anchored to the icon; when `palette` is supplied (Change
+/// Space Icon…), it uses a slightly roomier 288 × 272 pt popover (`spaceSize`) and paints the Image studio stage in
+/// the window's active space palette. Wider than that only when translated tabs or a footer need more room
+/// (`IconPickerWidth`).
 struct SpaceIconPicker: View {
     let current: String
     let currentSymbol: String?
     var currentImage: Data? = nil
+    /// The Image tab (the user's own picture, not in Arc). A folder's picker has Arc's two tabs.
     var showsImage: Bool = true
     let onPick: (String) -> Void
     let onPickSymbol: (String) -> Void
     var onPickImage: (Data) -> Void = { _ in }
-    /// The picture takes the theme's ink, as a symbol does (Space.iconImageTinted), and the switch that changes it.
-    var currentImageTinted = false
-    var onTintImage: ((Bool) -> Void)? = nil
+    /// Called around the modal `NSOpenPanel` so a transient `NSPopover` can hold itself open while choosing a file.
+    var onChoosingImage: ((Bool) -> Void)? = nil
     let onRemove: () -> Void
     /// Return in the Icon tab's search, after its pick: the user is done, where a click may be one of several tries.
     var onReturn: () -> Void = {}
+    /// False when the space currently has no icon, dimming the Remove button.
+    var canRemove: Bool = true
+    /// When set (Change Space Icon…), uses `spaceSize` and paints the Image preview stage in the window's currently
+    /// active space palette so the preview harmonizes with the sidebar beneath the popover.
+    var palette: SpacePalette? = nil
+    /// Settings ▸ Design ▸ Pages ▸ Normalize space icon sizes: reflected in the Image studio's dock preview.
+    var normalizeImageSize: Bool = false
     /// The Icon tab's grid before anything is typed, and what draws a cell that isn't an SF Symbol: a folder's opens on
     /// Arc's folder glyphs (FolderIconPick.pickerSuggestions), as Arc's folder picker does.
     var symbolSuggestions: [String] = SpaceSymbolGrid.symbols
@@ -29,43 +36,63 @@ struct SpaceIconPicker: View {
     var suggested: FolderIconSuggestions? = nil
     /// Under both tabs: a folder's Inside Folder | Replace Folder (More folder icons).
     var footer: AnyView? = nil
-
     /// The width the footer's control needs.
     var footerWidth: CGFloat = 0
+    /// Whether the Image tab shows the picture as the dock does, Closed and Open: only a space's icon has those two. A
+    /// tab's, a group's or a split's shows once, as it is.
+    var showsDockStates: Bool = true
 
+    /// Compact popover size (tabs, folders, splits, dialogs).
+    static let size = NSSize(width: 272, height: 272)
+    /// Space icon popover size (Change Space Icon…): 8 × 32 pt cells + 16 pt margins, Arc's 272 pt height.
+    static let spaceSize = NSSize(width: 288, height: 272)
+    /// The picker's height with a footer under it.
     static let footerHeight: CGFloat = 40
 
-    /// The picker's size, for the popover it opens in. Wider than Arc's only for tabs or a footer that need it
-    /// (`IconPickerWidth`).
-    var size: NSSize { NSSize(width: width, height: 272 + (footer == nil ? 0 : Self.footerHeight)) }
+    private static let trashGap: CGFloat = 8
+    private static let removeSize: CGFloat = 28
 
-    private var width: CGFloat {
-        IconPickerWidth.fitting(header: tabsWidth + Self.trashGap + 16, footer: footerWidth)
+    /// The picker's size, for the popover it opens in. Wider than `size` / `spaceSize` only for tabs or a footer that
+    /// need it (`IconPickerWidth`).
+    var size: NSSize {
+        Self.preferredSize(showsImage: showsImage, isSpace: isSpace, footerWidth: footerWidth, hasFooter: footer != nil)
     }
 
-    private static let trashGap: CGFloat = 14
+    static func preferredSize(showsImage: Bool = true, isSpace: Bool = false, footerWidth: CGFloat = 0, hasFooter: Bool = false) -> NSSize {
+        let base = isSpace ? spaceSize : size
+        let width = max(isSpace ? spaceSize.width : 0,
+                        IconPickerWidth.fitting(header: tabsWidth(showsImage: showsImage) + trashGap + removeSize,
+                                                footer: footerWidth))
+        return NSSize(width: width, height: base.height + (hasFooter ? footerHeight : 0))
+    }
 
-    private var tabTitles: [String] { [L10n.tr("Emoji"), L10n.tr("Icon")] + (showsImage ? [L10n.tr("Image")] : []) }
+    private static func tabTitles(showsImage: Bool) -> [String] {
+        [L10n.tr("Emoji"), L10n.tr("Icon")] + (showsImage ? [L10n.tr("Image")] : [])
+    }
 
-    private var tabsWidth: CGFloat {
+    private static func tabsWidth(showsImage: Bool) -> CGFloat {
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
-        return IconPickerWidth.tabs(labels: tabTitles.map { ($0 as NSString).size(withAttributes: [.font: font]).width },
+        return IconPickerWidth.tabs(labels: tabTitles(showsImage: showsImage).map { ($0 as NSString).size(withAttributes: [.font: font]).width },
                                     standard: showsImage ? 160 : 108)
     }
 
     @State private var tab = 0
     @State private var query = ""
     @State private var symbolQuery = ""
-    @State private var hovered: String?
     /// The emoji whose skin tones are open under it.
     @State private var tonesOf: EmojiCatalog.Entry?
     /// What was picked here, highlighted instead of the icon it opened with: a space's picker stays open after a pick (#2320).
     @State private var picked: SpaceIcon?
-    @FocusState private var searchFocused: Bool
 
-    private var columns: [GridItem] {
-        Array(repeating: GridItem(.fixed(31), spacing: 0), count: IconPickerWidth.columns(in: width))
+    private var isSpace: Bool { palette != nil }
+    private var cellPitch: CGFloat { isSpace ? 32 : 31 }
+    private var gridInset: CGFloat { isSpace ? 16 : 12 }
+    private var barInset: CGFloat { isSpace ? 14 : 11 }
+    private var width: CGFloat { size.width }
+    private var columnCount: Int {
+        isSpace ? max(8, Int((width - 2 * gridInset) / cellPitch)) : IconPickerWidth.columns(in: width)
     }
+    private var columns: [GridItem] { Array(repeating: GridItem(.fixed(cellPitch), spacing: 0), count: columnCount) }
 
     private var shownEmoji: String { picked.map(\.emoji) ?? current }
     private var shownSymbol: String? { picked.map(\.symbol) ?? currentSymbol }
@@ -76,39 +103,36 @@ struct SpaceIconPicker: View {
         switch icon {
         case .emoji(let emoji): onPick(emoji)
         case .symbol(let name): onPickSymbol(name)
-        case .image, .none: break
+        case .image(let data): onPickImage(data)
+        case .none: break
         }
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: Self.trashGap) {
-                Picker("", selection: $tab) {
-                    ForEach(Array(tabTitles.enumerated()), id: \.offset) { Text($0.element).tag($0.offset) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: tabsWidth)
-                Button(action: onRemove) {
-                    Image(systemName: "trash").font(.system(size: 14, weight: .regular))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.primary)
-                .help(L10n.tr("Remove Icon"))
+                IconPickerTabBar(tab: $tab, showsImage: showsImage, stage: stageShown)
+                IconPickerRemoveButton(enabled: canRemove, action: onRemove)
             }
-            .padding(.top, 13.5)
+            .padding(.horizontal, barInset)
+            .padding(.top, isSpace ? 14 : 12)
             if tab == 0 {
-                IconPickerSearchField(text: $query, focused: $searchFocused).padding(.horizontal, 8).padding(.top, 9.5)
+                IconPickerSearchField(text: $query)
+                    .padding(.horizontal, barInset)
+                    .padding(.top, 10)
                 emojiGrid
             } else if tab == 1 {
-                SpaceSymbolGrid(current: shownSymbol, query: $symbolQuery, searchFocused: $searchFocused,
-                                suggestions: symbolSuggestions, artwork: symbolArtwork, suggested: suggested, columnCount: columns.count, onPick: { pick(.symbol($0)) },
-                                onReturn: onReturn)
+                SpaceSymbolGrid(current: shownSymbol, query: $symbolQuery,
+                                suggestions: symbolSuggestions, artwork: symbolArtwork, suggested: suggested,
+                                columnCount: columnCount, cellPitch: cellPitch, gridInset: gridInset, barInset: barInset,
+                                onPick: { pick(.symbol($0)) }, onReturn: onReturn)
             } else {
-                SpaceImageTab(current: shownImage, tinted: currentImageTinted, onPick: onPickImage, onTint: onTintImage)
+                SpaceImageTab(current: shownImage, palette: palette,
+                              normalizeSize: normalizeImageSize, showsDockStates: showsDockStates, inset: barInset,
+                              onPick: { pick(.image($0)) }, onChoosing: onChoosingImage)
             }
             if let footer {
-                Divider()
+                Rectangle().fill(Color.primary.opacity(0.10)).frame(height: 0.5)
                 footer.frame(height: Self.footerHeight - 1)
             }
         }
@@ -117,16 +141,13 @@ struct SpaceIconPicker: View {
             query = ""
             symbolQuery = ""
         }, showsTones: tonesOf != nil, closeTones: { tonesOf = nil }))
-        .onAppear {
-            tab = currentImage != nil ? 2 : (currentSymbol == nil ? 0 : 1)
-            searchFocused = true
-        }
-        .onChange(of: tab) { _, tab in
-            tonesOf = nil
-            searchFocused = tab != 2
-        }
+        .onAppear { tab = currentImage != nil ? 2 : (currentSymbol == nil ? 0 : 1) }
+        .onChange(of: tab) { tonesOf = nil }
         .onChange(of: picked, initial: true) { Self.chosenShown = shownSymbol ?? (shownEmoji.isEmpty ? "none" : shownEmoji) }
     }
+
+    /// What the Image tab shows: the drop pad, a space's picture Closed and Open, or another's once.
+    private var stageShown: String { tab != 2 ? "none" : shownImage == nil ? "drop" : showsDockStates ? "closed and open" : "picture" }
 
     /// `cra://debug?spaceIconPick=`: the icon highlighted in the open picker, or "closed", and a click on one in its grid.
     static var chosenReadout: String { IconPickerEscapeView.shownWindow == nil ? "closed" : chosenShown }
@@ -163,7 +184,7 @@ struct SpaceIconPicker: View {
     }
 
     private var emojiGrid: some View {
-        let found = EmojiCatalog.search(query)
+        let found = query.isEmpty ? [] : EmojiCatalog.search(query)
         return VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -175,37 +196,37 @@ struct SpaceIconPicker: View {
                             ForEach(found, id: \.self) { e in cell(e) }
                         }
                     }
-                    .padding(.horizontal, 11)
+                    .padding(.horizontal, gridInset)
+                    .padding(.top, 6)
+                    .padding(.bottom, 6)
                 }
-                .padding(.top, 8.5)
-                .onAppear { proxy.scrollTo(rowAnchor(shownEmoji), anchor: .top) }
-                .onAppear { Self.debugClick = { click($0) } }
+                .padding(.top, 4)
+                .overlay {
+                    if !query.isEmpty, found.isEmpty {
+                        Text(L10n.tr("No Emoji")).font(.system(size: Design.TypeSize.body)).foregroundStyle(Color.primary.opacity(0.45))
+                    }
+                }
+                .onAppear {
+                    proxy.scrollTo(rowAnchor(shownEmoji), anchor: .top)
+                    Self.debugClick = { click($0) }
+                }
                 .onChange(of: tonesOf, initial: true) { _, entry in Self.tonesShown = entry?.tones ?? [] }
                 .onChange(of: query, initial: true) { _, query in
                     tonesOf = nil
                     Self.emojiShown = "search=\(query) count=\(found.count) first=\(found.first?.emoji ?? "none")"
                 }
-                Divider().padding(.horizontal, 11)
-                HStack(spacing: 0) {
-                    ForEach(EmojiCatalog.categories) { c in
-                        Button {
-                            query = ""
-                            proxy.scrollTo(c.entries.first?.emoji, anchor: .top)
-                        } label: {
-                            Image(systemName: c.symbol).font(.system(size: 13)).frame(width: 31, height: 30)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                    }
+                Rectangle().fill(Color.primary.opacity(0.10)).frame(height: 0.5).padding(.horizontal, barInset)
+                EmojiCategoryBar(inset: gridInset) { category in
+                    query = ""
+                    proxy.scrollTo(category.entries.first?.emoji, anchor: .top)
                 }
-                .padding(.bottom, 4)
             }
         }
     }
 
     private func cell(_ e: EmojiCatalog.Entry) -> some View {
-        EmojiCell(emoji: e.emoji, size: NSSize(width: 31, height: 31.5), isCurrent: e.isShown(by: shownEmoji), hovered: $hovered) { click(e) }
-            .help(e.name)
+        EmojiGridCell(emoji: e.emoji, help: e.name, width: cellPitch, height: cellPitch, tile: cellPitch - 3,
+                      isCurrent: e.isShown(by: shownEmoji)) { click(e) }
             // Only the clicked cell carries a popover, not every one of the grid's.
             .overlay {
                 if tonesOf == e {
@@ -217,34 +238,176 @@ struct SpaceIconPicker: View {
             }
     }
 
-    /// The grid opens with the current emoji's row at the top; rows are 8 wide, so that is the
-    /// first emoji of its row.
+    /// The grid opens with the current emoji's row at the top; `columnCount` wide, so that is the first emoji of its row.
     private func rowAnchor(_ emoji: String) -> String? {
         guard let i = EmojiCatalog.all.firstIndex(where: { $0.isShown(by: emoji) }) else { return nil }
-        return EmojiCatalog.all[i - i % 8].emoji
+        return EmojiCatalog.all[i - i % columnCount].emoji
     }
 }
 
-/// An emoji in the grid or among its skin tones, on a 27.5 pt tile while it is the current one or under the pointer.
-private struct EmojiCell: View {
+/// Custom sliding capsule tab bar (`Emoji` · `Icon` · `Image`) matching `SpaceStyleEditor`'s ink hierarchy instead of
+/// a system-blue segmented control.
+private struct IconPickerTabBar: View {
+    @Binding var tab: Int
+    let showsImage: Bool
+    /// For `IconPickerEscapeView.stageReadout`.
+    let stage: String
+    private let ink = Color.primary
+    @Namespace private var ns
+    @State private var hovered: Int?
+
+    private var tabs: [(Int, String)] {
+        showsImage
+            ? [(0, L10n.tr("Emoji")), (1, L10n.tr("Icon")), (2, L10n.tr("Image"))]
+            : [(0, L10n.tr("Emoji")), (1, L10n.tr("Icon"))]
+    }
+
+    var body: some View {
+        IconPickerTabLayout(spacing: 2) {
+            ForEach(tabs, id: \.0) { id, label in
+                let selected = tab == id
+                let hot = hovered == id
+                Text(label)
+                    .lineLimit(1)
+                    .font(.system(size: Design.TypeSize.tooltip, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(ink.opacity(selected ? 0.94 : hot ? 0.80 : 0.54))
+                    .padding(.horizontal, 6)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background {
+                        if selected {
+                            Capsule()
+                                .fill(ink.opacity(0.15))
+                                .overlay(Capsule().strokeBorder(ink.opacity(0.10), lineWidth: 0.5))
+                                .matchedGeometryEffect(id: "tabPill", in: ns)
+                        } else if hot {
+                            Capsule().fill(ink.opacity(0.06))
+                        }
+                    }
+                    .contentShape(Capsule())
+                    .onHover { inside in hovered = inside ? id : (hovered == id ? nil : hovered) }
+                    .onTapGesture {
+                        if ReduceMotion.isOn {
+                            tab = id
+                        } else {
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) { tab = id }
+                        }
+                    }
+                    .editorPointer(.link)
+                    .accessibilityElement()
+                    .accessibilityLabel(label)
+                    .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityAction { tab = id }
+            }
+        }
+        .padding(3)
+        .frame(height: 28)
+        .background(Capsule().fill(ink.opacity(0.07)))
+        .background(IconPickerTabsMarker(count: tabs.count, stage: stage) { tab = $0 })
+        .animation(ReduceMotion.isOn ? nil : .easeOut(duration: Design.Motion.hover), value: hovered)
+    }
+}
+
+/// The tabs side by side in the bar, each as wide as `IconPickerWidth.segments` gives it.
+private struct IconPickerTabLayout: Layout {
+    var spacing: CGFloat = 2
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let idealWidth = sizes.reduce(0) { $0 + $1.width } + spacing * CGFloat(max(0, subviews.count - 1))
+        let maxHeight = sizes.map(\.height).max() ?? 0
+        return CGSize(width: proposal.width ?? idealWidth, height: proposal.height ?? maxHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let widths = IconPickerWidth.segments(ideals: subviews.map { $0.sizeThatFits(.unspecified).width }, total: bounds.width, gap: spacing)
+        var x = bounds.minX
+        for (subview, width) in zip(subviews, widths) {
+            subview.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
+                          proposal: ProposedViewSize(width: width, height: bounds.height))
+            x += width + spacing
+        }
+    }
+}
+
+/// Where the tab bar is, for `IconPickerEscapeView`'s readouts: SwiftUI draws the capsules, so there is no view of theirs to find.
+private struct IconPickerTabsMarker: NSViewRepresentable {
+    let count: Int
+    let stage: String
+    let pick: (Int) -> Void
+
+    func makeNSView(context: Context) -> IconPickerTabsMarkerView { IconPickerTabsMarkerView() }
+
+    func updateNSView(_ view: IconPickerTabsMarkerView, context: Context) {
+        view.count = count
+        view.stage = stage
+        view.pick = pick
+    }
+}
+
+final class IconPickerTabsMarkerView: NSView {
+    var count = 0
+    var stage = ""
+    var pick: (Int) -> Void = { _ in }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// Quiet rounded remove tile beside the tab bar, dimmed when the space has no icon to remove.
+private struct IconPickerRemoveButton: View {
+    let enabled: Bool
+    let action: () -> Void
+    private let ink = Color.primary
+    @State private var hovered = false
+
+    var body: some View {
+        let hot = enabled && hovered
+        Image(systemName: "trash")
+            .font(.system(size: Design.TypeSize.tooltip, weight: .medium))
+            .foregroundStyle(ink.opacity(enabled ? (hot ? 0.92 : 0.56) : 0.22))
+            .frame(width: 28, height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: Design.Radius.dialogButton, style: .continuous)
+                    .fill(ink.opacity(enabled ? (hot ? 0.14 : 0.07) : 0.04))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: Design.Radius.dialogButton, style: .continuous))
+            .animation(ReduceMotion.isOn ? nil : .easeOut(duration: Design.Motion.hover), value: hot)
+            .onHover { hovered = $0 }
+            .onTapGesture { if enabled { action() } }
+            .editorPointer(enabled ? .link : nil)
+            .help(L10n.tr("Remove Icon"))
+            .accessibilityElement()
+            .accessibilityLabel(L10n.tr("Remove Icon"))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { if enabled { action() } }
+    }
+}
+
+/// A single emoji cell in the grid or skin-tone strip. Kept lightweight (no per-cell Environment or pointer-style
+/// tracking bridges) so opening the picker over 1,800+ catalog entries stays free of main-thread stalls.
+private struct EmojiGridCell: View {
     let emoji: String
-    let size: NSSize
+    var help: String? = nil
+    let width: CGFloat
+    let height: CGFloat
+    let tile: CGFloat
     let isCurrent: Bool
-    @Binding var hovered: String?
-    let onClick: () -> Void
+    let pick: () -> Void
+    @State private var hovered = false
 
     var body: some View {
         Text(emoji)
-            .font(.system(size: 21))
-            .frame(width: size.width, height: size.height)
+            .font(.system(size: 20))
+            .frame(width: width, height: height)
             .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(Color.primary.opacity(isCurrent ? 0.16 : hovered == emoji ? 0.08 : 0))
-                    .frame(width: 27.5, height: 27.5)
+                RoundedRectangle(cornerRadius: Design.Radius.glyphButton, style: .continuous)
+                    .fill(Color.primary.opacity(isCurrent ? 0.17 : hovered ? 0.09 : 0))
+                    .frame(width: tile, height: tile)
             )
             .contentShape(Rectangle())
-            .onHover { hovered = $0 ? emoji : (hovered == emoji ? nil : hovered) }
-            .onTapGesture(perform: onClick)
+            .onHover { hovered = $0 }
+            .onTapGesture(perform: pick)
+            .help(help ?? "")
     }
 }
 
@@ -254,16 +417,69 @@ private struct EmojiToneStrip: View {
     let tones: [String]
     let current: String
     let onPick: (String) -> Void
-    @State private var hovered: String?
 
     var body: some View {
         HStack(spacing: 0) {
             ForEach(tones, id: \.self) { tone in
-                EmojiCell(emoji: tone, size: NSSize(width: 32, height: 37), isCurrent: tone == current, hovered: $hovered) { onPick(tone) }
+                EmojiGridCell(emoji: tone, width: 32, height: 37, tile: 28, isCurrent: tone == current) { onPick(tone) }
             }
         }
         .padding(.horizontal, 3)
         .fixedSize()
+    }
+}
+
+/// Emoji category bar at the foot of the Emoji tab with subtle hover pills.
+private struct EmojiCategoryBar: View {
+    let inset: CGFloat
+    let onSelect: (EmojiCatalog.Category) -> Void
+    private let ink = Color.primary
+    @State private var hovered: String?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(EmojiCatalog.categories) { c in
+                let hot = hovered == c.id
+                let title = categoryTitle(c.id)
+                Image(systemName: c.symbol)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(ink.opacity(hot ? 0.90 : 0.48))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(ink.opacity(hot ? 0.10 : 0))
+                            .padding(.horizontal, 2)
+                            .padding(.vertical, 2)
+                    )
+                    .contentShape(Rectangle())
+                    .onHover { inside in hovered = inside ? c.id : (hovered == c.id ? nil : hovered) }
+                    .onTapGesture { onSelect(c) }
+                    .editorPointer(.link)
+                    .help(title)
+                    .accessibilityElement()
+                    .accessibilityLabel(title)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { onSelect(c) }
+            }
+        }
+        .padding(.horizontal, inset - 2)
+        .padding(.vertical, 4)
+        .animation(ReduceMotion.isOn ? nil : .easeOut(duration: Design.Motion.hover), value: hovered)
+    }
+
+    private func categoryTitle(_ id: String) -> String {
+        switch id {
+        case "smileys": L10n.tr("Smileys")
+        case "nature": L10n.tr("Nature")
+        case "food": L10n.tr("Food")
+        case "activities": L10n.tr("Activities")
+        case "travel": L10n.tr("Travel")
+        case "objects": L10n.tr("Objects")
+        case "symbols": L10n.tr("Symbols")
+        case "flags": L10n.tr("Flags")
+        default: id.capitalized
+        }
     }
 }
 
@@ -347,45 +563,155 @@ final class IconPickerEscapeView: NSView {
 
     /// `cra://debug?iconPicker=`: "shown search=<text>" while a picker is on screen, else "closed".
     static var readout: String {
-        guard let open = all.allObjects.first(where: { $0.window?.isVisible == true }) else { return "closed" }
+        guard let open = shownPicker else { return "closed" }
         return "shown search=\(open.searchText)"
     }
 
     /// `cra://debug?iconPickerSize=`: the open popover's content size, the picker's in it, and the first and last point
     /// across that Emoji | Icon | Image takes.
     static var sizeReadout: String {
-        guard let open = all.allObjects.first(where: { $0.window?.isVisible == true }) else { return "closed" }
+        guard let open = shownPicker else { return "closed" }
         func size(_ view: NSView) -> String { "\(Int(view.bounds.width.rounded()))x\(Int(view.bounds.height.rounded()))" }
-        func tabs(under view: NSView) -> NSSegmentedControl? {
-            (view as? NSSegmentedControl) ?? view.subviews.lazy.compactMap { tabs(under: $0) }.first
-        }
-        guard let content = sequence(first: open as NSView, next: \.superview).first(where: { $0.nextResponder is NSViewController }),
-              let tabs = tabs(under: content) else { return "no tabs" }
+        guard let (content, tabs) = parts(of: open) else { return "no tabs" }
         let across = tabs.convert(tabs.bounds, to: open)
         return "popover=\(size(content)) picker=\(size(open)) tabs=\(Int(across.minX.rounded()))-\(Int(across.maxX.rounded()))"
+    }
+
+    /// `cra://debug?iconPickerKeys=`: whether the open picker's search field has the keyboard, so letters land in it (#3049).
+    static var searchHasKeys: Bool { ((shownWindow?.firstResponder as? NSTextView)?.isFieldEditor) == true }
+
+    /// `cra://debug?iconPickerStage=`: what the open picker's Image tab shows (SpaceIconPicker.stageShown).
+    static var stageReadout: String { shownPicker.flatMap(parts(of:))?.tabs.stage ?? "closed" }
+
+    /// `cra://debug?iconPickerTab=<n>`: the nth of Emoji | Icon | Image, as picked there.
+    static func pickTab(_ n: Int) -> Bool {
+        guard let tabs = shownPicker.flatMap(parts(of:))?.tabs, (0..<tabs.count).contains(n) else { return false }
+        tabs.pick(n)
+        return true
+    }
+
+    private static var shownPicker: IconPickerEscapeView? { all.allObjects.first { $0.window?.isVisible == true } }
+
+    private static func parts(of open: IconPickerEscapeView) -> (content: NSView, tabs: IconPickerTabsMarkerView)? {
+        func tabs(under view: NSView) -> IconPickerTabsMarkerView? {
+            (view as? IconPickerTabsMarkerView) ?? view.subviews.lazy.compactMap { tabs(under: $0) }.first
+        }
+        guard let content = sequence(first: open as NSView, next: \.superview).first(where: { $0.nextResponder is NSViewController }),
+              let tabs = tabs(under: content) else { return nil }
+        return (content, tabs)
     }
 
     /// The open picker's window: `cra://debug?key=…&target=iconPicker` types into its search field.
     static var shownWindow: NSWindow? { all.allObjects.lazy.compactMap(\.window).first { $0.isVisible } }
 }
 
-/// The Emoji and Icon tabs' search field. Only one is on screen at a time, so they share the focus.
+/// The Emoji and Icon tabs' search field, in `SpaceStyleEditor`'s `HexField` ink (no heavy blue ring). It takes the keyboard
+/// as its tab is shown (IconPickerTextField).
 struct IconPickerSearchField: View {
     @Binding var text: String
-    var focused: FocusState<Bool>.Binding
     var onSubmit: () -> Void = {}
+    @State private var focused = false
+    private let ink = Color.primary
 
     var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-            TextField(L10n.tr("Search"), text: $text).textFieldStyle(.plain).font(.system(size: 13)).focused(focused)
-                .onSubmit(onSubmit)
+        let active = focused
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: Design.TypeSize.tooltip, weight: .medium))
+                .foregroundStyle(ink.opacity(active ? 0.72 : 0.44))
+            IconPickerSearchText(text: $text, focused: $focused, onSubmit: onSubmit)
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: Design.TypeSize.tooltip))
+                        .foregroundStyle(ink.opacity(0.45))
+                }
+                .buttonStyle(.plain)
+                .editorPointer(.link)
+                .accessibilityLabel(L10n.lookup(L10n.key("Clear search"), english: L10n.tr("Clear")))
+            }
         }
-        .padding(.horizontal, 8)
-        .frame(height: 27)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.07)))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .strokeBorder(Color.accentColor.opacity(focused.wrappedValue ? 0.75 : 0), lineWidth: 3))
+        .padding(.horizontal, 9)
+        .frame(height: 28)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(ink.opacity(active ? 0.11 : 0.07)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(ink.opacity(active ? 0.26 : 0.07), lineWidth: 1)
+        )
+        .animation(ReduceMotion.isOn ? nil : .easeOut(duration: Design.Motion.hover), value: active)
+    }
+}
+
+private struct IconPickerSearchText: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var focused: Bool
+    let onSubmit: () -> Void
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: IconPickerSearchText
+        init(_ parent: IconPickerSearchText) { self.parent = parent }
+
+        func controlTextDidChange(_ note: Notification) {
+            guard let field = note.object as? NSTextField, parent.text != field.stringValue else { return }
+            parent.text = field.stringValue
+        }
+
+        func controlTextDidEndEditing(_ note: Notification) { parent.focused = false }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
+            parent.onSubmit()
+            return true
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> IconPickerTextField {
+        let field = IconPickerTextField()
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: Design.TypeSize.body)
+        field.textColor = .labelColor
+        field.placeholderString = L10n.tr("Search")
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.cell?.wraps = false
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.stringValue = text
+        field.delegate = context.coordinator
+        field.onFocus = { [weak coordinator = context.coordinator] in coordinator?.parent.focused = true }
+        return field
+    }
+
+    func updateNSView(_ field: IconPickerTextField, context: Context) {
+        context.coordinator.parent = self
+        if field.stringValue != text { field.stringValue = text }
+    }
+}
+
+/// AppKit's own field, not SwiftUI's with a FocusState: switching from Emoji to Icon swaps one field for another, and the
+/// flag, still on from the first, moved nothing. Letters typed on the Icon tab went nowhere until its field was clicked, so
+/// its search was easy to miss (#3049). Setting the flag again later, or a flag per field, only worked some of the time.
+final class IconPickerTextField: NSTextField {
+    var onFocus: () -> Void = {}
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // Next turn: SwiftUI takes the other tab's field out in this one.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window else { return }
+            window.makeFirstResponder(self)
+        }
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let took = super.becomeFirstResponder()
+        if took { onFocus() }
+        return took
     }
 }
 
@@ -393,16 +719,21 @@ struct IconPickerSearchField: View {
 struct SpaceSymbolGrid: View {
     let current: String?
     @Binding var query: String
-    var searchFocused: FocusState<Bool>.Binding
     /// The grid before anything is typed. Search results are always SF Symbols.
     let suggestions: [String]
     /// What draws a suggestion that isn't an SF Symbol (Arc's folder glyphs), and its name.
     let artwork: (String) -> (image: NSImage, title: String)?
     /// More folder icons' Apple Intelligence row, at the top while nothing is typed (FolderIconSuggestionService).
     let suggested: FolderIconSuggestions?
+    var columnCount: Int = 8
+    var cellPitch: CGFloat = 31
+    var gridInset: CGFloat = 12
+    var barInset: CGFloat = 8
     let onPick: (String) -> Void
     let onReturn: () -> Void
+    private let ink = Color.primary
     @State private var scope: SFSymbolCatalog.Scope
+    @State private var scopeHovered = false
     /// A click on a symbol of the grid on screen (SpaceIconPicker.debugPick).
     fileprivate(set) static var debugClick: ((String) -> Void)?
 
@@ -423,18 +754,19 @@ struct SpaceSymbolGrid: View {
 
     private var catalog: SFSymbolCatalog { .mac }
 
-    private let columnCount: Int
-
-    init(current: String?, query: Binding<String>, searchFocused: FocusState<Bool>.Binding,
+    init(current: String?, query: Binding<String>,
          suggestions: [String] = SpaceSymbolGrid.symbols, artwork: @escaping (String) -> (image: NSImage, title: String)? = { _ in nil },
-         suggested: FolderIconSuggestions? = nil, columnCount: Int = 8, onPick: @escaping (String) -> Void, onReturn: @escaping () -> Void = {}) {
+         suggested: FolderIconSuggestions? = nil, columnCount: Int = 8, cellPitch: CGFloat = 31, gridInset: CGFloat = 12,
+         barInset: CGFloat = 8, onPick: @escaping (String) -> Void, onReturn: @escaping () -> Void = {}) {
         self.current = current
         _query = query
-        self.searchFocused = searchFocused
         self.suggestions = suggestions
         self.artwork = artwork
         self.suggested = suggested
         self.columnCount = columnCount
+        self.cellPitch = cellPitch
+        self.gridInset = gridInset
+        self.barInset = barInset
         self.onPick = onPick
         self.onReturn = onReturn
         // Set here, not in onAppear: a scope set after the first frame counts as a change, and a
@@ -445,45 +777,45 @@ struct SpaceSymbolGrid: View {
     var body: some View {
         let results = catalog.pickerResults(query: query, scope: scope, suggestions: suggestions)
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
+            HStack(spacing: 6) {
                 // Return picks the first match of a search.
-                IconPickerSearchField(text: $query, focused: searchFocused) {
+                IconPickerSearchField(text: $query) {
                     guard let pick = catalog.returnPick(query: query, scope: scope, suggestions: suggestions) else { return }
                     onPick(pick)
                     onReturn()
                 }
                 scopeMenu
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 9.5)
+            .padding(.horizontal, barInset)
+            .padding(.top, 10)
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(31), spacing: 0), count: columnCount), spacing: 0) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(cellPitch), spacing: 0), count: columnCount), spacing: 0) {
                         if let row = suggestedRow {
                             Section {
                                 // Ids of their own, so scrolling to the current symbol finds its cell in the grid.
                                 ForEach(Array(row.enumerated()), id: \.offset) { _, name in
-                                    SpaceSymbolCell(name: name, artwork: nil, isCurrent: name == current) { onPick(name) }
+                                    SpaceSymbolCell(name: name, artwork: nil, isCurrent: name == current, pitch: cellPitch) { onPick(name) }
                                 }
                             } header: {
                                 AppleIntelligenceSymbolsHeader(asking: suggested?.state == .asking)
                             } footer: {
-                                Divider().padding(.vertical, 5)
+                                Rectangle().fill(ink.opacity(0.10)).frame(height: 0.5).padding(.vertical, 6)
                             }
                         }
                         ForEach(results, id: \.self) { name in
-                            SpaceSymbolCell(name: name, artwork: artwork(name), isCurrent: name == current) { onPick(name) }
+                            SpaceSymbolCell(name: name, artwork: artwork(name), isCurrent: name == current, pitch: cellPitch) { onPick(name) }
                         }
                     }
-                    .padding(.horizontal, 11)
+                    .padding(.horizontal, gridInset)
                     .padding(.top, 8)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, 10)
                 }
                 // The scroller flashes once as the tab opens, so it shows there is more below the
                 // first rows (Victor, 20 Nov 2026, PR #638).
                 .scrollIndicatorsFlash(onAppear: true)
                 .overlay {
-                    if results.isEmpty { Text(L10n.tr("No Symbols")).font(.system(size: 13)).foregroundStyle(.secondary) }
+                    if results.isEmpty { Text(L10n.tr("No Symbols")).font(.system(size: Design.TypeSize.body)).foregroundStyle(ink.opacity(0.45)) }
                 }
                 .onAppear {
                     Self.debugClick = { name in if results.contains(name) { onPick(name) } }
@@ -528,13 +860,23 @@ struct SpaceSymbolGrid: View {
             .pickerStyle(.inline)
             .labelsHidden()
         } label: {
-            Image(systemName: scopeIcon).font(.system(size: 13, weight: .medium))
+            Image(systemName: scopeIcon).font(.system(size: 12.5, weight: .medium))
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .frame(width: 27, height: 27)
-        .foregroundStyle(.secondary)
+        .frame(width: 28, height: 28)
+        .foregroundStyle(ink.opacity(scopeHovered ? 0.90 : 0.56))
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(ink.opacity(scopeHovered ? 0.14 : 0.07))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(ink.opacity(0.07), lineWidth: 1)
+                )
+        )
+        .onHover { scopeHovered = $0 }
+        .editorPointer(.link)
         .help(L10n.tr("Symbol Category"))
     }
 
@@ -564,11 +906,12 @@ struct SpaceSymbolGrid: View {
 /// mockup). Not "Suggested": that is the scope menu's default, with its star, in the same tab.
 private struct AppleIntelligenceSymbolsHeader: View {
     let asking: Bool
+    private let ink = Color.primary
 
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: "sparkles").font(.system(size: 10, weight: .semibold)).foregroundStyle(.purple)
-            Text(L10n.tr("Apple Intelligence")).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            Image(systemName: "sparkles").font(.system(size: Design.TypeSize.badge, weight: .semibold)).foregroundStyle(.purple)
+            Text(L10n.tr("Apple Intelligence")).font(.system(size: Design.TypeSize.caption, weight: .semibold)).foregroundStyle(ink.opacity(0.58))
             if asking { ProgressView().controlSize(.mini) }
             Spacer(minLength: 0)
         }
@@ -580,22 +923,24 @@ private struct AppleIntelligenceSymbolsHeader: View {
 }
 
 /// A cell of the Icon tab's grid. Hover is the cell's own state: in the grid it would rerun the
-/// search for every cell the pointer crosses.
+/// search for every cell the pointer crosses. Kept lightweight so large symbol grids open without stalling.
 private struct SpaceSymbolCell: View {
     let name: String
     let artwork: (image: NSImage, title: String)?
     let isCurrent: Bool
+    let pitch: CGFloat
     let pick: () -> Void
     @State private var hovered = false
 
     var body: some View {
+        let tile = pitch - 3
         glyph
-            .foregroundStyle(.primary)
-            .frame(width: 31, height: 31)
+            .foregroundStyle(Color.primary.opacity(isCurrent || hovered ? 0.94 : 0.78))
+            .frame(width: pitch, height: pitch)
             .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(Color.primary.opacity(isCurrent ? 0.16 : hovered ? 0.1 : 0))
-                    .frame(width: 29, height: 29)
+                RoundedRectangle(cornerRadius: Design.Radius.glyphButton, style: .continuous)
+                    .fill(Color.primary.opacity(isCurrent ? 0.17 : hovered ? 0.09 : 0))
+                    .frame(width: tile, height: tile)
             )
             .contentShape(Rectangle())
             .onHover { hovered = $0 }
@@ -615,7 +960,7 @@ private struct SpaceSymbolCell: View {
             // Arc's folder glyphs, at the size Arc's folder picker drew them.
             Image(nsImage: artwork.image).resizable().scaledToFit().frame(width: 14, height: 14)
         } else {
-            SpaceSymbolImage(name: name, size: 13, weight: .medium)
+            SpaceSymbolImage(name: name, size: 13.5, weight: .medium)
         }
     }
 }
@@ -628,61 +973,235 @@ extension SFSymbolCatalog {
 
 
 /// The Image tab (not in Arc): a PNG or SVG, or any picture, from a file chooser or dropped on the
-/// tile. It is scaled down once and kept in the space, so the original file can go.
+/// stage. When a picture is set it shows a Closed / Open dock preview on the window's active theme
+/// with bare icons (no tile boxes) and a quiet Replace button below.
 struct SpaceImageTab: View {
     let current: Data?
-    var tinted = false
+    var palette: SpacePalette? = nil
+    var normalizeSize: Bool = false
+    var showsDockStates: Bool = true
+    var inset: CGFloat = 14
     let onPick: (Data) -> Void
-    var onTint: ((Bool) -> Void)? = nil
+    var onChoosing: ((Bool) -> Void)? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
     @State private var targeted = false
+    @State private var stageHovered = false
+    @State private var buttonHovered = false
     @State private var failed = false
-    @State private var tintOn: Bool?
+
+    private var compact: Bool { palette == nil }
+    private var stageInk: Color { palette?.textPrimary ?? .primary }
 
     var body: some View {
-        VStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(targeted ? Color.accentColor : Color.primary.opacity(0.25),
-                                  style: StrokeStyle(lineWidth: targeted ? 2 : 1, dash: current == nil ? [5, 4] : []))
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
-                if let current, let image = SpaceIconImage.image(current, points: 64, template: tintOn ?? tinted) {
-                    Image(nsImage: image).foregroundStyle(.primary)
-                } else {
-                    VStack(spacing: 6) {
-                        Image(systemName: "photo.badge.plus").font(.system(size: 22, weight: .regular)).foregroundStyle(.secondary)
-                        Text(L10n.tr("Drop a PNG or SVG here")).font(.system(size: 12)).foregroundStyle(.secondary)
-                    }
+        VStack(spacing: compact ? 10 : 12) {
+            if let current {
+                previewStage(for: current)
+                replaceButton
+                if failed {
+                    errorCaption
+                }
+            } else {
+                emptyDropPad
+                if failed {
+                    errorCaption
                 }
             }
-            .frame(width: 120, height: 120)
-            .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
-                guard let provider = providers.first else { return false }
-                _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    DispatchQueue.main.async {
-                        guard let url, let data = SpaceIconImage.normalized(from: url) else { failed = true; return }
-                        failed = false
-                        onPick(data)
-                    }
-                }
-                return true
-            }
-            Button(current == nil ? L10n.tr("Choose Image…") : L10n.tr("Choose Another…")) {
-                failed = false
-                SpaceIconImage.choose(completion: onPick)
-            }
-            if current != nil, let onTint {
-                // In the theme's ink, as the symbols are; a one-colour picture starts that way.
-                Toggle(L10n.tr("Tint with theme"), isOn: Binding(get: { tintOn ?? tinted }, set: { tintOn = $0; onTint($0) }))
-                    .toggleStyle(.checkbox).font(.system(size: 12))
-            }
-            Text(failed ? L10n.tr("That file isn't a picture Cra can read.")
-                 : (tintOn ?? tinted) ? L10n.tr("Drawn in the theme's colour, as the symbols are.") : L10n.tr("Shown in full colour when the space is open, faded when it isn't."))
-                .font(.system(size: 11))
-                .foregroundStyle(failed ? Color.red : Color.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        .padding(.top, 6)
+        .padding(.horizontal, inset)
+        .padding(.top, compact ? 12 : 14)
+        .padding(.bottom, compact ? 12 : 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(ReduceMotion.isOn ? nil : .easeOut(duration: Design.Motion.hover), value: current != nil)
+    }
+
+    /// Closed / Open dock preview on the window's currently active theme.
+    private func previewStage(for data: Data) -> some View {
+        let iconPoints: CGFloat = compact ? 24 : 26
+        return ZStack {
+            if let palette {
+                SpaceBackground(palette: palette)
+            } else {
+                Color.primary.opacity(0.05)
+            }
+            if showsDockStates {
+                HStack(spacing: 0) {
+                    dockPreviewSide(data: data, open: false, points: iconPoints)
+                    Rectangle()
+                        .fill(stageInk.opacity(0.12))
+                        .frame(width: 0.5, height: 56)
+                    dockPreviewSide(data: data, open: true, points: iconPoints)
+                }
+            } else if let image = SpaceIconImage.picture(data, points: 64) {
+                Image(nsImage: image).foregroundStyle(stageInk)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous))
+        .overlay {
+            if targeted {
+                RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous)
+                    .fill(.ultraThinMaterial.opacity(0.85))
+                    .overlay(
+                        Label(L10n.tr("Drop to replace"), systemImage: "arrow.down.circle.fill")
+                            .font(.system(size: Design.TypeSize.tooltip, weight: .medium))
+                            .foregroundStyle(.primary)
+                    )
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous)
+                .strokeBorder(stageInk.opacity(targeted ? 0.50 : stageHovered ? 0.24 : 0.14),
+                              lineWidth: targeted ? 1.5 : 0.75)
+        )
+        .scaleEffect(targeted ? 1.015 : 1)
+        .contentShape(RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous))
+        .animation(ReduceMotion.isOn ? nil : .easeOut(duration: Design.Motion.hover), value: stageHovered)
+        .animation(ReduceMotion.isOn ? nil : .easeOut(duration: Design.Motion.hover), value: targeted)
+        .onHover { stageHovered = $0 }
+        .onTapGesture(perform: chooseImage)
+        .onDrop(of: [.fileURL], isTargeted: $targeted, perform: handleDrop)
+        .editorPointer(.link)
+        .help(L10n.tr("Click or drop a PNG or SVG to replace"))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(L10n.tr("Image preview. Click to replace."))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { chooseImage() }
+    }
+
+    /// Bare dock icon floating on the active theme (no tile box), matching `SpaceCellView.refreshInk`.
+    private func dockPreviewSide(data: Data, open: Bool, points: CGFloat) -> some View {
+        let dark = palette?.isDark ?? (colorScheme == .dark)
+        let inkNS: NSColor = palette != nil ? NSColor(stageInk) : .labelColor
+        return VStack(spacing: 12) {
+            if let image = SpaceIconImage.picture(data, points: points, open: open, ink: inkNS, dark: dark,
+                                                  normalized: normalizeSize) {
+                Image(nsImage: image)
+                    .foregroundStyle(stageInk)
+                    .opacity(open ? 1 : 0.45)
+                    .frame(width: 32, height: 32)
+            }
+            Text(open ? L10n.lookup(L10n.key("Open state"), english: "Open") : L10n.tr("Closed"))
+                .font(.system(size: 10.5, weight: open ? .semibold : .medium))
+                .foregroundStyle(stageInk.opacity(open ? 0.86 : 0.54))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Quiet custom pill button below the preview stage, keeping the preview uncluttered.
+    private var replaceButton: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.system(size: Design.TypeSize.caption, weight: .medium))
+            Text(L10n.tr("Choose Another…"))
+                .font(.system(size: Design.TypeSize.tooltip, weight: .medium))
+        }
+        .foregroundStyle(Color.primary.opacity(buttonHovered ? 0.92 : 0.72))
+        .frame(maxWidth: .infinity)
+        .frame(height: 30)
+        .background(
+            Capsule()
+                .fill(Color.primary.opacity(buttonHovered ? 0.14 : 0.08))
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(buttonHovered ? 0.14 : 0.07), lineWidth: 0.5))
+        )
+        .contentShape(Capsule())
+        .animation(ReduceMotion.isOn ? nil : .easeOut(duration: Design.Motion.hover), value: buttonHovered)
+        .onHover { buttonHovered = $0 }
+        .onTapGesture(perform: chooseImage)
+        .editorPointer(.link)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(L10n.tr("Choose Another Image"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { chooseImage() }
+    }
+
+    /// Dotted drop pad echoing `SpaceStyleEditor`'s `ColorPad` when no picture is chosen yet.
+    private var emptyDropPad: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous)
+                .fill(Color.primary.opacity(targeted ? 0.12 : stageHovered ? 0.08 : 0.04))
+            DottedPadTexture(ink: .primary, opacity: 0.11)
+                .clipShape(RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous))
+            RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous)
+                .strokeBorder(Color.primary.opacity(targeted ? 0.65 : stageHovered ? 0.34 : 0.20),
+                              style: StrokeStyle(lineWidth: targeted ? 1.5 : 1, dash: [5, 4]))
+            VStack(spacing: 8) {
+                ZStack {
+                    Circle().fill(Color.primary.opacity(stageHovered || targeted ? 0.14 : 0.08))
+                    Image(systemName: "photo.badge.plus")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(Color.primary.opacity(stageHovered || targeted ? 0.92 : 0.72))
+                }
+                .frame(width: 44, height: 44)
+                VStack(spacing: 3) {
+                    Text(targeted ? L10n.tr("Drop to use as icon") : L10n.tr("Drop a PNG or SVG"))
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(Color.primary.opacity(0.88))
+                    Text(L10n.tr("or click to choose a file"))
+                        .font(.system(size: Design.TypeSize.caption))
+                        .foregroundStyle(Color.primary.opacity(0.46))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scaleEffect(targeted ? 1.015 : 1)
+        .contentShape(RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous))
+        .animation(ReduceMotion.isOn ? nil : .easeOut(duration: Design.Motion.hover), value: stageHovered)
+        .animation(ReduceMotion.isOn ? nil : .easeOut(duration: Design.Motion.hover), value: targeted)
+        .onHover { stageHovered = $0 }
+        .onTapGesture(perform: chooseImage)
+        .onDrop(of: [.fileURL], isTargeted: $targeted, perform: handleDrop)
+        .editorPointer(.link)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(L10n.tr("Choose or drop an image"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { chooseImage() }
+    }
+
+    private var errorCaption: some View {
+        Text(L10n.tr("That file isn't a picture Cra can read."))
+            .font(.system(size: Design.TypeSize.caption))
+            .foregroundStyle(Color.red)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity)
+    }
+
+    private func chooseImage() {
+        failed = false
+        onChoosing?(true)
+        SpaceIconImage.choose(completion: onPick, onFailure: { failed = true })
+        onChoosing?(false)
+    }
+
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        guard let provider = providers.first else { return false }
+        _ = provider.loadObject(ofClass: URL.self) { url, _ in
+            DispatchQueue.main.async {
+                guard let url, let data = SpaceIconImage.normalized(from: url) else { failed = true; return }
+                failed = false
+                onPick(data)
+            }
+        }
+        return true
+    }
+}
+
+/// Subtle dotted grid echoing `SpaceStyleEditor`'s `ColorPad`.
+private struct DottedPadTexture: View {
+    let ink: Color
+    let opacity: Double
+
+    var body: some View {
+        Canvas { ctx, s in
+            var p = Path()
+            for x in stride(from: 6.0, to: s.width, by: 6) {
+                for y in stride(from: 6.0, to: s.height, by: 6) {
+                    p.addEllipse(in: CGRect(x: x - 0.5, y: y - 0.5, width: 1, height: 1))
+                }
+            }
+            ctx.fill(p, with: .color(ink.opacity(opacity)))
+        }
+        .allowsHitTesting(false)
     }
 }

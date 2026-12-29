@@ -1,0 +1,6 @@
+#2927  Packages/CraCore/Tests/CraCoreTests/TypedAddressTests.swift::aLongAddressIsReadWhole  cf31b9d58821
+#2927  Packages/CraCore/Tests/CraCoreTests/TypedAddressTests.swift::anAddressWithItsSchemeFindsThePagesItBegins  9fdaa147aa18
+#2927  Packages/CraCore/Tests/CraCoreTests/TypedAddressTests.swift::hitsNarrowOnlyFromAnAddressTheTypedOneExtends  1d5a65985392
+#2927  Packages/CraCore/Tests/CraCoreTests/TypedAddressTests.swift::onlyAnAddressIsReadAsOne  f4a0d4a054f4
+#2927  Tests/CommandBarIndexTests.swift::editedAddressListsItsPages  8bee0b0ad48b
+#2927  Tests/Scenarios/command-l-lists-the-page.scenario  1f96ccaf022d

@@ -3,6 +3,7 @@
 already patched. It used to ask each patch whether it was in (`git apply --reverse --check`), and a patch whose
 lines a later patch edits next to answered no, so apply.sh stopped on the tree it had made (30 Nov 2026,
 extension-profiles.patch). Run by scripts/test.sh."""
+import os
 import pathlib
 import subprocess
 import sys
@@ -103,6 +104,32 @@ class ApplyPatches(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("stale.patch doesn't apply", r.stderr)
         self.assertEqual((self.src / "chrome/service.cc").read_text(), SERVICE)
+
+
+class CopyLayer(unittest.TestCase):
+    """apply.sh's copy of Cra's own layer. Several checkouts take turns on one Chromium tree, and Chromium's build
+    compiles a file again only when it is newer than its object. Copied with its old date, a file edited before
+    another checkout's build kept that build's object (28 Dec 2026, page_protocol.mm in engine -37)."""
+
+    def test_a_changed_file_is_newer_than_the_last_build_and_an_unchanged_one_keeps_its_date(self):
+        lines = [l for l in (SCRIPT.parent / "apply.sh").read_text().splitlines() if l.startswith("rsync ")]
+        self.assertEqual(len(lines), 1)
+        with tempfile.TemporaryDirectory() as d:
+            here, src = pathlib.Path(d, "chromium"), pathlib.Path(d, "src")
+            (here / "cra").mkdir(parents=True)
+            (src / "cra").mkdir(parents=True)
+            built = 1_790_000_000  # the last build's objects
+            for name, mine, theirs in (("bridge.mm", "same", "same"), ("page_protocol.mm", "mine", "main")):
+                (here / "cra" / name).write_text(mine)
+                (src / "cra" / name).write_text(theirs)
+                os.utime(here / "cra" / name, (built - 60, built - 60))
+                os.utime(src / "cra" / name, (built - 120, built - 120))
+            (src / "cra" / "gone.mm").write_text("removed from the layer")
+            subprocess.run(["bash", "-euc", lines[0]], check=True, env={**os.environ, "HERE": str(here), "SRC": str(src)})
+            self.assertEqual(sorted(p.name for p in (src / "cra").iterdir()), ["bridge.mm", "page_protocol.mm"])
+            self.assertEqual((src / "cra/page_protocol.mm").read_text(), "mine")
+            self.assertGreater((src / "cra/page_protocol.mm").stat().st_mtime, built)
+            self.assertEqual((src / "cra/bridge.mm").stat().st_mtime, built - 120)
 
 
 if __name__ == "__main__":

@@ -115,7 +115,7 @@ extension MainWindowController {
     /// split pane's, or the tab in front), in Arc's menu under the button; a row goes straight to
     /// its page, or with ⌘ held opens it in a new tab in front, as ⌘-click on the button does (#797).
     /// Chromium's history comes over DevTools, so the main thread never waits for it.
-    func showBackForwardMenu(tab: UUID?, direction: BackForwardMenu.Direction, anchor: NSView) {
+    func showBackForwardMenu(tab: UUID?, direction: BackForwardMenu.Direction, anchor: NSView, swipe: HistorySwipeMenu? = nil) {
         // The sidebar's ← → while its address field shows a Peek: the Peek's history (#648).
         let peek = tab == nil ? sidebarPeek : nil
         guard let id = peek?.peekSourceTab ?? tab ?? browsers.visibleTabID,
@@ -135,7 +135,8 @@ extension MainWindowController {
         b.sendDevToolsMethod("Page.getNavigationHistory", params: "{}") { [weak self, weak anchor] result, _ in
             MainActor.assumeIsolated {
                 guard let self, self.historyMenuRequest == request, currentPage() != nil, let anchor, let parent = anchor.window, let result else { return }
-                let rows = BackForwardMenu.rows(history: result, direction: direction)
+                let rows = swipe == nil ? BackForwardMenu.rows(history: result, direction: direction)
+                                         : HeldHistorySwipe.rows(history: result, direction: direction)
                 CraLog.note("back-forward menu: \(direction == .back ? "back" : "forward"), \(rows.count) rows")
                 guard !rows.isEmpty else { return }
                 let favicons = self.app.favicons
@@ -152,6 +153,10 @@ extension MainWindowController {
                     b.sendDevToolsMethod("Page.navigateToHistoryEntry", params: "{\"entryId\":\(rows[index].entryID)}") { _, error in
                         if let error { CraLog.note("back-forward menu: \(error)") }
                     }
+                }
+                if let swipe {
+                    swipe.present(menu)
+                    return
                 }
                 menu.onNewTab = { [weak self] index in
                     guard let self else { return }
@@ -193,7 +198,7 @@ extension MainWindowController {
     /// cra://debug?historyMenu=<label> (#416): the history menu's rows, width, the tail's offset
     /// from the button's centre and the gap from the button's bottom to the tail's tip, in points.
     func backForwardMenuReadout(_ label: String) -> String {
-        guard let menu = backForwardMenu.content as? BackForwardMenuView, let frame = menu.window?.frame,
+        guard let menu = backForwardMenu.content as? BackForwardMenuView, let frame = menu.menuScreenFrame,
               let anchor = backForwardMenu.anchor, let parent = anchor.window else { return "history menu \(label): closed" }
         let button = parent.convertToScreen(anchor.convert(anchor.bounds, to: nil))
         let m = BackForwardMenu.Layout.margin

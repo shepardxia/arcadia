@@ -30,6 +30,7 @@ enum PerfTests {
         ("unchangedBlackBoxSkipsWritesUntilStateChanges", { unchangedBlackBoxSkipsWritesUntilStateChanges() }),
         ("rotateKeepsCurrentSessionHangFiles", { rotateKeepsCurrentSessionHangFiles() }),
         ("idleWatchdogParksWhenRunLoopSleeps", { idleWatchdogParksWhenRunLoopSleeps() }),
+        ("briefPassesDoNotArmWatchdogTimer", { briefPassesDoNotArmWatchdogTimer() }),
     ]
 
     /// No arguments: every test, one after another. `--list`: their names. A name: that test only.
@@ -445,7 +446,7 @@ enum PerfTests {
         var looks = 0
         let observer = MainLoopObserver(stallMs: 60_000, slowMs: 60_000, hangMs: 60_000,
                                         onStall: { _, _, _ in }, onSlow: { _, _, _ in }, onHang: { _, _, _ in },
-                                        onWatch: { looks += 1 }, cpuClock: clock.read)
+                                        onWatch: { looks += 1 }, keepWatching: { true }, cpuClock: clock.read)
         observer.start()
         let limit = Date().addingTimeInterval(10)
         while looks < 4, Date() < limit { spin(0.1) }
@@ -498,7 +499,7 @@ enum PerfTests {
         var looks = 0
         let observer = MainLoopObserver(stallMs: 60_000, slowMs: 60_000, hangMs: 60_000,
                                         onStall: { _, _, _ in }, onSlow: { _, _, _ in }, onHang: { _, _, _ in },
-                                        onWatch: { looks += 1 })
+                                        onWatch: { looks += 1 }, keepWatching: { true })
         observer.setPaused(true)
         observer.start()
         spin(0.7)
@@ -608,6 +609,39 @@ enum PerfTests {
         DispatchQueue.main.async {}
         expect(waitUntil { looks > beforeKept }, "keepWatching keeps watchdog awake when slow sample is finishing (\(looks - beforeKept))")
         keepWatching = false
+        observer.stop()
+    }
+
+    @MainActor static func briefPassesDoNotArmWatchdogTimer() {
+        var looks = 0
+        var hangs = 0
+        let observer = MainLoopObserver(
+            stallMs: 60_000, slowMs: 60_000, hangMs: 300,
+            onStall: { _, _, _ in }, onSlow: { _, _, _ in },
+            onHang: { _, _, _ in hangs += 1 },
+            onWatch: { looks += 1 },
+            keepWatching: { false }
+        )
+        observer.start()
+        spin(0.05)
+        // Wait for the initial launch-pass watchdog look to settle and park.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.7))
+        let before = looks
+        // Brief main-loop turns spaced 0.65 s apart must not arm a 0.5 s polling timeout after each pass ends.
+        for _ in 0..<4 {
+            DispatchQueue.main.async {}
+            RunLoop.main.run(until: Date().addingTimeInterval(0.65))
+        }
+        let extraLooks = looks - before
+        expect(extraLooks == 0, "brief completed passes do not arm the 0.5 s watchdog timer (\(extraLooks) extra looks)")
+
+        // A real blocked pass still wakes the watchdog and triggers hang reporting.
+        DispatchQueue.main.async {
+            let limit = Date().addingTimeInterval(5)
+            while hangs == 0, Date() < limit { usleep(10_000) }
+        }
+        spin(0.9)
+        expect(hangs >= 1, "watchdog still catches real hangs after re-parking (\(hangs))")
         observer.stop()
     }
 

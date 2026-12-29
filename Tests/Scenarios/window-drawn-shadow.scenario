@@ -1,7 +1,8 @@
 # A see-through window's shadow is drawn once, in a click-through window right under it (#1068). macOS redrew the system
 # shadow of a see-through window whenever anything on the screen changed, so an idle Cra window in front kept
 # WindowServer's GPU busy with a video playing behind it, and the drawn one doesn't. The window still casts its
-# shadow (Arc's); it reaches as far as the system's, follows the window's size, and goes with power saving.
+# shadow (Arc's); it reaches as far as the system's, follows the window's size, and is the system's with power
+# saving, which makes the window opaque (#2955).
 # Mission Control stuttered on an Intel Mac because it redrew that system shadow at every size of its animation (#1559).
 # promise: #1068 #1559
 budget rss=900 stalls50=40
@@ -22,9 +23,9 @@ expect-log drawn shadow smaller: system=false drawn=(active visible=true below=t
 cra://debug?powerSaving=1
 wait 1
 cra://debug?drawnShadow=saving
-expect-log drawn shadow saving: system=false drawn=none window=\d+ shadowWindow=0$
+expect-log drawn shadow saving: system=true drawn=none window=\d+ shadowWindow=0$
 cra://debug?windowShadow=saving
-expect-log window shadow saving: shadow=false opaque=false$
+expect-log window shadow saving: shadow=true opaque=true$
 cra://debug?powerSaving=0
 wait 1
 cra://debug?drawnShadow=back

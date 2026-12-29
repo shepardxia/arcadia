@@ -1,0 +1,8 @@
+#2989  Packages/CraCore/Tests/CraCoreTests/MobilePopupsTests.swift::aListedTabIsStoppedWhereBlockAdsIsOn  7cd21e8b80db
+#2989  Packages/CraCore/Tests/CraCoreTests/MobilePopupsTests.swift::aTabThatOpensBlankIsCheckedWhereItGoes  cfada070dba4
+#2989  Packages/CraCore/Tests/CraCoreTests/MobilePopupsTests.swift::anAddedListsPopupRulesAreFound  7172fdbe1f63
+#2989  Packages/CraCore/Tests/CraCoreTests/MobilePopupsTests.swift::easyListsPopupRulesComeWithBlockAds  1f94de5f9d6f
+#2989  Packages/CraCore/Tests/CraCoreTests/MobilePopupsTests.swift::theKeptRulesDontTakeAnAddedListsFile  2f7719cefc2a
+#2989  iOS/CraUITests/BrowserTests.swift::testAPageCantOpenATabWithoutATap  3240c6550d12
+#2989  iOS/CraUITests/BrowserTests.swift::testAnAddedListsPopupRulesStopTheTabsAPageOpens  3d267b383fb1
+#2989  iOS/CraUITests/BrowserTests.swift::testCrasOwnPopupRulesStopTheTabsAPageOpens  643c7ef82b96

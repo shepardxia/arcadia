@@ -53,6 +53,9 @@ final class PageCloseAsk {
         arm()
     }
 
+    /// The page is on its way out, with no "Leave site?" up.
+    var isGoing: Bool { question.isGoing }
+
     /// The page is gone (the owner's -browserDidClose:).
     func pageClosed() { take(.pageClosed) }
 

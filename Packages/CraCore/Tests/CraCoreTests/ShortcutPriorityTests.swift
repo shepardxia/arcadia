@@ -151,6 +151,16 @@ struct ShortcutPriorityTests {
         #expect(UseBothPresses.againText(action) == text)
     }
 
+    /// The whole hint is in Cra's language, with the action's name where that language wants it. The toast is
+    /// taken away by these same words, so both come from the action's English name (PR #3002's comment).
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2135"))
+    func useBothToastIsInCrasLanguage() {
+        let japanese = L10nCatalog(language: "ja", strings: ["again to %@": "をもう一度押して%@", "Find…": "検索…"])
+        L10n.using(japanese) {
+            #expect(UseBothPresses.againText("Find…") == "をもう一度押して検索")
+        }
+    }
+
     /// A slow page that hands the press back after the toast came: Cra ran the shortcut, so the
     /// toast that offered it goes as well (GitHub #2135).
     @Test(.bug("https://github.com/crabrowser/cra/issues/2135"))

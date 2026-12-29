@@ -14,15 +14,14 @@ final class ShareViewController: UIViewController, UIAdaptivePresentationControl
     private let picker = UIButton(type: .system)
     private let doneButton = UIButton(type: .system)
 
+    private enum State { case loading, ready, saving, failed, finished }
+    private var state = State.loading
+    private var inboxFolder: URL?
     private var link: URL?
     private var linkTitle = ""
     private var place: MobileShareInbox.Place = .phone(.tabs)
     /// The Mac's Spaces as the app last read them.
     private var spaces: [MobileShareInbox.MacSpace] = []
-
-    private var inboxFolder: URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: MobileShareInbox.appGroup)
-    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -61,21 +60,36 @@ final class ShareViewController: UIViewController, UIAdaptivePresentationControl
         done.background.cornerRadius = 14
         done.attributedTitle = AttributedString(L10n.tr("Done"), attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 20, weight: .semibold)]))
         doneButton.configuration = done
+        doneButton.isEnabled = false
         doneButton.accessibilityIdentifier = "share-done"
         doneButton.addTarget(self, action: #selector(doneTapped), for: .touchUpInside)
         view.addSubview(doneButton)
 
-        if let folder = inboxFolder, let inbox = MobileShareInbox.update(in: folder, { (inbox: inout MobileShareInbox) in inbox }) {
-            place = inbox.lastPlace
-            spaces = inbox.macSpaces
+        picker.isEnabled = false
+        loadPicker()
+    }
+
+    private func loadPicker() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: MobileShareInbox.appGroup)
+            let inbox = folder.flatMap(MobileShareInbox.read(in:))
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.state == .loading else { return }
+                guard let folder, let inbox else { return saveFailed() }
+                inboxFolder = folder
+                place = inbox.lastPlace
+                spaces = inbox.macSpaces
+                updatePicker()
+                picker.isEnabled = true
+                loadLink()
+            }
         }
-        updatePicker()
-        loadLink()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         presentationController?.delegate = self
+        if state == .failed, presentedViewController == nil { saveFailed() }
     }
 
     override func viewDidLayoutSubviews() {
@@ -140,8 +154,9 @@ final class ShareViewController: UIViewController, UIAdaptivePresentationControl
 
     private func action(_ title: String, _ image: UIImage?, _ choice: MobileShareInbox.Place) -> UIAction {
         UIAction(title: title, image: image, state: choice == place ? .on : .off) { [weak self] _ in
-            self?.place = choice
-            self?.updatePicker()
+            guard let self, self.picker.isEnabled, self.state != .finished else { return }
+            place = choice
+            updatePicker()
         }
     }
 
@@ -160,30 +175,72 @@ final class ShareViewController: UIViewController, UIAdaptivePresentationControl
     private func loadLink() {
         let items = extensionContext?.inputItems.compactMap { $0 as? NSExtensionItem } ?? []
         linkTitle = items.first?.attributedContentText?.string ?? items.first?.attributedTitle?.string ?? ""
-        guard let provider = items.flatMap({ $0.attachments ?? [] }).first(where: { $0.hasItemConformingToTypeIdentifier(UTType.url.identifier) }) else {
-            doneButton.isEnabled = false
-            return
+        let type = UTType.url.identifier
+        guard let provider = items.flatMap({ $0.attachments ?? [] }).first(where: { $0.hasItemConformingToTypeIdentifier(type) }) else {
+            return cancel(CocoaError(.fileReadUnsupportedScheme))
         }
-        provider.loadItem(forTypeIdentifier: UTType.url.identifier) { [weak self] item, _ in
+        provider.loadItem(forTypeIdentifier: type) { [weak self] item, error in
             let url = (item as? URL) ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
-            DispatchQueue.main.async { self?.link = url }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.state == .loading else { return }
+                guard error == nil, let url else { return cancel(error ?? CocoaError(.fileReadCorruptFile)) }
+                link = url
+                state = .ready
+                doneButton.isEnabled = true
+            }
         }
     }
 
     @objc private func doneTapped() {
-        if let link, let folder = inboxFolder {
-            let title = linkTitle
-            let place = place
-            MobileShareInbox.update(in: folder) { (inbox: inout MobileShareInbox) in
-                inbox.save(url: link.absoluteString, title: title, to: place, at: Date())
+        guard state == .ready, let link, let folder = inboxFolder else { return }
+        state = .saving
+        let title = linkTitle, place = place
+        isModalInPresentation = true
+        doneButton.isEnabled = false
+        picker.isEnabled = false
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let saved = MobileShareInbox.update(in: folder, wait: 5) { inbox in
+                inbox.saveFromSheet(url: link.absoluteString, title: title, to: place, at: Date())
+            } ?? nil
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.state == .saving else { return }
+                guard let saved else { return saveFailed() }
+                guard saved else { return cancel(CocoaError(.fileReadUnsupportedScheme)) }
+                state = .finished
+                extensionContext?.completeRequest(returningItems: nil)
             }
         }
-        extensionContext?.completeRequest(returningItems: nil)
     }
 
-    /// Swiped down: nothing is saved.
+    private func saveFailed() {
+        state = .failed
+        isModalInPresentation = false
+        guard view.window != nil else { return }
+        let alert = UIAlertController(title: L10n.tr("Couldn’t Save the Page"), message: nil, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: L10n.tr("Try Again"), style: .default) { [weak self] _ in
+            guard let self, self.state == .failed else { return }
+            if link == nil {
+                state = .loading
+                loadPicker()
+            } else {
+                state = .ready
+                doneTapped()
+            }
+        })
+        alert.addAction(UIAlertAction(title: L10n.tr("Cancel"), style: .cancel) { [weak self] _ in
+            if self?.state == .failed { self?.cancel() }
+        })
+        present(alert, animated: true)
+    }
+
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        extensionContext?.cancelRequest(withError: NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
+        if state != .saving { cancel() }
+    }
+
+    private func cancel(_ error: Error = CocoaError(.userCancelled)) {
+        guard state != .finished else { return }
+        state = .finished
+        extensionContext?.cancelRequest(withError: error)
     }
 }
 

@@ -1,0 +1,45 @@
+# promise: #607
+# Stage Manager on, another app on the stage and Cra's window in the strip beside it (SARRAF on Discord, 1.0.4, 23 Dec
+# 2026): a link clicked in that app brought Cra's browser window onto the stage in its place, with the Little Window over
+# it. The Little Window opens beside that app, and the browser window stays in the strip. `cover` is that app.
+requires screen
+env CRA_TEST_BACKGROUND=0
+budget rss=900 stalls50=60
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "defaultLinkDestination": {"littleWindow": {}}}
+cra://debug?windowSize=1000x700
+cra://open?url=${PAGE}?n=main
+wait 2
+cra://debug?activate=1
+wait 1
+cover stage
+stage on
+cra://debug?yieldTo=${COVER}
+until-log cra://debug?stage=away stage away: main=strip
+
+cra://debug?linkOnComingForward=1
+cover link
+cra://debug?externalURL=${PAGE}?n=little
+until-log cra://debug?stage=link stage link: main=strip little=stage littleKey=1
+wait 2
+cra://debug?stage=later
+expect-log stage later: main=strip little=stage littleKey=1
+
+# ⌥⌘N pressed in that app: the same.
+click little-close
+wait 1
+cra://debug?yieldTo=${COVER}
+until-log cra://debug?stage=closed stage closed: main=strip little=-
+app little-window
+until-log cra://debug?stage=shortcut stage shortcut: main=strip little=stage littleKey=1 littleBar=1
+wait 1
+cra://debug?stage=shortcutLater
+expect-log stage shortcutLater: main=strip little=stage littleKey=1 littleBar=1
+
+# Coming forward with no link still brings the browser window onto the stage.
+click little-close
+wait 1
+cra://debug?yieldTo=${COVER}
+until-log cra://debug?stage=back stage back: main=strip
+cover link
+until-log cra://debug?stage=plain stage plain: main=stage

@@ -1,0 +1,29 @@
+# A press grows the complete glass surface instead of shrinking the hovered part inside it.
+# The shared capsule sets the scale for either hit target, including the split developer Reload.
+requires macos 26 Navigation glass uses NSGlassEffectView.
+budget rss=900 stalls50=35
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"showToolbar":false,"disabledDefaultDeveloperHosts":["127.0.0.1"],"liquidGlassSidebarControls":true,"liquidGlassSidebarButtons":true,"glassStyle":"tinted"}
+cra://debug?windowSize=1200x800
+cra://debug?sidebarWidth=328
+cra://debug?reduceTransparency=off
+cra://open?url=${PAGE}?n=one
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"location.href='${PAGE}?n=two'","userGesture":true}
+until-log cra://debug?back=second back second: selected=\S+n=two back=1 today=1$
+cra://debug?buttonPress=back
+expect-log button scale back held: 1\.07$
+expect-log button scale back let go: 1\.00$
+until-log cra://debug?back=first back first: selected=\S+n=one back=0 today=1$
+cra://debug?buttonPress=forward
+expect-log button scale forward held: 1\.03$
+expect-log button press forward held: fill=1\.03 nudge=\+2\.8$
+expect-log button scale forward let go: 1\.00$
+until-log cra://debug?back=last back last: selected=\S+n=two back=1 today=1$
+cra://action/toggleDeveloperMode
+until-log cra://debug?devRefresh=split split menu: chevron=true rows=[^|]+\|
+cra://debug?buttonPress=dreload
+expect-log button scale dreload held: 1\.05$
+expect-log button press dreload held: fill=1\.05 nudge=\+0\.0$
+expect-log button scale dreload let go: 1\.00$
+reject-log fault:

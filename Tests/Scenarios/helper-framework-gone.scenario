@@ -5,5 +5,9 @@
 # new copy (app-replaced-while-running).
 helper-framework-gone Renderer
 helper-framework-gone Aperitif Renderer
+# The whole folder gone, the helper's own app with it: Chrome then finds no path for the helper itself, and it still
+# stopped on its bundle (Alerts helper reports from the day 1.0.6 took 1.0.5's place).
+helper-framework-gone Alerts folder
+helper-framework-gone Renderer folder
 cra://open?url=${PAGE}?n=after
 expect-log GET /page\.html\?n=after

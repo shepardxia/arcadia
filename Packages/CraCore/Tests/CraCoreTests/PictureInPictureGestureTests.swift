@@ -110,6 +110,49 @@ struct PictureInPictureGestureTests {
         #expect(f.height == 540 && f.width == 960)
     }
 
+    /// A hand's sideways drag drifts up and down. Toward the window a corner makes it smaller, away from it larger, however
+    /// the drift goes, and as much as the pointer went but for the drift. The larger of the two sizes won before, so a level
+    /// drag inward did nothing, and 2 pt of drift outward made the window grow.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2894"), arguments: [-6, -2, -1, 0, 1, 2, 6] as [CGFloat])
+    func aCornerGoesWhereThePointerGoesHoweverItDrifts(_ drift: CGFloat) throws {
+        // The corner's place, and which way is out of the window from it.
+        for (x, y, out) in [(2.0, 2.0, -1.0), (780, 2, 1), (2, 438, -1), (780, 438, 1)] as [(CGFloat, CGFloat, CGFloat)] {
+            for way in [-1, 1] as [CGFloat] {
+                let (edge, frame) = drag(at: x, y, by: out * way * 100, drift)
+                let f = try #require(frame, "\(edge)")
+                let grown = f.width - window.width
+                #expect(grown * way > 0, "\(edge) \(way > 0 ? "out" : "in"), drift \(drift): \(grown)")
+                #expect(abs(grown - way * 100) <= abs(drift) * 16 / 9 + 1, "\(edge), drift \(drift): \(grown)")
+            }
+        }
+        // Up and down with a sideways drift, the same.
+        for (x, y, out) in [(2.0, 2.0, -1.0), (780, 2, -1), (2, 438, 1), (780, 438, 1)] as [(CGFloat, CGFloat, CGFloat)] {
+            for way in [-1, 1] as [CGFloat] {
+                let (edge, frame) = drag(at: x, y, by: drift, out * way * 60)
+                let f = try #require(frame, "\(edge)")
+                #expect(abs(f.height - window.height - way * 60) <= abs(drift) * 9 / 16 + 1, "\(edge), drift \(drift): \(f)")
+            }
+        }
+    }
+
+    /// The window never jumps: a point of pointer travel, whichever way, is a few points of size at most, also as the
+    /// pointer crosses from one way into the other.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2894")) func aCornerNeverJumps() throws {
+        for (x, y) in [(2.0, 2.0), (780, 2), (2, 438), (780, 438)] as [(CGFloat, CGFloat)] {
+            let start = CGPoint(x: window.minX + x, y: window.minY + y)
+            var gesture = PictureInPictureGesture(mouse: start, frame: window)
+            var last: CGFloat?
+            for step in 0...360 {
+                let a = CGFloat(step) * .pi / 180
+                let mouse = CGPoint(x: start.x + 90 * cos(a), y: start.y + 90 * sin(a))
+                let moved = gesture.frame(mouse: mouse, minSize: minSize, maxSize: maxSize)
+                let f = try #require(moved)
+                if let last { #expect(abs(f.width - last) <= 6, "\(gesture.edge) at \(step)°: \(last) → \(f.width)") }
+                last = f.width
+            }
+        }
+    }
+
     @Test(.bug("https://github.com/crabrowser/cra/issues/134")) func resizeStaysWithinTheLimits() throws {
         let small = try #require(drag(at: 780, 220, by: -700, 0).1)
         #expect(small.width == 284 && small.height == 160)

@@ -24,8 +24,14 @@ final class CommandInputCell: NSTextFieldCell {
         didSet { editor.selectedTextAttributes = selection }
     }
 
+    /// The text cursor's colour, nil for macOS' own (CommandBarTones.cursor, #2433).
+    var cursor: NSColor? {
+        didSet { editor.insertionPointColor = cursor ?? .textInsertionPointColor }
+    }
+
     override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
         let text = super.setUpFieldEditorAttributes(textObj)
+        if let cursor { (text as? NSTextView)?.insertionPointColor = cursor }
         if !selection.isEmpty { (text as? NSTextView)?.selectedTextAttributes = selection }
         return text
     }
@@ -33,7 +39,7 @@ final class CommandInputCell: NSTextFieldCell {
 
 /// Posts a text change for every change to the marked text, as for typed text, so the field's delegate hears it
 /// (CommandBarComposing decides what the bar does with it).
-final class CommandFieldEditor: NSTextView {
+final class CommandFieldEditor: AddressFieldEditor {
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
         didChangeText()

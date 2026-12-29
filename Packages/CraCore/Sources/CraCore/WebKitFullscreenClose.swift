@@ -14,7 +14,19 @@ public enum WebKitFullscreenClose: Equatable, Sendable {
     case wait
 
     /// WKWebView.FullscreenState, without WebKit.
-    public enum State: Equatable, Sendable { case out, entering, inFullscreen, exiting }
+    public enum State: Equatable, Sendable {
+        case out, entering, inFullscreen, exiting
+
+        /// What it is to the browser window's drawn shadow. On the way out the window's desktop comes back, and its shadow
+        /// with it.
+        public var forShadow: DrawnShadowPlacement.PageFullScreen {
+            switch self {
+            case .out, .exiting: .none
+            case .entering: .entering
+            case .inFullscreen: .inside
+            }
+        }
+    }
 
     public init(_ state: State) {
         switch state {

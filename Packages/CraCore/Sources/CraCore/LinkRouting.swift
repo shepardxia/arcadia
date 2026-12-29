@@ -53,15 +53,27 @@ public struct LinkRoute: Codable, Identifiable, Equatable {
     public var match: LinkMatchStyle = .contains
     public var text = ""
     public var destination: LinkDestination = .mostRecentSpace
+    /// The first address stays in `text`, so older Cra can still read every rule (#2648).
+    public var additionalTexts: [String] = []
 
-    public init(id: UUID = UUID(), match: LinkMatchStyle = .contains, text: String = "", destination: LinkDestination = .mostRecentSpace) {
+    public init(id: UUID = UUID(), match: LinkMatchStyle = .contains, text: String = "", destination: LinkDestination = .mostRecentSpace,
+                additionalTexts: [String] = []) {
         self.id = id
         self.match = match
         self.text = text
         self.destination = destination
+        self.additionalTexts = additionalTexts
     }
 
-    private enum CodingKeys: String, CodingKey { case id, match, text, destination, host }
+    public var texts: [String] {
+        get { [text] + additionalTexts }
+        set {
+            text = newValue.first ?? ""
+            additionalTexts = Array(newValue.dropFirst())
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, match, text, destination, host, additionalTexts }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -73,6 +85,7 @@ public struct LinkRoute: Codable, Identifiable, Equatable {
         match = try c.decodeIfPresent(Bool.self, forKey: .host) == true ? .host : saved
         text = try c.decode(String.self, forKey: .text)
         destination = try c.decode(LinkDestination.self, forKey: .destination)
+        additionalTexts = try c.decodeIfPresent([String].self, forKey: .additionalTexts) ?? []
     }
 
     /// `host` is saved as `"match": "contains"` with `"host": true` beside it: a match Cra 1.0.3 doesn't know would fail
@@ -84,6 +97,7 @@ public struct LinkRoute: Codable, Identifiable, Equatable {
         if match == .host { try c.encode(true, forKey: .host) }
         try c.encode(text, forKey: .text)
         try c.encode(destination, forKey: .destination)
+        if !additionalTexts.isEmpty { try c.encode(additionalTexts, forKey: .additionalTexts) }
     }
 
     /// Matches like Arc 1.170 (observed by handing it links, see docs/arc-reverse-engineering.md):
@@ -94,6 +108,10 @@ public struct LinkRoute: Codable, Identifiable, Equatable {
     /// "Host equals" (#2480) compares the two hosts alone, without case, port and a leading `www.`; a subdomain is
     /// another host. The route's text may be a host or a whole address.
     public func matches(_ url: String) -> Bool {
+        matches(url, text: text) || additionalTexts.contains { matches(url, text: $0) }
+    }
+
+    private func matches(_ url: String, text: String) -> Bool {
         if match == .host {
             let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             let want = LinkRedirectRouting.normalizedHost(of: typed.contains("://") ? typed : "https://" + typed)
@@ -128,6 +146,19 @@ public struct LinkRoute: Codable, Identifiable, Equatable {
     public static let googleMeet = LinkRoute(match: .contains, text: "meet.google.com", destination: .mostRecentSpace)
 }
 
+extension LinkDestination {
+    /// Where a link from another app opens when a locked space would hide it (#2850): in a Little Window, without asking to
+    /// unlock. The page comes from outside the space, so it shows nothing of it. `inUse` is the space in use, which takes a
+    /// link no route sent elsewhere and one whose route's space is gone.
+    public func outsideLock(inUse: UUID, exists: (UUID) -> Bool, isLocked: (UUID) -> Bool) -> LinkDestination {
+        switch self {
+        case .littleWindow: self
+        case .space(let id) where exists(id): isLocked(id) ? .littleWindow(space: id) : self
+        case .space, .mostRecentSpace: isLocked(inUse) ? .littleWindowInUse : self
+        }
+    }
+}
+
 extension AppSettings {
     /// Where a link from another app opens: the first matching route, else the default.
     public func destination(forExternalURL url: String) -> LinkDestination {
@@ -151,7 +182,8 @@ extension AppSettings {
         return route
     }
 
-    /// Where Library ▸ Archived Tabs ▸ Restore brings a page back, as in Arc (#2320): the space or the Little Window its
+    /// Where Library ▸ Archived Tabs ▸ Restore brings a page back, as in Arc, and an archived tab's row in the command bar
+    /// (#2320): the space or the Little Window its
     /// first matching route names. Nil is where it was closed: no match (the default never applies), or Most Recent Space.
     public func destination(forRestoredURL url: String) -> LinkDestination? {
         guard let route = linkRoutes.first(where: { $0.matches(url) })?.destination, route != .mostRecentSpace else { return nil }
@@ -192,8 +224,10 @@ public struct LinkRedirectState: Equatable, Sendable {
     public private(set) var isTransient = true
     /// When its first page finished loading (`nil` while it loads).
     public private(set) var settledAt: Date?
+    /// Another app's link opened the tab.
+    public let fromOtherApp: Bool
 
-    public init() {}
+    public init(fromOtherApp: Bool = false) { self.fromOtherApp = fromOtherApp }
 
     /// Starts the grace once the first page has loaded.
     public mutating func noteLoadFinished(at now: Date) {
@@ -218,6 +252,9 @@ public enum LinkRedirectDecision: Equatable, Sendable {
     case none
     /// Move the new tab to `spaceID`; the window follows it when `follow` (the tab is the one in front).
     case moveTab(toSpace: UUID, follow: Bool)
+    /// Another app's link, redirected to an address routed to `space`, which is locked: its page goes to a Little Window
+    /// (`LinkDestination.outsideLock`), in front when the tab was (`inFront`).
+    case littleWindow(space: UUID, inFront: Bool)
 }
 
 public enum LinkRedirectRouting {
@@ -246,6 +283,7 @@ public enum LinkRedirectRouting {
                                 state: inout LinkRedirectState,
                                 routes: [LinkRoute],
                                 spaceAvailable: (UUID) -> Bool,
+                                isLocked: (UUID) -> Bool = { _ in false },
                                 now: Date) -> LinkRedirectDecision {
         guard state.isWithinTransientWindow(at: now) else {
             state.retireTransient()
@@ -256,6 +294,7 @@ public enum LinkRedirectRouting {
                                        routes: routes, spaceAvailable: spaceAvailable) else { return .none }
         // One move per tab: a redirect back from the routed space doesn't bounce it again.
         state.retireTransient()
+        if state.fromOtherApp, isLocked(target) { return .littleWindow(space: target, inFront: isInFront) }
         return .moveTab(toSpace: target, follow: isInFront)
     }
 

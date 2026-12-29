@@ -1,0 +1,11 @@
+#2878  Packages/CraCore/Tests/CraCoreTests/NowPlayingIslandTests.swift::aSongJoinedToTheLastStartsAtZero  eb7e0b663118
+#2878  Packages/CraCore/Tests/CraCoreTests/NowPlayingIslandTests.swift::otherPagesKeepTheElementsClock  09e53d08502c
+#2878  Packages/CraCore/Tests/CraCoreTests/NowPlayingIslandTests.swift::seekingStaysInTheSongShown  7c1c24d0cdb4
+#2878  Packages/CraCore/Tests/CraCoreTests/NowPlayingIslandTests.swift::theThreeButtonsAreInTheMiddle  f72caa95fc7c
+#2878  Packages/CraCore/Tests/CraCoreTests/PlayerCardSessionTests.swift::aSessionPlayingInSilenceKeepsTheCardAtANewAddress  80da7cf2b191
+#2878  Tests/BrowserManagerLifecycleTests.swift::nowPlayingStaysBetweenSongsCase  a3d6d4dbfc5f
+#2878  Tests/Scenarios/player-island-middle.scenario  6067359cb27a
+#2878  Tests/Scenarios/player-island-opens-as-arc.scenario  4df0a5a9ce73
+#2878  Tests/Scenarios/player-joined-songs-clock.scenario  ae173d4b776a
+#2878  Tests/Scenarios/player-stays-between-songs.scenario  e4175806d2a5
+#2878  Tests/Scenarios/player-volume-drawer-rides.scenario  16343783b76e

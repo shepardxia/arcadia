@@ -14,6 +14,7 @@ window. Chrome's code for what a page asks often reads that `Browser` window, an
 |---|---|---|
 | Every upload button did nothing (#571) | the window's size (`WebContentsBasedCanceller::IsWindowTooSmall`: 400 × 300 at least) | engine -26, `cra-file-picker-window.patch` |
 | Print preview 1000 × 3 pt (#574) | the window's size (`GetMaximumDialogSize`) | engine -27, `cra-page-dialogs.patch` |
+| Print preview always 455 pt high (#3008) | the window's size (`GetWebContentsModalDialogHostForWindow`) | `cra-print-preview-size.patch` |
 | A split's right-pane alert over the left pane (#574) | the window's middle | engine -27, `cra-page-dialogs.patch` |
 | Every `PaymentRequest.show()` turned down as from a background tab | whether the window is active (never) | `cra-payments-window.patch` |
 | No "Page Unresponsive" for a hung page, ever | any DevTools session on the page (Cra's page scripts keep one on every page) | `cra-page-hang.patch` |

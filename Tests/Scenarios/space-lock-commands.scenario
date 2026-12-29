@@ -1,0 +1,137 @@
+# promise: #2850
+# With a locked space in front nothing opens or changes behind the lock.
+budget rss=1200 stalls50=60
+port 47612
+env CRA_TEST_PASTEBOARD=cra.scenario.space-lock-commands
+env CRA_TIDY_FAKE_MODEL=1
+env CRA_INSTANT_LINKS_SEARCH=http://127.0.0.1:47612/instant-links.html?q={searchTerms}
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "instantLinks": true}
+cra://open?url=${PAGE}?n=pinned
+expect-log GET /page\.html\?n=pinned
+until-log cra://debug?spaceLock=start space lock start: .* pages 1
+cra://action/pinTab
+cra://debug?cdp=Runtime.evaluate&params={"expression":"location.search='n=away'"}
+expect-log GET /page\.html\?n=away
+until-log cra://debug?browserWindows=away Cra browser windows away: .* tabs=\[\S*n=away\]
+cra://debug?spaceLockAnswer=no
+cra://debug?spaceLockDo=lock
+expect-log space lock: asks before it locks
+wait 1
+cra://debug?answerDialog=Lock%20Space
+until-log cra://debug?spaceLock=locked space lock locked: .* locked in front, sidebar lock, page lock, pages 0
+# ⌘T is the command bar, with Home Page and with Web Page: no New Tab stays behind the lock.
+cra://debug?newTabOpens=homePage
+cra://debug?key=t,17,1048576
+until-log cra://debug?browserWindows=home Cra browser windows home: .* tabs=\[\S*n=away\] .* commandBar=1
+cra://dismiss
+cra://debug?newTabOpens=webPage
+cra://debug?key=t,17,1048576
+until-log cra://debug?browserWindows=web Cra browser windows web: .* tabs=\[\S*n=away\] .* commandBar=1
+cra://dismiss
+cra://debug?newTabOpens=commandBar
+# Reset all tabs in this Space is off, in the menu and as a command: the pinned tab stays where it is.
+cra://debug?menuPress=Tabs/Reset%20all%20tabs%20in%20this%20Space
+expect-log menu press Tabs/Reset all tabs in this Space: no enabled row
+cra://action/resetSpaceTabs
+wait 1
+until-log cra://debug?browserWindows=noreset Cra browser windows noreset: .* tabs=\[\S*n=away\]
+# The commands that open a page ask, and so do the Help and Extensions menus: refused, no page opens; unlocked, View History opens in sight.
+cra://debug?spaceLockAnswer=no
+cra://action/viewArchive
+cra://action/openPasswords
+cra://action/manageExtensions
+cra://action/languageSettings
+cra://action/clearBrowsingData
+cra://action/releaseNotes
+cra://debug?menuPress=Help/Cra%20Help
+cra://debug?menuPress=Extensions/Manage Extensions…
+wait 1
+reject-log menu press (Help|Extensions)/.*: no enabled row
+until-log cra://debug?spaceLock=nopages space lock nopages: .* locked in front, sidebar lock, page lock, pages 0
+until-log cra://debug?browserWindows=nopages Cra browser windows nopages: .* tabs=\[\S*n=away\]
+# From an incognito window the extensions page goes to the normal one, so its space is the one that asks.
+cra://action/newIncognitoWindow
+until-log cra://debug?browserWindows=incognito browser windows incognito: count=2
+cra://debug?menuPress=Extensions/Manage Extensions…
+wait 1
+until-log cra://debug?browserWindows=noextensions browser windows noextensions: kind=normal listed=1 tabs=1 open=0
+cra://action/closeWindow
+until-log cra://debug?browserWindows=closed browser windows closed: count=1
+cra://debug?spaceLockAnswer=yes
+# Join Meeting with no meeting on has nothing to open, so it doesn't ask.
+cra://action/joinNextMeeting
+until-log cra://debug?spaceLock=nomeeting space lock nomeeting: .* locked in front, sidebar lock
+cra://action/viewArchive
+until-log cra://debug?selectedTab=history selected tab history: chrome://history
+until-log cra://debug?spaceLock=history space lock history: .* open in front, sidebar list, page page
+cra://debug?spaceLockDo=lockNow
+until-log cra://debug?spaceLock=pagesrelocked space lock pagesrelocked: .* locked in front
+# Paste and Go asks: refused, nothing opens; unlocked, the copied link opens in sight.
+cra://debug?setPasteboard=http://127.0.0.1:47612/page.html?n=pasted
+cra://debug?spaceLockAnswer=no
+cra://debug?key=v,9,1572864
+expect-log paste and go: address
+wait 1
+until-log cra://debug?browserWindows=nopaste browser windows nopaste: kind=normal listed=1 tabs=2 open=0
+until-log cra://debug?spaceLock=nopaste space lock nopaste: .* locked in front, sidebar lock, page lock, pages 0
+reject-log GET /page\.html\?n=pasted
+cra://debug?spaceLockAnswer=yes
+cra://debug?key=v,9,1572864
+expect-log GET /page\.html\?n=pasted
+until-log cra://debug?spaceLock=pasted space lock pasted: .* open in front, sidebar list, page page
+until-log cra://debug?selectedTab=pasted selected tab pasted: \S+n=pasted$
+cra://debug?spaceLockDo=lockNow
+until-log cra://debug?spaceLock=relocked space lock relocked: .* locked in front
+# Instant Links asks before it searches: refused, no search is made; unlocked, the results open in sight.
+cra://debug?spaceLockAnswer=no
+cra://commandbar?query=top%203%20pizza%20places%20in%20naples
+wait 1
+cra://debug?key=%0D,36,131072
+wait 3
+until-log cra://debug?instantLinks=nolinks Cra instant links nolinks: .* rows=0 .* opened=-
+until-log cra://debug?spaceLock=nolinks space lock nolinks: .* locked in front, sidebar lock, page lock, pages 0
+reject-log GET /instant-links\.html
+cra://debug?spaceLockAnswer=yes
+cra://commandbar?query=top%203%20pizza%20places%20in%20naples
+wait 1
+cra://debug?key=%0D,36,131072
+expect-log GET /instant-links\.html
+until-log cra://debug?instantLinks=linked Cra instant links linked: .* opened=3 .* today=\[1\*,2,3
+until-log cra://debug?spaceLock=linked space lock linked: .* open in front, sidebar list, page page
+cra://debug?spaceLockDo=lockNow
+until-log cra://debug?spaceLock=linksrelocked space lock linksrelocked: .* locked in front
+# Settings' pages ask, and so does installing an extension from a file: refused, Settings stays up and nothing opens; unlocked,
+# the page opens in sight.
+cra://debug?spaceLockAnswer=no
+cra://debug?clearProfileData=Default
+cra://debug?installCrx=${FIXTURES}/DroppedMV2.crx
+cra://debug?settingsPane=privacy
+wait 1
+cra://debug?settingsEnd=1
+wait 1
+cra://debug?settingsClick=Clear…
+expect-log settings click Clear…: clicked
+wait 1
+until-log cra://debug?blockFilters=refused block filters refused: pane=privacy sheet=0
+until-log cra://debug?browserWindows=nosettings browser windows nosettings: kind=normal listed=1 tabs=6 open=0
+until-log cra://debug?spaceLock=nosettings space lock nosettings: .* locked in front, sidebar lock, page lock, pages 0
+reject-log crx install: .*opening chrome://extensions
+cra://debug?spaceLockAnswer=yes
+cra://debug?settingsClick=Clear…
+until-log cra://debug?selectedTab=cleared selected tab cleared: chrome://settings/clearBrowserData
+until-log cra://debug?spaceLock=settings space lock settings: .* open in front, sidebar list, page page
+# The page is open in that space, so from another one it is that space that asks: refused, the window stays where it is.
+cra://debug?spaceLockDo=lockNow
+until-log cra://debug?spaceLock=settingsrelocked space lock settingsrelocked: .* locked in front
+cra://action/newSpace
+wait 1
+cra://debug?spaceCreation=type:Studio
+cra://debug?spaceCreation=create
+until-log cra://debug?spaceLock=studio space lock studio: Studio without a lock in front
+cra://debug?spaceLockAnswer=no
+cra://debug?clearProfileData=Default
+wait 1
+until-log cra://debug?spaceLock=stays space lock stays: Studio without a lock in front
+cra://debug?spaceLockAnswer=yes
+cra://debug?clearProfileData=Default
+until-log cra://debug?spaceLock=other space lock other: Personal open in front, sidebar list, page page

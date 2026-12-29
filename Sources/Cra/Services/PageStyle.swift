@@ -114,7 +114,8 @@ final class PageStyle {
               ["http", "https"].contains(scheme.lowercased()), let host = url.host else { return }
         let active = !BlockLists.shared.isPaused(url: browser.currentURL)
         let cookies = active && settings.blockCookieBanners
-        let listsBlock = BlockLists.shared.blocks(on: PageEngines.engine(of: browser))
+        let engine = PageEngines.engine(of: browser)
+        let listsBlock = BlockLists.shared.blocks(on: engine)
         let warnings = active && listsBlock && settings.removesAdblockWarnings
         let options = (cookies ? 1 : 0) + (warnings ? 2 : 0)
         if options != recoveryOptions, let recovery = Self.pageRecovery {
@@ -122,8 +123,8 @@ final class PageStyle {
             let selectors = CookieBanners.selectors.joined(separator: ",")
             Self.runPageScript("(\(recovery))(\(cookies),\(warnings),\(BrowserManager.jsonString(selectors)))", in: browser)
         }
-        applyProceduralHiding(to: browser, selectors: listsBlock ? BlockLists.shared.procedural(for: host) : [])
-        let css = listsBlock ? BlockLists.shared.style(for: host) : ""
+        applyProceduralHiding(to: browser, selectors: listsBlock ? BlockLists.shared.procedural(for: host, on: engine) : [])
+        let css = listsBlock ? BlockLists.shared.style(for: host, on: engine) : ""
         guard hasElementHidingStyle || !css.isEmpty else { return }
         // Important declarations in a layer outrank unlayered site author styles.
         let layered = css.isEmpty ? "" : "@layer cra-list-filters {\n" + css + "\n}"

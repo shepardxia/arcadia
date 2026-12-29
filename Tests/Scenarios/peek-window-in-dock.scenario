@@ -1,0 +1,33 @@
+# promise: crash-peek-window-not-main
+# A Peek opening over a window that can't be the main one: the window is in the Dock, and a pinned tab's page opens a
+# link by itself, or ⇧⌘T brings back the Peek closed last. Cra asked macOS to make that window main anyway, which macOS
+# answers with an exception, and Cra stopped (crash reports from 1.0.4 and 1.0.5). The Peek now opens over the window
+# where it is.
+budget rss=1100 stalls50=40
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "peekInEveryTab": true}
+
+cra://open?url=${PAGE}?n=under
+expect-log n=under HTTP
+wait 1
+cra://debug?minimize=1
+wait 1.5
+
+# The page opens a link in a new tab while its window is in the Dock (opensPeekForURL).
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(a=>(a.href='${PAGE}?n=link',a.target='_blank',document.body.append(a),a.click(),'clicked'))(document.createElement('a'))","userGesture":true}
+expect-log n=link HTTP
+until-log cra://debug?peeks=link Cra peeks link: shown \S+n=link$
+cra://debug?peekClose=link&attempt=closeButton
+wait 1.5
+
+# ⇧⌘T brings that Peek back, the window still in the Dock (reopenClosedTab).
+cra://debug?peekReopen=1&x=0.6&y=0.4
+until-log cra://debug?peeks=reopened Cra peeks reopened: shown \S+n=link$
+cra://debug?peekClose=reopened&attempt=closeButton
+wait 1.5
+
+# A page's own pop-up (popupHostForURL).
+cra://debug?cdp=Runtime.evaluate&params={"expression":"String(!!window.open('${PAGE}?n=popup'))","userGesture":true}
+expect-log n=popup HTTP
+until-log cra://debug?peeks=popup Cra peeks popup: shown \S+n=popup$
+reject-log fault:

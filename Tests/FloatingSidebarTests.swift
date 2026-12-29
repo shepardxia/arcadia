@@ -59,6 +59,8 @@ enum FloatingSidebarTests {
         // CRA_FLAGS=sidebar=window (scripts/test-floating-sidebar.sh's second run): the sidebar drawn in the browser window.
         if FloatingSidebarController.inWindow {
             drawnInTheWindow()
+            pictureGoesOverPictureInPicture()
+            shadowFadesWhileItDocksInTheWindow()
             followsARounderWindowCorner()
             lightsStandInOnTheRight()
             lightsSlideWithTheSidebar(.left)
@@ -250,6 +252,7 @@ enum FloatingSidebarTests {
         expect(!sidebar.isPolling, "an inactive app installs no pointer timer")
         aSheetSendsTheSidebarAway(window: window, sidebar: sidebar)
         anExposedEdgeRevealsWithoutFocus(sidebar: sidebar)
+        aCoveredStripLooksUpEachWindowOnce(window: window, sidebar: sidebar)
         theDocksBarDoesNotCoverTheEdge(window: window, sidebar: sidebar)
         sidebar.keyWindow = { window }
         anEdgeTriggerDoesNotCoverTheEdgeInFullScreen(window: window, sidebar: sidebar)
@@ -871,6 +874,88 @@ enum FloatingSidebarTests {
         sidebar.now = { ProcessInfo.processInfo.systemUptime }
     }
 
+    @MainActor
+    private static func aCoveredStripLooksUpEachWindowOnce(window: NSWindow, sidebar: FloatingSidebarController) {
+        let bounds = sidebar.shell.bounds
+        var clock: TimeInterval = 4000
+        var fullScreen = false
+        sidebar.now = { clock }
+        sidebar.shell.sidebarSide = .left
+        sidebar.windowFullScreen = { fullScreen }
+        let edge = window.convertPoint(toScreen: sidebar.shell.convert(CGPoint(x: bounds.minX + 2, y: bounds.midY), to: nil))
+        let mid = window.convertPoint(toScreen: sidebar.shell.convert(CGPoint(x: bounds.midX, y: bounds.midY), to: nil))
+        let dockBar = 910_001, shelf = 910_002, cover = 910_003
+        var stack: [Int] = []
+        var numberCalls = 0
+        var layerCalls: [Int: Int] = [:]
+        sidebar.windowNumberAt = { point, below in
+            numberCalls += 1
+            guard point == edge else { return 0 }
+            guard below != 0 else { return stack.first ?? 0 }
+            return stack.firstIndex(of: below).flatMap { $0 + 1 < stack.count ? stack[$0 + 1] : 0 } ?? 0
+        }
+        sidebar.windowLayer = { n in
+            layerCalls[n, default: 0] += 1
+            if n == dockBar { return (owner: "Dock", layer: 20, dock: true) }
+            if n == shelf { return (owner: "OpenShelf", layer: 3, dock: false) }
+            if n == cover { return (owner: "Finder", layer: 0, dock: false) }
+            return nil
+        }
+        sidebar.pointerOverWindow = nil
+        let wasVisible = window.isVisible
+        if !wasVisible { window.orderBack(nil) }
+
+        // Normal covered strip: Dock bar (seen through) over Finder (covers).
+        stack = [dockBar, cover, window.windowNumber]
+        sidebar.debugRestingPointer = edge
+        numberCalls = 0; layerCalls = [:]
+        sidebar.lookAtPointer()
+        expect(numberCalls == 2, "covered strip walks windowNumberAt once per entry (got \(numberCalls))")
+        expect(layerCalls == [dockBar: 1, cover: 1], "covered strip queries windowLayer once per non-Cra window (got \(layerCalls))")
+        expect(sidebar.lastEdgeNote?.contains("Finder") == true, "cover label still names Finder")
+
+        // Full-screen strip: Dock bar (seen through) over floating shelf (seen through) over Finder (covers).
+        // Move off edge first so FloatingSidebarEdgeNote doesn't suppress the next cover lookup.
+        sidebar.debugRestingPointer = mid
+        sidebar.lookAtPointer()
+        fullScreen = true
+        stack = [dockBar, shelf, cover, window.windowNumber]
+        sidebar.debugRestingPointer = edge
+        clock += 1
+        numberCalls = 0; layerCalls = [:]
+        sidebar.lookAtPointer()
+        expect(numberCalls == 3, "full-screen covered strip walks windowNumberAt once per entry (got \(numberCalls))")
+        expect(layerCalls == [dockBar: 1, shelf: 1, cover: 1],
+               "full-screen covered strip queries windowLayer once per non-Cra window (got \(layerCalls))")
+
+        // Pointer outside the reveal strip performs zero WindowServer IPCs.
+        sidebar.debugRestingPointer = mid
+        clock += 1
+        numberCalls = 0; layerCalls = [:]
+        sidebar.lookAtPointer()
+        expect(numberCalls == 0 && layerCalls.isEmpty, "pointer outside strip skips WindowServer lookups")
+
+        // Unknown window returning nil from windowLayer is cached too (no repeat query for cover label).
+        let unknown = 910_004
+        fullScreen = false
+        stack = [unknown, window.windowNumber]
+        sidebar.debugRestingPointer = edge
+        clock += 1
+        numberCalls = 0; layerCalls = [:]
+        sidebar.lookAtPointer()
+        expect(numberCalls == 1, "unknown cover window walks windowNumberAt once (got \(numberCalls))")
+        expect(layerCalls == [unknown: 1], "nil windowLayer result is cached per sample (got \(layerCalls))")
+        expect(sidebar.lastEdgeNote?.contains("window \(unknown), owner unknown") == true,
+               "cover label describes unknown window (got \(sidebar.lastEdgeNote ?? "nil"))")
+
+        sidebar.windowFullScreen = { [unowned window] in window.styleMask.contains(.fullScreen) }
+        sidebar.windowLayer = FloatingSidebarController.windowLayer
+        sidebar.windowNumberAt = { NSWindow.windowNumber(at: $0, belowWindowWithWindowNumber: $1) }
+        sidebar.debugRestingPointer = nil
+        if !wasVisible { window.orderOut(nil) }
+        sidebar.now = { ProcessInfo.processInfo.systemUptime }
+    }
+
     // promise: #1528
     /// With the Dock hidden on the sidebar's side, pushing the pointer to the screen's edge brings the Dock up over the
     /// strip. Arc's sidebar still comes out, under the Dock; Cra's saw the Dock's window under the pointer, counted the
@@ -1398,6 +1483,110 @@ enum FloatingSidebarTests {
         sidebar.show()
         drainAnimations()
         expect(sidebar.isShown && host.superview === shell && !panel.isVisible, "out again, it is back in the window, never in its panel")
+        sidebar.hide(animated: false)
+        drainAnimations()
+        window.close()
+    }
+
+    /// Drawn in the browser window (the default since 20 Dec 2026) the sidebar has no window to lift, and a video on
+    /// Safari's engine coming back from the system's Picture in Picture covered it again: a picture of it goes over that
+    /// window for the moment, and away with the sidebar (#1844).
+    // promise: #1844
+    @MainActor
+    private static func pictureGoesOverPictureInPicture() {
+        let window = LightsWindow(contentRect: NSRect(x: -10000, y: -10000, width: 1400, height: 880),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let shell = ShellView(frame: NSRect(origin: .zero, size: window.frame.size))
+        window.contentView = shell
+        let sidebar = FloatingSidebarController(shell: shell, window: window, palette: { SpacePalette() }, makeBackground: { NSView() })
+        sidebar.pressedMouseButtons = { 0 }
+        sidebar.sidebarHidden = { true }
+        sidebar.craInFront = { true }
+        let real = FloatingSidebarReturnPicture.picture
+        defer { FloatingSidebarReturnPicture.picture = real }
+        var asked: NSRect?, taken = 0
+        FloatingSidebarReturnPicture.picture = { _, rect in
+            asked = rect
+            taken += 1
+            return CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+        }
+        func over() -> [NSWindow] { (window.childWindows ?? []).filter { $0.level.rawValue > PictureInPictureReturn.systemWindowLevel } }
+
+        sidebar.liftOverPictureInPicture(true)
+        expect(over().isEmpty, "with the sidebar away nothing goes over the video")
+        sidebar.show()
+        drainAnimations()
+        sidebar.liftOverPictureInPicture(true)
+        sidebar.liftOverPictureInPicture(true)
+        expect(over().count == 1, "a picture of the sidebar goes over the system's Picture in Picture window, once however often asked")
+        expect(over().first?.frame == sidebar.drawnIn?.frame && asked == sidebar.drawnIn?.frame && sidebar.drawnIn?.window === over().first,
+               "exactly where the sidebar is")
+        expect(over().first?.ignoresMouseEvents == true && over().first?.canBecomeKey == false, "and takes no clicks and no keys")
+        let first = taken
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.35))
+        expect(taken > first, "it follows what the sidebar shows (another tab selected)")
+        sidebar.liftOverPictureInPicture(false)
+        expect(over().isEmpty && (window.childWindows ?? []).isEmpty && sidebar.drawnIn?.window === window, "once the video is home it is gone")
+        let last = taken
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
+        expect(taken == last, "and no more pictures are taken")
+
+        sidebar.liftOverPictureInPicture(true)
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+        expect(over().isEmpty, "another app coming forward ends it at once")
+        sidebar.craInFront = { false }
+        sidebar.liftOverPictureInPicture(true)
+        expect(over().isEmpty, "with another app in front it never goes over its windows")
+        sidebar.craInFront = { true }
+        sidebar.liftOverPictureInPicture(true)
+        sidebar.hide(animated: true)
+        expect(over().isEmpty, "a sidebar sliding away leaves no picture of itself behind")
+        drainAnimations()
+
+        FloatingSidebarReturnPicture.picture = { _, _ in nil }
+        sidebar.show()
+        drainAnimations()
+        sidebar.liftOverPictureInPicture(true)
+        expect((window.childWindows ?? []).isEmpty && sidebar.drawnIn?.window === window, "without a picture of the window nothing goes over it")
+        sidebar.liftOverPictureInPicture(false)
+        sidebar.hide(animated: false)
+        drainAnimations()
+        window.close()
+    }
+
+    /// Docking from held open fades the sidebar's shadow as it slides home (#483). Drawn in the browser window (since
+    /// 20 Dec 2026) the fade went to the shadow's panel, never on screen: the shadow drawn in the window stayed whole until
+    /// the end, then went at once.
+    // promise: #483
+    @MainActor
+    private static func shadowFadesWhileItDocksInTheWindow() {
+        let window = LightsWindow(contentRect: NSRect(x: -10000, y: -10000, width: 1400, height: 880),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let shell = ShellView(frame: NSRect(origin: .zero, size: window.frame.size))
+        window.contentView = shell
+        let sidebar = FloatingSidebarController(shell: shell, window: window, palette: { SpacePalette() }, makeBackground: { NSView() })
+        sidebar.pressedMouseButtons = { 0 }
+        sidebar.sidebarHidden = { true }
+        sidebar.showInPlace()
+        drainAnimations()
+        let hosts = shell.subviews.compactMap { $0 as? FloatingSidebarInWindowHost }
+        guard hosts.count == 2, let card = (sidebar.panelWindow as? FloatingSidebarPanelBase)?.inWindowHost,
+              let shadow = hosts.first(where: { $0 !== card }) else {
+            expect(false, "the sidebar and its shadow are drawn in the window")
+            return
+        }
+        expect(sidebar.beginDock(), "a held-open sidebar drawn in the window docks in place")
+        sidebar.dockProgress(0.5)
+        expect(abs(shadow.alphaValue - 0.5) < 0.01 && card.alphaValue == 1, "halfway, the shadow drawn in the window is half gone, the sidebar whole")
+        sidebar.dockProgress(1)
+        expect(shadow.alphaValue < 0.01, "and gone when it is home")
+        expect(sidebar.finishDock(), "the dock hands the sidebar back")
+        sidebar.showInPlace()
+        drainAnimations()
+        expect(shadow.superview === shell && shadow.alphaValue == 1, "out again, it has its shadow back")
         sidebar.hide(animated: false)
         drainAnimations()
         window.close()

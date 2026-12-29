@@ -19,8 +19,9 @@ public enum LittleCard {
         public let bar, border, close, secondary, tileGlyph: RGB
         public var selectedText = RGB.black
 
-        public init(theme: SpaceTheme) {
-            let chrome = LittleChromeTones(openedDark: false, target: theme)
+        /// `tint`: the space's colour with "Little Window in the space’s color" on (#3059).
+        public init(theme: SpaceTheme, tint: RGB? = nil) {
+            let chrome = LittleChromeTones(openedDark: false, target: theme).tinted(by: tint)
             bar = chrome.button
             border = chrome.buttonBorder
             close = chrome.badge

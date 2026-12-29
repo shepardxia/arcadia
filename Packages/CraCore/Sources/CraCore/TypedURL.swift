@@ -10,12 +10,45 @@ import Glibc
 public enum TypedURL {
     private static let dottedHost = #"[\w\-]+(\.[\w\-]+)+\.?"#
 
+    /// A dotted-quad IPv4 address (each octet 0...255), with optional port and path, query or fragment.
+    private static func isIPv4(_ t: String) -> Bool {
+        guard t.range(of: #"^(\d{1,3}\.){3}\d{1,3}(:\d+)?([/?#]\S*)?$"#, options: .regularExpression) != nil else {
+            return false
+        }
+        let host = t.prefix { !"/:?#".contains($0) }
+        return host.split(separator: ".").allSatisfy { UInt8($0) != nil }
+    }
+
     /// The host of "go/docs" or "go/": one word with no dot, then a slash, as a company's link service or intranet has
     /// (#2344). nil for anything else; "24/7" has no letter in its host, so it names none.
     private static func oneWordHost(_ t: String) -> String? {
         guard t.range(of: #"^[\w\-]+/\S*$"#, options: .regularExpression) != nil else { return nil }
         let host = t.prefix { $0 != "/" }
         return host.contains { $0.isLetter } ? host.lowercased() : nil
+    }
+
+    /// Kinds of link whose text can be all digits, so what follows the colon is no port: "tel:123" is a number to call.
+    private static let schemesWithDigits: Set<String> = ["tel", "sms", "callto", "facetime", "facetime-audio", "mailto", "about", "data",
+                                                         "file", "javascript", "blob", "view-source"]
+
+    /// "openwrt:8080" or "nas:5000/admin": a one-word host and a port, a device or a container on the local network, as
+    /// Chromium's omnibox reads it (url_fixer.cc HasPort, #3039). "12:30" has no letter, and "a:99999" no port there is.
+    /// Not localhost, which has its own rule.
+    static func isOneWordHostWithPort(_ t: String) -> Bool {
+        guard !isLocalhost(t), t.range(of: #"^[\w\-]+:\d{1,5}([/?#]\S*)?$"#, options: .regularExpression) != nil else { return false }
+        let host = t.prefix { $0 != ":" }
+        let port = t.dropFirst(host.count + 1).prefix { $0.isNumber }
+        return host.contains { $0.isLetter } && !schemesWithDigits.contains(host.lowercased()) && (1...65535).contains(Int(port) ?? 0)
+    }
+
+    /// A dotted name only the local network answers for ("nas.local", "router.lan:8080/admin"): no public certificate
+    /// exists for one, and Chromium's omnibox never adds HTTPS to it (autocomplete_input.cc ShouldUpgradeToHttps).
+    /// "app.localhost" isn't one: it opens over HTTPS (#1248).
+    private static func isLocalName(_ t: String) -> Bool {
+        guard t.range(of: "^" + dottedHost + #"(:\d+)?([/?#].*)?$"#, options: .regularExpression) != nil else { return false }
+        var host = t.prefix { !"/:?#".contains($0) }.lowercased()
+        if host.hasSuffix(".") { host.removeLast() }
+        return LinkSummaryPolicy.hasLocalNetworkSuffix(host)
     }
 
     /// The one-word hosts whose address was entered in the command bar in `profile`, from history's typed counts:
@@ -39,7 +72,7 @@ public enum TypedURL {
         if t.range(of: #"^[a-zA-Z][a-zA-Z0-9+.\-]*://"#, options: .regularExpression) != nil { return true }
         if !isLocalhost(t), let host = oneWordHost(t) { return t.hasSuffix("/") || typedHosts().contains(host) }
         if isLocalhost(t) || isIPv6Address(t) || t.hasPrefix("about:") || t.hasPrefix("view-source:") || t.hasPrefix("data:") || t.hasPrefix("file:") { return true }
-        if t.range(of: #"^(\d{1,3}\.){3}\d{1,3}(:\d+)?([/?#]\S*)?$"#, options: .regularExpression) != nil { return true }
+        if isIPv4(t) || isOneWordHostWithPort(t) { return true }
         // host.tld[.][:port][/path|?query|#frag]: Chromium opens a host with a known TLD whatever follows it
         // (autocomplete_input.cc), so "example.com?q=1", "example.com#top" and "example.com." are addresses.
         guard t.range(of: "^" + dottedHost + #"(:\d+)?([/?#]\S*)?$"#, options: .regularExpression) != nil else { return false }
@@ -59,7 +92,9 @@ public enum TypedURL {
         }
         if t.range(of: #"^[a-zA-Z][a-zA-Z0-9+.\-]*://"#, options: .regularExpression) != nil { return t }
         // Before the bare-scheme check: "localhost:3000" is a host and port, not a "localhost:" URL.
-        if isLocalhost(t) || oneWordHost(t) != nil || isIPv6Address(t) || t.range(of: #"^(\d{1,3}\.){3}\d{1,3}(?:[:/?#]|$)"#, options: .regularExpression) != nil {
+        // A one-word host answers on the local network or to an extension, over HTTP (#2344), and so
+        // does a name on it ("nas.local", #2958).
+        if isLocalhost(t) || isIPv6Address(t) || oneWordHost(t) != nil || isOneWordHostWithPort(t) || isIPv4(t) || isLocalName(t) {
             return "http://" + t
         }
         // Before the bare-scheme check: a dotted host and port opens over HTTPS (#1191).

@@ -18,12 +18,16 @@ enum ChromiumFilterLists {
     @MainActor private static var latestRevision: String?
     @MainActor private static var syncedProfileRevisions: [String: String] = [:]
 
-    static func install() throws -> String {
+    @MainActor private(set) static var restoringRules = false
+
+    @MainActor
+    static func install(restoreRules: Bool) throws -> String {
         let fm = FileManager.default
         let dir = directory
         guard let source = Bundle.main.resourceURL?.appendingPathComponent("blocklist/chromium"),
               let executable = Bundle.main.executableURL else { throw CocoaError(.fileNoSuchFile) }
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let restore = restoreRules && FilterSnapshotPublish.hasAppliedRules(in: dir)
         try? fm.removeItem(at: dir.appendingPathComponent("applied"))
         try? fm.removeItem(at: dir.appendingPathComponent("applied-mode"))
         try? fm.removeItem(at: dir.appendingPathComponent("failed"))
@@ -36,7 +40,29 @@ enum ChromiumFilterLists {
         setenv("CRA_NETWORK_FILTER_DIR", dir.path, 1)
         startHeaderBridge()
         available = true
+        if restore {
+            restoringRules = true
+            expectBlockNetworkRules(true)
+        }
         return source.path
+    }
+
+    /// Dynamic rules survive a relaunch. Allowing a site is a session rule, installed by
+    /// the worker before it acknowledges the snapshot. Both markers were cleared in install().
+    @MainActor
+    static func afterRestoringPauses(_ ready: @escaping @MainActor () -> Void) {
+        let dir = directory
+        Task {
+            await Task.detached(priority: .userInitiated) {
+                var attempt = 0
+                while FilterSnapshotPublish.waitingForPauses(in: dir, attempt: attempt) {
+                    try? await Task.sleep(nanoseconds: 50_000_000)
+                    attempt += 1
+                }
+            }.value
+            restoringRules = false
+            ready()
+        }
     }
 
     /// The published framework can provision the startup profile through the installer.
@@ -155,6 +181,7 @@ enum ChromiumFilterLists {
     /// Records that the startup default profile applied `revision` without a wake command.
     @MainActor
     static func noteDefaultProfileSynced(_ revision: String) {
+        restoringRules = false
         if syncedProfileRevisions[""] == nil {
             syncedProfileRevisions[""] = revision
         }

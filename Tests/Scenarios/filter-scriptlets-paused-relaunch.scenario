@@ -1,0 +1,20 @@
+# promise: #2932
+# With a site paused in the ad blocker, a relaunch keeps the scriptlets of the last run until the lists are read. The
+# paused sites reach BlockLists before any list, and its empty table was installed and saved over the kept one: the
+# relaunch logged "scriptlets off", then "on" once the lists were read, and pages restored in between ran without them.
+port 47136
+arg --host-resolver-rules=MAP paused.example 127.0.0.1
+pace 0.5
+budget rss=900 stalls50=30
+
+cra://open?url=http://paused.example:47136/video-player.html?n=paused
+expect-log loaded paused\.example \(HTTP 200\)
+cra://debug?blockLists=http://127.0.0.1:47136/blocklist-page-rules.txt
+expect-log block lists: [0-9]+ domains, 1 added list.*, 3 scriptlets, 2 procedural
+expect-log filter page scripts: scriptlets on
+cra://debug?toggleSiteFilters=http://paused.example:47136/video-player.html
+wait 2
+relaunch
+wait 6
+reject-log filter page scripts: scriptlets off
+reject-log fault:

@@ -49,6 +49,16 @@ struct AppIconBundleTests {
         #expect(AppIconBundle.change(bundleHasFinderIcon: true) == .takeOff, "and one an earlier Cra put there comes off")
     }
 
+    /// GitHub #2935: with Neon picked, the app switcher showed Cra's own icon. It was another app's switcher, which
+    /// reads the icon from Cra.app; macOS's own draws the picture the app gives the Dock (photographed on macOS 26.7.3
+    /// and 27.0.1). So a pick is given to the Dock, which both the Dock and ⌘Tab show, and never goes on Cra.app (#724).
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2935")) func aPickIsGivenToTheDockAndAppSwitcherOnly() {
+        let given = AppIconBundle.dockImage(picked: "neon", defaultID: "segments", bundleIconStale: false)
+        #expect(given == "neon", "macOS's ⌘Tab shows the pick")
+        #expect(AppIconBundle.setsApplicationIcon(giving: given != nil, gaveBefore: false), "and the app hands it over")
+        #expect(AppIconBundle.change(bundleHasFinderIcon: false) == .none, "other switchers see Cra's own icon")
+    }
+
     /// One that 0.1.54 or 0.1.55 put there comes off at the next launch or pick, so the signature holds again.
     @Test(.bug("https://github.com/crabrowser/cra/issues/724")) func anIconAnEarlierCraPutOnTheAppComesOff() {
         #expect(AppIconBundle.change(bundleHasFinderIcon: true) == .takeOff)

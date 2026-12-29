@@ -170,6 +170,12 @@ extension BrowserViewController {
             pageSwipeStartPicture = capturePageSnapshot()
             if let picture = pageSwipeStartPicture { page.keepPicture(picture) }
         case .changed:
+            if MobileSwipe.pageKeepsSwipe(startedAt: pan.location(in: view).x - x, width: width, claim: page.touchClaim) {
+                // Comes back here as cancelled, and the page falls back into its place.
+                pan.isEnabled = false
+                pan.isEnabled = true
+                return
+            }
             // A swipe that has started a tab closing or coming back keeps to it whichever way the finger turns
             // (`pageSwipeTabWay`).
             let wanted = MobilePageSwipe.reveal(for: outcome(x > 0 ? width : -width, 0))
@@ -561,7 +567,7 @@ extension BrowserViewController {
     /// card grows into the page, as the tab row's live pages can. A page Browse for Me's loading covers or would cover
     /// comes in as its picture alone.
     private func putLivePageInCard(_ stage: PageSwipeStage) {
-        guard let tab = stage.tab else { return }
+        guard let tab = stage.tab, !spaceLock.hides(tab) else { return }
         let existing = store.existingPage(tab.id)
         let growth = MobileTabCarousel.growth(pageInMemory: existing != nil, hasAddress: existing?.webView.url != nil,
                                               covered: browseLoadingCovers(tab.id) || browseWouldStart(for: tab))

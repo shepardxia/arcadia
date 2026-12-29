@@ -1,0 +1,32 @@
+# Optional Settings ▸ Design ▸ Pages ▸ Normalize space icon sizes (SpaceIconSize):
+# with normalization on, Cra's own mono and colour SVGs, an emoji, and a symbol all render cleanly in the dock
+# without stalls, keeping the automatic tint and two-shades rules intact.
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "normalizeSpaceIconSize": true}
+cra://debug?windowSize=1280x800
+cra://debug?spaceIconImage=${FIXTURES}/../../brand/cra-segments-mono.svg
+expect-log space icon image: one colour=true$
+cra://debug?spaceDockPictures=mono-open
+expect-log space dock pictures mono-open: image picture tinted$
+cra://action/newSpace
+wait 1
+cra://debug?spaceCreation=type:Brand
+cra://debug?spaceCreation=icon:🔥
+cra://debug?spaceCreation=create
+expect-log space creation made "Brand"
+cra://action/newSpace
+wait 1
+cra://debug?spaceCreation=type:Work
+cra://debug?spaceCreation=symbol:briefcase.fill
+cra://debug?spaceCreation=create
+expect-log space creation made "Work"
+cra://action/space1
+wait 1
+cra://debug?spaceIconImage=${FIXTURES}/../../brand/cra-segments.svg
+expect-log space icon image: one colour=false$
+cra://debug?spaceDockPictures=color-open
+expect-log space dock pictures color-open: image picture, 🔥, briefcase.fill$
+cra://action/space2
+wait 1
+cra://debug?spaceDockPictures=color-closed
+expect-log space dock pictures color-closed: image picture two shades, 🔥, briefcase.fill$

@@ -9,6 +9,12 @@ protocol Scheduler: AnyObject {
     var now: Date { get }
     @discardableResult func after(_ delay: TimeInterval, _ work: @escaping @MainActor () -> Void) -> ScheduledWork
     @discardableResult func every(_ interval: TimeInterval, _ work: @escaping @MainActor () -> Void) -> ScheduledWork
+    /// `after` that also runs while AppKit waits in a modal loop, as it does for Cra's answer to a logout (#2902).
+    @discardableResult func afterEvenInModalLoop(_ delay: TimeInterval, _ work: @escaping @MainActor () -> Void) -> ScheduledWork
+}
+
+extension Scheduler {
+    func afterEvenInModalLoop(_ delay: TimeInterval, _ work: @escaping @MainActor () -> Void) -> ScheduledWork { after(delay, work) }
 }
 
 /// Cancels the work it came from; letting it go does not.
@@ -39,16 +45,22 @@ final class LiveScheduler: Scheduler {
         timer(interval, repeats: true, work)
     }
 
-    private func timer(_ interval: TimeInterval, repeats: Bool, _ work: @escaping @MainActor () -> Void) -> ScheduledWork {
+    func afterEvenInModalLoop(_ delay: TimeInterval, _ work: @escaping @MainActor () -> Void) -> ScheduledWork {
+        timer(delay, repeats: false, mode: .common, work)
+    }
+
+    private func timer(_ interval: TimeInterval, repeats: Bool, mode: RunLoop.Mode = .default, _ work: @escaping @MainActor () -> Void) -> ScheduledWork {
         var timer: Timer?
         let handle = ScheduledWork { timer?.invalidate() }
         // A fire already queued on the main actor when the work is cancelled does not run. The
         // handle is weak so it isn't kept alive by its own timer, and a handle nobody kept still
         // runs: only cancel() stops the work (a dropped `after` used to never fire).
-        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: repeats) { [weak handle] _ in
+        let made = Timer(timeInterval: interval, repeats: repeats) { [weak handle] _ in
             MainActor.assumeIsolated { if handle?.isCancelled != true { work() } }
         }
-        timer?.tolerance = repeats ? min(interval * 0.2, 10) : min(interval * 0.1, 1)
+        made.tolerance = repeats ? min(interval * 0.2, 10) : min(interval * 0.1, 1)
+        RunLoop.main.add(made, forMode: mode)
+        timer = made
         return handle
     }
 }

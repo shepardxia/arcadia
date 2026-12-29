@@ -47,6 +47,16 @@ public enum IconPickerWidth {
         max(standard, labels.reduce(0) { $0 + $1.rounded(.up) + 17 })
     }
 
+    /// How wide each of the tabs is in `total`, `gap` apart: one width for all where every tab has room for its word and
+    /// padding (`ideals`), else its own and an equal share of the room left. They never add up to more than `total`: in
+    /// Russian, three tabs as wide as the longest word left the picker on macOS 27.0.1.
+    public static func segments(ideals: [Double], total: Double, gap: Double) -> [Double] {
+        guard !ideals.isEmpty else { return [] }
+        let count = Double(ideals.count), room = max(0, total - gap * (count - 1)), needed = ideals.reduce(0, +)
+        if ideals.allSatisfy({ $0 <= room / count }) { return ideals.map { _ in room / count } }
+        return needed <= room ? ideals.map { $0 + (room - needed) / count } : ideals.map { $0 * room / needed }
+    }
+
     public static func columns(in width: Double) -> Int {
         arcColumns + max(0, Int((width - arc) / column))
     }

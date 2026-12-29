@@ -1,0 +1,20 @@
+# "Sidebar follows the page" (PageTint) and Library ▸ Spaces: a card is drawn in its space's own theme, so its tabs are
+# too. The list in it took the front page's colour, so a dark space on a light page had dark names on its dark card
+# (1.07 : 1), and a light space on a dark page white names on its light one. Here each space's page is the other way
+# round from its theme: the sidebar follows the page, the cards keep the space's.
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": true, "sidebarFollowsPage": true, "translucentSidebar": false}
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001","A0000000-0000-0000-0000-000000000002"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Night","emoji":"🌙","theme":{"colors":["#1C242B","#3A3660"],"intensity":1,"noise":0,"appearance":"dark","vibrant":false,"solid":false},"favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-12-12T08:00:00Z"},{"id":"A0000000-0000-0000-0000-000000000002","title":"Day","emoji":"☀️","theme":{"colors":["#F8E7B0","#F3D0C0"],"intensity":1,"noise":0,"appearance":"light","vibrant":false,"solid":false},"favoritesContainerID":"C0000000-0000-0000-0000-000000000021","pinnedContainerID":"C0000000-0000-0000-0000-000000000022","todayContainerID":"C0000000-0000-0000-0000-000000000023","createdAt":"2026-12-12T08:00:00Z"}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-12-12T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-12-12T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-12-12T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000021","children":[],"isUnread":false,"createdAt":"2026-12-12T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000022","children":[],"isUnread":false,"createdAt":"2026-12-12T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000023","children":[],"isUnread":false,"createdAt":"2026-12-12T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}}]}
+cra://debug?windowSize=1280x800
+cra://open?url=${ORIGIN}/toolbar-colour.html
+until-log cra://debug?themeShown=night Cra theme colour night: .* top=246/248/250$
+cra://action/space2
+wait 1
+cra://open?url=${ORIGIN}/sidebar-follows-page-dark.html
+until-log cra://debug?themeShown=day Cra theme colour day: .* top=13/17/23$
+cra://action/manageSpaces
+until-log cra://debug?spacesCardInk=on spaces card ink on: Night name=light tab=light, Day name=dark tab=dark$
+# Switched off, nothing on the cards changes.
+cra://debug?sidebarFollowsPage=off
+until-log cra://debug?themeShown=off Cra theme colour off: .* top=2[0-9][0-9]/
+until-log cra://debug?spacesCardInk=off spaces card ink off: Night name=light tab=light, Day name=dark tab=dark$
+cra://debug?checkStore=1

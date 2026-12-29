@@ -194,7 +194,7 @@ index b5631d2..66a92ce 100644
 +                             bool run_immediately);
  };
 diff --git a/chrome/renderer/chrome_render_frame_observer.cc b/chrome/renderer/chrome_render_frame_observer.cc
-index 0cd3d2a..2bc0871 100644
+index 0cd3d2a..5daf282 100644
 --- a/chrome/renderer/chrome_render_frame_observer.cc
 +++ b/chrome/renderer/chrome_render_frame_observer.cc
 @@ -11,10 +11,12 @@
@@ -248,7 +248,7 @@ index 0cd3d2a..2bc0871 100644
  #include "third_party/blink/public/web/web_security_policy.h"
  #include "third_party/blink/public/web/web_view.h"
  #include "third_party/libwebp/src/src/webp/decode.h"
-@@ -215,6 +224,29 @@ bool IsLocalPage(const GURL& url) {
+@@ -215,6 +224,30 @@ bool IsLocalPage(const GURL& url) {
  }
  #endif  // BUILDFLAG(ENABLE_PDF)
  
@@ -272,13 +272,14 @@ index 0cd3d2a..2bc0871 100644
 +  return scheme == content::kChromeUIScheme ||
 +         scheme == content::kChromeUIUntrustedScheme ||
 +         scheme == content::kChromeDevToolsScheme ||
++         scheme == content::kChromeErrorScheme ||
 +         scheme == "chrome-extension";
 +}
 +
  }  // namespace
  
  ChromeRenderFrameObserver::ChromeRenderFrameObserver(
-@@ -229,6 +261,7 @@ ChromeRenderFrameObserver::ChromeRenderFrameObserver(
+@@ -229,6 +262,7 @@ ChromeRenderFrameObserver::ChromeRenderFrameObserver(
        ->AddInterface<chrome::mojom::ChromeRenderFrame>(base::BindRepeating(
            &ChromeRenderFrameObserver::OnRenderFrameObserverRequest,
            base::Unretained(this)));
@@ -286,7 +287,7 @@ index 0cd3d2a..2bc0871 100644
  
    // Don't do anything else for subframes.
    if (!render_frame->IsMainFrame())
-@@ -254,7 +287,34 @@ ChromeRenderFrameObserver::ChromeRenderFrameObserver(
+@@ -254,7 +288,34 @@ ChromeRenderFrameObserver::ChromeRenderFrameObserver(
    }
  }
  
@@ -322,15 +323,30 @@ index 0cd3d2a..2bc0871 100644
  
  #if BUILDFLAG(IS_ANDROID)
  std::string ChromeRenderFrameObserver::GetCCTClientHeader(
-@@ -337,6 +397,7 @@ void ChromeRenderFrameObserver::DidFinishLoad() {
- }
+@@ -370,6 +431,22 @@ void ChromeRenderFrameObserver::DidCommitProvisionalLoad(
+   UpdateLoadedOriginCrashKeys();
  
- void ChromeRenderFrameObserver::DidCreateNewDocument() {
+   WebLocalFrame* frame = render_frame()->GetWebFrame();
++  if (!frame)
++    return;
++  if (!frame->IsProvisional()) {
++    blink::WebDocument doc = frame->GetDocument();
++    if (!doc.IsNull()) {
++      cra_committed_document_ = doc.Token();
++    }
++  }
++  // Here too, not only in DidClearWindowObject(): that one never comes for a
++  // frame whose scripts are off, and Cra's isolated world runs there as well.
++  base::WeakPtr<ChromeRenderFrameObserver> weak_this =
++      weak_factory_.GetWeakPtr();
 +  MaybeInjectCraDocumentStartScripts();
- #if BUILDFLAG(ENABLE_OFFLINE_PAGES)
-   DCHECK(render_frame());
-   if (!render_frame()->IsMainFrame())
-@@ -408,6 +469,109 @@ void ChromeRenderFrameObserver::DidClearWindowObject() {
++  if (!weak_this) {
++    return;
++  }
+ 
+   // Don't do anything for subframes.
+   if (frame->Parent())
+@@ -408,6 +485,115 @@ void ChromeRenderFrameObserver::DidClearWindowObject() {
  #if BUILDFLAG(ENABLE_GUEST_VIEW) && !BUILDFLAG(ENABLE_EXTENSIONS_CORE)
    guest_view::SlimWebViewBindings::MaybeInstall(*render_frame());
  #endif  // BUILDFLAG(ENABLE_GUEST_VIEW) && !BUILDFLAG(ENABLE_EXTENSIONS_CORE)
@@ -365,6 +381,12 @@ index 0cd3d2a..2bc0871 100644
 +    return;
 +  }
 +  blink::DocumentToken token = doc.Token();
++  WebDocumentLoader* doc_loader = frame->GetDocumentLoader();
++  const bool is_initial_empty =
++      doc_loader && !doc_loader->HasLoadedNonInitialEmptyDocument();
++  if (cra_committed_document_ != token && !is_initial_empty) {
++    return;
++  }
 +  if (cra_injected_document_ == token &&
 +      cra_injected_generation_ == scripts.generation) {
 +    return;
@@ -441,7 +463,7 @@ index 0cd3d2a..2bc0871 100644
  
  void ChromeRenderFrameObserver::DidCreateScriptContext(
 diff --git a/chrome/renderer/chrome_render_frame_observer.h b/chrome/renderer/chrome_render_frame_observer.h
-index 6f06ca5..caff359 100644
+index 6f06ca5..409ca9d 100644
 --- a/chrome/renderer/chrome_render_frame_observer.h
 +++ b/chrome/renderer/chrome_render_frame_observer.h
 @@ -5,11 +5,14 @@
@@ -496,11 +518,12 @@ index 6f06ca5..caff359 100644
  
    // Initialize a |phishing_classifier_delegate_|.
    void SetClientSidePhishingDetection();
-@@ -232,6 +251,10 @@ class ChromeRenderFrameObserver : public content::RenderFrameObserver,
+@@ -232,6 +251,11 @@ class ChromeRenderFrameObserver : public content::RenderFrameObserver,
  
    service_manager::BinderRegistry registry_;
    blink::AssociatedInterfaceRegistry associated_interfaces_;
 +
++  std::optional<blink::DocumentToken> cra_committed_document_;
 +  std::optional<blink::DocumentToken> cra_injected_document_;
 +  uint64_t cra_injected_generation_ = 0;
 +  base::WeakPtrFactory<ChromeRenderFrameObserver> weak_factory_{this};

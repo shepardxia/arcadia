@@ -78,37 +78,36 @@ enum SafariImporter {
     /// language calls it) gives its items to the pinned list too, as a Chrome import does (#928).
     static func bookmarks(html: String, barLeads: Bool = false,
                           skip: (ImportSkip) -> Void = { _ in }) -> (favorites: [ImportedItem], folders: [ImportedItem]) {
-        let pattern = #"<DT>\s*<H3([^>]*)>(.*?)</H3>|<DT>\s*<A\b[^>]*?\sHREF\s*=\s*(["'])(.*?)\3[^>]*>(.*?)</A>|</DL>"#
-        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) else { return ([], []) }
         // Stack of open folders; the bottom one is the file's root.
         var stack: [(name: String, items: [ImportedItem], isBar: Bool)] = [("", [], false)]
         var barItems: [ImportedItem] = []
-        let ns = html as NSString
-        for m in re.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
-            if m.range(at: 2).location != NSNotFound {
-                let isBar = barLeads && stack.count == 1
-                    && ns.substring(with: m.range(at: 1)).range(of: "PERSONAL_TOOLBAR_FOLDER=\"true\"", options: .caseInsensitive) != nil
-                stack.append((unescape(ns.substring(with: m.range(at: 2))), [], isBar))
-            } else if m.range(at: 3).location != NSNotFound {
-                let url = unescape(ns.substring(with: m.range(at: 4)))
-                let title = unescape(ns.substring(with: m.range(at: 5)))
+        let unescape = BookmarkTextDecoder().decode
+        func closeTop() {
+            let done = stack.removeLast()
+            if done.isBar { barItems += done.items }
+            else if !done.items.isEmpty {
+                stack[stack.count - 1].items.append(ImportedItem(customTitle: done.name, pageTitle: done.name, url: nil, isFolder: true, children: done.items))
+            }
+        }
+        for entry in BookmarkHTML.entries(in: html) {
+            switch entry {
+            case .folder(let name, let toolbar):
+                stack.append((unescape(name), [], barLeads && stack.count == 1 && toolbar))
+            case .bookmark(let name, let address):
+                let url = unescape(address)
+                let title = unescape(name)
                 guard ImportedAddress.keeps(url) else {
                     // The Reading List stays out whole, so nothing in it is listed.
                     if stack.count < 2 || stack[1].name.lowercased() != "reading list" { ImportSkip.leftOut(url, title: title).map(skip) }
                     continue
                 }
                 stack[stack.count - 1].items.append(ImportedItem(customTitle: title.isEmpty ? nil : title, pageTitle: title, url: url))
-            } else if stack.count > 1 {
-                let done = stack.removeLast()
-                if done.isBar { barItems += done.items }
-                else if !done.items.isEmpty {
-                    stack[stack.count - 1].items.append(ImportedItem(customTitle: done.name, pageTitle: done.name, url: nil, isFolder: true, children: done.items))
-                }
+            case .endFolder:
+                if stack.count > 1 { closeTop() }
             }
         }
         while stack.count > 1 {
-            let done = stack.removeLast()
-            if !done.items.isEmpty { stack[stack.count - 1].items.append(ImportedItem(customTitle: done.name, pageTitle: done.name, url: nil, isFolder: true, children: done.items)) }
+            closeTop()
         }
         var favorites: [ImportedItem] = barItems, folders: [ImportedItem] = []
         for item in stack[0].items {
@@ -119,13 +118,6 @@ enum SafariImporter {
             else { favorites.append(item) }
         }
         return (favorites, folders)
-    }
-
-    private static func unescape(_ s: String) -> String {
-        s.replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&#39;", with: "'")
-            .replacingOccurrences(of: "&amp;", with: "&")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// History.json: {"history": [{"url", "title", "visit_count"}, …]}.

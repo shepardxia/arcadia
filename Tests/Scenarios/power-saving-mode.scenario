@@ -1,6 +1,7 @@
-# Settings ▸ Advanced ▸ Power saving mode (#1068): a see-through window goes without the system shadow, which kept macOS
-# redrawing an idle window every frame on two reporters' Macs (WindowServer at 5-10 W against about 1 W without it). Off
-# by default, as the shadow is Arc's; switched off again, the shadow is back.
+# Settings ▸ Advanced ▸ Power saving mode (#1068): a see-through window is drawn flat and opaque (#2955), so macOS has no
+# blur to make again with every frame a page draws, nor an idle window's shadow to redraw every frame, as on two reporters'
+# Macs (WindowServer at 5-10 W against about 1 W). The shadow stays: it costs an opaque window nothing. Off by default, as
+# the look is Arc's; switched off again, the window is see-through.
 # promise: #1068
 budget rss=900 stalls50=40
 seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
@@ -13,7 +14,7 @@ expect-log window shadow default: shadow=true opaque=false$
 cra://debug?powerSaving=1
 wait 1
 cra://debug?windowShadow=saving
-expect-log window shadow saving: shadow=false opaque=false$
+expect-log window shadow saving: shadow=true opaque=true$
 cra://debug?powerSaving=0
 wait 1
 cra://debug?windowShadow=back

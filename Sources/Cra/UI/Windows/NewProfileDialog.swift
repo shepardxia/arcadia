@@ -15,9 +15,8 @@ struct NewProfileDialog: View {
     @State private var ticked: Set<UUID>
     @State private var choosingSpaces = false
     @FocusState private var focused: Bool
+    @Environment(\.dialogPalette) private var palette
 
-    static let card = DialogTheme.card
-    static let body = DialogTheme.body
     private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
 
     init(spaces: [Space], ticked: Set<UUID>, syncOn: Bool = false, onCreate: @escaping (String, Set<UUID>) -> Void, onCancel: @escaping () -> Void) {
@@ -51,16 +50,16 @@ struct NewProfileDialog: View {
             Text(L10n.tr("Profiles make your Spaces truly separate — with their own history, saved passwords, extensions, and other browsing data. No more flipping between work and personal accounts!"))
                 .font(.system(size: 14))
                 .lineSpacing(0.7)
-                .foregroundStyle(Self.body)
+                .foregroundStyle(Color(palette.body))
                 .fixedSize(horizontal: false, vertical: true)
                 // Arc's text column runs 2.5 pt past the field and buttons.
                 .frame(width: 375.5, alignment: .leading)
                 .padding(.top, 12)
             Text(L10n.tr("What do you want to call this Profile?"))
                 .font(.system(size: 14))
-                .foregroundStyle(Self.body)
+                .foregroundStyle(Color(palette.body))
                 .padding(.top, 20)
-            TextField("", text: $name, prompt: Text(L10n.tr("Personal")).foregroundStyle(Color(hex: "#9699A1")))
+            TextField("", text: $name, prompt: Text(L10n.tr("Personal")).foregroundStyle(palette.shade("#9699A1")))
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
                 .foregroundStyle(.white)
@@ -68,7 +67,7 @@ struct NewProfileDialog: View {
                 .onSubmit(next)
                 .padding(.horizontal, 12.5)
                 .frame(height: 49)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(hex: "#23293B"), lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(palette.shade("#23293B"), lineWidth: 1))
                 .padding(.top, 7)
             HStack(spacing: 4) {
                 Image(systemName: "clock.arrow.2.circlepath").font(.system(size: 11, weight: .semibold))
@@ -77,7 +76,7 @@ struct NewProfileDialog: View {
                 Text(note.sentence, slots: [Text(note.bold).bold()])
             }
             .font(.system(size: 11))
-            .foregroundStyle(Color(hex: "#8F929E"))
+            .foregroundStyle(palette.shade("#8F929E"))
             .padding(.top, 4)
             HStack(spacing: 8.5) {
                 Spacer()
@@ -101,19 +100,21 @@ struct NewProfileDialog: View {
 
 /// Arc's profile glyph: a lavender smiley in a dashed ring with a green plus badge.
 struct ProfileAvatar: View {
+    @Environment(\.dialogPalette) private var palette
+
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             ZStack {
-                Circle().strokeBorder(Color(hex: "#6262A3").opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                Circle().strokeBorder(palette.shade("#6262A3").opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
                     .frame(width: 61, height: 61)
-                Circle().fill(Color(hex: "#30305D")).frame(width: 54, height: 54)
-                Circle().strokeBorder(Color(hex: "#6262A3"), lineWidth: 3).frame(width: 54, height: 54)
+                Circle().fill(palette.shade("#30305D")).frame(width: 54, height: 54)
+                Circle().strokeBorder(palette.shade("#6262A3"), lineWidth: 3).frame(width: 54, height: 54)
                 VStack(spacing: 7) {
                     HStack(spacing: 9) {
-                        Capsule().fill(Color(hex: "#C4C4DC")).frame(width: 4.5, height: 13)
-                        Capsule().fill(Color(hex: "#C4C4DC")).frame(width: 4.5, height: 13)
+                        Capsule().fill(palette.shade("#C4C4DC")).frame(width: 4.5, height: 13)
+                        Capsule().fill(palette.shade("#C4C4DC")).frame(width: 4.5, height: 13)
                     }
-                    SmileArc().stroke(Color(hex: "#C4C4DC"), style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
+                    SmileArc().stroke(palette.shade("#C4C4DC"), style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
                         .frame(width: 26, height: 6)
                 }
                 .offset(y: 1)
@@ -122,7 +123,7 @@ struct ProfileAvatar: View {
                 Circle().fill(Color(hex: "#5DA642")).frame(width: 17, height: 17)
                 Image(systemName: "plus").font(.system(size: 10, weight: .heavy)).foregroundStyle(.white)
             }
-            .overlay(Circle().strokeBorder(DialogTheme.card, lineWidth: 1.5))
+            .overlay(Circle().strokeBorder(Color(palette.card), lineWidth: 1.5))
             .offset(x: 1, y: 1)
         }
         .frame(width: 61, height: 61)

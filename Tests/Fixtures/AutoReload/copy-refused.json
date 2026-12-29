@@ -1,0 +1,1 @@
+{ "manifest_version": 3, "name": "AutoReloadCopy", "version": "2.2", "content_scripts": [{ "matches": ["nonsense"], "js": ["none.js"] }] }

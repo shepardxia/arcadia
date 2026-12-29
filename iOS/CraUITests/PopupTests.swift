@@ -34,6 +34,34 @@ final class PopupTests: BrowserTestCase {
         postAndClose(returningTo: "Popup Source", mode: "normal")
     }
 
+    func testNestedPopupReturnsToOriginalTabAfterItsOpenerCloses() {
+        launch(["-CraOpenURL", fixtureBase + "/nested", "-CraSearch", "NO"])
+        waitForPage("Original tab")
+        app.webViews.links["Another page"].press(forDuration: 1.5)
+        let background = app.buttons["link-menu-openInBackgroundTab"]
+        XCTAssertTrue(background.waitForExistence(timeout: 5))
+        background.tap()
+        XCTAssertTrue(background.waitForNonExistence(timeout: 5))
+
+        app.webViews.buttons["Open popup"].tap()
+        waitForPage("First popup")
+        let centre = CGVector(dx: 0.5, dy: 0.5)
+        app.webViews.buttons["Open next and close"].coordinate(withNormalizedOffset: centre).tap()
+        waitForPage("Second popup")
+        let close = app.webViews.buttons["Close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        close.coordinate(withNormalizedOffset: centre).tap()
+        waitForPage("Original tab")
+        XCTAssertTrue(app.webViews.staticTexts["Popup opened"].exists, "the original page kept its state")
+        keep("nested-popup-return")
+
+        app.buttons["bar-tabs"].tap()
+        XCTAssertTrue(app.buttons["tab-card-1"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["tab-card-0"].label, "Original tab")
+        XCTAssertEqual(app.buttons["tab-card-1"].label, "Plain HTTP Fixture")
+        XCTAssertFalse(app.buttons["tab-card-2"].exists)
+    }
+
     func testBlankPopupReturnsAWindowHandleAndKeepsItsOpener() {
         openSource()
         app.webViews.buttons["Open blank popup"].tap()

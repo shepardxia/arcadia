@@ -1,0 +1,14 @@
+# promise: #2878
+# In a narrow sidebar the open player with artwork left out the tab's icon at its buttons' left end and kept the volume
+# button at the right one, so back, pause and forward stood 17 pt left of the card's middle. Read from the card's own
+# frames in a 210 pt sidebar: the pause button is in the middle, as in a wide one.
+budget rss=800 stalls50=30
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "nowPlayingStyle": "island"}
+seed windows.json {"sidebarWidth": 210}
+cra://open?url=${ORIGIN}/now-playing.html
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+until-log cra://debug?cdp=Runtime.evaluate&params={"userGesture":true,"awaitPromise":true,"returnByValue":true,"expression":"song?'song:playing':play()"} "value":"song:playing"
+cra://open?url=${PAGE}?n=other
+expect-log GET /page\.html\?n=other
+cra://debug?nowPlaying=open&label=open
+until-log cra://debug?nowPlaying=state&label=narrow Cra nowPlaying\[narrow\] card island h=138 open=1 .* layout=beside/40/pip-under/off=0

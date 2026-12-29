@@ -125,6 +125,21 @@ import Testing
         #expect(ScriptletTable().json(paused: []).isEmpty)
     }
 
+    /// Until the lists are read at launch, the last run's table is in use: a site paused then is left alone too.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2932"))
+    func aKeptTableTakesTheSitesPausedNow() {
+        var table = ScriptletTable()
+        table.add(lines: ["youtube.com##+js(json-prune, adSlots)", #"example.org##+js(set, a, ],"p":["x"],"r":")"#, "example.org#@#+js(nowebrtc)"], trusted: false)
+        let lists: [[String]] = [[], ["paused.example"], ["a.example", "b.example"]]
+        for old in lists {
+            for new in lists {
+                #expect(ScriptletTable.json(table.json(paused: old), paused: new) == table.json(paused: new))
+            }
+        }
+        #expect(ScriptletTable.json("", paused: ["paused.example"]) == nil)
+        #expect(ScriptletTable.json("{}", paused: ["paused.example"]) == nil)
+    }
+
     @Test(.bug("https://github.com/crabrowser/cra/issues/845"))
     func ifBlocksForChromiumAreRead() {
         #expect(FilterConditions.holds("env_chromium"))

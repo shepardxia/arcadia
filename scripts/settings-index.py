@@ -58,6 +58,7 @@ HEADER = re.compile(r"\bSettingsHeader\(\s*" + TR + LIT)
 TARGET = re.compile(r"\.settingsSearchTarget\(\s*" + TR + LIT)
 LABEL = re.compile(r"\b(?:Button|Toggle|Picker|SettingsMenu)\(\s*" + TR + LIT)
 DETAIL = re.compile(r"\bdetail:\s*(?:Text\(\s*)?" + TR + r"(" + LIT + r"(?:\s*\+\s*" + LIT + r")*)")
+DETAIL_START = re.compile(r"\bdetail:\s*(?:Text\(\s*)?" + TR + r'(?=")')
 # Labels too plain to find anything by.
 PLAIN = {"done", "remove", "remove…", "forget", "cancel", "ok", "add", "edit", "clear", "close", "delete", "reset", "save"}
 # Words a row is also found by, though Settings doesn't show them (SettingsEntry.keywords), by the row's title.
@@ -83,14 +84,100 @@ KEYWORDS = {
 }
 
 
+def scan_literal(s: str, i: int) -> int:
+    """s[i] is the opening quote of a one-line Swift string literal; return the index after its closing quote, or -1."""
+    if i < 0 or i >= len(s) or s[i] != '"' or s.startswith('"""', i):
+        return -1
+    j, n = i + 1, len(s)
+    while j < n:
+        c = s[j]
+        if c == "\\":
+            if j + 1 < n and s[j + 1] == "(":
+                depth, k = 1, j + 2
+                while k < n and depth:
+                    ch = s[k]
+                    if ch == '"':
+                        e = scan_literal(s, k)
+                        if e < 0:
+                            return -1
+                        k = e
+                        continue
+                    depth += ch == "("
+                    depth -= ch == ")"
+                    k += 1
+                if depth:
+                    return -1
+                j = k
+                continue
+            j += 2
+            continue
+        if c == '"':
+            return j + 1
+        if c == "\n":
+            return -1
+        j += 1
+    return -1
+
+
 def text(literal: str) -> str:
-    s = re.sub(r"\\\((?:[^()]|\([^()]*\))*\)", "…", literal)
-    s = s.replace('\\"', '"').replace("\\n", " ").replace("\\\\", "\\")
-    return re.sub(r"\s+", " ", s).strip()
+    """Turn a Swift string literal body (without outer quotes) into plain indexed text, replacing balanced `\\(…)`
+    interpolations — including nested parentheses and quoted strings — with "…"."""
+    out = []
+    i, n = 0, len(literal)
+    while i < n:
+        c = literal[i]
+        if c == "\\" and i + 1 < n:
+            nxt = literal[i + 1]
+            if nxt == "(":
+                depth, k = 1, i + 2
+                while k < n and depth:
+                    ch = literal[k]
+                    if ch == '"':
+                        e = scan_literal(literal, k)
+                        if e < 0:
+                            out.append(c)
+                            i += 1
+                            break
+                        k = e
+                        continue
+                    depth += ch == "("
+                    depth -= ch == ")"
+                    k += 1
+                else:
+                    if depth == 0:
+                        out.append("…")
+                        i = k
+                        continue
+                    out.append(c)
+                    i += 1
+                    continue
+                continue
+            out.append({'\"': '"', 'n': ' ', '\\': '\\'}.get(nxt, c + nxt))
+            i += 2
+            continue
+        out.append(c)
+        i += 1
+    return re.sub(r"\s+", " ", "".join(out)).strip()
 
 
 def joined(literals: str) -> str:
     return text("".join(re.findall(LIT, literals)))
+
+
+def scan_joined_literals(src: str, start: int):
+    """Read one or more one-line Swift string literals joined by `+` starting at `src[start] == '"'`, or return None."""
+    pieces = []
+    pos = start
+    while True:
+        e = scan_literal(src, pos)
+        if e < 0:
+            return None
+        pieces.append(src[pos + 1:e - 1])
+        m = re.match(r'\s*\+\s*(?=")', src[e:])
+        if not m:
+            break
+        pos = e + m.end()
+    return text("".join(pieces))
 
 
 def entries():
@@ -109,14 +196,13 @@ def entries():
                 nxt = re.search(r"\n(?:private |fileprivate )?(?:struct|enum|extension|final class|class) ", src[start + 1:])
                 src = src[start:start + 1 + nxt.start()] if nxt else src[start:]
             marks = []
-            for m in HEADER.finditer(src):
-                marks.append((m.start(), "header", text(m.group(1)), m.end()))
-            for m in ROW.finditer(src):
-                marks.append((m.start(), "row", text(m.group(1)), m.end()))
-            for m in TARGET.finditer(src):
-                marks.append((m.start(), "row", text(m.group(1)), m.end()))
-            for m in LABEL.finditer(src):
-                marks.append((m.start(), "label", text(m.group(1)), m.end()))
+            for kind, pat in (("header", HEADER), ("row", ROW), ("row", TARGET), ("label", LABEL)):
+                for m in pat.finditer(src):
+                    q = m.start(1) - 1
+                    lit_end = scan_literal(src, q)
+                    if lit_end < 0:
+                        continue
+                    marks.append((m.start(), kind, text(src[q + 1:lit_end - 1]), lit_end))
             marks.sort()
             for i, (start, kind, title, end) in enumerate(marks):
                 if not title or "…" == title:
@@ -133,9 +219,11 @@ def entries():
                 detail = ""
                 if kind == "row":
                     stop = marks[i + 1][0] if i + 1 < len(marks) else len(src)
-                    d = DETAIL.search(src, end, min(stop, end + 1200))
+                    d = DETAIL_START.search(src, end, min(stop, end + 1200))
                     if d:
-                        detail = joined(d.group(1))
+                        parsed = scan_joined_literals(src, d.end())
+                        if parsed is not None:
+                            detail = parsed
                 key = (tab, title, section)
                 if key in seen:
                     continue

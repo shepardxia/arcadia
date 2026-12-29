@@ -1,0 +1,57 @@
+# promise: #2850
+# A link from another app whose space is locked opens in a Little Window, and nothing asks to unlock: the link's Air Traffic
+# Control rule names the locked space, a redirect leads to such a rule, or the space in use is the locked one. cra://open is
+# such a link too. The space stays locked and takes no tab. Unlocked, a link opens in it as before.
+budget rss=1200 stalls50=40
+arg --host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "defaultLinkDestination": {"mostRecentSpace": {}}, "linkRoutes": [{"id": "E0000000-0000-0000-0000-000000000001", "match": "contains", "text": "n=routed", "destination": {"space": {"_0": "A0000000-0000-0000-0000-000000000002"}}}]}
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001","A0000000-0000-0000-0000-000000000002"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Home","emoji":"🏠","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-11-06T08:00:00Z"},{"id":"A0000000-0000-0000-0000-000000000002","title":"Work","emoji":"💼","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000021","pinnedContainerID":"C0000000-0000-0000-0000-000000000022","todayContainerID":"C0000000-0000-0000-0000-000000000023","createdAt":"2026-11-06T08:00:00Z"}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000021","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000022","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000023","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}}]}
+cra://open?url=${PAGE}?n=start
+until-log cra://debug?browserWindows=start Cra browser windows start: kind=normal space=Home .*tabs=\[\S*n=start\]
+cra://debug?spaceLockAnswer=no
+cra://action/nextSpace
+until-log cra://debug?currentSpace=work current space work: Work 
+cra://debug?spaceLockDo=lock
+wait 1
+cra://debug?answerDialog=Lock%20Space
+until-log cra://debug?spaceLock=lockWork space lock lockWork: Work locked in front, sidebar lock, page lock, pages 0
+cra://action/previousSpace
+until-log cra://debug?currentSpace=home current space home: Home 
+# A rule for Work, locked, with Home in front: Open in names Work.
+cra://debug?externalURL=${PAGE}?n=routed
+expect-log GET /page\.html\?n=routed 
+until-log cra://debug?littleShown=routed little shown routed: windows=1 space=Work 
+until-log cra://debug?browserWindows=routed Cra browser windows routed: kind=normal space=Home .*tabs=\[\S*n=start\]
+# A redirect to that rule: the tab opened for it goes, and leaves nothing in the Archive.
+cra://debug?externalURL=${ORIGIN}/redirect?to=%2Fpage.html%3Fn%3Drouted302
+until-log cra://debug?littleShown=redirect little shown redirect: windows=2 space=Work 
+until-log cra://debug?browserWindows=redirect Cra browser windows redirect: kind=normal space=Home .*tabs=\[\S*n=start\]
+cra://debug?suggest=routed302
+reject-log Cra suggest routed302 .*archive
+# Home locked and in front.
+cra://debug?spaceLockDo=lock
+wait 1
+cra://debug?answerDialog=Lock%20Space
+until-log cra://debug?spaceLock=lockHome space lock lockHome: Home locked in front, sidebar lock, page lock, pages 0
+cra://debug?externalURL=${PAGE}?n=inuse
+expect-log GET /page\.html\?n=inuse
+until-log cra://debug?littleShown=inuse little shown inuse: windows=3 space=Home 
+cra://open?url=${PAGE}?n=scheme
+expect-log GET /page\.html\?n=scheme
+until-log cra://debug?littleShown=scheme little shown scheme: windows=4 space=Home 
+cra://open?url=${PAGE}?n=behind&background=1
+expect-log GET /page\.html\?n=behind
+until-log cra://debug?littleShown=behind little shown behind: windows=5 space=Home 
+until-log cra://debug?spaceLock=still space lock still: Home locked in front, sidebar lock, page lock, pages 0, .* little 5 of 5
+until-log cra://debug?browserWindows=still Cra browser windows still: kind=normal space=Home .*tabs=\[\S*n=start\]
+reject-log space lock: test answer
+# Unlocked, both open in Home.
+cra://debug?spaceLockAnswer=yes
+cra://action/lockSpace
+until-log cra://debug?spaceLock=open space lock open: Home open in front
+cra://debug?externalURL=${PAGE}?n=after
+until-log cra://debug?selectedTab=after selected tab after: \S+n=after$
+cra://open?url=${PAGE}?n=later
+until-log cra://debug?selectedTab=later selected tab later: \S+n=later$
+until-log cra://debug?littleShown=end little shown end: windows=5 
+cra://debug?checkStore=1

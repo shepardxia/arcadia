@@ -113,6 +113,96 @@ struct PictureInPictureTuckTests {
         #expect(small.visible.contains(moved.home))
     }
 
+    /// A stream that switches quality has Chromium size the window again, no smaller than its own smallest, 284 × 160,
+    /// which is larger than Arc's 224 × 126: tucked away smaller than that, the window grew, and came back as large (#534).
+    /// It keeps its width in the video's shape, as a new video does (`PictureInPictureLayout.initialFrame`).
+    @Test(.bug("https://github.com/crabrowser/cra/issues/534"))
+    func anotherVideoSizeKeepsItsWidth() throws {
+        let start = CGRect(x: 1078, y: 922, width: 270, height: 152)
+        for x: CGFloat in [1600, -150] {
+            let t = try #require(PictureInPictureTuck(dropping: CGRect(x: x, y: 400, width: 270, height: 152), start: start, pointer: nil, displays: [mac]))
+            #expect(t.resized(to: CGSize(width: 284, height: 160), displays: [mac]) == .tucked(t), "Chromium's smallest, at the \(t.side) edge")
+        }
+        let least = try #require(PictureInPictureTuck(dropping: CGRect(x: 1600, y: 400, width: 224, height: 126),
+                                                      start: CGRect(x: 1078, y: 948, width: 224, height: 126), pointer: nil, displays: [mac]))
+        #expect(least.resized(to: CGSize(width: 284, height: 160), displays: [mac]) == .tucked(least), "Arc's smallest")
+        // The stream turned square, and back: as wide all along, coming back with its top left where it was.
+        let t = try #require(dropped(x: 1500))
+        guard case .tucked(let square) = t.resized(to: CGSize(width: 360, height: 360), displays: [mac]) else {
+            Issue.record("a square stream keeps it tucked away")
+            return
+        }
+        #expect(square.frame == CGRect(x: 1704, y: 400, width: 640, height: 640))
+        #expect(square.home == CGRect(x: home.minX, y: home.maxY - 640, width: 640, height: 640))
+        #expect(square.resized(to: CGSize(width: 640, height: 360), displays: [mac]) == .tucked(t))
+        // Chromium sized it while the strip was being dragged: let go along the edge, or past the other one, it stays as wide.
+        let grown = CGSize(width: 284, height: 160)
+        #expect(least.dropped(at: CGRect(origin: least.frame.origin, size: grown), pointer: nil, displays: [mac]) == .tucked(least),
+                "let go along the edge")
+        guard case .tucked(let other) = least.dropped(at: CGRect(x: -200, y: 400, width: 284, height: 160), pointer: nil, displays: [mac]) else {
+            Issue.record("dragged past the other edge, it tucks away there")
+            return
+        }
+        #expect(other.side == .left && other.frame.size == least.frame.size, "past the other edge")
+    }
+
+    /// Two fingers move the window by `dx, dy` in five steps, with the pointer at `grip` from its left edge, and lift.
+    private func swiped(from start: CGRect? = nil, dx: CGFloat, dy: CGFloat = 0, grip: CGFloat = 320, flicked: Bool = false,
+                        on displays: [Display]? = nil) -> PictureInPictureTuck? {
+        let displays = displays ?? [mac]
+        var swipe = PictureInPictureThrow(frame: start ?? home, at: 0, pointer: CGVector(dx: grip, dy: 180), displays: displays.map(\.visible))
+        for step in 1...5 { _ = swipe.move(dx: dx / 5, dy: dy / 5, at: Double(step) * 0.01) }
+        let velocity = swipe.releaseVelocity(at: flicked ? 0.055 : 0.3)
+        #expect((velocity != nil) == flicked)
+        return PictureInPictureTuck(lifting: swipe, velocity: velocity, displays: displays)
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2680"))
+    func twoFingersPastTheEdgeTuckItAwayAsAMouseDragDoes() throws {
+        let right = try #require(swiped(dx: 240))
+        #expect(right.side == .right)
+        #expect(right.frame == CGRect(x: 1704, y: 714, width: 640, height: 360))
+        #expect(right.home == home, "it comes back where the fingers took it from")
+        #expect(swiped(from: CGRect(x: 10, y: 10, width: 640, height: 360), dx: -240)?.side == .left)
+        #expect(swiped(dx: 200) == nil, "less than a third past the edge")
+        #expect(swiped(dx: -300) == nil, "wholly on screen")
+        #expect(swiped(dx: 200, grip: 600)?.side == .right, "held by its right end, the pointer is against the edge")
+    }
+
+    /// The fingers often still move when they lift. That's a flick, which goes to a corner, unless it went past the edge.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2680"))
+    func aFlickTucksItAwayOnlyPastTheEdgeItGoesTo() {
+        #expect(swiped(dx: 240, flicked: true)?.side == .right)
+        #expect(swiped(dx: 120, flicked: true) == nil, "short of a third it goes to a corner")
+        #expect(swiped(dx: -400, flicked: true) == nil, "away from the edge")
+        #expect(swiped(from: CGRect(x: 1400, y: 500, width: 640, height: 360), dx: 60, dy: -240, flicked: true) == nil, "down along the edge")
+        #expect(swiped(from: CGRect(x: 1500, y: 500, width: 640, height: 360), dx: -120, flicked: true) == nil, "back in from past the edge")
+    }
+
+    /// The pointer rides along with the fingers and stops at the Dock (#516), so the window can't follow them over it.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2680"))
+    func twoFingersAgainstADockAtThatSideTuckItAwayToo() throws {
+        let docked = Display(id: "mac", frame: mac.frame, visible: CGRect(x: 0, y: 0, width: 1648, height: 1084))
+        let start = CGRect(x: 998, y: 400, width: 640, height: 360)
+        #expect(try #require(swiped(from: start, dx: 300, grip: 600, on: [docked])).frame.minX == 1624, "beside the Dock")
+        #expect(swiped(from: start, dx: 5, grip: 600, on: [docked]) == nil)
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2680"))
+    func twoFingersTowardsAnotherDisplayDontTuckItAway() {
+        let desk = Display(id: "desk", frame: CGRect(x: 1728, y: 0, width: 2560, height: 1440), visible: CGRect(x: 1728, y: 0, width: 2560, height: 1415))
+        #expect(swiped(dx: 240, on: [mac, desk]) == nil)
+    }
+
+    /// Rectangle's snap areas set a window dragged to the screen's edge to half the screen, as the button is let go.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2680"), .bug("https://github.com/crabrowser/cra/issues/332"))
+    func aWindowManagersSnapLeavesItAlone() {
+        #expect(PictureInPictureTuck.keepsItsFrame(tuckedAway: true, moving: false, landing: false), "tucked away")
+        #expect(PictureInPictureTuck.keepsItsFrame(tuckedAway: false, moving: true, landing: false), "the snap came before the button was let go")
+        #expect(PictureInPictureTuck.keepsItsFrame(tuckedAway: false, moving: false, landing: true), "on its way to a corner")
+        #expect(!PictureInPictureTuck.keepsItsFrame(tuckedAway: false, moving: false, landing: false), "at rest a window manager can size it")
+    }
+
     /// The strip is only three grips wide: a press on its edge drags the window too.
     @Test(.bug("https://github.com/crabrowser/cra/issues/2680"))
     func aPressOnTheStripNeverResizes() {

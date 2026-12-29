@@ -5,7 +5,8 @@ import Foundation
 /// The ✕ archives the tabs one at a time and the group goes with them, so without a record ⇧⌘T brought back one tab at a
 /// time, at the top of Today or the end of Pinned, and the group's name, icon, kind and place were gone. After Delete
 /// Folder on a folder, ⇧⌘T does what Arc 1.176.1 does instead: the folder first, then its tabs one per press (`next`).
-/// A ⌘-click group that went at one tab when its other tab closed comes back the same way, with both (`goingWith`).
+/// A ⌘-click group that went at one tab when its other tab closed comes back the same way, with both (`goingWith`), and
+/// so does an extension's group that went with its last tab.
 ///
 /// The record is read before the first tab goes and kept in memory only (SidebarStore.closedGroups, `Records`), so the
 /// Archive's entries keep the shape they are saved in; after a relaunch ⇧⌘T brings the tabs back one at a time, as before.
@@ -73,9 +74,15 @@ public enum ReopenClosedGroup {
     /// row that then stays loose in the group's place (`Record.kept`). Without it ⇧⌘T brought back the tab alone at the
     /// top of Today, and the group was gone. None when `tab` is in no ⌘-click group, when the group keeps two rows, or
     /// when it is in Favorites, as for `closing`.
-    public static func goingWith(_ tab: UUID, item: (UUID) -> SidebarItem?, isOpen: (UUID) -> Bool) -> Record? {
-        guard let t = item(tab), t.isTab, let id = t.parentID, let group = item(id), group.isLinkGroup,
-              let parent = group.parentID, let index = item(parent)?.children.firstIndex(of: id) else { return nil }
+    ///
+    /// The same for the last tab of a group an extension still holds (`isExtensions`): the engine closes its group with
+    /// that tab, and the sidebar's goes with it (`EngineTabGroup.update`). A group the person made stays, empty.
+    public static func goingWith(_ tab: UUID, item: (UUID) -> SidebarItem?, isOpen: (UUID) -> Bool,
+                                 isExtensions: (UUID) -> Bool = { _ in false }) -> Record? {
+        guard let t = item(tab), t.isTab, let id = t.parentID, let group = item(id) else { return nil }
+        if group.children == [tab], isExtensions(id) { return closing(id, item: item, isOpen: isOpen) }
+        guard group.isLinkGroup, let parent = group.parentID,
+              let index = item(parent)?.children.firstIndex(of: id) else { return nil }
         let pinned: Bool
         switch section(of: group, item: item) {
         case .today?: pinned = false
@@ -202,12 +209,17 @@ public enum ReopenClosedGroup {
 
         public init() {}
 
-        /// A header's ✕ or Delete Folder is about to archive the tabs of `record`'s group, or a ⌘-click group went with a
-        /// closed tab (`goingWith`). The ✕ closes its group's tabs one at a time, so a ⌘-click group goes at the first of
-        /// them: the ✕'s record brings all of it back, and none is kept for that tab alone.
+        /// A header's ✕ or Delete Folder is about to archive the tabs of `record`'s group, or a group went with a closed tab
+        /// (`goingWith`). The ✕ closes its group's tabs one at a time, so a ⌘-click group goes at the first of them: the ✕'s
+        /// record brings all of it back, and none is kept for that tab alone. Nor after ⌘W's record of an extension's group,
+        /// which can hold the groups around it too. An older record of another group its tab was in before is no reason to
+        /// keep none.
         public mutating func keep(_ record: Record) {
-            let byTheX = all.contains { r in !r.foldersFirst && record.archived.allSatisfy(r.archived.contains) }
-            if !record.kept.isEmpty, byTheX { return }
+            let byTheX = all.contains { r in
+                !r.foldersFirst && record.archived.allSatisfy(r.archived.contains)
+                    && r.frames.contains { $0.id == record.frames.first?.id }
+            }
+            if record.archived.count == 1, byTheX { return }
             all.insert(record, at: 0)
             if all.count > 50 { all.removeLast(all.count - 50) }
         }

@@ -1,0 +1,35 @@
+# promise: #2878
+# A music site plays on through the quiet between two songs and changes its own address for the next one. The tab had made
+# no sound for over 2 s by then, so the sidebar player took it for a page that was left and dropped its card; Chromium's
+# media session had been playing all along and had nothing new to report, so the card stayed away until the song was
+# paused and played again in its tab (killswitch09, 28 Dec 2026). sounds.html's songs() is such a page.
+budget rss=800 stalls50=30
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false}
+pace 0.5
+
+cra://open?url=${ORIGIN}/sounds.html
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"userGesture":true,"awaitPromise":true,"returnByValue":true,"expression":"songs(120)"}
+expect-log "value":"songs:playing"
+cra://open?url=${PAGE}?n=other
+expect-log GET /page\.html\?n=other
+cra://debug?nowPlaying=state&label=first
+expect-log Cra nowPlaying\[first\] .*playing=1
+wait 7
+# The next song's address is in, the sound isn't back yet.
+cra://debug?nowPlaying=state&label=between
+expect-log Cra nowPlaying\[between\] .*playing=1
+wait 4
+cra://debug?nowPlaying=state&label=second
+expect-log Cra nowPlaying\[second\] .*playing=1
+
+# A page that's really left while it plays still takes its card along.
+cra://debug?selectTab=sounds.html
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"returnByValue":true,"expression":"setTimeout(() => { location.href = '/page.html?n=left' }, 1500), location.search"}
+expect-log "value":"\?song=2"
+cra://debug?selectTab=n=other
+wait 6
+cra://debug?nowPlaying=state&label=left
+expect-log Cra nowPlaying\[left\] none

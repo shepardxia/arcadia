@@ -20,4 +20,10 @@ public enum PictureInPictureWindow {
     public static func subrole(appKit: String?, className: String, floating: Bool, hasParent: Bool) -> String? {
         isChromiums(className: className, floating: floating, hasParent: hasParent) ? subrole : appKit
     }
+
+    /// How opaque a window is, given what Chromium asks for. Chromium fades its Picture in Picture window in over half
+    /// a second, a step at a time on the main thread, which a tab switch keeps busy: the video came up late and in
+    /// jumps (#2889). Arc's is there from one frame to the next, so the video's window under Cra's overlay
+    /// (`underOverlay`) is opaque from the start and stays so.
+    public static func opacity(asked: Double, underOverlay: Bool) -> Double { underOverlay ? 1 : asked }
 }

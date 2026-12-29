@@ -12,6 +12,24 @@ public enum ExtensionPopupCorner {
         case topRight
         /// At the window's corner: the frame's left edge stays, so a page that widens grows to the right.
         case topLeft
+
+        /// The preference that keeps where the user dragged popups hanging by this corner to. Each has its own: a popup
+        /// dragged away from its button doesn't move the ones at the window's corner, nor the other way round (#2434).
+        /// The button's is the older key, from when both shared it.
+        public var savedPlaceKey: String {
+            switch self {
+            case .topRight: "extensionPopupWindowOffset"
+            case .topLeft: "extensionPopupWindowCornerOffset"
+            }
+        }
+
+        /// The same in a test copy's data folder.
+        public var savedPlaceFile: String {
+            switch self {
+            case .topRight: "extension-popup-offset.txt"
+            case .topLeft: "extension-popup-corner-offset.txt"
+            }
+        }
     }
 
     /// From the window's top left to the popup's, in points: right, then down.
@@ -30,7 +48,7 @@ public enum ExtensionPopupCorner {
     }
 
     /// The top left of a popup frame `width` wide, hanging from `anchor` by `edge`, moved by `offset` (where the user last
-    /// dragged a popup, from where it would have opened).
+    /// dragged a popup of that edge, from where it would have opened).
     public static func topLeft(anchor: CGPoint, edge: Edge, width: CGFloat, offset: CGPoint) -> CGPoint {
         let x = edge == .topRight ? anchor.x - width : anchor.x
         return CGPoint(x: x + offset.x, y: anchor.y + offset.y)

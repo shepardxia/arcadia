@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import Security
@@ -35,9 +36,11 @@ struct MCPPeer {
     private static let unknown = MCPPeer(signer: "unknown", via: "", path: nil, signingID: nil)
     private static let csOpsStatus: UInt32 = 0
     private static let csOpsCDHash: UInt32 = 5
+    private static let csOpsBlob: UInt32 = 10
     private static let csOpsIdentity: UInt32 = 11
     private static let csOpsTeamID: UInt32 = 14
     private static let csValid: UInt32 = 0x0000_0001
+    private static let csAdHoc: UInt32 = 0x0000_0002
     private static let csRuntime: UInt32 = 0x0001_0000
 
     private struct CodeInspection {
@@ -89,6 +92,9 @@ struct MCPPeer {
             let inspection: CodeInspection
             if let directCode {
                 inspection = inspectCodeIdentity(of: directCode, fallbackPath: directPath, kernel: directKernel)
+            } else if directFile == nil, let bridge = deletedBridge(token: token, kernel: directKernel, selfIdentity: selfIdentity) {
+                // Its file is gone, but it is Cra's own bridge from before an update (#2903). Any other goes on as before.
+                inspection = CodeInspection(verified: bridge, declaredTeamID: bridge.teamID, declaredSigningID: bridge.signingID)
             } else if guestStatus == MCPPeerIdentity.noSuchCodeStatus, let directPath {
                 inspection = inspectStaticCodeFallback(path: directPath, kernel: directKernel)
             } else {
@@ -373,7 +379,8 @@ struct MCPPeer {
             teamID: teamID,
             signingID: signingID,
             cdhash: cdhash,
-            hardened: (flags & csRuntime) != 0
+            hardened: (flags & csRuntime) != 0,
+            adHoc: (flags & csAdHoc) != 0
         )
     }
 
@@ -398,6 +405,79 @@ struct MCPPeer {
             return (nil, status)
         }
         return (guest, status)
+    }
+
+    /// Cra's own bridge running on from a deleted app, by the signature macOS keeps of the process
+    /// (`MCPPeerIdentity.deletedBridge`). The rest of its file is never looked for: there is none.
+    private static func deletedBridge(
+        token: audit_token_t,
+        kernel: MCPPeerIdentity.KernelSigning,
+        selfIdentity: MCPPeerIdentity.CodeIdentity
+    ) -> MCPPeerIdentity.CodeIdentity? {
+        guard let blob = signatureBlob(for: token), let signature = MCPPeerSignature(blob: blob) else { return nil }
+        return MCPPeerIdentity.deletedBridge(
+            selfIdentity: selfIdentity,
+            kernel: kernel,
+            signature: signature,
+            codeDirectoryHash: codeDirectoryHash(of: signature),
+            certificateTeam: certificateTeam(of: signature)
+        )
+    }
+
+    /// The running process's whole signature, from the kernel (CS_OPS_BLOB).
+    private static func signatureBlob(for auditToken: audit_token_t) -> Data? {
+        var token = auditToken
+        let pid = pid_t(bitPattern: token.val.5)
+        // Too short a buffer gets the blob's header, with the length of the whole.
+        var header = [UInt8](repeating: 0, count: 8)
+        guard csops_audittoken(pid, csOpsBlob, &header, header.count, &token) == -1, errno == ERANGE,
+              let length = MCPPeerSignature.length(ofHeader: header) else { return nil }
+        var blob = [UInt8](repeating: 0, count: length)
+        guard csops_audittoken(pid, csOpsBlob, &blob, blob.count, &token) == 0 else { return nil }
+        return Data(blob)
+    }
+
+    /// The hash macOS knows a code directory by: its SHA-256, cut to 20 bytes.
+    static func codeDirectoryHash(of signature: MCPPeerSignature) -> String {
+        SHA256.hash(data: signature.codeDirectory).prefix(20).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// "Apple Root CA", by its SHA-256: a root the user trusts is not enough.
+    private static let appleRoot = "b0b1730ecbc7ff4505142c49f1295e6eda6bcaed7e2c68c5be91b5a11001f024"
+
+    /// The team of the certificate that signed the code directory, when that signature holds and the certificate is a
+    /// code signing one that leads to Apple's root. `date` is a test's; now otherwise.
+    static func certificateTeam(of signature: MCPPeerSignature, at date: Date? = nil) -> String? {
+        var created: CMSDecoder?
+        guard CMSDecoderCreate(&created) == errSecSuccess, let decoder = created else { return nil }
+        let message = [UInt8](signature.certificateSignature)
+        var signers = 0
+        guard CMSDecoderUpdateMessage(decoder, message, message.count) == errSecSuccess,
+              CMSDecoderSetDetachedContent(decoder, signature.codeDirectory as CFData) == errSecSuccess,
+              CMSDecoderFinalizeMessage(decoder) == errSecSuccess,
+              CMSDecoderGetNumSigners(decoder, &signers) == errSecSuccess, signers == 1,
+              let policy = SecPolicyCreateWithProperties(kSecPolicyAppleCodeSigning, nil) else { return nil }
+        var status = CMSSignerStatus.unsigned
+        var evaluated: SecTrust?
+        guard CMSDecoderCopySignerStatus(decoder, 0, policy, false, &status, &evaluated, nil) == errSecSuccess,
+              status == .valid, let trust = evaluated else { return nil }
+        SecTrustSetNetworkFetchAllowed(trust, false)
+        if let date { SecTrustSetVerifyDate(trust, date as CFDate) }
+        guard SecTrustEvaluateWithError(trust, nil),
+              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], chain.count >= 2,
+              let leaf = chain.first, let root = chain.last,
+              SHA256.hash(data: SecCertificateCopyData(root) as Data).map({ String(format: "%02x", $0) }).joined() == appleRoot else { return nil }
+        return organizationalUnit(of: leaf)
+    }
+
+    /// A certificate's one organizational unit: Apple writes the team ID there.
+    private static func organizationalUnit(of certificate: SecCertificate) -> String? {
+        guard let values = SecCertificateCopyValues(certificate, [kSecOIDX509V1SubjectName] as CFArray, nil) as? [String: Any],
+              let subject = values[kSecOIDX509V1SubjectName as String] as? [String: Any],
+              let fields = subject[kSecPropertyKeyValue as String] as? [[String: Any]] else { return nil }
+        let units = fields.filter { $0[kSecPropertyKeyLabel as String] as? String == kSecOIDOrganizationalUnitName as String }
+        guard units.count == 1 else { return nil }
+        return units[0][kSecPropertyKeyValue as String] as? String
     }
 
     private static func signingInfo(of pid: pid_t, fallbackPath: String?) -> MCPPeerIdentity.CodeIdentity {

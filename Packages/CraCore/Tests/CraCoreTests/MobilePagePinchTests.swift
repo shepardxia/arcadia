@@ -46,4 +46,13 @@ struct MobilePagePinchTests {
         #expect(MobilePagePinch.commits(scale: 0.6))
         #expect(!MobilePagePinch.commits(scale: 0.9))
     }
+
+    /// Two fingers a page keeps for itself (a game's joystick and camera, a map on a canvas) start no pinch to zoom in
+    /// WebKit, and none of ours.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3013"))
+    func fingersThePageKeepsAreNotOurs() {
+        #expect(!MobilePagePinch.isOurs(pageCanZoom: true, pageZooms: false), "the page keeps them")
+        #expect(MobilePagePinch.isOurs(pageCanZoom: true, pageZooms: true), "the page would zoom under them")
+        #expect(MobilePagePinch.isOurs(pageCanZoom: false, pageZooms: false), "no pinch to zoom to wait for")
+    }
 }

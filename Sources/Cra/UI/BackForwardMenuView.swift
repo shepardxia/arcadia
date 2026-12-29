@@ -23,6 +23,40 @@ final class BackForwardMenuView: NSView, ArcMenuContent {
     /// Nothing is picked until the pointer or an arrow key picks a row.
     private(set) var selected: Int? { didSet { if selected != oldValue { needsDisplay = true } } }
     private var pressed: Int?
+    private var swipeOrigin: CGPoint?
+    private var visibleRows: Range<Int>
+
+    /// During a held swipe the fingers, rather than the pointer, own the highlight.
+    func trackSwipe(row: Int?, origin: CGPoint, visible: Range<Int>) {
+        // In this flipped view a positive offset casts the shadow below the floating list.
+        if swipeOrigin == nil {
+            layer?.shadowOpacity = 0.075
+            layer?.shadowRadius = 4.5
+            layer?.shadowOffset = CGSize(width: 0, height: 1.5)
+        }
+        if visibleRows != visible {
+            visibleRows = visible
+            setFrameSize(L.size(rows: visible.count))
+            for case let button as NSButton in subviews {
+                button.isHidden = !visible.contains(button.tag)
+                if !button.isHidden { button.frame = L.rowRect(button.tag - visible.lowerBound) }
+            }
+            needsDisplay = true
+        }
+        if swipeOrigin?.y != origin.y { needsDisplay = true }
+        swipeOrigin = origin
+        selected = row
+    }
+
+    /// The tracking window also covers the transparent space the list can move into.
+    var menuScreenFrame: CGRect? {
+        guard let window else { return nil }
+        guard swipeOrigin != nil, let canvas = window.contentView?.layer else { return window.frame }
+        let shift = canvas.sublayerTransform
+        return window.convertToScreen(frame).offsetBy(dx: shift.m41, dy: shift.m42)
+    }
+
+    func releaseSwipe() { onPick(selected) }
     var arrowX: CGFloat = L.margin + L.width / 2 { didSet { needsDisplay = true } }
 
     static let titleFont = NSFont.systemFont(ofSize: 13, weight: .medium)
@@ -30,6 +64,7 @@ final class BackForwardMenuView: NSView, ArcMenuContent {
     init(items: [BackForwardMenuItem], colors: SidebarCreationMenuColors = .init(), onPick: @escaping (Int?) -> Void) {
         let attributes: [NSAttributedString.Key: Any] = [.font: Self.titleFont, .foregroundColor: colors.ink]
         titles = items.map { NSAttributedString(string: Self.fitted($0.title), attributes: attributes) }
+        visibleRows = items.indices
         self.colors = colors
         self.onPick = onPick
         super.init(frame: NSRect(origin: .zero, size: L.size(rows: items.count)))
@@ -92,23 +127,33 @@ final class BackForwardMenuView: NSView, ArcMenuContent {
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
 
     func animate(opening: Bool, delegate: CAAnimationDelegate? = nil) {
-        ArcMenuMotion.animate(self, tip: CGPoint(x: arrowX, y: L.margin), opening: opening, delegate: delegate)
+        ArcMenuMotion.animate(self, tip: swipeOrigin ?? CGPoint(x: arrowX, y: L.margin), opening: opening, delegate: delegate)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         colors.fill.setFill()
-        NSBezierPath(roundedRect: L.fillRect(rows: titles.count), xRadius: L.cornerRadius, yRadius: L.cornerRadius).fill()
-        let tail = NSBezierPath()
-        tail.move(to: NSPoint(x: arrowX - L.tailHalfWidth, y: L.margin + L.tailHeight))
-        tail.line(to: NSPoint(x: arrowX, y: L.margin))
-        tail.line(to: NSPoint(x: arrowX + L.tailHalfWidth, y: L.margin + L.tailHeight))
-        tail.close()
-        tail.fill()
+        NSBezierPath(roundedRect: L.fillRect(rows: visibleRows.count), xRadius: L.cornerRadius, yRadius: L.cornerRadius).fill()
+        if swipeOrigin == nil {
+            let tail = NSBezierPath()
+            tail.move(to: NSPoint(x: arrowX - L.tailHalfWidth, y: L.margin + L.tailHeight))
+            tail.line(to: NSPoint(x: arrowX, y: L.margin))
+            tail.line(to: NSPoint(x: arrowX + L.tailHalfWidth, y: L.margin + L.tailHeight))
+            tail.close()
+            tail.fill()
+        }
         if let selected {
             colors.hover.setFill()
-            NSBezierPath(roundedRect: L.rowRect(selected), xRadius: L.rowCornerRadius, yRadius: L.rowCornerRadius).fill()
+            var rect = L.rowRect(selected - visibleRows.lowerBound)
+            if let swipeOrigin {
+                // In the flipped view the resting finger anchor moves opposite the panel.
+                // Keep the highlight inside the list when a screen edge stops the window.
+                let center = min(max(swipeOrigin.y, L.rowRect(0).midY), L.rowRect(visibleRows.count - 1).midY)
+                rect.origin.y = center - rect.height / 2
+            }
+            NSBezierPath(roundedRect: rect, xRadius: L.rowCornerRadius, yRadius: L.rowCornerRadius).fill()
         }
-        for (index, title) in titles.enumerated() {
+        for index in 0..<visibleRows.count {
+            let title = titles[visibleRows.lowerBound + index]
             let rect = L.rowRect(index)
             title.draw(at: NSPoint(x: L.margin + L.titleX, y: rect.midY - title.size().height / 2))
         }
@@ -153,9 +198,9 @@ final class BackForwardMenuView: NSView, ArcMenuContent {
         return titles.indices.first { L.rowRect($0).contains(point) }
     }
 
-    override func mouseMoved(with event: NSEvent) { selected = index(at: event) }
+    override func mouseMoved(with event: NSEvent) { if swipeOrigin == nil { selected = index(at: event) } }
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
-    override func mouseExited(with event: NSEvent) { selected = nil }
+    override func mouseExited(with event: NSEvent) { if swipeOrigin == nil { selected = nil } }
     override func mouseDown(with event: NSEvent) { pressed = index(at: event) }
     override func mouseUp(with event: NSEvent) {
         if let pressed, index(at: event) == pressed { pick(pressed, event) }

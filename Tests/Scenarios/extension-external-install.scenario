@@ -1,0 +1,18 @@
+# promise: #3080
+# An extension Chromium installs by itself from a descriptor in the data folder's "External Extensions" (an app that
+# ships one leaves it there) is the person's extension: Settings ▸ Extensions lists it, and once it is turned on the
+# toolbar and the Extensions menu have it, also after a restart. Cra listed a profile's installs only where Chromium
+# has them at location 1 or 4, so one at 2 (the descriptor names a .crx, as here) or 6 (it names the store's update
+# URL, which takes over the profile's own store install) ran and showed in chrome://extensions, and nowhere in Cra.
+budget rss=700
+profile ${FIXTURES}/ExternalExtension
+cra://open?url=chrome://extensions/
+until-log cra://debug?extensionSections=installed extension sections installed: .*\[acfegkeogbdbagagoiedckachnmnhfpk@Default\]
+# Chromium leaves it off until the person turns it on, so the toolbar has nothing yet.
+until-log cra://debug?extensionList=off extension list off: incognito=0 \[\]$
+cra://debug?cdp=Runtime.evaluate&params={"expression":"chrome.management.setEnabled('acfegkeogbdbagagoiedckachnmnhfpk',true).then(()=>'external:on',e=>'external:'+e.message)","awaitPromise":true,"userGesture":true}
+expect-log Cra cdp Runtime.evaluate .*external:on
+until-log cra://debug?extensionList=on extension list on: incognito=0 \[Cra Dropped CRX\]$
+relaunch
+cra://open?url=${PAGE}?n=external
+until-log cra://debug?extensionList=restarted extension list restarted: incognito=0 \[Cra Dropped CRX\]$

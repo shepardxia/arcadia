@@ -56,8 +56,7 @@ public enum LittleWindowRaise {
     /// app's window. `pointer` and `stack` count from the top left of the main display, as Cra begins to come forward.
     public static func pickedInStageManager(pointer: CGPoint, stack: [StackedWindow], realSizes: [Int: CGSize], pid: Int32) -> Bool {
         stack.contains { thumbnail in
-            guard thumbnail.pid == pid, let real = realSizes[thumbnail.number],
-                  thumbnail.bounds.width < real.width / 2, thumbnail.bounds.height < real.height / 2 else { return false }
+            guard isThumbnail(thumbnail, realSizes: realSizes, pid: pid) else { return false }
             // The strip's own windows are no larger than about a thumbnail; anything larger over it is another app's window.
             func ofTheStrip(_ w: StackedWindow) -> Bool {
                 w.bounds.width <= thumbnail.bounds.width * 1.5 && w.bounds.height <= thumbnail.bounds.height * 1.5
@@ -66,6 +65,32 @@ public enum LittleWindowRaise {
             guard let top = stack.first(where: { $0.layer == 0 && $0.bounds.contains(pointer) }) else { return false }
             return top.number == thumbnail.number || ofTheStrip(top)
         }
+    }
+
+    /// Which of Cra's windows wait in Stage Manager's strip, beside the app on the stage. Only WindowManager's picture of it
+    /// covers one there, so `anchor` finds no window that keeps it back, and macOS puts it on the stage in that app's place
+    /// when Cra comes forward (measured on macOS 27.0.1, 26 Dec 2026). None with Stage Manager off (`stageManagerOn`):
+    /// Mission Control with many windows can list them under half their size too.
+    public static func inStageManagersStrip(_ stack: [StackedWindow], realSizes: [Int: CGSize], pid: Int32, stageManagerOn: Bool) -> [Int] {
+        guard stageManagerOn else { return [] }
+        return stack.filter { isThumbnail($0, realSizes: realSizes, pid: pid) }.map(\.number)
+    }
+
+    /// Which of Cra's windows go out of Stage Manager's strip, front to back, as Cra begins to come forward for a link: macOS
+    /// brings an app's window onto the stage before the link arrives, whether or not it can take the keyboard, and only a
+    /// window that isn't there stays off it (macOS 26 and 27.0.1, 26 Dec 2026). They are back in the strip once the Little
+    /// Window is up beside the app the link came from. None for a window the user picked, in the strip or in Mission Control.
+    public static func outOfStripForLink(activationFlags: Int, missionControl: Bool, pointer: CGPoint?, stack: [StackedWindow],
+                                         realSizes: [Int: CGSize], pid: Int32, stageManagerOn: Bool) -> [Int] {
+        guard staysBehindForLink(activationFlags: activationFlags, missionControl: missionControl) else { return [] }
+        if let pointer, pickedInStageManager(pointer: pointer, stack: stack, realSizes: realSizes, pid: pid) { return [] }
+        return inStageManagersStrip(stack, realSizes: realSizes, pid: pid, stageManagerOn: stageManagerOn)
+    }
+
+    /// The window server lists a window in the strip at its thumbnail's size; `realSizes` has Cra's windows' own.
+    private static func isThumbnail(_ w: StackedWindow, realSizes: [Int: CGSize], pid: Int32) -> Bool {
+        guard w.pid == pid, let real = realSizes[w.number] else { return false }
+        return w.bounds.width < real.width / 2 && w.bounds.height < real.height / 2
     }
 
     /// How long the windows wait behind the other app for the link: it came 1 to 54 ms after Cra was in front.

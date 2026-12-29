@@ -1,0 +1,8 @@
+#2887  Packages/CraCore/Tests/CraCoreTests/WindowShadowTests.swift::aThumbnailInStageManagersStripIsSqueezedSideways  d7abe9e7d734
+#2887  Packages/CraCore/Tests/CraCoreTests/WindowShadowTests.swift::aThumbnailShrunkAlikeBothWaysIsInTheStripWithStageManagerOn  ac86a010136e
+#2887  Packages/CraCore/Tests/CraCoreTests/WindowShadowTests.swift::aWindowOutOfTheStripHasTheSystemShadowUntilItHasLanded  71b234616122
+#2887  Packages/CraCore/Tests/CraCoreTests/WindowShadowTests.swift::noDrawnShadowInTheStrip  f891052aa602
+#2887  Packages/CraCore/Tests/CraCoreTests/WindowShadowTests.swift::theQuestionsAboutMissionControlEndInTheStrip  03b5c8c86ebf
+#2887  Tests/Scenarios/window-shadow-stage-manager-alike.scenario  1d8aeca70fc1
+#2887  Tests/Scenarios/window-shadow-stage-manager-solid.scenario  17df31de72a9
+#2887  Tests/Scenarios/window-shadow-stage-manager.scenario  0511529fd514

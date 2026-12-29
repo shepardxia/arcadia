@@ -17,6 +17,7 @@ struct SpaceEditorView: View {
     /// The Search Engine picker's rows (#306) and the name of the default it falls back to.
     let searchEngines: [ChromiumSearchEngine]
     let defaultEngineName: String
+    let normalizeSpaceIconSize: Bool
     /// Title, icon, theme, profile, a new profile's name, and the search engine's keyword (nil: default).
     let onSave: (String, SpaceIcon, SpaceTheme, SpaceProfileChoice, String, String?) -> Void
     let onCancel: () -> Void
@@ -37,6 +38,7 @@ struct SpaceEditorView: View {
     /// `initialProfile` is the space's starting profile (Arc: the focused space's).
     init(existing: Space? = nil, appearance: Binding<WebsiteAppearance>, profiles: [BrowserProfile], defaultProfileName: String = ProfileNames.defaultName, initialProfile: UUID? = nil,
          searchEngines: [ChromiumSearchEngine] = [], defaultEngineName: String = "Google",
+         normalizeSpaceIconSize: Bool = false,
          onSave: @escaping (String, SpaceIcon, SpaceTheme, SpaceProfileChoice, String, String?) -> Void, onCancel: @escaping () -> Void,
          onPreview: @escaping (SpaceTheme) -> Void = { _ in }) {
         _appearance = appearance
@@ -44,6 +46,7 @@ struct SpaceEditorView: View {
         self.profiles = profiles
         self.defaultProfileName = defaultProfileName
         self.defaultEngineName = defaultEngineName
+        self.normalizeSpaceIconSize = normalizeSpaceIconSize
         self.searchEngines = searchEngines
         _searchEngine = State(initialValue: "")
         _profile = State(initialValue: .existing(initialProfile))
@@ -135,18 +138,28 @@ struct SpaceEditorView: View {
             SpaceIconPicker(current: icon.emoji, currentSymbol: icon.symbol,
                             onPick: { icon = .emoji($0); pickingIcon = false },
                             onPickSymbol: { icon = .symbol($0); pickingIcon = false },
-                            onRemove: { icon = .none; pickingIcon = false })
+                            onPickImage: { icon = .image($0); pickingIcon = false },
+                            onRemove: { icon = .none; pickingIcon = false },
+                            normalizeImageSize: normalizeSpaceIconSize)
         }
     }
 
-    /// The icon as the sidebar draws it: an emoji, a symbol in the space's text colour, or the user's picture in its own colours.
+    /// The icon as the sidebar draws it: an emoji, a symbol in the space's text colour, or the user's picture, in that colour too when it's of one.
     @ViewBuilder
     private func glyph(size: CGFloat, color: Color) -> some View {
         switch icon {
-        case .emoji(let e): Text(e).font(.system(size: size))
-        case .symbol(let name): Image(nsImage: SpaceIconImage.symbol(name, points: size - 2) ?? NSImage()).foregroundStyle(color)
+        case .emoji(let e):
+            Text(e).font(.system(size: normalizeSpaceIconSize ? SpaceIconImage.normalizedEmojiFontSize(for: e, target: size) : size))
+        case .symbol(let name):
+            if normalizeSpaceIconSize, let image = SpaceIconImage.normalizedSymbol(name, points: size, weight: .medium) {
+                Image(nsImage: image).foregroundStyle(color)
+            } else {
+                SpaceSymbolImage(name: name, size: size - 2, weight: .medium).foregroundStyle(color)
+            }
         case .image(let data):
-            if let image = SpaceIconImage.image(data, points: size + 2) { Image(nsImage: image) }
+            if let image = SpaceIconImage.picture(data, points: normalizeSpaceIconSize ? size : size + 2, normalized: normalizeSpaceIconSize) {
+                Image(nsImage: image).foregroundStyle(color)
+            }
         case .none: EmptyView()
         }
     }

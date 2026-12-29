@@ -69,7 +69,7 @@ public struct DesktopFilterList: Identifiable {
     public static let catalog = [
         Self("EasyList", L10n.tr("Ads on international sites"), "https://easylist.to/easylist/easylist.txt", category: .ads),
         Self("EasyPrivacy", L10n.tr("Tracking and analytics"), "https://easylist.to/easylist/easyprivacy.txt", category: .tracking),
-        Self("EasyList Cookie List", L10n.tr("Cookie notices"), "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt", category: .cookies),
+        Self("EasyList Cookie List", L10n.tr("Cookie notices"), EasyListCookieSupplement.address, category: .cookies),
         Self("Fanboy’s Annoyance List", L10n.tr("Overlays, social widgets and cookie notices"), "https://easylist-downloads.adblockplus.org/fanboy-annoyance.txt", category: .annoyances),
         Self("Fanboy’s Social Blocking List", L10n.tr("Social sharing buttons and widgets"), "https://easylist-downloads.adblockplus.org/fanboy-social.txt", category: .social),
         Self("AdGuard Popups", L10n.tr("Promotional popups and overlays"), "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/filters/filter_19_Annoyances_Popups/filter.txt", category: .annoyances),

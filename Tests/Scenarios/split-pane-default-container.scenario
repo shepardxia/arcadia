@@ -1,0 +1,21 @@
+# promise: #2942
+# A pane added to a split opens in the space's default container (Discussion #1749), as a new tab does: Add Split View and
+# Add Right Split opened theirs in none, so the site came up with the space's own sign-ins. The tab beside them stays in none.
+budget rss=900 stalls50=30
+pace 0.5
+cra://open?url=${PAGE}?n=plain
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://debug?spaceContainer=Work
+expect-log space container .*: Work$
+cra://action/addSplitView
+cra://navigate?url=${PAGE}?n=added
+expect-log GET /page.html\?n=added
+until-log cra://debug?rowContainer=added&row=n=added row container added: Work bar=split folder=container Work$
+cra://dismiss
+cra://action/addRightSplit
+cra://navigate?url=${PAGE}?n=right
+expect-log GET /page.html\?n=right
+until-log cra://debug?rowContainer=right&row=n=right row container right: Work bar=split folder=container Work$
+cra://debug?rowContainer=still&row=n=plain
+expect-log row container still: none bar=split folder=Default$
+reject-log fault:

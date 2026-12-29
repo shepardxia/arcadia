@@ -1,0 +1,55 @@
+# Each pane's last edit must reach its own session history before Chromium closes the pages.
+# Edit after the load-time saves and keep the split on screen until quit, so switching tabs
+# cannot save the drafts for us.
+# promise: #2902
+budget rss=1100 stalls50=40
+pace 0.5
+cra://open?url=${PAGE}?n=cover
+expect-log GET /page.html\?n=cover
+cra://open?url=${PAGE}?n=left
+expect-log GET /page.html\?n=left
+cra://action/addSplitView
+cra://navigate?url=${PAGE}?n=middle
+expect-log GET /page.html\?n=middle
+cra://action/addSplitView
+cra://navigate?url=${PAGE}?n=right
+expect-log GET /page.html\?n=right
+wait 2
+
+cra://debug?splitPanes=edit&eval=document.querySelector('input').focus()
+cra://debug?cdp=Input.insertText&pane=0&params={"text":"first draft"}
+cra://debug?cdp=Input.insertText&pane=1&params={"text":"second draft"}
+# The last edit can still be waiting for Chromium's one-second page-state update at quit.
+pace 0.1
+cra://debug?cdp=Input.insertText&pane=2&params={"text":"third draft"}
+cra://debug?splitPanes=typed&eval=document.querySelector('input').value
+expect-log split pane typed 0: .*n=left → .*"value":"first draft"
+expect-log split pane typed 1: .*n=middle → .*"value":"second draft"
+expect-log split pane typed 2: .*n=right → .*"value":"third draft"
+
+relaunch
+cra://debug?splitPanes=restored&eval=document.querySelector('input').value
+expect-log split pane restored 0: .*n=left → .*"value":"first draft"
+expect-log split pane restored 1: .*n=middle → .*"value":"second draft"
+expect-log split pane restored 2: .*n=right → .*"value":"third draft"
+
+# Switch away after changing the right pane, once Chromium has its edit: it may hold a hidden page's for five seconds.
+# The tab that was open when the left pane was created is not its original. It must never replace that pane on return.
+cra://debug?splitPanes=select&eval=document.querySelector('input').select()
+expect-log split pane select 2: .*n=right
+cra://debug?cdp=Input.insertText&pane=2&params={"text":"revised draft"}
+cra://debug?splitPanes=revised&eval=document.querySelector('input').value
+expect-log split pane revised 2: .*n=right → .*"value":"revised draft"
+wait 1.5
+cra://debug?selectTab=n=cover
+cra://debug?back=away
+expect-log back away: selected=\S+n=cover
+
+relaunch
+cra://debug?selectTab=n=left
+wait 2
+cra://debug?splitPanes=returned&eval=document.querySelector('input').value
+expect-log split pane returned 0: .*n=left → .*"value":"first draft"
+expect-log split pane returned 1: .*n=middle → .*"value":"second draft"
+expect-log split pane returned 2: .*n=right → .*"value":"revised draft"
+reject-log fault:

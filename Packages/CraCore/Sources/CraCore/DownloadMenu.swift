@@ -8,7 +8,7 @@ import Foundation
 /// ("Paused") but no item that pauses one.
 public enum DownloadMenu {
     public enum Action: Equatable, Sendable {
-        case open, copy, showInFinder, pause, resume, cancel, hide, moveToTrash
+        case open, copy, showInFinder, pause, resume, cancel, keep, discard, hide, moveToTrash
     }
 
     /// The kinds Arc names a file by (ARCFoundationBase's URL+DownloadDestination), tested in
@@ -34,13 +34,15 @@ public enum DownloadMenu {
 
     /// The menu's groups, a separator between two. A finished file can be opened, copied, shown,
     /// hidden from the list or trashed; a running or paused one shown (once its file exists),
-    /// paused or resumed and cancelled; a failed or cancelled one only hidden.
+    /// paused or resumed and cancelled; a held one kept or discarded (#3051); a failed or cancelled one only hidden.
     public static func sections(for row: DownloadList.Listed, fileExists: (String) -> Bool) -> [[Action]] {
         switch row {
         case .finished(let e):
             guard fileExists(e.path) else { return [[.hide]] }
             return [[.open, .copy, .showInFinder], [.hide, .moveToTrash]]
         case .live(let l):
+            // Never Show in Finder: a file at its path is another one, its own still has a temporary name.
+            if case .held(let hold) = l.row { return [hold.menuAnswers.map(\.menuAction)] }
             guard l.running else { return [[.hide]] }
             let show: [[Action]] = !l.path.isEmpty && fileExists(l.path) ? [[.showInFinder]] : []
             return show + [[l.paused ? .resume : .pause, .cancel]]
@@ -56,6 +58,8 @@ public enum DownloadMenu {
         case .pause: return L10n.tr("Pause Download")
         case .resume: return L10n.tr("Resume Download")
         case .cancel: return L10n.tr("Cancel Download")
+        case .keep: return L10n.tr("Keep Download")
+        case .discard: return L10n.tr("Discard Download")
         case .hide: return L10n.tr("Hide from Cra")
         case .moveToTrash: return L10n.tr("Move to Trash")
         }
@@ -97,6 +101,17 @@ public enum QuitPrompt: Equatable, Sendable {
     public var quitKey: KeyChord? {
         self == .confirmQuit ? KeyChord(key: "q", modifiers: KeyChord.Modifiers.command.rawValue) : nil
     }
+}
+
+/// How a quit that goes on is held until the pages' history is saved (#2902).
+public enum QuitHold: Equatable, Sendable {
+    /// Cra's own quit (⌘Q, its menus, an update): the terminate is answered with a cancel, and Cra closes Chromium itself.
+    case cancelThenClose
+    /// A quit Apple Event (logout, restart, the Dock's Quit): macOS is told to wait, then yes. A cancel would reach the
+    /// sender as "canceled by the user" (-128), which stops a logout.
+    case answerLater
+
+    public static func on(quitEvent: Bool) -> QuitHold { quitEvent ? .answerLater : .cancelThenClose }
 }
 
 /// One quit at a time (#426). Once a quit is asked about, more requests are part of it. macOS

@@ -1,0 +1,3 @@
+#2943  Packages/CraCore/Tests/CraCoreTests/HomeExtrasTests.swift::whatsNewNeverNamesAVersionThatIsNotRunning  c0141e58e230
+#2943  Tests/IdleTimersPrefsTests.swift::testUpdateIsNotedAsCraStarts  09d4c410e0ca
+#2943  Tests/Scenarios/home-page-whats-new-version.scenario  4ce7f4258920

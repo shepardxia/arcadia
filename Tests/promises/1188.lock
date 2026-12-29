@@ -4,6 +4,7 @@
 #1188  Packages/CraCore/Tests/CraCoreTests/PlayerToggleTests.swift::aPlayingElementPauses  c42bad0d8995
 #1188  Packages/CraCore/Tests/CraCoreTests/PlayerToggleTests.swift::anElementThatPlaysIsTheCards  89c64331bbca
 #1188  Packages/CraCore/Tests/CraCoreTests/PlayerToggleTests.swift::theMediaSessionStateComesFirst  b979684c4d18
+#1188  Packages/CraCore/Tests/CraCoreTests/PlayerToggleTests.swift::withoutASilentClipTheStateIsThePages  28b1c7a09429
 #1188  Tests/BrowserManagerLifecycleTests.swift::islandHidesOutsideDocumentTimeCase  ffe8b12cdbfe
 #1188  Tests/BrowserManagerLifecycleTests.swift::playerPausesOutsideDocumentCase  16a0b82d0db6
 #1188  Tests/Scenarios/player-pauses-outside-document.scenario  fc655d7d9ebb

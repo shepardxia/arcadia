@@ -196,8 +196,8 @@ private struct ExtensionsStep: View {
         let profileLabels = model.extensionProfileLabels()
         ZStack(alignment: .topLeading) {
             BackLink(c: c) { model.go(.spaces) }
-            StepHeader(title: "Import your extensions",
-                       subtitle: "Pick your essentials. You can always add more extensions later as you settle in with Cra.", c: c)
+            StepHeader(title: L10n.tr("Import your extensions"),
+                       subtitle: L10n.tr("Pick your essentials. Their settings and sign-ins come along from \(model.source?.rawValue ?? "Arc")."), c: c)
             ImportList {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(model.extensions) { e in
@@ -259,7 +259,7 @@ private struct ProgressStep: View {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(model.failures, id: \.self) { Text($0).lineLimit(2) }
                         if model.importedExtensionCount > 0 {
-                            Text("Cra restarts once to load your extensions. Their settings and sign-ins stay in \(model.source?.rawValue ?? "Arc").")
+                            Text(L10n.tr("Cra restarts once to load your extensions, with their settings and sign-ins from \(model.source?.rawValue ?? "Arc")."))
                         } else if model.credentialsStaged {
                             Text("Cra restarts once to bring in your passwords and sign-ins.")
                         }

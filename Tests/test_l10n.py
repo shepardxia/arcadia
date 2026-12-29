@@ -450,7 +450,7 @@ return {warning: orgs.length ? "Log in first" : null, title: "Open " + org + " n
 
     def test_the_iphones_permission_prompts_are_translated(self):
         prompts = l10n.permission_texts(str(ROOT / "iOS/Support/Info.plist"))
-        self.assertEqual(len(prompts), 5)
+        self.assertEqual(len(prompts), 6)
         found = _repo_keys()
         for text in prompts.values():
             self.assertIn(text, found)

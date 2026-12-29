@@ -23,6 +23,9 @@ struct AskOnPageContext: Equatable {
         selectionFinds.append(prepareFind(query)!)
     }
     func stopFinding(_ clearSelection: Bool) { selectionFindState.clear() }
+    var findState: AskOnPage.FindState { selectionFindState }
+    /// No tab is switched here: every opening searches afresh (FindParking is BrowserManagerLifecycleTests').
+    func resumeFinding(_ query: String) -> Bool { false }
     func prepareQuote(_ text: String) { selectionFindState.begin(text, purpose: .quote) }
     func findAskOnPageQuote(_ text: String, in context: AskOnPageContext, request: AskOnPage.FindRequest,
                             isCurrent: @escaping () -> Bool, completion: @escaping (Bool?) -> Void) {

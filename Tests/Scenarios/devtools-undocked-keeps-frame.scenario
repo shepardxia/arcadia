@@ -1,0 +1,58 @@
+# DevTools undocked into a window of their own open again where that window was left and at its size, as in Chrome: on the
+# same tab, another tab, and after a relaunch. Each open made a new window at its first size over the browser window, so
+# it had to be widened every time.
+budget rss=900 stalls50=40
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
+cra://debug?windowSize=1200x800
+cra://open?url=${PAGE}?n=first
+expect-log "GET /page\.html\?n=first HTTP
+wait 2
+cra://action/devTools
+wait 6
+cra://debug?devtoolsjs=import('./ui/legacy/legacy.js').then(function(m){m.DockController.DockController.instance().setDockSide('undocked')})
+wait 3
+cra://debug?devToolsWindow=dragged&frame=60,150,640,460
+expect-log devtools window dragged: 60,150 640x460$
+
+# Docked and undocked again: hidden while they are docked, their window saves nothing else.
+cra://debug?devtoolsjs=import('./ui/legacy/legacy.js').then(function(m){m.DockController.DockController.instance().setDockSide('right')})
+wait 3
+cra://debug?windowSize=1300x820
+wait 1
+cra://debug?devtoolsjs=import('./ui/legacy/legacy.js').then(function(m){m.DockController.DockController.instance().setDockSide('undocked')})
+wait 3
+cra://debug?devToolsWindow=redocked
+expect-log devtools window redocked: 60,150 640x460$
+
+# Closed and opened again on the same tab: undocked, as it was left.
+cra://action/devTools
+wait 3
+cra://debug?devToolsWindow=closed
+expect-log devtools window closed: none
+cra://action/devTools
+wait 6
+cra://debug?devToolsWindow=reopened
+expect-log devtools window reopened: 60,150 640x460$
+cra://action/devTools
+wait 3
+
+# Another tab.
+cra://open?url=${PAGE}?n=second
+expect-log "GET /page\.html\?n=second HTTP
+wait 2
+cra://action/devTools
+wait 6
+cra://debug?devToolsWindow=second-tab
+expect-log devtools window second-tab: 60,150 640x460$
+
+# After a relaunch.
+relaunch
+wait 3
+cra://open?url=${PAGE}?n=third
+expect-log "GET /page\.html\?n=third HTTP
+wait 2
+cra://action/devTools
+wait 6
+cra://debug?devToolsWindow=relaunched
+expect-log devtools window relaunched: 60,150 640x460$

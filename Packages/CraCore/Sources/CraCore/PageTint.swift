@@ -65,4 +65,8 @@ public enum PageTint {
     /// Arc's grey under an opaque light theme (OpaqueThemeLight, #1401) as the sidebar showing `tinted` a page's colour
     /// takes it: not at all, so a light page's sidebar is the toolbar's colour exactly (F6F8FA, not 244/245/247).
     public static func arcGround(tinted: Bool) -> Bool { !tinted }
+
+    /// The page's colour as a Library ▸ Spaces card's tabs take it (`onCard`): not at all, since the card under them is
+    /// drawn in the space's own theme.
+    public static func color(_ page: String?, onCard: Bool) -> String? { onCard ? nil : page }
 }

@@ -1,0 +1,79 @@
+# promise: #3031
+# Another app in front of Cra's window, a video in Picture in Picture, and a click on that window: Cra comes forward for
+# it with the browser window left behind the other app (#741). Then Minimize, Close, or the page itself ends Picture in
+# Picture: the browser window was the only one left for the keyboard, so it came up over the app the user was in. The app
+# comes back in front instead, and the browser window stays behind it. Back to Tab still goes to the video's tab.
+# Leaves the front to another app and takes it back, so it needs the screen.
+requires screen
+env CRA_TEST_BACKGROUND=0
+budget rss=900 stalls50=60
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false}
+cra://debug?windowSize=1200x800
+cra://open?url=file://${FIXTURES}/Pages/video.html
+expect-log loaded file:
+wait 1
+cra://debug?activate=1
+wait 1
+
+# Minimize.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"document.getElementById('v').requestPictureInPicture().then(()=>'pip:one')","awaitPromise":true,"userGesture":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"pip:one"
+cover
+cra://debug?yieldTo=${COVER}
+wait 2
+click pip
+wait 2
+until-log cra://debug?littleFocus=clicked1 little.focus.clicked1:.active=1.*mainOver=[1-9]
+cra://debug?pipOrderWatch=minimize
+cra://debug?pipButton=minimize
+wait 2
+until-log cra://debug?pip=one Cra.pip.one:.windows=0
+until-log cra://debug?littleFocus=minimized little.focus.minimized:.active=0.*mainOver=[1-9]
+
+wait 4
+# Not even for a moment.
+expect-log pip order watch minimize: samples=[1-9][0-9]* absent=0 above=0
+
+# Close.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"document.getElementById('v').requestPictureInPicture().then(()=>'pip:two')","awaitPromise":true,"userGesture":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"pip:two"
+wait 1
+click pip
+wait 2
+until-log cra://debug?littleFocus=clicked2 little.focus.clicked2:.active=1.*mainOver=[1-9]
+cra://debug?pipButton=close
+wait 2
+until-log cra://debug?pip=two Cra.pip.two:.windows=0
+until-log cra://debug?littleFocus=closed little.focus.closed:.active=0.*mainOver=[1-9]
+
+# The page ends it.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"document.getElementById('v').requestPictureInPicture().then(()=>'pip:three')","awaitPromise":true,"userGesture":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"pip:three"
+wait 1
+click pip
+wait 2
+until-log cra://debug?littleFocus=clicked3 little.focus.clicked3:.active=1.*mainOver=[1-9]
+cra://debug?cdp=Runtime.evaluate&params={"expression":"document.exitPictureInPicture().then(()=>'pip:ended')","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"pip:ended"
+wait 2
+until-log cra://debug?littleFocus=ended little.focus.ended:.active=0.*mainOver=[1-9]
+
+# A real click straight on Close, with none on the video before: the same.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"document.getElementById('v').requestPictureInPicture().then(()=>'pip:straight')","awaitPromise":true,"userGesture":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"pip:straight"
+wait 1
+click pip close
+wait 2
+until-log cra://debug?pip=straight Cra.pip.straight:.windows=0
+until-log cra://debug?littleFocus=straight little.focus.straight:.active=0.*mainOver=[1-9]
+
+# Back to Tab.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"document.getElementById('v').requestPictureInPicture().then(()=>'pip:four')","awaitPromise":true,"userGesture":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"pip:four"
+wait 1
+click pip
+wait 2
+cra://debug?pipButton=back
+wait 2
+until-log cra://debug?littleFocus=back little.focus.back:.active=1.key=main.*mainOver=0

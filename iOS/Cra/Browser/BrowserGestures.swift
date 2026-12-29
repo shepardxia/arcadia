@@ -43,8 +43,10 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
             // Pinching in on a page that is not zoomed: there is nothing to zoom out of, so it summarizes or opens the tab row.
             pagePinchAction = offeredPagePinch
             pagePinchUnderWay = false
-            guard pagePinchAction != nil, let scroll = shownPage?.webView.scrollView else { return false }
-            return MobilePagePinch.starts(zoom: scroll.zoomScale, minimumZoom: scroll.minimumZoomScale)
+            pagePinchIsOurs = false
+            guard pagePinchAction != nil, let page = shownPage else { return false }
+            let scroll = page.webView.scrollView
+            return MobilePagePinch.starts(zoom: scroll.zoomScale, minimumZoom: scroll.minimumZoomScale, claim: page.touchClaim)
         }
         guard let pan = gesture as? UIPanGestureRecognizer else { return true }
         let velocity = pan.velocity(in: view)
@@ -56,11 +58,12 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
             return !isSearching && switcher == nil && shownPage != nil && sideRail == nil
                 && (abs(velocity.x) > abs(velocity.y) || velocity.y < 0)
         case Name.page:
-            guard !isSearching, switcher == nil, menuHost == nil, let page = shownPage else { return false }
+            guard !isSearching, switcher == nil, menuHost == nil, !shownPageIsLocked, let page = shownPage else { return false }
             let mode = settings.value.options(for: page.webView.url?.host).swipeToNavigate
             return MobileSwipe.pageSwipeStarts(at: pan.location(in: view).x - pan.translation(in: view).x, width: view.bounds.width,
                                                mode: mode, touches: pan.numberOfTouches, velocity: velocity,
-                                               scrollers: scrollRooms(under: pageSwipeTouchView, in: page.webView))
+                                               scrollers: scrollRooms(under: pageSwipeTouchView, in: page.webView),
+                                               claim: page.touchClaim)
         case Name.sheet:
             // From anywhere on the sheet, its suggestions too while they are at their top (#623).
             guard isSearching else { return false }
@@ -91,7 +94,10 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
     /// Notes what a swipe across the page starts on, to find the scroll views under it, and
     /// where the bar swipe's finger came down, before the pan moves off it.
     public func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        if gesture.name == Name.page, gesture.numberOfTouches == 0 { pageSwipeTouchView = touch.view }
+        if gesture.name == Name.page, gesture.numberOfTouches == 0 {
+            pageSwipeTouchView = touch.view
+            shownPage?.touchClaim = []
+        }
         if gesture.name == Name.bar, gesture.numberOfTouches == 0 { barSwipeStart = touch.location(in: bar) }
         return true
     }
@@ -119,10 +125,9 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
         switch pan.state {
         case .began:
             guard let page = shownPage else { return }
-            let id = page.tabID
-            page.takeSnapshot(height: pageViewHeight) { [weak self] image in
-                guard let self, self.barSwipeOpensRow, self.switcher == nil else { return }
-                if let image { self.store.setSnapshot(image, for: id) }
+            page.takeSnapshot(height: pageViewHeight, within: MobileSnapshot.longestWait) { [weak self, weak page] image in
+                guard let self, let page, self.shownPage === page, self.barSwipeOpensRow, self.switcher == nil else { return }
+                self.keepRowPicture(image, for: page)
                 _ = self.prepareSwitcher()
             }
         case .changed:
@@ -746,6 +751,7 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
         }
         self.voice = voice
         voiceIsIncognito = store.selected?.isIncognito ?? false
+        voiceSpace = nil
         voice.start()
     }
 
@@ -762,7 +768,7 @@ extension BrowserViewController: UIGestureRecognizerDelegate {
         guard searching, !heard.isEmpty else { return }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         incognitoSearch = voiceIsIncognito
-        open(searchDestination(heard))
+        open(searchDestination(heard), from: voiceSpace)
     }
 
     // MARK: Holding the up arrow

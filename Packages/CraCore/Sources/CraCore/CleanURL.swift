@@ -17,16 +17,20 @@ public enum CleanURL {
 
     /// Arc 1.174 uses case-sensitive names and prefixes on decoded query items.
     private static func cleaning(_ address: String) -> (url: String, removed: Bool) {
-        guard var parts = URLComponents(string: address),
+        let fragment = address.firstIndex(of: "#") ?? address.endIndex
+        let beforeFragment = address[..<fragment]
+        guard var parts = URLComponents(string: String(beforeFragment)),
               let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme),
               let host = parts.host?.lowercased(), parts.query?.contains(";") != true else { return (address, false) }
         func belongs(to domain: String) -> Bool { host == domain || host.hasSuffix("." + domain) }
 
         let amazon = belongs(to: "amazon.com")
-        let items = parts.queryItems ?? []
-        guard !items.isEmpty || amazon else { return (address, false) }
+        let start = beforeFragment.firstIndex(of: "?") ?? fragment
+        let raw = start == fragment ? "" : String(address[address.index(after: start)..<fragment])
+        let items = raw.split(separator: "&", omittingEmptySubsequences: false)
+        guard !raw.isEmpty || amazon else { return (address, false) }
         var exact = names
-        if belongs(to: "reddit.com") { exact.insert("share_id") }
+        let reddit = belongs(to: "reddit.com")
         var removedReferral = false
         if amazon {
             exact.formUnion(["content-id", "crid", "dib", "dib_tag", "keywords", "qid", "rnid", "s", "sprefix", "th"])
@@ -43,12 +47,19 @@ public enum CleanURL {
             exact.formUnion(["t", "s"])
         }
         let kept = items.filter { item in
-            !exact.contains(item.name) && !prefixes.contains(where: item.name.hasPrefix)
-                && !(amazon && amazonPrefixes.contains(where: item.name.hasPrefix))
+            let key = item.prefix { $0 != "=" }
+            let name = key.removingPercentEncoding ?? String(key)
+            return !exact.contains(name) && !prefixes.contains(where: name.hasPrefix)
+                && !(reddit && name.lowercased() == "share_id")
+                && !(amazon && amazonPrefixes.contains(where: name.hasPrefix))
         }
-        parts.queryItems = kept.isEmpty ? nil : kept
-        guard let cleaned = parts.string else { return (address, false) }
-        return (cleaned, removedReferral || kept.count != items.count)
+        guard removedReferral || kept.count != items.count else { return (address, false) }
+        // Preserve the original escaping of every surviving parameter and the entire fragment.
+        parts.percentEncodedQuery = nil
+        let base = removedReferral ? parts.string : String(address[..<start])
+        guard let base else { return (address, false) }
+        let query = kept.isEmpty || raw.isEmpty ? "" : "?" + kept.joined(separator: "&")
+        return (base + query + String(address[fragment...]), true)
     }
 
     public static func withoutTrackers(_ url: String) -> String { cleaning(url).url }
@@ -82,7 +93,20 @@ public enum CleanURL {
     }
 
     public static func markdown(title: String, url: String) -> String {
-        "[\(title)](\(withoutTrackers(url)))"
+        let address = withoutTrackers(url)
+        // Markdown's angle-bracket form keeps an unpaired parenthesis from ending the link early or leaving it open.
+        // Paired ones (Wikipedia's Foo_(bar)) are read as they are, also by apps that don't know the brackets.
+        return "[\(title)](\(parenthesesPair(in: address) ? address : "<\(address)>"))"
+    }
+
+    private static func parenthesesPair(in address: String) -> Bool {
+        var open = 0
+        for character in address.utf8 {
+            if character == UInt8(ascii: "(") { open += 1 }
+            if character == UInt8(ascii: ")") { open -= 1 }
+            if open < 0 { return false }
+        }
+        return open == 0
     }
 
     /// Copy URL as Quote: the selection in curly quotes, then a link that scrolls to it and marks it

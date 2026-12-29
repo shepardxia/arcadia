@@ -1,0 +1,9 @@
+#2991  Packages/CraCore/Tests/CraCoreTests/OnDeviceTranslationTests.swift::aRepeatedTextIsTranslatedOnce  d0c6d45903f2
+#2991  Packages/CraCore/Tests/CraCoreTests/OnDeviceTranslationTests.swift::aTranslatedPageKeepsItsOwnLanguage  2a7ed47699d0
+#2991  Packages/CraCore/Tests/CraCoreTests/PageTranslationTests.swift::theLineSaysThatThePageIsBeingTranslated  76d01a56d8f7
+#2991  Packages/CraCore/Tests/CraCoreTests/TranslatePageScriptTests.swift::aTextThatKeepsChangingIsLeftAlone  afb44fed7d65
+#2991  Packages/CraCore/Tests/CraCoreTests/TranslatePageScriptTests.swift::aTranslatedPageIsReadAfresh  b18a53c1e6a6
+#2991  Packages/CraCore/Tests/CraCoreTests/TranslatePageScriptTests.swift::newWordsAreFollowed  058e354edfe8
+#2991  Packages/CraCore/Tests/CraCoreTests/TranslatePageScriptTests.swift::whatIsOnTheScreenIsTranslatedFirst  2bc83ac05c6e
+#2991  Tests/Scenarios/translate-follows-page.scenario  57c6ffa6b7bc
+#2991  Tests/Scenarios/translate-line-working.scenario  2c7b66b6ffae

@@ -1,0 +1,19 @@
+# promise: #2865
+# The header Chromium's own pages share shows Cra's mark in one colour, white in Dark and black in Light, as Arc's
+# does (engine/chromium/patches/cra-page-logo.patch). In Dark it was Chrome's white logo. Which picture the header of
+# chrome://settings and chrome://history shows, then the two pictures themselves, each in its own tab: Cra's one line
+# and its colour, where Chrome's logo is two filled shapes.
+budget rss=900 stalls50=10
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "websiteAppearance": "dark"}
+
+cra://open?url=chrome://settings
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"f=(x,n)=>x.nodeName===n?x:[...(x.shadowRoot?x.shadowRoot.children:[]),...x.children].reduce((a,c)=>a||f(c,n),null);i=f(document.documentElement,'CR-TOOLBAR').shadowRoot.getElementById('product-logo');'dark-settings:'+location.host+':'+i.currentSrc+':'+i.naturalWidth"} "value":"dark-settings:settings:chrome://resources/images/chrome_logo_dark.svg:24"
+cra://action/appearanceLight
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"f=(x,n)=>x.nodeName===n?x:[...(x.shadowRoot?x.shadowRoot.children:[]),...x.children].reduce((a,c)=>a||f(c,n),null);i=f(document.documentElement,'CR-TOOLBAR').shadowRoot.getElementById('product-logo');'light-settings:'+location.host+':'+i.currentSrc+':'+i.naturalWidth"} "value":"light-settings:settings:chrome://resources/images/cra_logo_light.svg:24"
+cra://open?url=chrome://history
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"f=(x,n)=>x.nodeName===n?x:[...(x.shadowRoot?x.shadowRoot.children:[]),...x.children].reduce((a,c)=>a||f(c,n),null);i=f(document.documentElement,'CR-TOOLBAR').shadowRoot.getElementById('product-logo');'light-history:'+location.host+':'+i.currentSrc+':'+i.naturalWidth"} "value":"light-history:history:chrome://resources/images/cra_logo_light.svg:24"
+
+cra://open?url=chrome://resources/images/chrome_logo_dark.svg
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"'white:'+[...document.querySelectorAll('path')].map(p=>p.getAttribute('stroke')+p.getAttribute('d')).join()"} "value":"white:#fffM43.08 46.18a18 18 0 1 1 0-28.36"
+cra://open?url=chrome://resources/images/cra_logo_light.svg
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"'black:'+[...document.querySelectorAll('path')].map(p=>p.getAttribute('stroke')+p.getAttribute('d')).join()"} "value":"black:#000M43.08 46.18a18 18 0 1 1 0-28.36"

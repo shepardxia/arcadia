@@ -60,6 +60,53 @@ struct FilterSnapshotPublishTests {
         #expect(parsedExceptions?.count == 2)
     }
 
+    @Test("Paused pages wait for a fresh acknowledgement, but a missing worker cannot strand them")
+    func waitForSessionRules() throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func waiting(_ attempt: Int) -> Bool { FilterSnapshotPublish.waitingForPauses(in: dir, attempt: attempt) }
+        #expect(waiting(0))
+        #expect(!waiting(100))
+        for marker in ["applied", "failed"] {
+            let url = dir.appendingPathComponent(marker)
+            try Data(UUID().uuidString.utf8).write(to: url)
+            #expect(!waiting(1))
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+
+    @Test("Only a nonempty snapshot Chromium applied can start the helper before the lists load")
+    func restoreNetworkRules() throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func restore() -> Bool { FilterSnapshotPublish.hasAppliedRules(in: dir) }
+        let applied = dir.appendingPathComponent("applied")
+        #expect(!restore())
+        let empty = try FilterSnapshotPublish.writeIfNeeded(rules: [], in: dir, sha256: Self.sha256)
+        try Data(empty.revision.utf8).write(to: applied)
+        #expect(!restore())
+        let first = try FilterSnapshotPublish.writeIfNeeded(rules: [Self.sampleRule()], in: dir, sha256: Self.sha256)
+        #expect(!restore())
+        try Data(first.revision.utf8).write(to: applied)
+        #expect(restore())
+        let failed = dir.appendingPathComponent("failed")
+        try Data(first.revision.utf8).write(to: failed)
+        #expect(!restore())
+        try FileManager.default.removeItem(at: failed)
+        try Data(empty.revision.utf8).write(to: applied)
+        #expect(!restore())
+        try Data(first.revision.utf8).write(to: applied)
+        let file = dir.appendingPathComponent("rules.json")
+        try Data("{}".utf8).write(to: file)
+        #expect(!restore())
+        try FileManager.default.removeItem(at: file)
+        #expect(!restore())
+        let pauses = DesktopNetworkRules.siteExceptions(for: ["news.example"], after: 0)
+        let onlyPauses = try FilterSnapshotPublish.writeIfNeeded(rules: [], siteExceptions: pauses, in: dir, sha256: Self.sha256)
+        try Data(onlyPauses.revision.utf8).write(to: applied)
+        #expect(!restore())
+    }
+
     @Test("unchanged publish writes nothing when rules.json exists and revision has not failed")
     func unchangedPublishWritesNothing() throws {
         let dir = try Self.makeTempDir()

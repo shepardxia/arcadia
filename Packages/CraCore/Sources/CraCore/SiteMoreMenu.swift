@@ -3,7 +3,7 @@
 /// page's whole origin (storage, IndexedDB, service workers and cookies) in one click.
 public enum SiteMoreMenu {
     public enum Row: String, Sendable, CaseIterable {
-        case clearCache, clearCookies, clearSiteData, manageBoosts, newBoost, manageExtensions, addExtension, allSiteSettings
+        case clearCache, clearCookies, clearSiteData, manageBoosts, newBoost, manageExtensions, addExtension, neverSuggest, allSiteSettings
 
         public var title: String {
             switch self {
@@ -14,6 +14,7 @@ public enum SiteMoreMenu {
             case .newBoost: L10n.tr("New Boost…")
             case .manageExtensions: L10n.tr("Manage Extensions…")
             case .addExtension: L10n.tr("Add Extension…")
+            case .neverSuggest: L10n.tr("Never Suggest")
             case .allSiteSettings: L10n.tr("All Site Settings")
             }
         }
@@ -25,4 +26,11 @@ public enum SiteMoreMenu {
         [.manageExtensions, .addExtension],
         [.allSiteSettings],
     ]
+
+    /// The rows for one page: on a website, Cra's "Never Suggest" before All Site Settings, which keeps the site out of
+    /// the command bar's suggestions (Discussion #1550). Chromium's own pages and incognito ones keep Arc's rows.
+    public static func groups(offersNeverSuggest: Bool) -> [[Row]] {
+        guard offersNeverSuggest else { return groups }
+        return groups.dropLast() + [[.neverSuggest, .allSiteSettings]]
+    }
 }

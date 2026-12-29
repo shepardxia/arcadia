@@ -62,6 +62,16 @@
     await song.play();
     return 'talk:' + (song.paused ? 'paused' : 'playing');
   }
+  // As a music site between two songs (player-stays-between-songs, #2878): 2 s of the tone, 8 s of silence, then the tone
+  // again, playing on through the silence, 5 s into which the page changes its own address for the next song.
+  async function songs(seconds) {
+    song = document.createElement('audio');
+    song.src = wav(seconds, second => second < 2 || second >= 10);
+    document.body.append(song);
+    await song.play();
+    setTimeout(() => { history.pushState(null, '', '?song=2'); }, 7000);
+    return 'songs:' + (song.paused ? 'paused' : 'playing');
+  }
   // As Spotify's web player (player-pauses-outside-document, #1188): the track plays from an Audio element never
   // added to the page, the page holds a short clip that stays paused, and the media session has play and pause
   // handlers but no playbackState.

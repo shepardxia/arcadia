@@ -1,0 +1,18 @@
+# promise: #2942
+# A link from another app that opens in a Little Window loads in the space's default container (Discussion #1749), as it does
+# when it opens in a tab: the page came up with the space's own sign-ins. A space with no default opens it in none.
+budget rss=1200 stalls50=40
+pace 0.5
+cra://open?url=${PAGE}?n=plain
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://debug?externalURL=${PAGE}?n=before
+expect-log GET /page.html\?n=before
+until-log cra://debug?littleContainer=before little container before: none folder=Default$
+cra://debug?spaceContainer=Work
+expect-log space container .*: Work$
+cra://debug?externalURL=${PAGE}?n=external
+expect-log GET /page.html\?n=external
+until-log cra://debug?littleContainer=external little container external: Work folder=container Work$
+cra://debug?rowContainer=still&row=n=plain
+expect-log row container still: none bar=none folder=Default$
+reject-log fault:

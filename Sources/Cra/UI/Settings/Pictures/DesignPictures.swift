@@ -147,41 +147,6 @@ extension SettingsArt {
             ArtSymbol(name: "bolt.fill", size: 8, color: t.ink, weight: .bold).at(35, 37)
         }
     }
-
-    /// Click beside the Library closes it: the Library open over the sidebar and the page, and a click on the page
-    /// beside it.
-    static var libraryClickBeside: some View {
-        let t = ArtTint.lavender
-        return ArtCanvas(tint: t) {
-            ArtWindow(tint: t) {
-                ArtLines(count: 5, width: 36).padding(.leading, 26).padding(.top, 4)
-            }
-            .at(9, 5)
-            ZStack(alignment: .topLeading) {
-                Color.white
-                ArtSymbol(name: "chevron.left", size: 3.6, color: t.ink, weight: .heavy).at(3, 3)
-                Capsule().fill(Color.black.opacity(0.4)).frame(width: 12, height: 2).at(8, 4)
-                VStack(spacing: 1.6) {
-                    ForEach(0..<3, id: \.self) { r in
-                        HStack(spacing: 1.6) {
-                            ForEach(0..<3, id: \.self) { c in
-                                RoundedRectangle(cornerRadius: 1, style: .continuous)
-                                    .fill([t.theme, ArtTint.mint.theme, ArtTint.peach.theme][(r + c) % 3].opacity(0.8))
-                                    .frame(width: 6.4, height: 6.4)
-                            }
-                        }
-                    }
-                }
-                .at(3, 10)
-            }
-            .frame(width: 30, height: 40, alignment: .topLeading)
-            .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-            .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
-            .at(11, 13)
-            Circle().strokeBorder(t.ink, lineWidth: 0.8).frame(width: 9, height: 9).at(56.5, 27.5)
-            ArtCursor(size: 8).at(58, 29)
-        }
-    }
 }
 
 // MARK: - Pages

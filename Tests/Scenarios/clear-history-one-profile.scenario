@@ -1,0 +1,37 @@
+# Settings ▸ Profiles ▸ Clear Browsing Data for one profile leaves the other profiles' history and archived tabs. Chrome
+# deleted only that profile's, and Cra emptied the command bar and the archive of every profile (CraCore BrowsingDataClear).
+# Home is on Default and Work on a profile of its own, each with an archived tab and a visited page. Default's Delete
+# data, with history ticked, all time: Home's go. A page from before Cra kept profiles (old-visit) is every profile's by
+# now (CommandBarProfileScope.attributing): it leaves Home's bar and stays in Work's.
+budget rss=800 stalls50=30
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false}
+profile ${FIXTURES}/TwoProfiles
+cra://open?url=${PAGE}?n=home
+expect-log loaded 127\.0\.0\.1
+until-log cra://debug?historyHas=home-visit history has home-visit: 1$
+cra://debug?clearProfileData=Default
+expect-log clear profile data: Default$
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"'dialog:'+location.href+'-'+document.readyState+'-'+!!window.__craClearBrowsingData"} "value":"dialog:chrome://settings/clearBrowserData-complete-true"
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(chrome.send('clearBrowsingData',['cra-delete',['browser.clear_data.browsing_history'],4]),'deleted')"}
+expect-log "value":"deleted"
+# Its own text for each readout, so a line from before the delete can't answer for it.
+until-log cra://debug?historyHas=home-visit.example history has home-visit.example: 0$
+cra://debug?historyHas=work-visit.example
+expect-log history has work-visit.example: 1$
+
+# ⌘T in Work still has its page and its archived tab; in Home neither is left.
+cra://open?url=${PAGE}?n=work&space=A0000000-0000-0000-0000-000000000002
+wait 2
+cra://commandbar?query=sieve
+until-log cra://debug?commandBarRows=work Cra command bar rows work: .*work-closed\.example\.com
+expect-log Cra command bar rows work: .*work-visit\.example\.com
+expect-log Cra command bar rows work: .*old-visit\.example\.com
+cra://dismiss
+cra://open?url=${PAGE}?n=back&space=A0000000-0000-0000-0000-000000000001
+wait 2
+cra://commandbar?query=sieve
+until-log cra://debug?commandBarRows=home Cra command bar rows home: open=1
+reject-log Cra command bar rows home:.*(home|old)-(closed|visit)
+cra://dismiss
+reject-log fault:

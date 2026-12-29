@@ -266,6 +266,20 @@ import Testing
                 "covered by another app: a press on the video's window isn't use of the browser window (#741)")
     }
 
+    /// Stage Manager's strip lists the window on screen with nothing of another app's over its thumbnail, and a click on the
+    /// video's window gave that the keyboard: the video went home into a tab nobody had come back to (#2888).
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2888"))
+    func aWindowInStageManagersStripIsNotBackInSight() {
+        func read(onScreen: Bool = true) -> WindowCoverage.Reading {
+            WindowCoverage.read(window: Self.info(87008, pid: Self.pid, CGRect(x: 16, y: 351, width: 79, height: 96), onScreen: onScreen),
+                                inFront: [], pid: Self.pid, displays: [Self.builtIn], isOwnPart: { _ in false })
+        }
+        let leaving = WindowCoverage.Leaving(read(onScreen: false))
+        #expect(leaving.comesHomeWithoutKey(now: read(), videoWindowHasKeys: true))
+        #expect(!leaving.comesHomeWithoutKey(now: read(), videoWindowHasKeys: true, inStageManagersStrip: true))
+        #expect(!WindowCoverage.Leaving.offDisplays.comesHomeWithoutKey(now: read(), inStageManagersStrip: true))
+    }
+
     /// Another of Cra's own browser windows is in front, not a part of this one: it covers like any app.
     @Test func anotherCraWindowCovers() {
         let r = WindowCoverage.read(window: Self.info(87008, pid: Self.pid, Self.main),

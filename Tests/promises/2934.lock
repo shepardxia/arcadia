@@ -1,0 +1,6 @@
+#2934  Packages/CraCore/Tests/CraCoreTests/EngineHistoryDeletionTests.swift::aTimeClearedForSomePagesIsThoseAlone  484218e43d7d
+#2934  Packages/CraCore/Tests/CraCoreTests/EngineHistoryDeletionTests.swift::aTimeThatEndedAsksOfThePagesLastVisitedInIt  82588625c516
+#2934  Packages/CraCore/Tests/CraCoreTests/EngineHistoryDeletionTests.swift::whatAnExtensionDeletesIsForgotten  79fd21350226
+#2934  Tests/Scenarios/command-bar-delete-keeps-archived.scenario  296f7fd7d3bf
+#2934  Tests/Scenarios/history-deleted-by-extension.scenario  471e8c859ac8
+#2934  Tests/StoreTests.swift::whatAnExtensionDeletesLeavesOneProfile  59ba8afd5c69

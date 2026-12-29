@@ -28,11 +28,64 @@ struct SettingsSwitchesTests {
         setenv("CRA_COMMAND_FILE", "/dev/null", 1)
         _ = NSApplication.shared
         NSApp.finishLaunching()
+        settingsPageListFitsLocalizedNames()
         settingsSwitchesAreMacOSSwitches()
         settingsLabelsCountTheirLines()
         settingsRowsThatDontFitAreNamed()
         settingsPageOpensWithTheRowsInSight()
         settingsChangeBuildsOnlyItsRow()
+        settingsErrorsAreReadable()
+    }
+
+    /// An error under a Settings card is a red one can read, in Light and in Dark (reported in #2924): the red was put on
+    /// the footnote from outside, which only tinted the footnote's grey, 2 : 1 on Settings' dark background. A plain
+    /// footnote stays grey.
+    @MainActor static func settingsErrorsAreReadable() {
+        for (name, grey) in [(NSAppearance.Name.darkAqua, 30.0 / 255), (.aqua, 1.0)] {
+            // Blocks, not letters: at 11 pt a letter is mostly edges, and an edge is a blend with the background.
+            let error = strongestInk(SettingsFootnote(error: "████████"), on: grey, in: name)
+            precondition(error.contrast > 3 && error.ink.redComponent > error.ink.greenComponent + 0.3, "a Settings error is hard to read: \(error.readout)")
+            let plain = strongestInk(SettingsFootnote("████████"), on: grey, in: name)
+            precondition(plain.contrast > 1.5 && abs(plain.ink.redComponent - plain.ink.greenComponent) < 0.05, "a plain Settings footnote isn't grey: \(plain.readout)")
+            print("Settings errors: \(error.readout), a plain footnote \(plain.readout), passed")
+        }
+    }
+
+    /// The pixel of `view` that stands out most from the grey behind it, as WCAG measures contrast.
+    @MainActor static func strongestInk(_ view: some View, on grey: Double, in name: NSAppearance.Name) -> (contrast: Double, ink: NSColor, readout: String) {
+        let host = NSHostingView(rootView: view.background(Color(.sRGB, red: grey, green: grey, blue: grey)))
+        host.appearance = NSAppearance(named: name)
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+        host.cacheDisplay(in: host.bounds, to: rep)
+        func luminance(_ c: NSColor) -> Double {
+            func linear(_ v: CGFloat) -> Double { v <= 0.04045 ? Double(v) / 12.92 : pow((Double(v) + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear(c.redComponent) + 0.7152 * linear(c.greenComponent) + 0.0722 * linear(c.blueComponent)
+        }
+        let paper = luminance(NSColor(srgbRed: grey, green: grey, blue: grey, alpha: 1))
+        var best = 0.0, ink = NSColor(srgbRed: grey, green: grey, blue: grey, alpha: 1)
+        for x in 0..<rep.pixelsWide {
+            for y in 0..<rep.pixelsHigh {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let ratio = (max(luminance(c), paper) + 0.05) / (min(luminance(c), paper) + 0.05)
+                if ratio > best { best = ratio; ink = c }
+            }
+        }
+        return (best, ink, String(format: "%.1f : 1 in %@, ink %.0f %.0f %.0f", best, name.rawValue,
+                                  ink.redComponent * 255, ink.greenComponent * 255, ink.blueComponent * 255))
+    }
+
+    @MainActor static func settingsPageListFitsLocalizedNames() {
+        let french = ["Icône de l’application", "Barre de commandes"]
+        let width = SettingsMetrics.listWidth(for: french)
+        for title in french {
+            // The row at its full size, and the list's own 10 pt on each side.
+            let row = NSHostingView(rootView: SettingsPageLabel(title: title, selected: false).fixedSize())
+            precondition(row.fittingSize.width + 20 <= width, "French settings titles fit at their normal size")
+        }
+        precondition(SettingsMetrics.listWidth(for: ["App icon", "Command bar"]) == 179)
+        precondition(SettingsMetrics.listWidth(for: [String(repeating: "W", count: 60)]) == 204)
     }
 
     /// A window with `view` in it, laid out and drawn once.
@@ -110,8 +163,9 @@ struct SettingsSwitchesTests {
         }
         func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
 
-        // SwiftUI learns how to compare a kind of view the first time it has to, and builds it that once.
-        _ = built { store.settings.elsewhere += 1 }
+        // SwiftUI learns how to compare a kind of view the first time it has to, and builds it that once. On a busy Mac that
+        // comes after the 0.15 s above and counted as the next change's, so give it five.
+        for _ in 0..<5 { _ = built { store.settings.elsewhere += 1 } }
         let elsewhere = built { store.settings.elsewhere += 1 }
         precondition(elsewhere.isEmpty, "a setting of another page builds \(elsewhere)")
         precondition(built { store.settings.on = true } == ["Switch"], "the switch's own change")

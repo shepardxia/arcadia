@@ -610,8 +610,8 @@ final class ArcTooltipLabel: NSView {
         }
 
         /// Little Arc's tip, whatever space is focused.
-        static let little = Colors(fill: NSColor(LittlePalette.tooltip), title: NSColor(LittlePalette.tooltipText),
-                                   cap: NSColor(LittlePalette.tooltipCap), capGlyph: NSColor(LittlePalette.tooltipCapGlyph),
+        static let little = Colors(fill: NSColor(LittleFixedTones.arc.tip), title: NSColor(LittleFixedTones.arc.tipText),
+                                   cap: NSColor(LittleFixedTones.arc.tipCap), capGlyph: NSColor(LittleFixedTones.arc.tipCapGlyph),
                                    capEdge: NSColor(red: 119 / 255, green: 122 / 255, blue: 211 / 255, alpha: 1))
     }
 

@@ -1,0 +1,34 @@
+# promise: #2888
+# Another app in full screen, Cra's window on the desktop with its video out in Picture in Picture: a click
+# on that window leaves Cra behind, and the other app stays on screen (#1275).
+# Here macOS is told not to switch to a Space with open windows as an app comes forward (Desktop & Dock): Cra came forward
+# then, and macOS switched all the same.
+requires screen
+env CRA_TEST_BACKGROUND=0
+budget rss=900 stalls50=60
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false}
+spaces stay
+cra://debug?windowSize=1000x700
+cra://open?url=${ORIGIN}/sound-video.html
+expect-log loaded 127\.0\.0\.1
+wait 1
+cra://debug?activate=1
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"unmute()","userGesture":true,"awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"unmuted"
+cover full
+cra://debug?yieldTo=${COVER}
+until-log cra://debug?windowState=away window state away: main0 .*onSpace=0
+expect-log enters Picture in Picture
+# The slide to the full-screen Space has ended.
+wait 2
+
+click pip
+# Long enough for macOS to have switched Spaces: nothing may change.
+wait 2
+cra://debug?windowState=clicked
+expect-log window state clicked: main0 .*onSpace=0
+expect-log pip: a press on the window leaves Cra behind
+reject-log pip: a press on the window brings Cra forward
+reject-log leaves Picture in Picture

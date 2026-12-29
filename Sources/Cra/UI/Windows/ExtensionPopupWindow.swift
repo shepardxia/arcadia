@@ -15,16 +15,15 @@ final class ExtensionPopupWindow: NSWindow {
     static let bubbleInset: CGFloat = 7
     /// Arc's 34 pt, taller than AppKit's (#944).
     static let titleBarHeight = ExtensionPopupFrame.titleBarHeight
-    /// Where the user dragged a popup to, relative to its anchor, kept across updates. (Cra ≤ 0.1.17 kept an
+    /// Where the user dragged a popup to, relative to its anchor, kept across updates, one place for popups under a
+    /// button and one for those at the window's corner (`Edge.savedPlaceKey`, #2434). (Cra ≤ 0.1.17 kept an
     /// absolute screen point under "extensionPopupWindowTopLeft"; that one is dropped. 0.1.52 kept it under
     /// "extensionPopupWindowDragOffset" and dropped older ones; that key is moved back.)
-    private static let savedOffsetKey = "extensionPopupWindowOffset"
     private static let interimKey = "extensionPopupWindowDragOffset"
     /// A test instance (CRA_DATA_DIR) keeps it in a file in its own data folder, as Picture in Picture's
     /// placement: test copies share the app's defaults, so a run read the place the user dragged popups to
     /// (and a test's drag moved the user's popups).
-    private static let testFile = ProcessInfo.processInfo.environment["CRA_DATA_DIR"]
-        .map { URL(fileURLWithPath: $0).appendingPathComponent("extension-popup-offset.txt") }
+    private static let testFolder = ProcessInfo.processInfo.environment["CRA_DATA_DIR"].map { URL(fileURLWithPath: $0) }
 
     /// Posted when Cra told a Chrome window it gained or lost focus (ChromiumPageFocus): Chrome then orders that
     /// window's children, and takes a popup's bubble back from its frame (#786).
@@ -149,11 +148,12 @@ final class ExtensionPopupWindow: NSWindow {
         let defaults = UserDefaults.standard
         defaults.removeObject(forKey: "extensionPopupWindowTopLeft")
         if let interim = defaults.string(forKey: interimKey) {
-            if defaults.string(forKey: savedOffsetKey) == nil { defaults.set(interim, forKey: savedOffsetKey) }
+            let key = ExtensionPopupCorner.Edge.topRight.savedPlaceKey
+            if defaults.string(forKey: key) == nil { defaults.set(interim, forKey: key) }
             defaults.removeObject(forKey: interimKey)
         }
         // A popover stays on its button: no drag to remember.
-        w.offset = w.style == .window ? savedOffset ?? .zero : .zero
+        w.offset = w.style == .window ? savedOffset(edge) ?? .zero : .zero
         w.appearance = bubble.parent?.effectiveAppearance ?? NSApp.effectiveAppearance
         if w.style == .window { w.backgroundColor = .windowBackgroundColor }
         current = w
@@ -497,7 +497,7 @@ final class ExtensionPopupWindow: NSWindow {
         // A click on the title bar that barely moved it is not a new place.
         guard hypot(moved.x - dragStart.x, moved.y - dragStart.y) > 4 else { return }
         offset = ExtensionPopupCorner.offset(dropped: moved, anchor: anchor, edge: edge, width: frame.width)
-        Self.savedOffset = offset
+        Self.saveOffset(offset, edge)
     }
 
     /// `event` is the user's, on this frame, of one of `types`, and current (not the last one AppKit kept).
@@ -511,7 +511,7 @@ final class ExtensionPopupWindow: NSWindow {
     /// popup follows its button when the browser window moves or changes screen (GitHub #8:
     /// an absolute screen point made it open in "random" places).
     static func placement(anchor: NSPoint, edge: ExtensionPopupCorner.Edge = .topRight, width: CGFloat) -> NSPoint {
-        ExtensionPopupCorner.topLeft(anchor: anchor, edge: edge, width: width, offset: savedOffset ?? .zero)
+        ExtensionPopupCorner.topLeft(anchor: anchor, edge: edge, width: width, offset: savedOffset(edge) ?? .zero)
     }
 
     /// The display the anchor (the button) is on. Chrome's bubble starts out by its hidden
@@ -520,16 +520,16 @@ final class ExtensionPopupWindow: NSWindow {
         NSScreen.screens.first { $0.frame.insetBy(dx: -1, dy: -1).contains(anchor) }
     }
 
-    private static var savedOffset: NSPoint? {
-        get {
-            let s = testFile.map { try? String(contentsOf: $0, encoding: .utf8) } ?? UserDefaults.standard.string(forKey: savedOffsetKey)
-            return s.map(NSPointFromString)
-        }
-        set {
-            let s = newValue.map(NSStringFromPoint)
-            guard let testFile else { return UserDefaults.standard.set(s, forKey: savedOffsetKey) }
-            if let s { try? s.write(to: testFile, atomically: true, encoding: .utf8) } else { try? FileManager.default.removeItem(at: testFile) }
-        }
+    private static func savedOffset(_ edge: ExtensionPopupCorner.Edge) -> NSPoint? {
+        let s = testFolder.map { try? String(contentsOf: $0.appendingPathComponent(edge.savedPlaceFile), encoding: .utf8) }
+            ?? UserDefaults.standard.string(forKey: edge.savedPlaceKey)
+        return s.map(NSPointFromString)
+    }
+
+    private static func saveOffset(_ offset: NSPoint, _ edge: ExtensionPopupCorner.Edge) {
+        let s = NSStringFromPoint(offset)
+        guard let testFolder else { return UserDefaults.standard.set(s, forKey: edge.savedPlaceKey) }
+        try? s.write(to: testFolder.appendingPathComponent(edge.savedPlaceFile), atomically: true, encoding: .utf8)
     }
 
     override func performClose(_ sender: Any?) { dismiss(closingBubble: true, cause: .command) }

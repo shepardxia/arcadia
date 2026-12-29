@@ -16,7 +16,7 @@ def between(start, end):
     return source[begin:source.index(end, begin)]
 callback = between("        overlay.onFindQueryChange = { [weak self] query in", "        browsers.windowID = session.id")
 methods = [between("    func useSelectionForFind() {", "    /// Arc's (and Chrome's) Edit ▸ Find ▸ Jump to Selection"),
-           between("    func showFindBar(focus: Bool = true) {", "    func hideFindBar() {"),
+           between("    func showFindBar(focus: Bool = true) {", "    /// `parking`: the bar goes with its tab"),
            between("    func find(_ q: String, forward: Bool) {", "    /// Ask on Page or the plain find bar"),
            between("    func findPanelFrame(page: NSRect) -> NSRect {", "    /// Attaches the visible tabs").replace("func findPanelFrame", "func measuredFindPanelFrame")]
 Path(sys.argv[1]).write_text("import AppKit\n\n@MainActor extension SelectionWindow {\n"

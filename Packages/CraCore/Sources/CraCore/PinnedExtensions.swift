@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 /// pinned-extensions.json: the extensions pinned to the toolbar, in toolbar order, for each
 /// Chromium profile. Arc keeps them per profile: its `arc::BrowserContext` (one per profile)
@@ -34,6 +35,19 @@ public struct PinnedExtensions: Codable, Equatable, Sendable {
         return pinned + rest
     }
 
+    /// The stationary pin band includes the gaps between its original slots. Prefer a slot's
+    /// own frame; otherwise find the closest rectangle. Outside the band remains a cancelled drop.
+    public static func nearestSlot(at point: CGPoint, frames: [CGRect]) -> Int? {
+        guard frames.reduce(CGRect.null, { $0.union($1) }).contains(point) else { return nil }
+        if let inside = frames.firstIndex(where: { $0.contains(point) }) { return inside }
+        func distance(_ rect: CGRect) -> CGFloat {
+            let dx = max(0, rect.minX - point.x, point.x - rect.maxX)
+            let dy = max(0, rect.minY - point.y, point.y - rect.maxY)
+            return dx * dx + dy * dy
+        }
+        return frames.indices.min { distance(frames[$0]) < distance(frames[$1]) }
+    }
+
     /// Pins or unpins in one profile only; the others keep what they show.
     public mutating func setPinned(_ id: String, _ pinned: Bool, inProfile profile: String) {
         guard pinned != isPinned(id, inProfile: profile) else { return }
@@ -48,6 +62,16 @@ public struct PinnedExtensions: Codable, Equatable, Sendable {
         list.remove(at: from)
         list.insert(id, at: min(max(0, index), list.count))
         profiles[profile] = list
+    }
+
+    /// Move to another pin's slot, not its index among the currently visible extensions.
+    /// A profile can have pins that do not appear in the current toolbar.
+    @discardableResult
+    public mutating func move(_ id: String, onto target: String, inProfile profile: String) -> Bool {
+        let list = ids(inProfile: profile)
+        guard id != target, list.contains(id), let index = list.firstIndex(of: target) else { return false }
+        move(id, to: index, inProfile: profile)
+        return true
     }
 
     /// A new profile's pins from the browser it was imported from (GitHub #131); a profile that

@@ -49,6 +49,16 @@ struct ExtensionPopupCornerTests {
                 == CGPoint(x: 110, y: -50))
     }
 
+    /// A popup dragged away from its button moved the Extensions menu's popup out over the page, as both kept one place.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2434"))
+    func theCornerAndTheButtonEachKeepTheirOwnPlace() {
+        let corner = ExtensionPopupCorner.Edge.topLeft, button = ExtensionPopupCorner.Edge.topRight
+        #expect(corner.savedPlaceKey != button.savedPlaceKey)
+        #expect(corner.savedPlaceFile != button.savedPlaceFile)
+        // A place dragged to before this stays with the button's popups.
+        #expect(button.savedPlaceKey == "extensionPopupWindowOffset")
+    }
+
     /// "Attach popups to their icon" (#1379) with the toolbar hidden: a popup run from the menu bar or its shortcut has no
     /// icon to point at, so it opens as with the setting off, in Arc's window at the window's corner.
     @Test(.bug("https://github.com/crabrowser/cra/issues/2434"))

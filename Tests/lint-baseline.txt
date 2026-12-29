@@ -35,9 +35,9 @@ design-circular-corner	UI/Sidebar/LibraryEaselGrid.swift	1
 design-circular-corner	UI/Sidebar/LibraryMedia.swift	2
 design-circular-corner	UI/Sidebar/List/FolderGlyphView.swift	1
 design-circular-corner	UI/Sidebar/List/GroupColorPicker.swift	2
-design-circular-corner	UI/Sidebar/List/SidebarRowViews.swift	12
+design-circular-corner	UI/Sidebar/List/SidebarRowViews.swift	11
 design-circular-corner	UI/Sidebar/List/SidebarView.swift	2
-design-circular-corner	UI/Sidebar/List/SpaceColumnView.swift	11
+design-circular-corner	UI/Sidebar/List/SpaceColumnView.swift	8
 design-circular-corner	UI/Sidebar/List/SpaceListView.swift	11
 design-circular-corner	UI/Sidebar/MediaPreviewWindow.swift	2
 design-circular-corner	UI/Sidebar/NowPlayingFill.swift	1
@@ -91,7 +91,7 @@ design-raw-duration	UI/Sidebar/List/SidebarView.swift	9
 design-raw-duration	UI/Sidebar/List/SpaceColumnView.swift	2
 design-raw-duration	UI/Sidebar/List/SpaceListView.swift	2
 design-raw-duration	UI/Sidebar/NewSpacePlusView.swift	1
-design-raw-duration	UI/Sidebar/NowPlayingIsland.swift	2
+design-raw-duration	UI/Sidebar/NowPlayingIsland.swift	1
 design-raw-duration	UI/Sidebar/NowPlayingTray.swift	1
 design-raw-duration	UI/Sidebar/SidebarListDrop.swift	1
 design-raw-duration	UI/Sidebar/SpacesManagerView.swift	2
@@ -150,7 +150,7 @@ design-raw-font-size	UI/Settings/LinkHandlersView.swift	10
 design-raw-font-size	UI/Settings/LinksPane.swift	3
 design-raw-font-size	UI/Settings/MCPAgentTiles.swift	4
 design-raw-font-size	UI/Settings/MaxPane.swift	35
-design-raw-font-size	UI/Settings/MemberCardView.swift	22
+design-raw-font-size	UI/Settings/MemberCardView.swift	21
 design-raw-font-size	UI/Settings/NotifyMeWatchList.swift	6
 design-raw-font-size	UI/Settings/PluginsPane.swift	3
 design-raw-font-size	UI/Settings/PrivacyPane.swift	1
@@ -158,7 +158,7 @@ design-raw-font-size	UI/Settings/ProfilesPane.swift	18
 design-raw-font-size	UI/Settings/QuickActionsView.swift	6
 design-raw-font-size	UI/Settings/SearchEnginePicker.swift	1
 design-raw-font-size	UI/Settings/SettingsKit.swift	11
-design-raw-font-size	UI/Settings/SettingsWindowController.swift	12
+design-raw-font-size	UI/Settings/SettingsWindowController.swift	10
 design-raw-font-size	UI/Settings/ShareAcrossProfilesSheet.swift	1
 design-raw-font-size	UI/Settings/ShortcutsPane.swift	8
 design-raw-font-size	UI/Settings/SiteEnginesView.swift	9
@@ -185,7 +185,7 @@ design-raw-font-size	UI/Sidebar/NowPlayingIsland.swift	3
 design-raw-font-size	UI/Sidebar/SidebarCreationMenu.swift	2
 design-raw-font-size	UI/Sidebar/SidebarMorePanel.swift	2
 design-raw-font-size	UI/Sidebar/SpaceCreationView.swift	1
-design-raw-font-size	UI/Sidebar/SpaceIconPicker.swift	13
+design-raw-font-size	UI/Sidebar/SpaceIconPicker.swift	6
 design-raw-font-size	UI/Sidebar/TabIconPicker.swift	1
 design-raw-font-size	UI/SiteControlCenter.swift	3
 design-raw-font-size	UI/SplitView/InfoBarStrip.swift	1
@@ -272,7 +272,7 @@ design-raw-ink	UI/Sidebar/SidebarItemView.swift	1
 design-raw-ink	UI/Sidebar/SidebarListDrop.swift	1
 design-raw-ink	UI/Sidebar/SidebarRootView.swift	2
 design-raw-ink	UI/Sidebar/SpaceCreationView.swift	11
-design-raw-ink	UI/Sidebar/SpaceIconPicker.swift	3
+design-raw-ink	UI/Sidebar/SpaceIconPicker.swift	6
 design-raw-ink	UI/Sidebar/SpacesManagerView.swift	3
 design-raw-ink	UI/SiteControlCenter.swift	8
 design-raw-ink	UI/SplitView/PageSplitDrop.swift	2
@@ -341,17 +341,17 @@ design-raw-radius	UI/Sidebar/LibraryFilterPanel.swift	2
 design-raw-radius	UI/Sidebar/LibraryMedia.swift	1
 design-raw-radius	UI/Sidebar/LibraryView.swift	5
 design-raw-radius	UI/Sidebar/List/GroupColorPicker.swift	2
-design-raw-radius	UI/Sidebar/List/SidebarRowViews.swift	5
+design-raw-radius	UI/Sidebar/List/SidebarRowViews.swift	4
 design-raw-radius	UI/Sidebar/List/SidebarView.swift	2
-design-raw-radius	UI/Sidebar/List/SpaceColumnView.swift	7
-design-raw-radius	UI/Sidebar/List/SpaceListView.swift	3
+design-raw-radius	UI/Sidebar/List/SpaceColumnView.swift	3
+design-raw-radius	UI/Sidebar/List/SpaceListView.swift	2
 design-raw-radius	UI/Sidebar/MediaPreviewWindow.swift	3
 design-raw-radius	UI/Sidebar/NowPlayingIsland.swift	5
 design-raw-radius	UI/Sidebar/NowPlayingTray.swift	3
 design-raw-radius	UI/Sidebar/SidebarCreationMenu.swift	2
 design-raw-radius	UI/Sidebar/SidebarRootView.swift	1
 design-raw-radius	UI/Sidebar/SpaceCreationView.swift	2
-design-raw-radius	UI/Sidebar/SpaceIconPicker.swift	6
+design-raw-radius	UI/Sidebar/SpaceIconPicker.swift	5
 design-raw-radius	UI/Sidebar/SpacesManagerView.swift	3
 design-raw-radius	UI/SiteControlCenter.swift	4
 design-raw-radius	UI/SplitView/PageSplitDrop.swift	2
@@ -381,7 +381,6 @@ design-raw-radius	UI/Windows/SpaceStyleEditor.swift	5
 importer-without-fixture	Services/Import/FirefoxImporter.swift:Firefox	1
 lazy-view-is-hidden	UI/Sidebar/List/SidebarRowViews.swift	3
 lazy-view-is-hidden	UI/Sidebar/List/SpaceColumnView.swift	1
-lazy-view-is-hidden	UI/SiteControlCenter.swift	1
 mouse-moved-monitor	App/AppDelegate.swift	1
 mouse-moved-monitor	UI/PictureInPicture/PictureInPictureChrome.swift	2
 mouse-moved-monitor	UI/PointerHover.swift	1
@@ -688,6 +687,8 @@ wait-before-readout	Tests/Scenarios/pip-cmd-tab-back-fullscreen.scenario	2
 wait-before-readout	Tests/Scenarios/pip-cmd-tab-back.scenario	1
 wait-before-readout	Tests/Scenarios/pip-link-little-window-fullscreen.scenario	2
 wait-before-readout	Tests/Scenarios/pip-mission-control.scenario	1
+wait-before-readout	Tests/Scenarios/pip-press-app-fullscreen-stay.scenario	1
+wait-before-readout	Tests/Scenarios/pip-press-app-fullscreen.scenario	1
 wait-before-readout	Tests/Scenarios/pip-press-settings-real.scenario	2
 wait-before-readout	Tests/Scenarios/pip-press-settings-stays-behind.scenario	2
 wait-before-readout	Tests/Scenarios/pip-press-space-elsewhere.scenario	2

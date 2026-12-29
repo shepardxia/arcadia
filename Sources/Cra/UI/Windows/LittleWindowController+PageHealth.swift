@@ -54,21 +54,31 @@ extension LittleWindowController {
               !(browser is WebKitBrowser), !(browser is EaselBrowser) else { done(.notJudged, "no Chromium page"); return }
         let shown = window.isVisible && window.isOnActiveSpace && !window.isMiniaturized && window.alphaValue > 0
             && !MainWindowController.coverage(of: window).covered
-        let meantHidden = isCard || isParked || openingPeek || closingPeek
+        let meantHidden = isCard || isParked || openingPeek || closingPeek || isPageHiddenForAppOrSleep
+        if meantHidden { done(.notJudged, "page meant hidden"); return }
         let viewHidden = page.isHiddenOrHasHiddenAncestor
         let viewSize = browser.containerView.bounds.size
         let scale = window.backingScaleFactor
         let loading = browser.isLoading
-        PageProbe.run(browser) { line in
+        let generation = pageHealthGeneration
+        PageProbe.run(browser) { [weak self, weak browser, weak page] line in
+            guard let self, let browser, let page,
+                  self.browser === browser, self.pageView === page,
+                  self.pageHealthGeneration == generation,
+                  !self.isPageHiddenForAppOrSleep, !self.isCard, !self.isParked,
+                  !self.openingPeek, !self.closingPeek else {
+                done(.notJudged, "page state changed during probe")
+                return
+            }
             let fields = Dictionary(line.split(separator: " ").compactMap { pair -> (String, String)? in
                 let kv = pair.split(separator: "=", maxSplits: 1)
                 return kv.count == 2 ? (String(kv[0]), String(kv[1])) : nil
             }, uniquingKeysWith: { a, _ in a })
-            let look = LittlePageHealth.Look(windowShown: shown, pageMeantHidden: meantHidden, viewHidden: viewHidden,
+            let look = LittlePageHealth.Look(windowShown: shown, pageMeantHidden: false, viewHidden: viewHidden,
                                              visibility: fields["visibility"], frameRate: fields["frameRate"].flatMap { Int($0) },
                                              viewport: fields["viewport"].flatMap { LittlePageHealth.viewport($0, backingScale: scale) },
                                              viewSize: viewSize, loading: loading)
-            let said = "window \(shown ? "in sight" : "out of sight")\(meantHidden ? ", page meant hidden" : "")\(viewHidden ? ", view hidden" : ""), view \(Int(viewSize.width))x\(Int(viewSize.height)), \(line)"
+            let said = "window \(shown ? "in sight" : "out of sight")\(viewHidden ? ", view hidden" : ""), view \(Int(viewSize.width))x\(Int(viewSize.height)), \(line)"
             done(LittlePageHealth.judge(look), said)
         }
     }

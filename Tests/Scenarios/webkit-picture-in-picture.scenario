@@ -3,6 +3,7 @@
 # the tab answered the request with nothing at all. It now takes WebKit's own toggle when WebKit has a
 # video for it, else the page's request (as here), and the same item brings the video back. ${WEBKIT} is the fixture server as localhost, which
 # this run lists as a DRM service. The clip is silent; it is paused before the journey ends.
+requires alone macOS shows one system Picture in Picture at a time, and the other WebKit scenario takes it (failed side by side, passed alone, 29 Dec 2026)
 budget rss=900 stalls50=40
 pace 0.5
 cra://open?url=${WEBKIT}/media.html

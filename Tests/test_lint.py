@@ -202,6 +202,12 @@ class DesignRuleTests(unittest.TestCase):
         self.assertEqual(self.rules(".font(.system(size: 13 * scale))"), [])
         self.assertEqual(self.rules(".fill(Color.primary.opacity(hot ? ink.hover : 0))"), [])
 
+    def test_a_colour_on_a_settings_footnote_is_found(self):
+        settings = "UI/Settings/PluginsPane.swift"
+        self.assertEqual(self.rules("if let error { SettingsFootnote(error).foregroundStyle(.red) }", rel=settings),
+                         ["settings-footnote-colour"])
+        self.assertEqual(self.rules("if let error { SettingsFootnote(error: error) }", rel=settings), [])
+
     def test_circular_corners_are_found(self):
         self.assertEqual(self.rules("let p = CGPath(roundedRect: r, cornerWidth: 6, cornerHeight: 6, transform: nil)"),
                          ["design-circular-corner"])

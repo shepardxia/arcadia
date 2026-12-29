@@ -41,12 +41,6 @@ final class JSONStore<T: Codable> {
     }
 }
 
-enum EaselFolder {
-    static func remove(_ id: UUID, in folder: URL) {
-        for name in [id.uuidString + ".json", id.uuidString] { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
-    }
-}
-
 struct TabData { var url: String }
 struct SidebarItem { var id = UUID(); var tab: TabData? }
 

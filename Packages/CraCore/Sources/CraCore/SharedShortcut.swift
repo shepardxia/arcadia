@@ -29,16 +29,18 @@ public enum SharedShortcut {
     public static let findStepActions: Set<String> = ["findNext", "findPrevious"]
 
     /// Picks the command to run from `matching` (offered commands matching one key press, in
-    /// registry order) for `context`. Returns the first match unless `newGroupWithTab` shares its
-    /// key with a Find stepping command and rows can be grouped while Find is closed.
-    public static func pick(from matching: [String], context: Context) -> String? {
-        guard matching.count > 1 else { return matching.first }
+    /// registry order) for `context`. `own`: the ones whose matching keys the user set, rather than
+    /// has by default. The user's come first, so a default added or changed later doesn't take keys
+    /// they already gave another command; otherwise the first match runs. `newGroupWithTab` has no
+    /// default, so its keys are always the user's: it only takes a Find stepping command's, and only
+    /// while rows can be grouped and Find is closed.
+    public static func pick(from matching: [String], own: Set<String> = [], context: Context) -> String? {
+        guard matching.count > 1, let first = matching.first else { return matching.first }
         if context.canGroupPickedRows, !context.findOpen, !context.littleWindowInFront,
-           matching.contains("newGroupWithTab"),
-           matching.first.map(findStepActions.contains) == true {
+           matching.contains("newGroupWithTab"), findStepActions.contains(first) {
             return "newGroupWithTab"
         }
-        return matching.first
+        return matching.first { own.contains($0) && $0 != "newGroupWithTab" } ?? first
     }
 
     /// Whether AppKit's menu bar (`NSApp.mainMenu?.performKeyEquivalent`) must be skipped for

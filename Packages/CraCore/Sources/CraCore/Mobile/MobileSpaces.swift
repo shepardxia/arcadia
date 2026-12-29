@@ -29,6 +29,8 @@ public enum MobileSpaces {
         public var depth: Int
         /// A folder's icon and glyph colour, as the Mac draws them (#1446).
         public var folder: FolderLook? = nil
+        /// A long press offers Edit and Remove (#2866): a tab, but not a live folder's, which fills itself.
+        public var isEditable = false
     }
 
     public struct SpaceView: Equatable, Identifiable {
@@ -46,10 +48,14 @@ public enum MobileSpaces {
         public var rows: [Row]
         /// The Space's theme, which the light sheet draws as the Mac's sidebar shows it (#1446).
         public var theme: SpaceTheme
+        /// Locked now (`MobileSpaceLock`): no rows, and Unlock in their place.
+        public var isLocked = false
     }
 
     static func tabTitle(item: SidebarItem, tab: TabData) -> String {
-        item.title ?? (tab.savedTitle.isEmpty ? (URL(string: tab.url)?.host ?? tab.url) : tab.savedTitle)
+        if let title = item.title { return title }
+        if tab.isUntitledLiveItem { return L10n.tr("Untitled") }
+        return tab.savedTitle.isEmpty ? (URL(string: tab.url)?.host ?? tab.url) : tab.savedTitle
     }
 
     /// Every tab the Spaces view can show, inside folders and splits too: each Space's pinned
@@ -58,7 +64,7 @@ public enum MobileSpaces {
         tabsWithPlace(in: document).map { ($0.item, $0.tab) }
     }
 
-    static func tabsWithPlace(in document: SidebarDocument) -> [(item: SidebarItem, tab: TabData, space: String, pinned: Bool)] {
+    static func tabsWithPlace(in document: SidebarDocument) -> [(item: SidebarItem, tab: TabData, space: String, spaceID: UUID, pinned: Bool)] {
         let items = Dictionary(document.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         // The file comes from another device: a folder inside itself must not loop.
         func tabs(under parent: UUID, depth: Int) -> [(SidebarItem, TabData)] {
@@ -70,51 +76,65 @@ public enum MobileSpaces {
             }
         }
         return document.spaces.filter { $0.standaloneWindowID == nil }.flatMap { space in
-            tabs(under: space.pinnedContainerID, depth: 0).map { ($0.0, $0.1, space.title, true) }
-                + tabs(under: space.todayContainerID, depth: 0).map { ($0.0, $0.1, space.title, false) }
+            tabs(under: space.pinnedContainerID, depth: 0).map { ($0.0, $0.1, space.title, space.id, true) }
+                + tabs(under: space.todayContainerID, depth: 0).map { ($0.0, $0.1, space.title, space.id, false) }
         }
+    }
+
+    public static func orderedSpaces(in document: SidebarDocument) -> [Space] {
+        let byID = Dictionary(document.spaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let ordered = document.spaceOrder.compactMap { byID[$0] } + document.spaces.filter { !document.spaceOrder.contains($0.id) }
+        return ordered.filter { $0.standaloneWindowID == nil }
     }
 
     /// Every Space in the Mac's order, with its pinned tabs and folders, then its Today tabs, as
     /// Arc Search lists them: favorites left out, folders shut unless listed in `openFolders`
     /// (the sidebar keeps no open state; Arc Search opens one on a tap). Blank-window spaces are
     /// left out. Each folder carries its icon as the Mac draws it, by the Mac's "More folder icons" (#1446).
-    /// `newTab`: a New Tab row after each Space's pinned rows, before Today.
+    /// `newTab`: a New Tab row after each Space's pinned rows, before Today. `locked`: the Spaces that show only their name
+    /// and icon (Discussion #929).
     public static func spaces(in document: SidebarDocument, openFolders: Set<UUID> = [], moreFolderIcons: Bool = true,
-                              newTab: Bool = false) -> [SpaceView] {
+                              newTab: Bool = false, locked: Set<UUID> = []) -> [SpaceView] {
         let items = Dictionary(document.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let byID = Dictionary(document.spaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let ordered = document.spaceOrder.compactMap { byID[$0] } + document.spaces.filter { !document.spaceOrder.contains($0.id) }
 
-        func rows(under parent: UUID, depth: Int) -> [Row] {
+        func rows(under parent: UUID, depth: Int, live: Bool = false) -> [Row] {
             guard let container = items[parent] else { return [] }
             return container.children.flatMap { id -> [Row] in
                 guard let item = items[id] else { return [] }
                 switch item.data {
                 case .tab(let tab):
                     let title = tabTitle(item: item, tab: tab)
-                    return [Row(id: id, kind: .tab(url: tab.url), title: title, depth: depth)]
+                    return [Row(id: id, kind: .tab(url: tab.url), title: title, depth: depth, isEditable: !live)]
                 case .folder:
                     let open = openFolders.contains(id)
                     let folder = Row(id: id, kind: .folder(open: open), title: item.title ?? L10n.tr("Folder"), depth: depth,
                                      folder: folderLook(item, moreFolderIcons: moreFolderIcons))
-                    return [folder] + (open ? rows(under: id, depth: depth + 1) : [])
+                    return [folder] + (open ? rows(under: id, depth: depth + 1, live: live || item.isLiveFolder) : [])
                 case .split, .container:
                     // A split's tabs are its children: listed one by one.
-                    return rows(under: id, depth: depth)
+                    return rows(under: id, depth: depth, live: live)
                 }
             }
         }
 
-        return ordered.filter { $0.standaloneWindowID == nil }.map { space in
+        return orderedSpaces(in: document).map { space in
+            let isLocked = locked.contains(space.id)
             let pinned = rows(under: space.pinnedContainerID, depth: 0)
             let today = rows(under: space.todayContainerID, depth: 0)
-            let header = today.isEmpty ? [] : [Row(id: space.todayContainerID, kind: .todayHeader, title: L10n.tr("Today"), depth: 0)]
+            let header = today.isEmpty ? [] : [Row(id: space.todayContainerID, kind: .todayHeader,
+                                                   title: L10n.lookup(L10n.key("Today tab group"), english: L10n.tr("Today")), depth: 0)]
             let newTabRow = newTab ? [Row(id: space.pinnedContainerID, kind: .newTab, title: L10n.tr("New Tab"), depth: 0)] : []
             return SpaceView(id: space.id, title: space.title, emoji: space.emoji, symbol: space.symbol,
                              iconImage: space.iconImage, iconImageTinted: space.iconImageTinted == true,
-                             colors: space.theme.colors, rows: pinned + newTabRow + header + today, theme: space.theme)
+                             colors: space.theme.colors, rows: isLocked ? [] : pinned + newTabRow + header + today,
+                             theme: space.theme, isLocked: isLocked)
         }
+    }
+
+    /// Whether a long press's Edit or Remove still holds for a tab (#2866): not once its Space locked, with the menu or the
+    /// rename box open, or the Mac took the tab away.
+    public static func canEdit(_ tab: UUID, in spaces: [SpaceView]) -> Bool {
+        spaces.contains { $0.rows.contains { $0.id == tab && $0.isEditable } }
     }
 
     /// Reads a synced `sidebar.json`, with the Mac's dates as it writes them (ISO 8601 text,

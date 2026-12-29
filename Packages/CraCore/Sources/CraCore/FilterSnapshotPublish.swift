@@ -83,6 +83,31 @@ public enum FilterSnapshotPublish {
         return try encoder.encode(["revision": revision])
     }
 
+    /// Chromium keeps its dynamic rules across launches. Before restoring tabs, check the
+    /// small markers and just the header of the snapshot, without decoding the ruleset.
+    public static func hasAppliedRules(in directory: URL) -> Bool {
+        guard let applied = try? String(contentsOf: directory.appendingPathComponent("applied"), encoding: .utf8),
+              UUID(uuidString: applied) != nil,
+              let data = try? Data(contentsOf: directory.appendingPathComponent("revision.json")),
+              let current = try? JSONDecoder().decode([String: String].self, from: data),
+              current["revision"] == applied,
+              (try? String(contentsOf: directory.appendingPathComponent("failed"), encoding: .utf8))?
+                  .trimmingCharacters(in: .whitespacesAndNewlines) != applied,
+              let file = try? FileHandle(forReadingFrom: directory.appendingPathComponent("rules.json")) else { return false }
+        defer { try? file.close() }
+        // With encodePayload's sorted keys, the first rule follows the revision.
+        let prefix = snapshotData(revision: applied, payloadData: Data(#"{"rules":[{"#.utf8))
+        return (try? file.read(upToCount: prefix.count)) == prefix
+    }
+
+    /// The worker acknowledges a snapshot only after applying the per-site session rules.
+    /// Stop waiting on failure or after five seconds even if the worker never starts.
+    public static func waitingForPauses(in directory: URL, attempt: Int) -> Bool {
+        attempt < 100 && !["applied", "failed"].contains {
+            FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
+        }
+    }
+
     /// Writes `rules.json` and `revision.json` under `directory` only when needed, retrying failed revisions cleanly.
     @discardableResult
     public static func writeIfNeeded(

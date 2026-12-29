@@ -81,6 +81,9 @@ enum InWindowPanelTests {
         aPressOnAViewThatTakesNoKeysTakesThem()
         clearRoomLetsClicksThrough()
         ownPanelsDrawnBesideIt()
+        ownPanelsGoWhereItGoes()
+        aPressThatResizesTheWindowTakesNoKeys()
+        aPressInAWindowWithoutTheKeysStillCounts()
         anOrdinaryPanelElsewhere()
         windowsWhileAPeekIsOver()
         print("In-window panels: \(checks) checks passed")
@@ -466,6 +469,98 @@ enum InWindowPanelTests {
         expect(!shadow.isVisible && shadow.parent == nil, "taken off the bar, it goes")
         expect(bar.isVisible, "the bar stays")
         for p in [bar, other, shadow] { p.close() }
+        w.close()
+    }
+
+    /// The bar's shadow goes where the bar goes, as a child window goes with its parent: while the window is resized the bar
+    /// moves without changing size, so nothing lays it out, and its shadow stayed behind until the resize ended.
+    @MainActor
+    // promise: #2747
+    private static func ownPanelsGoWhereItGoes() {
+        let (w, _) = browserWindow()
+        let bar = Panel()
+        let shadow = Panel()
+        bar.setFrame(NSRect(x: w.frame.minX + 250, y: w.frame.minY + 300, width: 300, height: 60), display: false)
+        w.addChildWindow(bar, ordered: .above)
+        shadow.setFrame(bar.frame.insetBy(dx: -50, dy: -50), display: false)
+        bar.addChildWindow(shadow, ordered: .below)
+        func round(_ what: String) {
+            expect(shadow.frame == bar.frame.insetBy(dx: -50, dy: -50), "\(what), the shadow's frame is round the bar's: \(shadow.frame), \(bar.frame)")
+            let b = bar.host?.frame ?? .zero, s = shadow.host?.frame ?? .zero
+            expect(s == b.insetBy(dx: -50, dy: -50), "\(what), it is drawn round the bar: \(s), \(b)")
+        }
+        round("shown")
+        // The window grows to the right: the bar moves to its new middle, its size unchanged.
+        w.setFrame(NSRect(x: w.frame.minX, y: w.frame.minY, width: w.frame.width + 200, height: w.frame.height), display: false)
+        bar.setFrame(bar.frame.offsetBy(dx: 100, dy: 0), display: true)
+        round("the window resized by its right edge")
+        // By its left and bottom edges, so that the bar stays where it is on the screen: only its place in the window changes.
+        w.setFrame(NSRect(x: w.frame.minX - 80, y: w.frame.minY - 40, width: w.frame.width + 80, height: w.frame.height + 40), display: false)
+        bar.setFrame(bar.frame, display: true)
+        round("the window resized under a bar that stays")
+        bar.setFrameOrigin(NSPoint(x: bar.frame.minX - 30, y: bar.frame.minY + 20))
+        round("moved")
+        let last = shadow.frame
+        bar.removeChildWindow(shadow)
+        bar.setFrameOrigin(NSPoint(x: bar.frame.minX + 10, y: bar.frame.minY))
+        expect(shadow.frame == last, "taken off the bar, it no longer follows")
+        for p in [bar, shadow] { p.close() }
+        w.close()
+    }
+
+    /// A press on the window's edge resizes it: the overlay with the keys keeps them, so the ⌘T bar stays open, as Arc's.
+    @MainActor
+    // promise: #2747
+    private static func aPressThatResizesTheWindowTakesNoKeys() {
+        let (w, _) = browserWindow()
+        w.inWindowPanels.startsResize = { $0.locationInWindow.x > 796 }
+        let panel = Panel()
+        let counter = KeyCounter(panel)
+        panel.setFrame(NSRect(x: w.frame.minX + 250, y: w.frame.minY + 400, width: 300, height: 60), display: false)
+        w.addChildWindow(panel, ordered: .above)
+        panel.makeKeyAndOrderFront(nil)
+        _ = panel.makeFirstResponder(panel.field)
+        func press(_ x: CGFloat) {
+            let e = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: x, y: 100), modifierFlags: [], timestamp: 0,
+                                       windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            InWindowPanelRoster.debugCurrentEvent = e
+            w.inWindowPanels.pressOutside(e)
+            InWindowPanelRoster.debugCurrentEvent = nil
+        }
+        press(799)
+        expect(panel.isKeyWindow && counter.resigned == 0, "a press on the window's edge, which resizes it, leaves the overlay the keys")
+        press(700)
+        expect(!panel.isKeyWindow && counter.resigned == 1, "a press inside the window takes them")
+        panel.close()
+        w.close()
+    }
+
+    /// The browser window itself wasn't key, though Cra was in front: the overlay in it never had the keys to lose, so a press
+    /// beside it told its delegate nothing and the ⌘T bar stayed open, for that press and every later one (#2849).
+    @MainActor
+    // promise: #2849
+    private static func aPressInAWindowWithoutTheKeysStillCounts() {
+        let (w, _) = browserWindow()
+        w.key = false
+        let panel = Panel()
+        let counter = KeyCounter(panel)
+        panel.setFrame(NSRect(x: w.frame.minX + 250, y: w.frame.minY + 400, width: 300, height: 60), display: false)
+        w.addChildWindow(panel, ordered: .above)
+        panel.makeKeyAndOrderFront(nil)
+        _ = panel.makeFirstResponder(panel.field)
+        expect(!panel.isKeyWindow && counter.became == 0, "in a window that isn't key the overlay isn't either")
+        func press(_ x: CGFloat, _ y: CGFloat) {
+            let e = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: x, y: y), modifierFlags: [], timestamp: 0,
+                                       windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            InWindowPanelRoster.debugCurrentEvent = e
+            w.inWindowPanels.pressOutside(e)
+            InWindowPanelRoster.debugCurrentEvent = nil
+        }
+        press(100, 100)
+        expect(counter.resigned == 1, "a press beside it is told to its delegate all the same (the bar closes)")
+        press(100, 100)
+        expect(counter.resigned == 1, "once")
+        panel.close()
         w.close()
     }
 

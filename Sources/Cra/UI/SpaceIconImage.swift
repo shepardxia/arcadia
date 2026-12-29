@@ -14,6 +14,44 @@ enum SpaceIconImage {
     static let contentTypes: [UTType] = [.png, .svg, .jpeg, .heic, .image]
 
     private static let cache = NSCache<NSData, NSImage>()
+    private static let normalizedCache = NSCache<NSData, NSImage>()
+    private static let twoShadesCache = NSCache<TwoShadesKey, NSImage>()
+    private static let normalizedSymbolCache = NSCache<NSString, NSImage>()
+
+    private final class EmojiMetricsBox: NSObject {
+        let value: SpaceIconSize.ContentMetrics
+        init(_ value: SpaceIconSize.ContentMetrics) { self.value = value }
+    }
+
+    private static let emojiMetricsCache = NSCache<NSString, EmojiMetricsBox>()
+
+    private final class TwoShadesKey: NSObject {
+        let data: Data
+        let rgba: UInt32
+        let dark: Bool
+        let normalized: Bool
+
+        init(data: Data, rgba: UInt32, dark: Bool, normalized: Bool) {
+            self.data = data
+            self.rgba = rgba
+            self.dark = dark
+            self.normalized = normalized
+        }
+
+        override var hash: Int {
+            var h = Hasher()
+            h.combine(data)
+            h.combine(rgba)
+            h.combine(dark)
+            h.combine(normalized)
+            return h.finalize()
+        }
+
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let o = object as? TwoShadesKey else { return false }
+            return rgba == o.rgba && dark == o.dark && normalized == o.normalized && data == o.data
+        }
+    }
 
     /// PNG bytes for the picture at `url`, fitted inside a transparent square, or nil when the file
     /// isn't a picture AppKit can read. An SVG is drawn at the target size, so it stays crisp.
@@ -41,14 +79,34 @@ enum SpaceIconImage {
         return rep.representation(using: .png, properties: [:])
     }
 
-    /// The icon at `points` square: in full colour, or a template the caller tints (`template`, Space.iconImageTinted).
-    static func image(_ data: Data, points: CGFloat, template: Bool = false) -> NSImage? {
+    /// Packed sRGB RGBA for cache invalidation when a theme's ink changes.
+    static func inkRGBA(_ color: NSColor) -> UInt32 {
+        let s = color.usingColorSpace(.sRGB) ?? color
+        let r = UInt32(min(255, max(0, (s.redComponent * 255).rounded())))
+        let g = UInt32(min(255, max(0, (s.greenComponent * 255).rounded())))
+        let b = UInt32(min(255, max(0, (s.blueComponent * 255).rounded())))
+        let a = UInt32(min(255, max(0, (s.alphaComponent * 255).rounded())))
+        return (r << 24) | (g << 16) | (b << 8) | a
+    }
+
+    /// The icon at `points` square: in full colour, or a template the caller tints (`template`).
+    /// When `normalized` is true (Settings ▸ Design ▸ Pages ▸ Normalize space icon sizes), transparent padding is
+    /// trimmed and perceptually dense shapes are optically scaled (SpaceIconSize), cached per picture.
+    static func image(_ data: Data, points: CGFloat, template: Bool = false, normalized: Bool = false) -> NSImage? {
         let key = data as NSData
         let base: NSImage
-        if let hit = cache.object(forKey: key) { base = hit } else {
-            guard isStoredPicture(data), let made = NSImage(data: data) else { return nil }
-            cache.setObject(made, forKey: key)
-            base = made
+        if normalized {
+            if let hit = normalizedCache.object(forKey: key) {
+                base = hit
+            } else {
+                guard let raw = cachedRawImage(data) else { return nil }
+                let fitted = opticallyNormalized(raw) ?? raw
+                normalizedCache.setObject(fitted, forKey: key)
+                base = fitted
+            }
+        } else {
+            guard let raw = cachedRawImage(data) else { return nil }
+            base = raw
         }
         guard let copy = base.copy() as? NSImage else { return nil }
         copy.size = NSSize(width: points, height: points)
@@ -56,22 +114,194 @@ enum SpaceIconImage {
         return copy
     }
 
-    /// A space's new picture: tinted with the theme when it is of one colour (Space.iconImageTinted).
+    private static func cachedRawImage(_ data: Data) -> NSImage? {
+        let key = data as NSData
+        if let hit = cache.object(forKey: key) { return hit }
+        guard isStoredPicture(data), let made = NSImage(data: data) else { return nil }
+        cache.setObject(made, forKey: key)
+        return made
+    }
+
+    /// An SF Symbol or Ionicon optically trimmed and scaled into a `points × points` template image (cached per
+    /// symbol and weight) so sparse symbols and dense shapes match emojis and pictures in visual weight.
+    static func normalizedSymbol(_ name: String, points: CGFloat, weight: NSFont.Weight = .medium) -> NSImage? {
+        let key = "\(name)|\(weight.rawValue)" as NSString
+        let base: NSImage
+        if let hit = normalizedSymbolCache.object(forKey: key) {
+            base = hit
+        } else {
+            let source = IoniconSpaceGlyph.image(forSymbol: name, pointSize: 32)
+                ?? NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                    .withSymbolConfiguration(.init(pointSize: 32, weight: weight))
+            guard let source else { return nil }
+            let fitted = opticallyNormalized(source) ?? source
+            fitted.isTemplate = true
+            fitted.accessibilityDescription = source.accessibilityDescription
+            normalizedSymbolCache.setObject(fitted, forKey: key)
+            base = fitted
+        }
+        guard let copy = base.copy() as? NSImage else { return nil }
+        copy.size = NSSize(width: points, height: points)
+        copy.isTemplate = true
+        copy.accessibilityDescription = base.accessibilityDescription
+        return copy
+    }
+
+    /// Font point size for an emoji so its rendered optical extent matches `target` under SpaceIconSize, measured
+    /// once per unique emoji and cached.
+    static func normalizedEmojiFontSize(for emoji: String, target: CGFloat) -> CGFloat {
+        guard !emoji.isEmpty else { return target }
+        let sampleFont: CGFloat = 32
+        let metrics: SpaceIconSize.ContentMetrics?
+        if let hit = emojiMetricsCache.object(forKey: emoji as NSString) {
+            metrics = hit.value
+        } else {
+            let canvas = 64
+            var rgba = [UInt8](repeating: 0, count: canvas * canvas * 4)
+            let drawn = rgba.withUnsafeMutableBytes { buf -> Bool in
+                guard let ctx = context(buf, width: canvas, height: canvas) else { return false }
+                let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: false)
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = nsCtx
+                let attr = NSAttributedString(string: emoji, attributes: [.font: NSFont.systemFont(ofSize: sampleFont)])
+                let sz = attr.size()
+                attr.draw(at: NSPoint(x: (CGFloat(canvas) - sz.width) / 2, y: (CGFloat(canvas) - sz.height) / 2))
+                NSGraphicsContext.restoreGraphicsState()
+                return true
+            }
+            metrics = drawn ? SpaceIconSize.contentMetrics(rgba: rgba, width: canvas, height: canvas) : nil
+            if let metrics { emojiMetricsCache.setObject(EmojiMetricsBox(metrics), forKey: emoji as NSString) }
+        }
+        guard let metrics else { return target }
+        return SpaceIconSize.emojiFontSize(target: target, sampleFontSize: sampleFont, metrics: metrics)
+    }
+
+    /// Rasterizes `source` into a `pixels × pixels` bitmap, trims transparent margins and scales by
+    /// `SpaceIconSize.opticalScale(fillRatio:)` so all icons share one visual weight.
+    private static func opticallyNormalized(_ source: NSImage) -> NSImage? {
+        let side = pixels
+        let sideF = CGFloat(side)
+        var rgba = [UInt8](repeating: 0, count: side * side * 4)
+        let cgImage: CGImage? = rgba.withUnsafeMutableBytes { buf in
+            guard let ctx = context(buf, width: side, height: side) else { return nil }
+            let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: false)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = nsCtx
+            ctx.interpolationQuality = .high
+            let src = source.size
+            guard src.width > 0, src.height > 0 else { NSGraphicsContext.restoreGraphicsState(); return nil }
+            let fit = min(sideF / src.width, sideF / src.height)
+            let w = src.width * fit, h = src.height * fit
+            source.draw(in: NSRect(x: (sideF - w) / 2, y: (sideF - h) / 2, width: w, height: h),
+                        from: .zero, operation: .sourceOver, fraction: 1)
+            NSGraphicsContext.restoreGraphicsState()
+            return ctx.makeImage()
+        }
+        guard let cgImage,
+              let metrics = SpaceIconSize.contentMetrics(rgba: rgba, width: side, height: side),
+              let cropped = cgImage.cropping(to: metrics.bounds) else { return nil }
+        let dest = SpaceIconSize.fittedRect(contentSize: metrics.bounds.size, inCanvas: sideF, fillRatio: metrics.fillRatio)
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        rep.size = NSSize(width: sideF, height: sideF)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        guard let outCtx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.current = outCtx
+        outCtx.cgContext.interpolationQuality = .high
+        outCtx.cgContext.draw(cropped, in: dest)
+        let result = NSImage(size: NSSize(width: sideF, height: sideF))
+        result.addRepresentation(rep)
+        result.accessibilityDescription = source.accessibilityDescription
+        return result
+    }
+
+    /// The icon at `points` square where its space isn't said to be open or closed (a menu, a header, a list): a picture of
+    /// one colour is a template the caller tints, one of several has its colours (SpaceIconTint).
+    static func picture(_ data: Data, points: CGFloat, normalized: Bool = false) -> NSImage? {
+        image(data, points: points, template: isOneColour(data), normalized: normalized)
+    }
+
+    /// A closed space picture sized for menus: one-colour pictures stay templates so AppKit tints them for normal and
+    /// highlighted menu states, while multicolour pictures draw in two shades of the active appearance's label colour.
+    static func menuPicture(_ data: Data, points: CGFloat, normalized: Bool = false) -> NSImage? {
+        guard SpaceIconTint.style(isOneColor: isOneColour(data), open: false) == .twoShades else {
+            return image(data, points: points, template: true, normalized: normalized)
+        }
+        return NSImage(size: NSSize(width: points, height: points), flipped: false) { rect in
+            let dark = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            guard let drawn = twoShades(data, points: points, ink: .labelColor, dark: dark, normalized: normalized) else { return false }
+            drawn.draw(in: rect)
+            return true
+        }
+    }
+
+    /// Draws `data` in its own colours, as a template (one-colour, open or closed) or as cached two shades of `ink`
+    /// (multicolour when closed) for `dark` appearance.
+    static func picture(_ data: Data, points: CGFloat, open: Bool, ink: NSColor, dark: Bool,
+                        normalized: Bool = false) -> NSImage? {
+        switch SpaceIconTint.style(isOneColor: isOneColour(data), open: open) {
+        case .ownColors:
+            return image(data, points: points, template: false, normalized: normalized)
+        case .ink:
+            return image(data, points: points, template: true, normalized: normalized)
+        case .twoShades:
+            return twoShades(data, points: points, ink: ink, dark: dark, normalized: normalized)
+        }
+    }
+
+    /// The icon at `points` square in two shades of `ink`, for the dock's closed spaces (SpaceIconTint.twoShades).
+    /// Cached per picture, ink, appearance and normalization flag so previews and dock cells don't re-render pixels.
+    static func twoShades(_ data: Data, points: CGFloat, ink: NSColor, dark: Bool, normalized: Bool = false) -> NSImage? {
+        guard let srgb = ink.usingColorSpace(.sRGB) else { return nil }
+        let packed = inkRGBA(srgb)
+        let key = TwoShadesKey(data: data, rgba: packed, dark: dark, normalized: normalized)
+        let base: NSImage
+        if let hit = twoShadesCache.object(forKey: key) {
+            base = hit
+        } else {
+            let sourceBitmap: (rgba: [UInt8], width: Int, height: Int)?
+            if normalized, let source = image(data, points: CGFloat(pixels), template: false, normalized: true) {
+                sourceBitmap = bitmap(source, width: pixels, height: pixels)
+            } else if !normalized {
+                sourceBitmap = bitmap(data)
+            } else {
+                sourceBitmap = nil
+            }
+            guard let sourceBitmap else { return nil }
+            let channels = (UInt8((packed >> 24) & 0xFF), UInt8((packed >> 16) & 0xFF),
+                            UInt8((packed >> 8) & 0xFF), UInt8(packed & 0xFF))
+            var shades = SpaceIconTint.twoShades(rgba: sourceBitmap.rgba, ink: channels, dark: dark)
+            guard let cg = shades.withUnsafeMutableBytes({ context($0, width: sourceBitmap.width, height: sourceBitmap.height)?.makeImage() }) else {
+                return nil
+            }
+            let baked = NSImage(cgImage: cg, size: NSSize(width: sourceBitmap.width, height: sourceBitmap.height))
+            baked.isTemplate = false
+            twoShadesCache.setObject(baked, forKey: key)
+            base = baked
+        }
+        guard let copy = base.copy() as? NSImage else { return nil }
+        copy.size = NSSize(width: points, height: points)
+        copy.isTemplate = false
+        return copy
+    }
+
+    /// A space's new picture.
     static func setPicture(_ data: Data, space id: UUID, in store: SidebarStore) {
         guard var s = store.space(id) else { return }
         s.icon = .image(data)
-        s.iconImageTinted = tintsByDefault(data) ? true : nil
+        s.iconImageTinted = isOneColour(data) ? true : nil
         store.updateSpace(s)
     }
 
     private static let oneColour = NSCache<NSData, NSNumber>()
 
-    /// Whether a new picture starts tinted: of one colour (SpaceIconTint). Remembered per picture, as the dock asks on
-    /// every refresh while a space is being made.
-    static func tintsByDefault(_ data: Data) -> Bool {
+    /// Whether the stored picture is of one colour (SpaceIconTint). Remembered per picture, as the dock asks on every refresh.
+    static func isOneColour(_ data: Data) -> Bool {
         let key = data as NSData
         if let hit = oneColour.object(forKey: key) { return hit.boolValue }
-        let one = isOneColor(data)
+        let one = bitmap(data).map { SpaceIconTint.isOneColor(rgba: $0.rgba) } ?? false
         oneColour.setObject(NSNumber(value: one), forKey: key)
         return one
     }
@@ -86,20 +316,39 @@ enum SpaceIconImage {
         }
     }
 
-    /// Whether the stored picture is of one colour (SpaceIconTint). Callers ask `tintsByDefault`, which remembers.
-    private static func isOneColor(_ data: Data) -> Bool {
+    /// The stored picture's pixels as SpaceIconTint reads them: 8-bit sRGB, premultiplied.
+    private static func bitmap(_ data: Data) -> (rgba: [UInt8], width: Int, height: Int)? {
         guard isStoredPicture(data), let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return false }
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
         let w = image.width, h = image.height
         var pixels = [UInt8](repeating: 0, count: w * h * 4)
         let drawn = pixels.withUnsafeMutableBytes { buf -> Bool in
-            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            guard let ctx = context(buf, width: w, height: h) else { return false }
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
             return true
         }
-        return drawn && SpaceIconTint.isOneColor(rgba: pixels)
+        return drawn ? (pixels, w, h) : nil
+    }
+
+    private static func bitmap(_ source: NSImage, width: Int, height: Int) -> (rgba: [UInt8], width: Int, height: Int)? {
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = context(buf, width: width, height: height) else { return false }
+            let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: false)
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = nsCtx
+            ctx.interpolationQuality = .high
+            source.draw(in: NSRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)),
+                        from: .zero, operation: .sourceOver, fraction: 1)
+            return true
+        }
+        return drawn ? (pixels, width, height) : nil
+    }
+
+    private static func context(_ pixels: UnsafeMutableRawBufferPointer, width: Int, height: Int) -> CGContext? {
+        CGContext(data: pixels.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     }
 
     /// Whether `data` is what `normalized` stores: a PNG no bigger than a few times its square. The
@@ -121,15 +370,24 @@ enum SpaceIconImage {
         IoniconImage.image(for: name, points: points) ?? SidebarSymbols.image(name, size: points, weight: weight)
     }
 
-    static func glyph(for space: Space, points: CGFloat, weight: NSFont.Weight = .medium) -> NSImage? {
+    static func glyph(for space: Space, points: CGFloat, weight: NSFont.Weight = .medium, open: Bool = false,
+                      ink: NSColor? = nil, dark: Bool = false, normalized: Bool = false) -> NSImage? {
         if let data = space.iconImage, !data.isEmpty {
-            return image(data, points: (points * 1.25).rounded(), template: space.tintsIconImage)
+            let side = normalized ? points : (points * 1.25).rounded()
+            if let ink {
+                return picture(data, points: side, open: open, ink: ink, dark: dark, normalized: normalized)
+            }
+            return image(data, points: side, template: SpaceIconTint.style(isOneColor: isOneColour(data), open: open) == .ink,
+                         normalized: normalized)
+        }
+        if normalized {
+            return space.symbol.flatMap { normalizedSymbol($0, points: points, weight: weight) }
         }
         return space.symbol.flatMap { SidebarSymbols.spaceImage($0, size: points, weight: weight) }
     }
 
     /// Choose Image…: a sheet-less open panel; `completion` gets the bytes, or nothing on cancel.
-    static func choose(completion: @escaping (Data) -> Void) {
+    static func choose(completion: @escaping (Data) -> Void, onFailure: (() -> Void)? = nil) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = contentTypes
         panel.allowsMultipleSelection = false
@@ -137,6 +395,11 @@ enum SpaceIconImage {
         panel.message = L10n.tr("Choose a PNG or SVG for this space's icon")
         panel.prompt = L10n.tr("Choose")
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        if let data = normalized(from: url) { completion(data) } else { NSSound.beep() }
+        if let data = normalized(from: url) {
+            completion(data)
+        } else {
+            onFailure?()
+            NSSound.beep()
+        }
     }
 }

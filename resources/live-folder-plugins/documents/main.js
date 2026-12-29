@@ -4,6 +4,7 @@
 // 0 file ID, 2 title, 3 MIME type, 12 last opened by you (ms), 114 the editor's address.
 // Notion's pages come from the two calls its own app makes: the workspaces you're in, and each one's pages by when you
 // last opened them. It answers those to a POST only. Off until switched on, so Cra asks Notion nothing before that.
+// Notion lists everything you ever opened, so only the last 30 days show until Time Range says otherwise.
 const presentation = {
     folderTitle: "Documents", menuTitle: "Documents", icon: "icon.svg",
     filters: [
@@ -11,6 +12,28 @@ const presentation = {
         {id: "sheets", title: "Google Sheets", enabledByDefault: true},
         {id: "slides", title: "Google Slides", enabledByDefault: true},
         {id: "notion", title: "Notion", enabledByDefault: false}
+    ],
+    optionGroups: [
+        {
+            id: "limit",
+            title: "Item Limit",
+            choices: [
+                {id: "5", title: "5 items"},
+                {id: "10", title: "10 items"},
+                {id: "25", title: "25 items", enabledByDefault: true},
+                {id: "50", title: "50 items"}
+            ]
+        },
+        {
+            id: "range",
+            title: "Time Range",
+            choices: [
+                {id: "24h", title: "Last 24 hours"},
+                {id: "7d", title: "Last 7 days"},
+                {id: "30d", title: "Last 30 days", enabledByDefault: true},
+                {id: "all", title: "All time"}
+            ]
+        }
     ],
     statusMessages: {
         notSignedIn: "Not signed in", rateLimited: "Asked to wait before updating again",
@@ -24,7 +47,7 @@ const kinds = {
     "application/vnd.google-apps.spreadsheet": {filter: "sheets", path: "spreadsheets", label: "Google Sheets"},
     "application/vnd.google-apps.presentation": {filter: "slides", path: "presentation", label: "Google Slides"}
 };
-const limit = 25;
+const ranges = {"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, all: Infinity};
 const notionURL = "https://app.notion.com";
 const workspaceLimit = 10;
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -67,7 +90,7 @@ function item(row) {
     const prefix = "https://docs.google.com/" + kind.path + "/d/" + id;
     const given = typeof row[114] === "string" && row[114].startsWith(prefix + "/") ? row[114] : null;
     const opened = typeof row[12] === "number" && row[12] > 0 ? row[12] / 1000 : null;
-    return {id, url: given ?? prefix + "/edit", title: title.trim() || "Untitled", subtitle: kind.label,
+    return {id, url: given ?? prefix + "/edit", title: title.trim(), subtitle: kind.label,
         group: signIns.google.group, filter: kind.filter, createdAt: opened};
 }
 
@@ -85,7 +108,6 @@ function googleFiles(wanted) {
         seen.add(value.id);
         delete value.filter;
         items.push(value);
-        if (items.length === limit) break;
     }
     return items;
 }
@@ -126,7 +148,7 @@ function notionPages() {
             // A page two workspaces list counts once, by the last time it was opened.
             if (known && (known.createdAt ?? 0) >= (opened ?? 0)) continue;
             pages.set(page.id, {id: page.id, url: notionURL + "/p/" + page.id.replace(/-/g, ""),
-                title: (typeof page.name === "string" ? page.name.trim() : "") || "Untitled", subtitle: "Notion",
+                title: typeof page.name === "string" ? page.name.trim() : "", subtitle: "Notion",
                 group: signIns.notion.group, createdAt: opened});
         }
     }
@@ -152,9 +174,14 @@ function refresh(input) {
         }
     }
     if (signedOut.length && signedOut.length === asked.length) fail("notSignedIn");
+    // The folder's Item Limit and Time Range. A row without a time can't be too old: it stays.
+    const {limit: count, range} = input.settings ?? {}, limit = ["5", "10", "25", "50"].includes(count) ? Number(count) : 25;
+    const now = typeof input.now === "number" ? input.now : Date.now() / 1000;
+    const oldest = now - (Object.prototype.hasOwnProperty.call(ranges, range) ? ranges[range] : ranges["30d"]);
+    const recent = items.filter(({createdAt}) => createdAt === null || createdAt >= oldest);
     // Most recently opened first, as both services list them; a row without a time comes after those with one.
-    items.sort((a, b) => (b.createdAt ?? -Infinity) - (a.createdAt ?? -Infinity));
-    const result = {items: items.slice(0, limit), actions: signedOut.map(({title, url}) => ({title, url})),
+    recent.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+    const result = {items: recent.slice(0, limit), actions: signedOut.map(({title, url}) => ({title, url})),
         preservedGroups: signedOut.map(({group}) => group)};
     if (signedOut.length) result.warning = signedOut[0].warning;
     return result;

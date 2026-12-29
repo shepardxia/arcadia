@@ -15,6 +15,16 @@ public enum CommandBarClosing: Equatable, Sendable {
         case barsWindow
         /// Another Cra window (a second browser window, a Little Window, Settings).
         case otherWindow
+        /// Another app's floating panel, with Cra still the active app (`otherAppsPanelHasKeys`).
+        case otherAppsPanel
+    }
+
+    /// Whether another app's panel has the keyboard while Cra stays the active app: a clipboard history or a launcher
+    /// opened by its own hotkey takes it with a panel that doesn't bring its app forward (GitHub #2793, Tinycast).
+    /// AppKit goes on naming Cra's window as the key one then, but the window itself says it isn't.
+    /// - Parameter keyWindowHasKeys: whether the app's key window says it is key; nil without one.
+    public static func otherAppsPanelHasKeys(craActive: Bool, keyWindowHasKeys: Bool?) -> Bool {
+        craActive && keyWindowHasKeys == false
     }
 
     /// A focus change within the owner can dismiss its bar. A different window or app leaves the draft open.
@@ -53,9 +63,10 @@ public enum CommandBarClosing: Equatable, Sendable {
 
     /// The same, knowing whether Cra is still the active app when the panel would take them. Another app took the
     /// keys (⌘T, then ⌘Tab away within the grace): the panel leaves them there, or what's typed in that app goes
-    /// into the bar (zaguiini, GitHub #1427). The bar stays open for when Cra comes back (#551).
-    public static func takesKeysBack(secondsOpen: Double, byClick: Bool, craActive: Bool) -> Bool {
-        craActive && takesKeysBack(secondsOpen: secondsOpen, byClick: byClick)
+    /// into the bar (zaguiini, GitHub #1427). The bar stays open for when Cra comes back (#551). Another app's panel
+    /// keeps them as well, with Cra still active (`otherAppsPanelHasKeys`, #2793).
+    public static func takesKeysBack(secondsOpen: Double, byClick: Bool, craActive: Bool, otherAppsPanel: Bool = false) -> Bool {
+        craActive && !otherAppsPanel && takesKeysBack(secondsOpen: secondsOpen, byClick: byClick)
     }
 
     /// What takes the keys when Cra comes back to the front with the bar still open (GitHub #551).

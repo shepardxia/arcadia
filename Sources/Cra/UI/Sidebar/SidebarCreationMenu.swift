@@ -186,7 +186,7 @@ final class SidebarCreationMenuController {
 
     var isOpen: Bool { panel != nil }
     /// What is showing and the button it hangs from (debug readouts).
-    var content: NSView? { panel?.contentView }
+    var content: NSView? { panel?.menuView }
     private(set) weak var anchor: NSView?
 
     func toggle(from anchor: NSView, items: [SidebarCreationMenuItem], colors: SidebarCreationMenuColors = .init(),
@@ -224,11 +224,12 @@ final class SidebarCreationMenuController {
     /// `systemShadow`: the window's own shadow (the + menu); false when the menu draws its own.
     /// Wait for an actual move by default: a held history button can trigger `willMove` while the window stays put.
     func present(_ menu: NSView & ArcMenuContent, frame: NSRect, from anchor: NSView, anchorTakesClicks: Bool = false,
-                 systemShadow: Bool = true, parentMoveNotification: Notification.Name = NSWindow.didMoveNotification,
+                 systemShadow: Bool = true, trackingFrame: CGRect? = nil, parentMoveNotification: Notification.Name = NSWindow.didMoveNotification,
                  onOpenChange: ((Bool) -> Void)? = nil) {
         close(animated: false)
         guard let parent = anchor.window else { return }
-        let popup = SidebarCreationMenuWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let trackingTouches = trackingFrame != nil
+        let popup = SidebarCreationMenuWindow(contentRect: trackingFrame ?? frame, styleMask: .borderless, backing: .buffered, defer: false)
         popup.backgroundColor = .clear
         popup.isOpaque = false
         popup.hasShadow = systemShadow
@@ -236,21 +237,37 @@ final class SidebarCreationMenuController {
         popup.hidesOnDeactivate = false
         popup.animationBehavior = .default
         popup.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
-        popup.contentView = menu
+        popup.menuView = menu
+        if let trackingFrame, let canvas = popup.contentView {
+            // Moving a window rounds to whole points. Let the menu move inside
+            // a stationary window for the duration of a trackpad gesture.
+            canvas.wantsLayer = true
+            menu.frame = frame.offsetBy(dx: -trackingFrame.minX, dy: -trackingFrame.minY)
+            canvas.addSubview(menu)
+        } else {
+            popup.contentView = menu
+        }
         panel = popup
         self.anchor = anchor
         self.onOpenChange = onOpenChange
         menu.layoutSubtreeIfNeeded()
         menu.animate(opening: true, delegate: nil)
         parent.addChildWindow(popup, ordered: .above)
-        popup.makeKeyAndOrderFront(nil)
-        popup.makeFirstResponder(menu)
+        if trackingTouches {
+            // The page must keep getting the gesture, including the final lift.
+            popup.ignoresMouseEvents = true
+            popup.orderFront(nil)
+        } else {
+            popup.makeKeyAndOrderFront(nil)
+            popup.makeFirstResponder(menu)
+        }
         onOpenChange?(true)
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self, weak popup, weak anchor] event in
             guard let self, let popup else { return event }
             if event.type == .keyDown {
-                if menu.handleKey(event) { return nil }
+                if !trackingTouches, menu.handleKey(event) { return nil }
                 self.close()
+                if trackingTouches, event.keyCode == 53 { return nil }
             } else if event.window !== popup {
                 let overAnchor = event.window === parent
                     && anchor.map { $0.bounds.contains($0.convert(event.locationInWindow, from: nil)) } == true
@@ -300,6 +317,7 @@ final class SidebarCreationMenuController {
 /// The + menu's window, and the Arc menus SidebarCreationMenuController presents: a floating sidebar stays out while one
 /// hangs from it (#1981).
 final class SidebarCreationMenuWindow: NSWindow, CAAnimationDelegate {
+    weak var menuView: (NSView & ArcMenuContent)?
     private var isDismissing = false
 
     override var canBecomeKey: Bool { !isDismissing }
@@ -307,7 +325,7 @@ final class SidebarCreationMenuWindow: NSWindow, CAAnimationDelegate {
 
     func dismiss(animated: Bool) {
         ignoresMouseEvents = true
-        guard animated, let menu = contentView as? ArcMenuContent, menu.layer != nil else {
+        guard animated, let menu = menuView, menu.layer != nil else {
             finishDismissal()
             return
         }
@@ -321,8 +339,8 @@ final class SidebarCreationMenuWindow: NSWindow, CAAnimationDelegate {
 
     private func finishDismissal() {
         isDismissing = false
-        contentView?.layer?.removeAnimation(forKey: "creationMenuTransform")
-        contentView?.layer?.removeAnimation(forKey: "creationMenuOpacity")
+        menuView?.layer?.removeAnimation(forKey: "creationMenuTransform")
+        menuView?.layer?.removeAnimation(forKey: "creationMenuOpacity")
         parent?.removeChildWindow(self)
         orderOut(nil)
     }

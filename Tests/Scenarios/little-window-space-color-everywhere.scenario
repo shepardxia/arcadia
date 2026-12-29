@@ -1,0 +1,26 @@
+# promise: #3059
+# "Little Window in the space’s color" reaches the whole window, not only its strip: ⌥⌘N's card, the Copy URL tip, the toast and
+# the highlighted row of the Extensions menu take the hue of the space too. Off, they are Arc's navy and purple in every space.
+budget rss=900 stalls50=30
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "defaultLinkDestination": {"littleWindow": {}}, "websiteAppearance": "dark"}
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001","A0000000-0000-0000-0000-000000000002"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Work","emoji":"🚀","favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-11-06T08:00:00Z","theme":{"colors":["#6E9A72","#2E7A78"],"intensity":0.7,"noise":0.1,"appearance":"light"}},{"id":"A0000000-0000-0000-0000-000000000002","title":"Home","emoji":"🏠","favoritesContainerID":"C0000000-0000-0000-0000-000000000021","pinnedContainerID":"C0000000-0000-0000-0000-000000000022","todayContainerID":"C0000000-0000-0000-0000-000000000023","createdAt":"2026-11-06T08:00:00Z","theme":{"colors":["#F8D558"],"intensity":0.6,"noise":0.1,"appearance":"light"}}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000021","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000022","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}},{"id":"C0000000-0000-0000-0000-000000000023","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000002"}}}}}]}
+pace 0.5
+
+cra://debug?installExtension=${FIXTURES}/Extension
+relaunch
+cra://action/newLittleWindow
+until-log cra://debug?littleShown=cardOff little.shown.cardOff:.*card=1.*bar=#15141C.at.1.00
+cra://debug?littleCard=close
+cra://debug?externalURL=${PAGE}?n=tips
+expect-log "GET /page.html\?n=tips
+until-log cra://debug?littleExtensions=ready little.extensions.ready:.*puzzle=shown
+until-log cra://debug?littleTips=off little.tips.off:.tip=#0A0D4B.toast=#29124D
+# A press opens the menu or closes it again, so it is pressed until it is open in the colour asked for.
+until-log cra://debug?littleExtensions=menuOff&press=1 little.extensions.menuOff:.*highlight=#3D479D
+cra://debug?littleWindowInSpaceColor=on
+until-log cra://debug?littleTips=on little.tips.on:.tip=#111912.toast=#182319
+until-log cra://debug?littleExtensions=menuOn&press=1 little.extensions.menuOn:.*highlight=#3C563E
+cra://action/newLittleWindow
+until-log cra://debug?littleShown=cardOn little.shown.cardOn:.*card=1.*bar=#101711.at.1.00
+cra://debug?removeExtension=${EXTENSION_ID}
+reject-log fault:

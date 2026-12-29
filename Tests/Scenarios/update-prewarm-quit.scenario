@@ -1,0 +1,11 @@
+# promise: crash-update-warm-up-quit
+# Cra runs a downloaded update once while it waits to be installed (UpdatePrewarm): the main program, then each helper app.
+# Quitting right after the download ("Restart to update") left that going, and Sparkle moves the update to /Applications
+# as soon as Cra is gone: the helper that was just starting lost its app and crashed on its missing bundle. Helper reports
+# came from every release's first day, always from the helpers the warm-up runs first. Here the first helper takes a
+# minute; quitting must end it, and nothing of the copy may start after it.
+budget rss=900
+cra://debug?prewarmCopy=slow
+expect-file slow-helper [0-9]+
+cra://debug?quit=1
+expect-exit update prewarm: Cra Helper \(Alerts\) stopped, Cra quits

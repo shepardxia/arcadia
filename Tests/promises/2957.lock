@@ -1,0 +1,3 @@
+#2957  Packages/CraCore/Tests/CraCoreTests/CommandBarRelistTests.swift::aLateCompletingRowTakesTheTopSelection  073ecab567ce
+#2957  Packages/CraCore/Tests/CraCoreTests/TypedCompletionTests.swift::returnOnACompletedOneWordHostRunsItsRow  dc3189eb7750
+#2957  Tests/Scenarios/command-bar-late-completion.scenario  14b262514c44

@@ -71,6 +71,17 @@ struct FullscreenVideoSpacesTests {
         #expect(!s.keepsPage(whenLeaving: other), "a page full screen in the window still leaves it with its tab (#636)")
     }
 
+    @Test func aVideoWhoseTabIsClosingWaitsInItsSpace() {
+        // ⌘W: Chrome takes the page out of its full screen before the tab is gone, or before it asks "Leave site?".
+        var s = FullscreenVideoSpaces()
+        _ = s.page(video, fullscreen: true, setting: true, movable: true, closing: false)
+        #expect(s.page(video, fullscreen: false, setting: true, movable: true, closing: false, tabCloses: true) == .stay)
+        #expect(s.contains(video))
+        #expect(s.page(video, fullscreen: false, setting: true, movable: true, closing: false) == .close, "it went, or it stays")
+        #expect(s.page(other, fullscreen: false, setting: true, movable: true, closing: false, tabCloses: true) == .window,
+                "a page full screen in the browser window gives the window back at once")
+    }
+
     @Test func theTabComesForwardOnlyWhenTheUserWasInTheSpace() {
         #expect(FullscreenVideoSpaces.showsTab(afterClosing: true))
         #expect(!FullscreenVideoSpaces.showsTab(afterClosing: false))

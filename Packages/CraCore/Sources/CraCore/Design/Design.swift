@@ -85,6 +85,9 @@ public enum Design {
         /// The sidebar sliding in or out (SidebarMotion).
         public static let sidebarSlide: Double = SidebarMotion.duration
 
+        /// Sliding a pinned extension into its preview slot (Cra's own).
+        public static let pinReorder: Double = 0.16
+
         /// The fade that stands in with Reduce Motion on for something that otherwise grows, slides or springs in or out.
         /// Cra's own, not measured.
         public static let fade: Double = 0.15

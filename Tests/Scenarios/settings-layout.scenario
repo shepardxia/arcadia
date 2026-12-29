@@ -62,8 +62,8 @@ cra://debug?settingsLayout=tabs/previews
 expect-log settings layout tabs/previews: ok
 cra://debug?settingsPane=tabs/behavior
 wait 1
-cra://debug?settingsRows=pip&find=Also when you switch to another space
-expect-log settings rows pip: Also when you switch to another space=shown$
+cra://debug?settingsRows=pip&find=Also when you switch to another space|Also when you minimize the window
+expect-log settings rows pip: Also when you switch to another space=shown, Also when you minimize the window=shown$
 cra://debug?settingsLayout=tabs/behavior
 expect-log settings layout tabs/behavior: ok
 cra://debug?settingsPane=tabs/newTabs

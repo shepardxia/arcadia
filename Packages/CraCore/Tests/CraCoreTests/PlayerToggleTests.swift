@@ -1,4 +1,5 @@
 import CraCore
+import JavaScriptCore
 import Testing
 
 /// The sidebar player's play/pause button (#1188): Pause pauses a page that plays outside the
@@ -66,5 +67,51 @@ struct PlayerToggleTests {
         #expect(live.shown(cardPlaying: true, outside: false) == (live, false), "a live stream keeps its live mark")
         let none = NowPlayingMedia(title: "SoundCloud", paused: true)
         #expect(none.shown(cardPlaying: true, outside: false) == (none, false), "no element: nothing to hide")
+    }
+
+    // MARK: Safari's engine
+
+    /// What a press does on a page in Safari's engine with these media and this session state.
+    private func press(session: String?, document: [String], outside: [String] = [], cardPlaying: Bool) throws -> PlayerToggle.Op {
+        let context = try #require(JSContext())
+        context.exceptionHandler = { _, error in Issue.record("script threw: \(error?.toString() ?? "?")") }
+        context.evaluateScript("""
+        var window = this;
+        var media = (state, muted) => ({ paused: state !== 'playing', ended: state === 'ended', muted });
+        var track = state => media(state, false), clip = state => media(state, true);
+        var navigator = { mediaSession: \(session.map { "{ playbackState: '\($0)' }" } ?? "undefined") };
+        var document = { querySelectorAll: () => [\(document.joined(separator: ","))] };
+        window.__cra = { outside: () => [\(outside.joined(separator: ","))] };
+        """)
+        let answer = try #require(context.evaluateScript(PlayerToggle.webKitScript)?.toString())
+        return PlayerToggle.op(page: answer, cardPlaying: cardPlaying)
+    }
+
+    /// Spotify left for another tab: WebKit stopped its silent clip and wrote "paused", with the track playing outside the
+    /// document. Pause played it again.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3037")) func pauseStopsATrackBehindASilentClipWebKitStopped() throws {
+        #expect(try press(session: "paused", document: ["clip('paused')"], outside: ["track('playing')"], cardPlaying: true) == .pause)
+        #expect(try press(session: "paused", document: ["clip('paused')", "track('playing')"], cardPlaying: true) == .pause, "a track in the page too")
+        #expect(try press(session: "paused", document: ["clip('paused')"], cardPlaying: true) == .pause,
+                "a sound Cra can't see (Web Audio, a frame): the card decides")
+    }
+
+    /// The track paused, and the clip loops on in sight, for which WebKit writes "playing": the press plays the track.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3037")) func playPlaysATrackPausedBesideASilentClipThatPlays() throws {
+        #expect(try press(session: "playing", document: ["clip('playing')"], outside: ["track('paused')"], cardPlaying: false) == .play)
+        #expect(try press(session: "paused", document: ["clip('paused')"], outside: ["track('paused')"], cardPlaying: false) == .play)
+    }
+
+    /// Everything else is as it was: paused on the page while the card still shows it playing, a page with no media in
+    /// sight that sets its own state, a silent video alone, no media session at all.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/3037"), .bug("https://github.com/crabrowser/cra/issues/1188"))
+    func withoutASilentClipTheStateIsThePages() throws {
+        #expect(try press(session: "paused", document: ["track('paused')"], cardPlaying: true) == .play)
+        #expect(try press(session: "paused", document: ["clip('paused')"], outside: ["track('paused')"], cardPlaying: true) == .play)
+        #expect(try press(session: "paused", document: [], cardPlaying: true) == .play)
+        #expect(try press(session: "playing", document: [], cardPlaying: false) == .pause)
+        #expect(try press(session: "playing", document: ["clip('playing')"], cardPlaying: false) == .pause)
+        #expect(try press(session: "none", document: ["track('ended')"], cardPlaying: true) == .pause)
+        #expect(try press(session: nil, document: ["track('playing')"], cardPlaying: false) == .pause)
     }
 }

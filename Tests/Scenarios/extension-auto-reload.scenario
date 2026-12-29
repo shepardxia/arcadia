@@ -1,0 +1,58 @@
+# Auto-reload for an extension someone is building (#2886): a save reaches the running extension without a restart, a
+# manifest that is broken or that Chromium refuses leaves the last version running, and one with blocking rules, for which
+# Chromium writes into the extension's own folder at every load, reloads once per save and not for ever.
+budget rss=900
+put-file ${FIXTURES}/AutoReload/copy-1.json dev/copy/manifest.json
+cra://debug?installExtension=${DATA}/dev/copy
+relaunch
+cra://open?url=chrome://extensions/
+wait 3
+# Off until it is turned on, and turning it on reloads nothing while the copy is up to date.
+cra://debug?extensionAutoReload=AutoReloadCopy
+expect-log extension auto-reload AutoReloadCopy: offered=1 on=0 version=1\.0 reloads=0 status=idle
+cra://debug?extensionAutoReload=AutoReloadCopy&on=1
+wait 2
+cra://debug?extensionAutoReload=AutoReloadCopy
+expect-log extension auto-reload AutoReloadCopy: offered=1 on=1 version=1\.0 reloads=0 status=watching
+
+put-file ${FIXTURES}/AutoReload/copy-2.json dev/copy/manifest.json
+until-log cra://debug?extensionAutoReload=AutoReloadCopy extension auto-reload AutoReloadCopy: offered=1 on=1 version=2\.0 reloads=1 status=reloaded
+cra://debug?cdp=Runtime.evaluate&params={"expression":"chrome.developerPrivate.getExtensionsInfo().then(l=>'two:'+JSON.stringify(l.filter(e=>e.name=='AutoReloadCopy').map(e=>[e.state,e.version])))","awaitPromise":true}
+expect-log cdp Runtime.evaluate .*two:\[\[\\"ENABLED\\",\\"2\.0\\"\]\]
+
+put-file ${FIXTURES}/AutoReload/copy-broken.json dev/copy/manifest.json
+until-log cra://debug?extensionAutoReload=AutoReloadCopy extension auto-reload AutoReloadCopy: offered=1 on=1 version=2\.0 reloads=1 status=failed\("manifest.json is not valid JSON
+put-file ${FIXTURES}/AutoReload/copy-refused.json dev/copy/manifest.json
+until-log cra://debug?extensionAutoReload=AutoReloadCopy extension auto-reload AutoReloadCopy: offered=1 on=1 version=2\.0 reloads=1 status=failed\(.*matches
+cra://debug?cdp=Runtime.evaluate&params={"expression":"chrome.developerPrivate.getExtensionsInfo().then(l=>'kept:'+JSON.stringify(l.filter(e=>e.name=='AutoReloadCopy').map(e=>[e.state,e.version])))","awaitPromise":true}
+expect-log cdp Runtime.evaluate .*kept:\[\[\\"ENABLED\\",\\"2\.0\\"\]\]
+
+# Loaded in place with "Load unpacked", with a rule set. Loaded over the protocol, Chromium drops it at the next start; a
+# reload installs it as "Load unpacked" does (unpacked-extension-copy).
+put-file ${FIXTURES}/AutoReload/rules-1.json dev/rules/manifest.json
+put-file ${FIXTURES}/AutoReload/rules.json dev/rules/rules.json
+cra://debug?pageJS=chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true})
+cra://debug?bcdp=Extensions.loadUnpacked&params={"path":"${DATA}/dev/rules"}
+wait 3
+cra://debug?pageJS=chrome.developerPrivate.getExtensionsInfo().then(l=>l.filter(e=>e.name=='AutoReloadRules').forEach(e=>chrome.developerPrivate.reload(e.id,{failQuietly:true})))
+wait 3
+until-log cra://debug?extensionAutoReload=AutoReloadRules extension auto-reload AutoReloadRules: offered=1 on=0 version=1\.0
+cra://debug?extensionAutoReload=AutoReloadRules&on=1
+put-file ${FIXTURES}/AutoReload/rules-2.json dev/rules/manifest.json
+until-log cra://debug?extensionAutoReload=AutoReloadRules extension auto-reload AutoReloadRules: offered=1 on=1 version=2\.0 reloads=1 status=reloaded
+# The rules Chromium wrote into the folder during that load would each start another reload within half a second.
+expect-file dev/rules/_metadata/generated_indexed_rulesets/_ruleset1 .
+wait 5
+cra://debug?extensionAutoReload=AutoReloadRules&settled=1
+reject-log extension auto-reload AutoReloadRules: .* reloads=([2-9]|[1-9][0-9])
+
+# Turned off, a save changes nothing. On again, and with Cra restarted after a save, the save is there.
+cra://debug?extensionAutoReload=AutoReloadCopy&on=0
+put-file ${FIXTURES}/AutoReload/copy-3.json dev/copy/manifest.json
+wait 3
+cra://debug?extensionAutoReload=AutoReloadCopy
+expect-log extension auto-reload AutoReloadCopy: offered=1 on=0 version=2\.0 reloads=1 status=idle
+cra://debug?extensionAutoReload=AutoReloadCopy&on=1
+until-log cra://debug?extensionAutoReload=AutoReloadCopy extension auto-reload AutoReloadCopy: offered=1 on=1 version=3\.0 reloads=2 status=reloaded
+relaunch
+until-log cra://debug?extensionAutoReload=AutoReloadCopy extension auto-reload AutoReloadCopy: offered=1 on=1 version=3\.0 reloads=0 status=watching

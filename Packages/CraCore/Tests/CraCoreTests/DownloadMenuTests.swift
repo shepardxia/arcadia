@@ -111,4 +111,12 @@ struct DownloadMenuTests {
         requests.append(quit.begin())
         #expect(requests == [.new, .new])
     }
+
+    /// Cra's own ⌘Q is answered with a cancel while the pages are saved; a logout's quit event must hear "later", or
+    /// macOS takes the cancel as the person's and stops the logout (#2902).
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2902"))
+    func aLogoutIsNeverAnsweredWithACancel() {
+        #expect(QuitHold.on(quitEvent: true) == .answerLater)
+        #expect(QuitHold.on(quitEvent: false) == .cancelThenClose)
+    }
 }

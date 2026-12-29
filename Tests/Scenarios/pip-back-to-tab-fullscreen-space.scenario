@@ -1,0 +1,55 @@
+# promise: #2585
+# The browser and then the player went full screen. A swipe to the desktop put the video in Picture in Picture.
+# Back to Tab made the window key again, but Chromium still refused the page full screen ("not granted").
+requires screen
+env CRA_TEST_BACKGROUND=0
+budget rss=900 stalls50=60
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "autoPictureInPicture": true}
+cra://debug?windowSize=1200x800
+cra://open?url=${ORIGIN}/sound-video.html
+expect-log loaded 127\.0\.0\.1
+wait 1
+cra://debug?activate=1
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"unmute()","userGesture":true,"awaitPromise":true}
+expect-log "value":"unmuted"
+cra://debug?fullscreen=1
+wait 3
+cra://debug?clickAt=760,500
+cra://debug?cdp=Runtime.evaluate&params={"expression":"document.body.requestFullscreen().then(()=>'player full screen')","userGesture":true,"awaitPromise":true}
+expect-log "value":"player full screen"
+wait 1
+space previous
+until-log cra://debug?windowState=away window state away: main0 fullscreen=1 visible=1 onSpace=0
+expect-log enters Picture in Picture
+until-log cra://debug?pip=away Cra pip away: windows=1 .*overlay=1
+
+# The press gives the panel the keyboard. The button's action runs on release.
+cra://debug?pipClick=1
+expect-log pip: desktop PiP panel key=true
+cra://debug?pipButton=back
+expect-log leaves Picture in Picture
+until-log cra://debug?keyMismatch=back key window back: app says main, window says key
+until-log cra://debug?windowState=back window state back: main0 fullscreen=1 visible=1 onSpace=1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"document.body.requestFullscreen().then(()=>'back: full screen',e=>'back: '+e.message)","userGesture":true,"awaitPromise":true}
+expect-log "value":"back: full screen"
+cra://debug?cdp=Runtime.evaluate&params={"expression":"document.exitFullscreen().then(()=>'left')","awaitPromise":true}
+expect-log "value":"left"
+
+# Like YouTube, act on F without cancelling the key. The window must stay full screen too.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"addEventListener('keydown',e=>{if(e.key==='f')document.documentElement.requestFullscreen()})"}
+cra://debug?key=f,3,0&page=1&app=1&heard=player
+expect-log page key player: page
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'after F: '+!!document.fullscreenElement"}
+expect-log "value":"after F: true"
+cra://debug?windowState=player
+expect-log window state player: main0 fullscreen=1 visible=1 onSpace=1
+
+# A real Fn-F still leaves the window's full screen.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"document.exitFullscreen().then(()=>'left player')","awaitPromise":true}
+expect-log "value":"left player"
+cra://debug?key=f,3,8388608&page=1&app=1&heard=fnF
+expect-log page key fnF: window
+until-log cra://debug?windowState=fnF window state fnF: main0 fullscreen=0 visible=1 onSpace=1

@@ -67,4 +67,14 @@ struct UpdatePrewarmTests {
         #expect(UpdatePrewarm.renewsFiles(after: .stopped))
         #expect(UpdatePrewarm.renewsFiles(after: .failed))
     }
+
+    @Test(.bug(id: "crash-update-warm-up-quit")) func nothingOfTheCopyRunsOnceCraQuits() {
+        // Sparkle moves the staged copy away once Cra is gone: no next helper, and no swap of files it is moving.
+        for outcome in [UpdatePrewarm.Outcome.warm, .refused, .stopped, .failed] {
+            #expect(UpdatePrewarm.next(after: outcome, quitting: true) == .nothing)
+        }
+        #expect(UpdatePrewarm.next(after: .warm, quitting: false) == .runNext)
+        #expect(UpdatePrewarm.next(after: .refused, quitting: false) == .renewFiles)
+        #expect(UpdatePrewarm.next(after: .stopped, quitting: false) == .renewFiles)
+    }
 }

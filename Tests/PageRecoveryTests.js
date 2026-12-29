@@ -489,7 +489,9 @@ test('PageScript isolatedWorld typed WeakRef tracking + BrowserManager sleepProb
 
     const listeners = new Map();
     const location = { href: 'https://app.example/compose' };
+    let now = 100;
     const sandbox = {
+        performance: { now: () => now },
         Element,
         HTMLMediaElement,
         CustomEvent,
@@ -536,11 +538,15 @@ test('PageScript isolatedWorld typed WeakRef tracking + BrowserManager sleepProb
     fireInput(scripted, false);
     assert.equal(probe(), '');
     assert.equal(sandbox.__cra.typed.size, 0);
+    assert.equal(sandbox.__cra.lastInput, undefined);
 
     // Trusted input keeps page awake and deduplicates repeated keystrokes.
     const field = new Element('draft');
     fireInput(field, true);
+    assert.equal(sandbox.__cra.lastInput, 100);
+    now = 300;
     fireInput(field, true);
+    assert.equal(sandbox.__cra.lastInput, 300, 'the last keystroke sets the history sync deadline');
     assert.equal(sandbox.__cra.typed.size, 1);
     assert.equal(probe(), 'typed');
 
@@ -578,12 +584,14 @@ test('PageScript isolatedWorld typed WeakRef tracking + BrowserManager sleepProb
 });
 
 function createVideoEnv() {
+    let parentReads = 0;
     class FakeNode {
         constructor() {
             this.childNodes = [];
-            this.parentNode = null;
+            this.parent = null;
             this.listeners = [];
         }
+        get parentNode() { parentReads++; return this.parent; }
         get ownerDocument() { return document; }
         get childElementCount() { return this.childNodes.length; }
         get isConnected() {
@@ -591,8 +599,8 @@ function createVideoEnv() {
             while (root.host) root = root.host.getRootNode();
             return root === document;
         }
-        getRootNode() { return this.parentNode ? this.parentNode.getRootNode() : this; }
-        append(node) { node.parentNode = this; this.childNodes.push(node); }
+        getRootNode() { return this.parent ? this.parent.getRootNode() : this; }
+        append(node) { node.parent = this; this.childNodes.push(node); }
         addEventListener(type, fn) { this.listeners.push({ type, fn }); }
         fire(type, target = this) {
             for (const l of this.listeners) if (l.type === type) l.fn({ type, target, currentTarget: this, isTrusted: true });
@@ -651,14 +659,62 @@ function createVideoEnv() {
         body, Element, HTMLVideoElement,
         state: () => win.__craVideo.debug(),
         walks: () => walks,
+        parentReads: () => parentReads,
+        deliver(records) {
+            for (const o of observers) if (o.targets.has(document)) o.cb(records);
+        },
         // Only an observer watching the document hears of the insertion.
         insert(node) {
             body.append(node);
-            for (const o of observers) if (o.targets.has(document)) o.cb([{ addedNodes: [node], removedNodes: [] }]);
+            this.deliver([{ addedNodes: [node], removedNodes: [] }]);
         },
         setHidden(hidden) { document.hidden = hidden; document.fire('visibilitychange'); },
     };
 }
+
+for (const count of [1, 16]) {
+    test(`video watch finds the last player without repeating the ancestor walk (${count} added)`, () => {
+        const env = createVideoEnv();
+        const first = new env.HTMLVideoElement();
+        env.body.append(first);
+        first.play();
+
+        const rows = Array.from({ length: count }, () => new env.Element());
+        const next = new env.HTMLVideoElement();
+        rows.at(-1).attachShadow().append(next);
+        next.play();
+        for (const row of rows) env.body.append(row);
+        const before = env.parentReads();
+        env.deliver([{ addedNodes: rows, removedNodes: [] }]);
+        const reads = env.parentReads() - before;
+        first.pause();
+        assert.equal(env.state(), 'watching playing');
+        next.pause();
+        assert.equal(env.state(), 'waiting idle');
+        const limit = count === 1 ? 0 : count + 2; // Each row's parent, then body and document once.
+        assert.ok(reads <= limit, `expected at most ${limit} parentNode reads, got ${reads}`);
+    });
+}
+
+test('video watch walks a branch built in place once and checks the next parent afresh', () => {
+    const env = createVideoEnv();
+    const first = new env.HTMLVideoElement(), next = new env.HTMLVideoElement();
+    env.body.append(first);
+    first.play();
+    const branch = new env.Element(), child = new env.Element();
+    env.body.append(branch);
+    branch.append(child);
+    child.append(new env.Element());
+    next.play();
+    env.body.append(next);
+    const walks = env.walks();
+    env.deliver([branch, child, next].map(node => ({ addedNodes: [node], removedNodes: [] })));
+    assert.equal(env.walks() - walks, 1);
+    first.pause();
+    assert.equal(env.state(), 'watching playing');
+    next.pause();
+    assert.equal(env.state(), 'waiting idle');
+});
 
 test('video watch sees a shadow root added while the page was hidden', () => {
     for (const stopsWhileHidden of [false, true]) {

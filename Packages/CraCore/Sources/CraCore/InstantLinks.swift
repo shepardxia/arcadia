@@ -271,7 +271,7 @@ public enum InstantLinks {
         }
     }
 
-    /// The script's answer as pages to open: web addresses only, Google's `/url?q=` (Arc does) and
+    /// The script's answer as pages to open: web addresses only, Google's `/url?q=`, `/url?url=` and
     /// `/goto?url=` unwrapped to the page (opened as they are, `/goto` shows Google's "verifying your
     /// request" page for seconds first), Google's own search, maps and sign-in links, a wrapper without a
     /// web address and repeats left out, `limit` at most.
@@ -283,9 +283,7 @@ public enum InstantLinks {
         var seen: Set<String> = []
         for case let raw as String in (object["links"] as? [Any]) ?? [] {
             guard links.count < limit, var url = SerializedURL.parse(raw), isWeb(url) else { continue }
-            if isGoogle(url), let name = ["/url": "q", "/goto": "url"][url.path],
-               let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == name })?.value,
-               let target = SerializedURL.parse(q), isWeb(target) {
+            if isGoogle(url), let target = googleResult(url), isWeb(target) {
                 url = target
             }
             if isGoogle(url) { continue }
@@ -295,6 +293,26 @@ public enum InstantLinks {
     }
 
     // MARK: Parts
+
+    private static func googleResult(_ url: URL) -> URL? {
+        guard let name = ["/url": "q", "/goto": "url"][url.path],
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let items = parts.queryItems else { return nil }
+        let primary = items.filter { $0.name == name }
+        if let address = primary.first?.value, !address.isEmpty { return SerializedURL.parse(address) }
+
+        guard parts.percentEncodedPath == "/url", primary.isEmpty || (primary.count == 1 && primary[0].value == "") else { return nil }
+        let alternate = items.filter { $0.name == "url" }
+        guard alternate.count == 1, let address = alternate[0].value,
+              let site = SiteKey.site(of: url.absoluteString), let host = url.host?.lowercased(),
+              host == site || host == "www." + site, parts.user == nil, parts.password == nil,
+              let page = SerializedURL.parse(address),
+              let target = URLComponents(url: page, resolvingAgainstBaseURL: false),
+              target.rangeOfPort == nil || (1...65535).contains(target.port ?? 0),
+              target.user == nil, target.password == nil, let destination = target.host,
+              !destination.hasSuffix("."), !SiteIcon.isLocal(host: destination) else { return nil }
+        return page
+    }
 
     private static func isWeb(_ url: URL) -> Bool {
         let scheme = url.scheme?.lowercased()

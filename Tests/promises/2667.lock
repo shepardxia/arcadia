@@ -1,2 +1,5 @@
+#2667  Packages/CraCore/Tests/CraCoreTests/StandardYouTubeRulesTests.swift::theBlockedAdStatusScriptHasAStandIn  17bb570af2a6
 #2667  Packages/CraCore/Tests/CraCoreTests/StandardYouTubeRulesTests.swift::theRulesForYouTubesCheckRun  e522631a9241
 #2667  Tests/Scenarios/ad-blocker-check-scriptlets.scenario  763e66961d03
+#2667  Tests/Scenarios/youtube-ad-status-stand-in.scenario  22e60db89f91
+#2667  Tests/Scenarios/youtube-fetch-trap.scenario  d04cc47ebfdb

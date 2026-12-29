@@ -1,0 +1,5 @@
+#1836  Packages/CraCore/Tests/CraCoreTests/PinnedExtensionsTests.swift::droppingOnAVisiblePinKeepsHiddenPinsInTheirRelativeOrder  14742b67255c
+#1836  Packages/CraCore/Tests/CraCoreTests/PinnedExtensionsTests.swift::droppingOnAnotherPinMovesInEitherDirection  5618a7b22ce5
+#1836  Packages/CraCore/Tests/CraCoreTests/PinnedExtensionsTests.swift::droppingOnMissingOrSamePinDoesNotChangeTheProfile  295cc147b5ad
+#1836  Packages/CraCore/Tests/CraCoreTests/PinnedExtensionsTests.swift::pinGapsMapToNearestOriginalSlot  ad86a3c4a450
+#1836  Tests/Scenarios/pinned-extension-reorder.scenario  8bdc36c59f1a

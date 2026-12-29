@@ -1,0 +1,22 @@
+# promise: #2927
+# ⌘L on a search page and one letter deleted: the bar lists the other pages the address begins. The field's own scheme
+# matched no page, and a row's text stopped after 67 characters of its address (search addresses are far longer). The page
+# in front stays out, as the reporter wants it: ⌘L is already on it.
+budget rss=700 stalls50=10
+cra://debug?windowSize=1280x800
+cra://open?url=${PAGE}?q=how-to-sharpen-a-kitchen-knife-at-home-without-a-whetstone-or-steel-tesla
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://open?url=${PAGE}?q=how-to-sharpen-a-kitchen-knife-at-home-without-a-whetstone-or-steel-test
+expect-log GET /page.html\?q=how-to-sharpen-a-kitchen-knife-at-home-without-a-whetstone-or-steel-test 
+wait 2
+cra://action/editURL
+until-log cra://debug?commandBarRows=untouched Cra command bar rows untouched: open=1 mode=editURL selected=0 other:http://127\.0\.0\.1:[0-9]+/page\.html\?q=\S*-test( \||$|\scompletion)
+cra://debug?commandBarCommands=moveToEndOfLine,deleteBackward&label=shorter
+expect-log command bar commands shorter: query="http://127\.0\.0\.1:[0-9]+/page\.html\?q=\S*-steel-tes"
+until-log cra://debug?commandBarRows=shorter Cra command bar rows shorter: open=1 mode=editURL selected=0 other:\S*-steel-tes .*-steel-tesla
+cra://debug?commandBarRow=steel-tesla
+expect-log command bar row steel-tesla: [0-9]+ of [0-9]+
+cra://debug?commandBarRow=steel-test
+expect-log command bar row steel-test: none of [0-9]+
+reject-log fault:

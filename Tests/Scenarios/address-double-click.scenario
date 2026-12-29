@@ -1,0 +1,97 @@
+# AppKit treats beta.apple.com as a single word. Double-click beta and type d.
+# In-place editing shows the scheme on the first click and moves the toolbar's text too.
+budget rss=850 stalls50=35
+port 47951
+arg --host-resolver-rules=MAP beta.apple.com 127.0.0.1
+seed settings.json {"hasSeenImportPrompt":true,"toolbarDefaultMigrated":true,"showToolbar":false,"editAddressInPlace":true}
+cra://debug?windowSize=1200x800
+cra://open?url=http://beta.apple.com:47951/page.html
+expect-log loaded beta.apple.com \(HTTP 200\)
+wait 1
+
+# Sidebar, first on the host as read, then inside the full address.
+cra://debug?clickAt=56,64&clicks=2&gap=80
+wait 0.5
+cra://debug?key=d,2,0
+wait 0.3
+cra://debug?urlFieldEdit=state
+expect-log url field state: editing http://d\.apple\.com:47951/page\.html, command bar closed
+cra://debug?urlFieldEdit=escape:x
+cra://debug?urlFieldEdit=click
+wait 0.3
+cra://debug?clickAt=90,64&clicks=2&gap=80
+wait 0.5
+cra://debug?key=p,35,0
+wait 0.3
+cra://debug?urlFieldEdit=state
+expect-log url field state: editing http://p\.apple\.com:47951/page\.html, command bar closed
+cra://debug?urlFieldEdit=escape:x
+
+# The toolbar, at rest and editing.
+cra://action/toggleToolbar
+wait 1
+cra://debug?clickAt=724,26&clicks=2&gap=80
+wait 0.5
+cra://debug?key=d,2,0
+wait 0.3
+cra://debug?toolbarAddressEdit=state
+expect-log toolbar address state: editing http://d\.apple\.com:47951/page\.html, wide, command bar closed
+cra://debug?toolbarAddressEdit=escape:x
+cra://debug?toolbarAddressEdit=click
+wait 0.5
+cra://debug?clickAt=685,26&clicks=2&gap=80
+wait 0.5
+cra://debug?key=p,35,0
+wait 0.3
+cra://debug?toolbarAddressEdit=state
+expect-log toolbar address state: editing http://p\.apple\.com:47951/page\.html, wide, command bar closed
+cra://debug?toolbarAddressEdit=escape:x
+
+# The command bar opens with the whole address selected. Select a word in the host,
+# then a second word in a bare address, and replace it through the field editor.
+cra://action/editURL
+wait 1
+cra://debug?commandBarCommands=noop&label=whole
+expect-log command bar commands whole: .*selected=0\+37$
+cra://debug?clickAt=335,264&clicks=2&gap=80
+wait 0.5
+cra://debug?commandBarCommands=noop&label=word
+expect-log command bar commands word: .*selected=7\+4$
+cra://debug?commandBarCommands=selectAll&label=all
+cra://debug?commandBarEdit=beta.apple.com
+wait 0.5
+cra://debug?clickAt=349,264&clicks=2&gap=80
+wait 0.5
+cra://debug?commandBarCommands=noop&label=middle
+expect-log command bar commands middle: .*selected=5\+5$
+cra://debug?commandBarEdit=example
+wait 0.5
+cra://debug?commandBarCommands=noop&label=replaced
+expect-log command bar commands replaced: .*field="beta\.example\.com" selected=12\+0$
+
+# With in-place editing off, the first click opens the command bar. A second press on
+# the original label selects that word there. A single click still selects everything.
+cra://dismiss
+wait 0.5
+cra://action/toggleToolbar
+wait 1
+cra://debug?editAddressInPlace=off
+wait 0.5
+cra://debug?urlFieldEdit=click
+wait 0.6
+cra://debug?commandBarCommands=noop&label=single
+expect-log command bar commands single: .*selected=0\+37$
+cra://dismiss
+wait 0.5
+cra://debug?clickAt=56,64&clicks=2&gap=80
+wait 0.5
+cra://debug?commandBarCommands=noop&label=sidebar
+expect-log command bar commands sidebar: .*selected=7\+4$
+cra://dismiss
+wait 0.5
+cra://action/toggleToolbar
+wait 1
+cra://debug?clickAt=724,26&clicks=2&gap=80
+wait 0.5
+cra://debug?commandBarCommands=noop&label=toolbar
+expect-log command bar commands toolbar: .*selected=7\+4$

@@ -284,7 +284,7 @@ extension LittleWindowController {
     /// Arc's Little Arc grows out of the pointer: at its final frame from the start, drawn scaled by the window server
     /// from 17 % on a spring (CraCore LittleWindowGrowth), no fade.
     func show() {
-        guard let window else { return }
+        guard let window, !hiddenWithSpace else { return }
         browsersBehind.putBack(clickedIfKey: false)
         if isCard {
             // Arc's card is on screen at its size from its first frame (98 % of it, settling within
@@ -373,7 +373,7 @@ extension LittleWindowController {
             let bar = LittleCard.barFrame(height: h, in: wf, inset: inset)
             let radius = max(0, (window as? LittleWindow)?.systemCornerRadius ?? LittleMetrics.cornerRadius) - inset
             let card = CommandBarCard(top: radius, bottom: bar.fills ? radius : LittleCard.barBottomRadius,
-                                      closeTrailing: LittleCard.closeTrailing - inset, dividerInset: LittleCard.dividerInset - inset)
+                                      closeTrailing: LittleCard.closeTrailing - inset, dividerInset: LittleCard.dividerInset - inset, tint: state.spaceTint(store: store))
             if commandHost.card != card { commandHost.card = card }
             commandPanel.setFrame(bar.frame, display: true)
             return
@@ -461,7 +461,11 @@ extension LittleWindowController {
             return w === self.window?.drawnIn || w === self.popup || self.peekWindows.contains { $0 === w }
         }, finish: { [weak self] holder in
             guard let self, self.commandBar.isOpen, !self.commandPanel.isKeyWindow else { return }
-            guard CommandBarClosing.closesBar(lostKeysTo: holder) else { self.commandBarWaitsForCra(); return }
+            guard CommandBarClosing.closesBar(lostKeysTo: holder) else {
+                // Another app's panel hands the keys back itself as it goes (#2793); until then the bar is as it was.
+                if holder != .otherAppsPanel { self.commandBarWaitsForCra() }
+                return
+            }
             self.commandBarLostKeysTo = holder
             self.commandBar.close()
         })

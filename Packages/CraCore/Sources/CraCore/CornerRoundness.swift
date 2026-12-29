@@ -7,6 +7,7 @@ import Foundation
 /// single radius that would leave the rest behind. 100 % is Arc's, and every corner is then exactly what it was; 0 is
 /// square; 200 % rounds a tab's fill into a capsule. Shapes inside another stay concentric with it (`concentric`).
 ///
+/// No corner is ever rounder than half its shape (`radius(arc:side:)`), past which it comes out pointed (#2923).
 /// The window's own corners, the traffic lights, menus and popovers are the system's and keep their shape.
 public struct CornerRoundness: Equatable, Sendable {
     /// Arc's corners, in percent.

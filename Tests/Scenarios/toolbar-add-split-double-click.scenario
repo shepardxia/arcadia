@@ -1,0 +1,62 @@
+# The second click of a double-click on Add Split View lands where a new Close button appears.
+# It could dismiss the empty pane and close the original tab. Add just one pane and leave it ready
+# to fill, as for a single click. Esc still takes just the empty pane away.
+# The window must be active for the second press to dismiss the command bar.
+requires screen
+env CRA_TEST_BACKGROUND=0
+budget rss=700 stalls50=12
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": true, "edgeToEdgeContent": true}
+cra://debug?windowSize=1000x700
+cra://open?url=${PAGE}?n=left
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 2
+cra://debug?activate=1
+wait 1
+cra://debug?clickAt=979,16&clicks=2&gap=200
+wait 1
+cra://debug?commandBarKeys=opened
+cra://debug?split=opened
+expect-log command bar keys opened: open=1
+expect-log split opened: panes=\S*n=left \| +selected= downloads
+cra://debug?key=%1B,53,0
+wait 1
+cra://debug?back=escaped
+expect-log back escaped: selected=\S*n=left back=0 today=1$
+
+# A fresh click on the empty pane's Close button dismisses just that pane, even if the
+# original pane's Close button moves under the pointer as the command bar goes away.
+cra://action/addSplitView
+wait 1
+cra://debug?split=again
+expect-log split again: panes=\S*n=left \| +selected= downloads
+cra://debug?clickAt=979,16
+wait 1
+cra://debug?back=closed
+expect-log back closed: selected=\S*n=left back=0 today=1$
+
+# The reverse gesture must not click the Add Split View button that replaces Close.
+cra://action/addSplitView
+wait 1
+cra://debug?split=closing
+expect-log split closing: panes=\S*n=left \| +selected= downloads
+cra://debug?clickAt=979,16&clicks=2&gap=200
+wait 1
+cra://debug?back=doubleClosed
+expect-log back doubleClosed: selected=\S*n=left back=0 today=1$
+
+# The last quarter point of Add and Close belongs to the button. A double click here
+# opens one pane, then a fresh double click closes it without reopening it.
+cra://debug?windowDoubleClick=adding&at=994.75,16.75
+expect-log window double click adding: hit=ToolbarGlyphButton zoomed=0 grew=0
+cra://debug?split=outerAdded
+expect-log split outerAdded: panes=\S*n=left \| +selected= downloads
+cra://debug?windowDoubleClick=closing&at=994.75,16.75
+expect-log window double click closing: hit=ToolbarGlyphButton zoomed=0 grew=0
+cra://debug?back=outerClosed
+expect-log back outerClosed: selected=\S*n=left back=0 today=1$
+
+# Just outside the button the same gesture belongs to the toolbar, even at a fractional position.
+cra://debug?windowDoubleClick=trailing&at=995.25,16.75
+expect-log window double click trailing: hit=PaneToolbarView zoomed=1 grew=1
+cra://debug?back=zoomed
+expect-log back zoomed: selected=\S*n=left back=0 today=1$

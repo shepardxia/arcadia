@@ -19,7 +19,9 @@ extension MainWindowController {
             _ = store.settings
             _ = TidyTabsService.shared.modelAvailable
             _ = store.spaces
+            _ = store.openLocks
             _ = SystemAppearance.shared.isDark
+            _ = ReduceTransparency.shared.isOn
             _ = TidyTabsService.shared.modelAvailable
             _ = PowerSource.shared.onBattery
             _ = PowerSource.shared.lowBattery
@@ -37,19 +39,26 @@ extension MainWindowController {
         }
     }
 
-    /// Advanced ▸ Power saving mode: a see-through window without the system shadow, always, on battery (#1068) or on a
-    /// battery at 20% or lower (#1483).
+    /// For the drawn shadow: a page of this window in WebKit's own full screen, whichever tab is shown now (#2810).
+    private var pageFullScreen: DrawnShadowPlacement.PageFullScreen {
+        browsers.runtimes.values.lazy.compactMap { ($0.browser as? WebKitBrowser)?.fullscreen.forShadow }.first { $0 != .none } ?? .none
+    }
+
+    /// Advanced ▸ Power saving mode: a window that is still see-through goes without the system shadow, always, on battery
+    /// (#1068) or on a battery at 20% or lower (#1483).
     /// See-through is the window's own opacity, which also follows the window going inactive (ShellView.onOpacityChange).
     /// A see-through window's shadow is drawn once under it (DrawnWindowShadow) instead of by macOS, which redraws it on
-    /// every change on screen; during a live resize, in full screen and on the way to and from the Dock (#2673) it is the
-    /// system's, which follows every frame.
+    /// every change on screen; during a live resize, in full screen, on the way to and from the Dock (#2673) and out of
+    /// Stage Manager's strip (#2887) it is the system's, which follows every frame.
     func refreshShadow() {
         guard let w = window else { return }
-        let saving = store.settings.powerSaving.isActive(onBattery: PowerSource.shared.onBattery,
-                                                         batteryLevel: PowerSource.shared.batteryLevel)
-        let kind = WindowShadow.kind(seeThrough: !w.isOpaque, powerSaving: saving,
-                                     fullScreen: w.styleMask.contains(.fullScreen) || fullScreenTransitioning, liveResize: w.inLiveResize,
-                                     inDock: dockTrip.inDock(at: CACurrentMediaTime()),
+        let saving = PowerSource.shared.saves(store.settings.powerSaving)
+        // Saving power, the window is flat and opaque (#2955), with the system's shadow, which costs an opaque window
+        // nothing. A Space swipe counts it as see-through for a moment: it keeps a shadow then too, or it would blink.
+        let kind = WindowShadow.kind(seeThrough: !w.isOpaque, powerSaving: saving && !shell.isSwipingBackdrop,
+                                     fullScreen: w.styleMask.contains(.fullScreen) || fullScreenTransitioning,
+                                     liveResize: w.inLiveResize || shadowWaitsForMouseUp,
+                                     inDock: dockTrip.inDock(at: CACurrentMediaTime()) || stageTrip.comingOut(at: CACurrentMediaTime()),
                                      macOSMajor: DrawnWindowShadow.macOS.major, macOSMinor: DrawnWindowShadow.macOS.minor)
         // A closed window's children are gone (teardown); a late call doesn't hang a shadow on it again.
         if isTornDown { drawnShadow?.hide(); return }
@@ -58,6 +67,9 @@ extension MainWindowController {
         if kind == .drawn {
             let drawn = drawnShadow ?? DrawnWindowShadow(owner: w)
             drawnShadow = drawn
+            drawn.pageFullScreen = { [weak self] in self?.pageFullScreen ?? .none }
+            drawn.inStrip = { [weak self] in self?.stageTrip.isInStrip == true }
+            drawn.onUnseen = { [weak self] in self?.lookAtStage() }
             drawn.show(active: shell.windowActive)
         } else {
             drawnShadow?.hide()
@@ -111,6 +123,13 @@ extension MainWindowController {
         shell.syncEmptyCardAfterSwipe(to: space.theme)
         // Every palette reads the setting; the store's change reaches the windows here (SidebarGlassSetting).
         if SidebarGlassSetting.shared.isOn != store.settings.translucentSidebar { SidebarGlassSetting.shared.isOn = store.settings.translucentSidebar }
+        let rowCenter = SidebarControlGlass.navigation(in: store.settings) != nil
+            ? CGFloat(SidebarHeaderLayout.Glass.centre) : CraMetrics.titleRowCenter
+        if let w = window as? CraWindow, w.sidebarRowCenter != rowCenter {
+            w.sidebarRowCenter = rowCenter
+            w.positionTrafficLights()
+        }
+        floatingSidebar?.rowCenter = rowCenter
         // The panel's edge follows its switch where it is out (#1277).
         if shownFloatingSidebarOutline != store.settings.floatingSidebarOutline {
             shownFloatingSidebarOutline = store.settings.floatingSidebarOutline
@@ -123,7 +142,9 @@ extension MainWindowController {
             SpaceListView.densityChanged()
             FavoritesGridView.densityChanged()
             SpaceHeaderView.densityChanged()
+            SidebarGlyphButton.densityChanged()
             SpaceDockView.densityChanged()
+            SidebarButtonCorner.densityChanged()
             NowPlayingIslandCardView.densityChanged()
             SidebarURLPill.densityChanged()
         }
@@ -182,6 +203,9 @@ extension MainWindowController {
         if shell.focusRingColor != ring { shell.focusRingColor = ring }
         browsers.pruneMissingTabs()
         let selected = selectedTabID
+        // Before anything lists its media: a locked space's tabs have no player card (#929).
+        let locked = Set(browsers.runtimes.keys.filter { store.isLocked(item: $0) })
+        if sidebarUI.nowPlaying.locked != locked { sidebarUI.nowPlaying.locked = locked }
         // A tab or another space ends ⌘S's hide in an empty window: becoming empty again holds the sidebar open (#2297).
         if sidebarHiddenInEmptySpace != nil, selected != nil || sidebarHiddenInEmptySpace != focusedSpaceID { sidebarHiddenInEmptySpace = nil }
         // The switcher's ring goes once another tab is selected (#1526).
@@ -243,9 +267,9 @@ extension MainWindowController {
         askAboutContainerTabsSoon()
         sidebarUI.splitPaneIDs = panes.count > 1 ? panes : []
         // Arc keeps the find bar with the tab it was opened on: it goes when you switch away (before
-        // browsers.show, so the old page stops finding) and comes back when you return.
+        // browsers.show, so the search waits on the old page, FindParking) and comes back when you return.
         let findReturns = findParked && !overlay.findVisible && selected != nil && selected == findTabID
-        if overlay.findVisible, selected != findTabID { hideFindBar(); findParked = true }
+        if overlay.findVisible, selected != findTabID { hideFindBar(parking: true); findParked = true }
         if liveFocus != browsers.visibleTabID { pageCapture.cancel() }
         if live != browsers.visibleTabIDs || liveFocus != browsers.visibleTabID
             || live.contains(where: { browsers.runtime(for: $0) == nil && store.item($0)?.isEmptyTab == false })
@@ -253,6 +277,7 @@ extension MainWindowController {
             // Arc: a tab switch puts a playing video in Picture in Picture, a space switch doesn't (#703).
             let autoPiP = AutoPictureInPictureMoment.opensOnLeaving(from: pagesShownForSpace, to: focusedSpaceID,
                                                                     alsoOnSpaceSwitch: store.settings.autoPictureInPictureOnSpaceSwitch)
+                && !store.isLocked(space: focusedSpaceID)
             // A window not in use that gets its page back leaves the keys where they are (#1499).
             browsers.show(live, focused: liveFocus,
                           focus: PageElsewhere.focusesPage(requested: focusPageOnSelectionChange && !commandBar.isOpen, windowInUse: isActiveWindow),
@@ -398,8 +423,8 @@ extension MainWindowController {
     private var isActiveWindow: Bool { store.activeWindowID == windowID }
 
     /// `cra://debug?tabIcon=` (#640): "picker" opens Change Icon…'s picker over the selected tab's row, as the
-    /// menu row does; "emoji:<e>", "symbol:<name>" or "none" picks that, as the picker does. Then logs the tab's
-    /// custom icon ("tab icon <step>: key=custom-emoji- dark=-" or "key=none"). `tab`, a tab's id or text in its
+    /// menu row does; "emoji:<e>", "symbol:<name>" or "none" picks that, as the picker does; "now" changes
+    /// nothing. Then logs the tab's custom icon ("tab icon <step>: key=custom-emoji- dark=-" or "key=none"). `tab`, a tab's id or text in its
     /// address, does it on that tab and leaves the selection, as that row's menu does, so its page is not opened.
     func testTabIcon(_ step: String, tab: String? = nil) {
         let named = tab.flatMap { v in
@@ -421,7 +446,7 @@ extension MainWindowController {
         let parts = step.split(separator: ":", maxSplits: 1).map(String.init)
         let icon: SpaceIcon = parts.first == "emoji" && parts.count == 2 ? .emoji(parts[1])
             : parts.first == "symbol" && parts.count == 2 ? .symbol(parts[1]) : .none
-        TabIconPicker.apply(icon, to: id, store: store, favicons: app.favicons)
+        if step != "now" { TabIconPicker.apply(icon, to: id, store: store, favicons: app.favicons) }
         let key = store.item(id)?.tab?.customIconKey
         let prefix = key.map { k in ["custom-emoji-", "custom-symbol-", "custom-"].first { k.hasPrefix($0) } ?? k } ?? "none"
         let dark = app.favicons.glyphIsDark(forKey: key).map { $0 ? "1" : "0" } ?? "-"
@@ -691,8 +716,10 @@ extension MainWindowController {
         }
         // Every row, submenus' rows too at any depth (a live folder's Pull Requests ▸ Single Sign-On ▸ Required, #1279).
         func flat(_ m: NSMenu) -> [NSMenuItem] { m.items.flatMap { [$0] + ($0.submenu.map(flat) ?? []) } }
-        for item in flat(menu) where item.title == L10n.lookup("Single Sign-On") {
-            if let requests = item.menu { CraLog.note("\(kind) \(label) requests: \(Self.menuReadout(requests))") }
+        // Its Item Limit and Time Range too (RSS and Documents, #1918).
+        let requestRows = [L10n.lookup("Single Sign-On"), L10n.lookup("Item Limit"), L10n.lookup("Time Range")]
+        for item in flat(menu) where requestRows.contains(item.title) && item.submenu != nil {
+            if let requests = item.menu, requests.items.first(where: { requestRows.contains($0.title) }) === item { CraLog.note("\(kind) \(label) requests: \(Self.menuReadout(requests))") }
             CraLog.note("\(kind) \(label) \(item.title): " + item.submenu!.items.map { $0.isSeparatorItem ? "──" : $0.title + ($0.state == .on ? " ✓" : "") }
                 .joined(separator: "|"))
         }

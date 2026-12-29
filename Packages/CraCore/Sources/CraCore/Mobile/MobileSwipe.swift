@@ -185,15 +185,23 @@ public enum MobileSwipe {
     /// drag that is clearly sideways does: two fingers are a pinch, and the page zooms (#628).
     /// It also leaves the drag to the page wherever something under the finger can still scroll
     /// that way, such as a carousel, a wide table or the page itself when zoomed in (#627), so
-    /// that only its end goes on to navigate. A drag from the screen's edge always navigates.
+    /// that only its end goes on to navigate, and wherever the page takes sideways drags itself
+    /// (`claim`, a game's canvas, #3013). A drag from the screen's edge always navigates.
     /// `scrollers` are the scroll views under the finger, `velocity` the finger's as it starts.
     public static func pageSwipeStarts(at x: CGFloat, width: CGFloat, mode: MobileSwipeToNavigate, touches: Int,
-                                       velocity: CGPoint, scrollers: [ScrollRoom]) -> Bool {
+                                       velocity: CGPoint, scrollers: [ScrollRoom], claim: MobilePageTouch.Claim = []) -> Bool {
         guard touches == 1, abs(velocity.x) > 1.5 * abs(velocity.y), mayStart(at: x, width: width, mode: mode) else { return false }
         if startsAtEdge(x, width: width) { return true }
+        if pageKeepsSwipe(startedAt: x, width: width, claim: claim) { return false }
         // A finger moving right pulls content in from the left.
         let scrolls = scrollers.contains { velocity.x > 0 ? $0.left > 0.5 : $0.right > 0.5 }
         return !scrolls
+    }
+
+    /// Whether a swipe that started at `x` is the page's (#3013). Asked again while it goes: a game busy drawing says so
+    /// late, and the swipe then falls back.
+    public static func pageKeepsSwipe(startedAt x: CGFloat, width: CGFloat, claim: MobilePageTouch.Claim) -> Bool {
+        claim.contains(.drag) && !startsAtEdge(x, width: width)
     }
 
     /// How far the page must be pulled down, and held there at release, to reload.

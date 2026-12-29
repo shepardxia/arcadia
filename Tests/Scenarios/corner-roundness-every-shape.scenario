@@ -1,0 +1,47 @@
+# promise: #2923
+# Settings ▸ Design ▸ Sidebar ▸ Tab size ▸ Corners at its ends (counilantoine-blip, #2923): the space's name, its •••, the New Tab row
+# and an open folder's card follow the slider as the tabs do, and no corner is rounder than its shape has room for. Before,
+# the name kept 12 pt, the buttons 7 and the card 10 at every setting, the New Tab row's corner went past half its fill, and
+# a favorite narrower than it is tall came out pointed (24 pt corners on a 36 pt wide tile). At 100 % all are Arc's.
+budget rss=700 stalls50=15
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "folderCards": true}
+seed windows.json {"expandedFolders":["F0000000-0000-0000-0000-000000000001","F0000000-0000-0000-0000-000000000002"]}
+seed sidebar.json {"version":1,"spaceOrder":["A0000000-0000-0000-0000-000000000001"],"spaces":[{"id":"A0000000-0000-0000-0000-000000000001","title":"Home","emoji":"🏠","theme":{"colors":["#8389FF","#8389FF"],"intensity":0.5,"noise":0,"appearance":"light","accent":"#8389FF","solid":true,"key":["#8389FF"]},"favoritesContainerID":"C0000000-0000-0000-0000-000000000011","pinnedContainerID":"C0000000-0000-0000-0000-000000000012","todayContainerID":"C0000000-0000-0000-0000-000000000013","createdAt":"2026-11-06T08:00:00Z"}],"items":[{"id":"C0000000-0000-0000-0000-000000000011","children":["B0000000-0000-0000-0000-000000000001","B0000000-0000-0000-0000-000000000002","B0000000-0000-0000-0000-000000000003","B0000000-0000-0000-0000-000000000004","B0000000-0000-0000-0000-000000000005"],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"favorites":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000012","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"pinned":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"C0000000-0000-0000-0000-000000000013","children":["F0000000-0000-0000-0000-000000000001","F0000000-0000-0000-0000-000000000002"],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"container":{"_0":{"today":{"spaceID":"A0000000-0000-0000-0000-000000000001"}}}}},{"id":"F0000000-0000-0000-0000-000000000001","parentID":"C0000000-0000-0000-0000-000000000013","title":"News","children":["E0000000-0000-0000-0000-000000000001"],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"folder":{}}},{"id":"E0000000-0000-0000-0000-000000000001","parentID":"F0000000-0000-0000-0000-000000000001","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:9/?n=hn","savedTitle":"Front page"}}}},{"id":"F0000000-0000-0000-0000-000000000002","parentID":"C0000000-0000-0000-0000-000000000013","title":"Code","children":["E0000000-0000-0000-0000-000000000002"],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"folder":{}}},{"id":"E0000000-0000-0000-0000-000000000002","parentID":"F0000000-0000-0000-0000-000000000002","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:9/?n=issues","savedTitle":"Issues"}}}},{"id":"B0000000-0000-0000-0000-000000000001","parentID":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:9/?n=hn","savedTitle":"Front page"}}}},{"id":"B0000000-0000-0000-0000-000000000002","parentID":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:9/?n=hn","savedTitle":"Front page"}}}},{"id":"B0000000-0000-0000-0000-000000000003","parentID":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:9/?n=hn","savedTitle":"Front page"}}}},{"id":"B0000000-0000-0000-0000-000000000004","parentID":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:9/?n=hn","savedTitle":"Front page"}}}},{"id":"B0000000-0000-0000-0000-000000000005","parentID":"C0000000-0000-0000-0000-000000000011","children":[],"isUnread":false,"createdAt":"2026-11-06T08:00:00Z","data":{"tab":{"_0":{"url":"http://127.0.0.1:9/?n=hn","savedTitle":"Front page"}}}}]}
+wait 3
+cra://debug?sidebarWidth=180
+wait 1
+cra://debug?shapeCorners=arc
+expect-log shape corners arc: name=12 button=7 newTab=10/36 card=10 tiles=fit$
+
+# The reporter's first setting: 28 pt tabs, Corners at 200 %. The New Tab row is a capsule, as a tab is, and the card runs
+# parallel to the capsules on it.
+cra://debug?tabHeight=28
+cra://debug?cornerRoundness=200
+wait 1
+cra://debug?shapeCorners=low
+expect-log shape corners low: name=1[2-9] button=12 newTab=12/24 card=18 tiles=fit$
+
+# The second: 44 pt tabs, where the favorites came out pointed.
+cra://debug?tabHeight=44
+wait 1
+cra://debug?shapeCorners=high
+expect-log shape corners high: name=[12][0-9] button=12 newTab=20/40 card=20 tiles=fit$
+
+# Square at the other end.
+cra://debug?cornerRoundness=0
+wait 1
+cra://debug?shapeCorners=square
+expect-log shape corners square: name=0 button=0 newTab=0/40 card=0 tiles=fit$
+
+# Kept after a relaunch, and Arc's again at 100 %.
+cra://debug?cornerRoundness=200
+wait 1
+relaunch
+wait 3
+cra://debug?shapeCorners=relaunched
+expect-log shape corners relaunched: name=[12][0-9] button=12 newTab=20/40 card=20 tiles=fit$
+cra://debug?tabHeight=40
+cra://debug?cornerRoundness=100
+wait 1
+cra://debug?shapeCorners=back
+expect-log shape corners back: name=12 button=7 newTab=10/36 card=10 tiles=fit$

@@ -53,7 +53,31 @@ extension MainWindowController {
 
     func windowDidEndLiveResize(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
+        // Dragging out of Window > Fill can finish resizing while the window is still moving.
+        // The resize detached the drawn shadow and windowWillMove may already have fired.
+        // Keep the system shadow until mouse-up, even if the window's look changes.
+        refreshShadowForDrag()
+    }
+
+    func refreshShadowForDrag() {
+        guard !shadowWaitsForMouseUp else { return }
+        if DrawnWindowShadow.buttonDown() {
+            shadowWaitsForMouseUp = true
+            watchShadowMouseUp()
+        }
         refreshShadow()
+    }
+
+    private func watchShadowMouseUp() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self, !self.isTornDown else { return }
+            if DrawnWindowShadow.buttonDown() {
+                self.watchShadowMouseUp()
+                return
+            }
+            self.shadowWaitsForMouseUp = false
+            self.refreshShadow()
+        }
     }
 
     func windowDidChangeBackingProperties(_ notification: Notification) {
@@ -81,8 +105,7 @@ extension MainWindowController {
         }
     }
 
-    /// The user starts dragging the window (also a drag Cra starts with performDrag): its drawn shadow is attached for the
-    /// drag, so it moves in the same frame (#1693).
+    /// AppKit can start a move without going through CraWindow.performDrag. Attach the shadow then too (#1693).
     func windowWillMove(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
         drawnShadow?.dragBegan()
@@ -93,6 +116,7 @@ extension MainWindowController {
     func windowWillMiniaturize(_ notification: Notification) {
         guard (notification.object as? NSWindow) === window else { return }
         dockTrip.willMinimize()
+        browsers.windowMinimizedChanged(true)
         refreshShadow()
     }
 
@@ -100,6 +124,7 @@ extension MainWindowController {
         guard (notification.object as? NSWindow) === window else { return }
         let back = CACurrentMediaTime()
         dockTrip.didDeminimize(at: back)
+        browsers.windowMinimizedChanged(false)
         refreshShadow()
         DispatchQueue.main.asyncAfter(deadline: .now() + WindowDockTrip.settle + 0.02) { [weak self] in
             guard let self, !isTornDown, !dockTrip.inDock(at: CACurrentMediaTime()) else { return }
@@ -108,6 +133,44 @@ extension MainWindowController {
                                drawnShadow?.isShown == true ? "yes" : "no"))
         }
         agentGlow?.look()
+    }
+
+    /// The window came into use, or is no longer: Stage Manager may have taken it out of its strip, or be putting it there.
+    func stageMayHaveChanged() {
+        lookAtStage()
+        guard !shell.windowActive, !stageTrip.isInStrip else { return }
+        for wait in WindowStageTrip.looks {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                guard let self, !isTornDown, !shell.windowActive else { return }
+                lookAtStage()
+            }
+        }
+    }
+
+    /// Stage Manager's strip (WindowStageTrip): the drawn shadow is out while the window is in it, and the window has the
+    /// system's while it flies out (#2887).
+    func lookAtStage() {
+        guard let window, window.isVisible, !window.isMiniaturized, !isTornDown else { return }
+        let active = debugInStrip.map { !$0 } ?? (window.isKeyWindow || shell.windowActive)
+        // In use and not known to be in the strip: nothing to ask the window server.
+        guard stageTrip.isInStrip || !active else { return }
+        let inStrip = debugInStrip ?? WindowStageTrip.inStrip(
+            frame: window.frame.size, listed: DrawnWindowShadow.listedSize(window),
+            stageManagerOn: DrawnWindowShadow.debugListedShare != nil || StageManager.isOn, missionControl: DrawnWindowShadow.missionControlListed())
+        guard stageTrip.look(listedInStrip: inStrip, active: active, at: CACurrentMediaTime()) else { return }
+        if stageTrip.isInStrip {
+            CraLog.note("window shadow: out in Stage Manager's strip")
+            drawnShadow?.place()
+            return
+        }
+        refreshShadow()
+        let out = CACurrentMediaTime()
+        DispatchQueue.main.asyncAfter(deadline: .now() + WindowStageTrip.settle + 0.02) { [weak self] in
+            guard let self, !isTornDown, !stageTrip.isInStrip, !stageTrip.comingOut(at: CACurrentMediaTime()) else { return }
+            refreshShadow()
+            CraLog.note(String(format: "window shadow: %.2f s after Stage Manager's strip, drawn=%@", CACurrentMediaTime() - out,
+                               drawnShadow?.isShown == true ? "yes" : "no"))
+        }
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -119,20 +182,30 @@ extension MainWindowController {
         updateFullscreenLayout(.becameKey)
         if let host = browsers.visibleRuntime?.hostWindow { ChromiumPageFocus.focus(host) }
         refreshMaterialActive()
+        lookAtStage()
         drawnShadow?.place()
         raiseOverlayPanelsIfBack()
-        // Cra came forward for a press on Picture in Picture's window only (#741): this window is still behind the app in
-        // use, and an automatic Picture in Picture's video stays out.
-        if !PictureInPictureChrome.shared.isInFrontForWindow {
-            leaving = nil
-            browsers.windowVisibilityChanged(covered: false)
-        }
+        videoComesHomeIfInUse()
         lookAtWindowsUsedThrough()
         reclaimPages()
         // Cra's first window: its home page's search opens once the window is in use.
         startHomeSearch()
         // Back on its desktop, a bar that waited there takes the keys (#1930), once AppKit is done handing them out.
         if commandBarWaitsOnItsDesktop { DispatchQueue.main.async { [weak self] in self?.commandBarCraCameBack() } }
+    }
+
+    /// This window has the keyboard while still behind the app in use: Cra came forward for a press on Picture in Picture's
+    /// window only (#741), or for a link clicked in that app (#3025).
+    private var isKeyBehindAppInUse: Bool {
+        PictureInPictureChrome.shared.isInFrontForWindow || window.map(app.hasKeysOnlyForLink) == true
+    }
+
+    /// The user is back in this window: an automatic Picture in Picture's video comes home. Not to a window still behind
+    /// the app in use, whose video stays out.
+    func videoComesHomeIfInUse() {
+        guard !isTornDown, window?.isKeyWindow == true, !isKeyBehindAppInUse else { return }
+        leaving = nil
+        browsers.windowVisibilityChanged(covered: false)
     }
 
     func windowDidBecomeMain(_ notification: Notification) {
@@ -429,7 +502,9 @@ extension MainWindowController {
     func comeHomeIfBackInSight(again: Bool = true) {
         guard !isTornDown, let window, browsers.windowCovered, let leaving, leaving != .covered, !window.isKeyWindow else { return }
         let coverage = Self.coverageSnapshot(of: window, clear: clearWindowsOver).reading
-        guard leaving.comesHomeWithoutKey(now: coverage, videoWindowHasKeys: PictureInPictureChrome.shared.hasKeys) else {
+        guard leaving.comesHomeWithoutKey(now: coverage, videoWindowHasKeys: PictureInPictureChrome.shared.hasKeys,
+                                          inStageManagersStrip: StackedWindow.inStageManagersStrip(StackedWindow.onScreen())
+                                              .contains(window.windowNumber)) else {
             if again { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.comeHomeIfBackInSight(again: false) } }
             return
         }
@@ -448,7 +523,7 @@ extension MainWindowController {
         let work = DispatchWorkItem { [weak self] in
             guard let self, !self.isTornDown, let window = self.window,
                   WindowCoverage.inUse(key: window.isKeyWindow, appActive: NSApp.isActive, visible: window.occlusionState.contains(.visible),
-                                       behindAppInUse: PictureInPictureChrome.shared.isInFrontForWindow) else { return }
+                                       behindAppInUse: self.isKeyBehindAppInUse) else { return }
             let clear = Self.coverageSnapshot(of: window).usedThrough
             let numbers = Set(clear.map(\.number))
             if numbers != self.clearWindowsOver, !clear.isEmpty {
@@ -466,7 +541,10 @@ extension MainWindowController {
     private func startCoverageRecheck() {
         coverageRecheckWork?.cancel()
         coverageRecheck = WindowCoverage.Recheck()
-        guard !Self.screenIsLocked, !browsers.windowCovered, browsers.hasAutoPiPCandidate else { coverageRecheckWork = nil; return }
+        guard !Self.screenIsLocked, !browsers.windowCovered, browsers.hasAutoPiPCandidate, (window as? CraWindow)?.isOutForLittleWindow != true else {
+            coverageRecheckWork = nil
+            return
+        }
         if NSApp.isHidden {
             coverageRecheckWork = nil
             CraLog.note("window coverage look 1: Cra hidden, not on screen")
@@ -498,7 +576,8 @@ extension MainWindowController {
                                                    covered: coverage.covered)
         CraLog.note("window coverage look \(coverageRecheck.attempt): \(leaves ? "out of sight" : NSApp.isHidden ? "Cra hidden" : "in sight"), \(coverage.summary)")
         // Which part is still in sight, and where the windows over it lie (#1043 came back with "over it: Orca@0" yet in sight).
-        if !leaves, coverage.onScreen, !coverage.covered { CraLog.note("window coverage look \(coverageRecheck.attempt) detail: \(snapshot.detail())") }
+        // And where a window off the displays is (#2888: gone from the display on its own desktop, with nothing said to move it).
+        if coverage.offDisplays || (!leaves && coverage.onScreen && !coverage.covered) { CraLog.note("window coverage look \(coverageRecheck.attempt) detail: \(snapshot.detail())") }
         guard leaves else { return scheduleCoverageRecheck() }
         coverageRecheckWork = nil
         // Off screen (another desktop, Mission Control): the off-screen wait decides, as for any other change (#698).
@@ -509,7 +588,7 @@ extension MainWindowController {
     }
 
     /// Arc's autoPictureInPictureOnWindowOccluded: a window that isn't key and is completely out
-    /// of sight (another app or desktop in front, minimised) sends its video to Picture in
+    /// of sight (another app or desktop in front, or minimised unless that is switched off) sends its video to Picture in
     /// Picture, checked when it resigns key and when what covers it changes; the video comes home
     /// when the window is key again (windowDidBecomeKey). Arc 1.171, 2 Nov 2026: hiding an Arc that
     /// had not been active opened nothing; losing focus with its window on another desktop did.
@@ -518,6 +597,7 @@ extension MainWindowController {
     /// (#533): the windows in front decide (WindowCoverage).
     private func leaveIfCovered(settled: Bool = false) {
         guard let window, !window.isKeyWindow, !window.occlusionState.contains(.visible), !Self.screenIsLocked, !NSApp.isHidden,
+              (window as? CraWindow)?.isOutForLittleWindow != true,
               !browsers.windowCovered, browsers.hasAutoPiPCandidate else { return }
         let coverage = Self.coverageSnapshot(of: window, clear: clearWindowsOver).reading
         guard coverage.covered else {
@@ -784,15 +864,21 @@ extension MainWindowController {
     /// Scenarios lock and unlock the screen as Cra hears of it (#2587, cra://debug?screenLocked=<0|1>).
     static func setScreenLockedForTests(_ locked: Bool) { screenLock.set(locked) }
 
+    /// Run whenever the Mac's screen locks (Discussion #929). Asking also starts the state's listening.
+    static func whenScreenLocks(_ run: @escaping @MainActor () -> Void) { screenLock.atLock.append(run) }
+
     @MainActor final class ScreenLockState {
         static let didChange = Notification.Name("CraScreenLockDidChange")
         private(set) var isLocked = (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
         private var observers: [NSObjectProtocol] = []
         /// Run at the next unlock, once.
         var atUnlock: [@MainActor () -> Void] = []
+        /// Run at every lock.
+        var atLock: [@MainActor () -> Void] = []
 
         func set(_ locked: Bool) {
             isLocked = locked
+            if locked { for run in atLock { run() } }
             guard !locked else { return }
             let waiting = atUnlock
             atUnlock = []
@@ -829,10 +915,10 @@ extension MainWindowController {
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard sender === window else { return true }
         commandBar.close()
-        // Closed in full screen on macOS 27, the window left its Space behind, black in Mission Control (#1238): there
-        // it leaves full screen first and closes once out (closeAfterLeavingFullScreen).
+        // In full screen it closes at once, back to the full-screen window it came from (#2813); on its way in on macOS 27
+        // it waits until it is in, leaves and closes once out (closeAfterLeavingFullScreen).
         switch FullScreenWindowClose(fullScreen: sender.styleMask.contains(.fullScreen), leavingToClose: leavingFullScreenToClose,
-                                     macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
+                                     entering: enteringFullScreen, macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
                                      alwaysLeaveFirst: Self.closeLeavesFullScreenFirstForTests) {
         case .close:
             return true
@@ -849,7 +935,7 @@ extension MainWindowController {
         }
     }
 
-    /// Scenarios on macOS 26 (#1238): a window closed in full screen leaves it first, as on macOS 27
+    /// Scenarios (#1238): a window closed in full screen leaves it first, as one on its way in does on macOS 27
     /// (cra://debug?closeLeavesFullScreenFirst=1).
     static var closeLeavesFullScreenFirstForTests = false
 

@@ -1,0 +1,29 @@
+# promise: #3000
+# A container's extensions stop while it has no page open (container-extensions-rest). A blocker among them, as uBlock
+# Origin, has to be up before the container's next page asks for anything: the fixture cancels an address, and that
+# address is the very first request after the rest.
+budget rss=1100 stalls50=40
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
+extension ${FIXTURES}/ManifestV2Extension
+cra://open?url=${PAGE}?n=plain
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://debug?externalURL=ext%2Bcontainer%3Aname%3Dwork%26url%3D${PAGE}%253Fn%253Dboxed
+expect-log container link from another app offers 127\.0\.0\.1 in existing container$
+cra://debug?answerDialog=Open
+expect-log container link: opened 127\.0\.0\.1 in Work \(orange\)
+wait 4
+cra://debug?rowContainer=boxed&row=n=boxed
+expect-log row container boxed: Work bar=#FF9F00 folder=container Work$
+cra://debug?selectTab=n=boxed
+wait 1
+cra://action/closeTab
+wait 2
+cra://debug?restContainers=closed
+expect-log container extensions: [0-9]+ at rest in Container [0-9A-F-]+, no page open: 
+wait 2
+cra://debug?externalURL=ext%2Bcontainer%3Aname%3Dwork%26url%3D${PAGE}%253Fcra-mv2-probe%253D1
+wait 1
+cra://debug?answerDialog=Open
+expect-log tab [0-9A-F]+ 127\.0\.0\.1 failed to load: net error -20
+reject-log GET /page\.html\?cra-mv2-probe
+reject-log fault:

@@ -1,6 +1,7 @@
 import AppKit
 
-/// Cra's keyboard while a closing Little Window hands the front back to the app it was opened over (#659): a panel
+/// Cra's keyboard while a closing Little Window hands the front back to the app it was opened over (#659), or Picture in
+/// Picture's window to the app it was clicked over (#3031): a panel
 /// that shows nothing is Cra's key and main window then, so AppKit doesn't make the browser window either, which
 /// brought it forward over the app in use on its display (activation raises the key and the main window). It goes
 /// once Cra has let go of the front, or after `KeyboardHold.limit` (CraCore decides). A panel, so it isn't Cra in use
@@ -15,14 +16,14 @@ final class KeyboardHoldPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
-    /// Takes the keyboard on `frame`'s display (the closing Little Window's) before it closes.
+    /// Takes the keyboard on `frame`'s display (the closing window's) before it closes.
     static func take(at frame: NSRect) {
         current?.release()
         let panel = KeyboardHoldPanel(at: frame)
         current = panel
         panel.makeKeyAndOrderFront(nil)
         panel.makeMain()
-        CraLog.note("Little Window closed: a hold keeps the keyboard until Cra lets go of the front (#659)")
+        CraLog.note("window closed: a hold keeps the keyboard until Cra lets go of the front (#659)")
     }
 
     private init(at frame: NSRect) {

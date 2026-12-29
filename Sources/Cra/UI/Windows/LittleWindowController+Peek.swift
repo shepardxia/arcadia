@@ -64,7 +64,9 @@ extension LittleWindowController {
         attachPeekPanel(window, to: pw)
         attachPeekPanel(controls, to: pw)
         parent.peekWindowsAttached()
-        pw.makeMain()
+        // macOS raises on a window that can't be main: one in the Dock, whose page opened a link by itself or whose Peek
+        // ⇧⌘T brought back, or while Cra comes forward behind another app (crash-peek-window-not-main).
+        if pw.canBecomeMain { pw.makeMain() }
         if !PeekInWindowHost.isOn { controls.orderFront(nil) }
         window.makeKeyAndOrderFront(nil)
         if !HitchMonitor.background { NSApp.activate(ignoringOtherApps: true) }
@@ -100,7 +102,13 @@ extension LittleWindowController {
             CraLog.note("peek lands")
             self.openingPeek = false
             window.alphaValue = 1
-            for w in self.pageWindows { w.contentView?.isHidden = false }
+            if !self.isPageHiddenForAppOrSleep {
+                for w in self.pageWindows { w.contentView?.isHidden = false }
+            }
+            if self.isPageHiddenForAppOrSleep {
+                self.syncPageVisibility()
+                self.pulsePopupHiddenIfNeeded()
+            }
             self.controls?.alphaValue = 1
             self.syncPermissionCard()
             // The real card is on screen a frame later; the picture goes after it.
@@ -119,6 +127,10 @@ extension LittleWindowController {
         guard isPeek, !isParked, !closingPeek, let window, let parent = peekParent else { return }
         let returnKeyboard = ownsKeyboard(parent.window)
         isParked = true
+        pageHealthGeneration &+= 1
+        pageCheck?.cancel()
+        pageCheck = nil
+        if let v = browser?.containerView { HiddenPageFocusMemory.shared.invalidate(pageRoot: v) }
         syncPermissionCard()
         pageCapture.cancel()
         openingPeek = false
@@ -170,7 +182,7 @@ extension LittleWindowController {
         window.ignoresMouseEvents = false
         (window as? LittleWindow)?.isParked = false
         for w in pageWindows {
-            w.contentView?.isHidden = false
+            w.contentView?.isHidden = isPageHiddenForAppOrSleep
             w.alphaValue = 1
             w.ignoresMouseEvents = false
         }

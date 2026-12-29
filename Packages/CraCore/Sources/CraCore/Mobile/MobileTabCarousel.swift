@@ -138,6 +138,24 @@ public enum MobileTabCarousel {
         return Placement(frame: CGRect(x: left, y: top, width: size.width, height: size.height), scale: scale, dim: dim)
     }
 
+    /// The cards that hold their page's picture with the row at `position`: those that show, and the next one each way,
+    /// which a drag brings in. A card shows where the one in front of it doesn't cover it. Each picture is as large as
+    /// the screen in memory, so the others go without.
+    public static func pictured(position: CGFloat, count: Int, in screen: CGSize,
+                                sideInsets: (left: CGFloat, right: CGFloat) = (0, 0), page: CGSize? = nil) -> Range<Int> {
+        guard count > 0 else { return 0..<0 }
+        let centring = endCentring(position: position, count: count)
+        let frames = (0..<count).map {
+            placement(relative: CGFloat($0) - position, in: screen, sideInsets: sideInsets, alone: count == 1, centring: centring, page: page).frame
+        }
+        let showing = frames.indices.filter { index in
+            let right = index + 1 < count ? frames[index + 1].minX : frames[index].maxX
+            return frames[index].minX < screen.width && right > 0
+        }
+        guard let first = showing.first, let last = showing.last else { return 0..<0 }
+        return max(0, first - 1)..<min(count, last + 2)
+    }
+
     /// How far the row at `position` is towards an end, where the card in focus rests in the
     /// middle of the screen: 1 on the first and the last card (and past them), 0 on every card
     /// between, and part of the way while the row moves from one to the other. With two cards

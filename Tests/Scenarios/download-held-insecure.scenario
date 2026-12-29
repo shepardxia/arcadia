@@ -1,0 +1,41 @@
+# promise: #3051
+# Chromium holds a file from an http page, all its bytes in, until someone keeps or discards it. Cra listed it as running
+# for good: a full ring, "Downloads in progress" at ⌘Q, and no way to get the file but chrome://downloads. The row says
+# it is insecure; Keep saves the file, Discard leaves nothing in Downloads.
+# Needs an engine whose downloads.mm has kKeep: on an older one the download stays "running" and this fails.
+home
+port 48733
+budget rss=900 stalls50=40
+arg --host-resolver-rules=MAP allowed.example 127.0.0.1
+pace 0.5
+cra://open?url=http://allowed.example:48733/page.html?n=plain
+expect-log loaded allowed\.example
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(a=>(a.href='/pack.zip',a.download='kept.zip',document.body.append(a),a.click(),'clicked kept secure='+isSecureContext))(document.createElement('a'))","userGesture":true}
+expect-log "value":"clicked kept secure=false"
+expect-log Download \d+ held: insecure
+cra://debug?downloadState=held
+expect-log download state held: running=false progress=none rows=\["Insecure download"\]
+cra://debug?downloadGuards=held
+expect-log download guards held: quit=none autoUpdate=a download waits for Keep or Discard installAndRelaunch=none
+cra://debug?downloads=1
+until-log cra://debug?downloadsTray=held&running=1 downloads tray held: open=true .* live row: picture=file cancel=none answers=keep,discard$
+cra://debug?downloadsTray=keep&running=keep
+expect-log download control: keep
+expect-log Download finished from a http: address
+expect-file home/Downloads/kept.zip .
+cra://debug?downloads=0
+# A page of its own: a second download from the first one makes Chromium ask about multiple files instead.
+cra://open?url=http://allowed.example:48733/page.html?n=second
+expect-log GET /page.html\?n=second HTTP
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(a=>(a.href='/pack.zip',a.download='dropped.zip',document.body.append(a),a.click(),'clicked dropped'))(document.createElement('a'))","userGesture":true}
+expect-log "value":"clicked dropped"
+until-log cra://debug?downloadState=second&partials=1 download state second: running=false progress=none rows=\["Insecure download"\] .* partials=1$
+cra://debug?download=discard
+expect-log download control: discard
+expect-log Download \d+ removed from Chrome's list
+cra://debug?downloadState=discarded&partials=1
+expect-log download state discarded: running=false progress=none rows=\[\] .* partials=0$
+cra://debug?downloadGuards=discarded
+expect-log download guards discarded: quit=none autoUpdate=none installAndRelaunch=none
+reject-log fault:

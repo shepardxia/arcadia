@@ -1,0 +1,20 @@
+# promise: #2995
+# A native document-start script (CraEngineRuntime.setDocumentStartScript) that writes document.cookie without going
+# through afterCommit runs inside DidCreateNewDocument() on engine -38, before Chromium resets the frame's
+# BrowserInterfaceBroker on commit, crashing NetworkService (CHECK in RestrictedCookieManager). Waiting for
+# DidCommitProvisionalLoad() before injecting (except on a frame's initial empty document) keeps NetworkService alive
+# while still running before the page's first script across main frames, subframes, about:blank, srcdoc and document.open().
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "adBlocker": "uBlockOrigin"}
+pace 0.5
+expect-log block lists: .*for Safari's engine only
+cra://debug?documentStartScript=if%28location.origin.startsWith%28%27http%3A%2F%2F%27%29%29document.cookie%3D%27cra-ds%3D1%3Bpath%3D%2F%27%3B%28document.__order%3Ddocument.__order%7C%7C%5B%5D%29.push%28%27start%27%29%3B&isolated=addEventListener%28%27DOMContentLoaded%27%2C%28%29%3D%3E%7Bdocument.body.dataset.isolated%3D%27on%27%7D%29%3B
+expect-log document start script:
+cra://open?url=${ORIGIN}/document-start-cookie.html
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"window.__summary()"} Cra cdp Runtime.evaluate .*"value":"main=start,page:cookie sub=start,page:cookie blank=start,page:(cookie|nocookie) srcdoc=start,page:(cookie|nocookie) open=start,page:(cookie|nocookie)"
+# A frame with its own scripts off (sandboxed here, or JavaScript blocked for the site) still gets Cra's isolated world,
+# which knows what the user typed. DidClearWindowObject() doesn't come after the commit there.
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"window.__noscript()"} Cra cdp Runtime.evaluate .*"value":"page:off isolated:on"
+reject-file chromium.log Network service crashed
+reject-file chromium.log Mojo error in NetworkService
+reject-log fault:

@@ -33,4 +33,13 @@ struct PictureInPictureWindowTests {
         for kept in ["AXStandardWindow", "AXDialog", "AXFloatingWindow"] { #expect(WindowManagers.workspaceHolds(subrole: kept)) }
         for popup in ["AXSystemFloatingWindow", "AXSystemDialog", "AXUnknown", nil] { #expect(!WindowManagers.workspaceHolds(subrole: popup)) }
     }
+
+    /// The video's window is there from one frame to the next, as Arc's, and not faded in over a busy tab switch.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2889"))
+    func theVideosWindowDoesNotFadeIn() {
+        for step in [0, 0.01, 0.5, 1] {
+            #expect(PictureInPictureWindow.opacity(asked: step, underOverlay: true) == 1)
+            #expect(PictureInPictureWindow.opacity(asked: step, underOverlay: false) == step)
+        }
+    }
 }

@@ -25,7 +25,6 @@ expect-log "value":"notify ok"
 
 cra://debug?cdp=Runtime.evaluate&params={"expression":"new Notification('Cra scenario',{body:'Delivered'}),'posted'"}
 expect-log "value":"posted"
-wait 3
-cra://debug?notifications=page
-expect-log notifications page: relay is the center's delegate, Chromium's delegate relayed, .*macOS permission allowed, page notifications in Notification Center [1-9]
+# macOS puts it in Spotlight's index first and gives that 10 s: with a busy Spotlight it is kept only then (28 Dec 2026).
+until-log cra://debug?notifications=page notifications page: relay is the center's delegate, Chromium's delegate relayed, .*macOS permission allowed, page notifications in Notification Center [1-9]
 reject-log fault:

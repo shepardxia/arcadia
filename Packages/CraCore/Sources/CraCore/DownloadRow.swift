@@ -8,6 +8,7 @@ public enum DownloadRow {
     public enum State: Equatable {
         case downloading(received: Int64, total: Int64, bytesPerSecond: Double?)
         case paused
+        case held(DownloadHold)
         case failed
         case cancelled
         case finished(at: Date)
@@ -32,6 +33,7 @@ public enum DownloadRow {
             return s
         // Arc 1.172's "Subtitle copy for a paused download".
         case .paused: return L10n.tr("Paused")
+        case .held(let hold): return hold.text
         case .failed: return L10n.tr("Failed to Download")
         case .cancelled: return host.flatMap(site(ofHost:)).map { L10n.tr("Cancelled · from \($0)") } ?? L10n.tr("Cancelled")
         // At least a second: a row read just as it finished said "in 0 seconds".

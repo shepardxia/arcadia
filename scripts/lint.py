@@ -115,6 +115,9 @@ gains a finding fails, one that loses one is reported so the baseline can come d
       from CraCore's Design tokens, or from the surface's own measured enum in CraCore (…Tones, …Metrics), where the
       Arc measurement is written down once. Miniature drawings under UI/Settings/Pictures are drawn to scale and
       exempt. Existing code is in the baseline, which only comes down.
+  settings-footnote-colour
+      A colour put on a SettingsFootnote from outside only tints its grey (an error's red came out at 2 : 1 in Dark).
+      SettingsFootnote(error:) is the red one.
   reduce-motion-direct-read
       macOS' Reduce motion read straight from NSWorkspace or SwiftUI's accessibilityReduceMotion instead of
       ReduceMotion.isOn. Those miss cra://debug?reduceMotion and CRA_TEST_REDUCE, so no scenario can see what the view
@@ -183,6 +186,7 @@ DESIGN_RAW = {
 }
 CIRCULAR_SHAPE = re.compile(r"\bNSBezierPath\(roundedRect:|\bCGPath\(roundedRect:|\bCGMutablePath\(\)\.addRoundedRect|\.addRoundedRect\(in:")
 REDUCE_MOTION_DIRECT = re.compile(r"accessibilityDisplayShouldReduceMotion|\\\.accessibilityReduceMotion\b")
+FOOTNOTE_COLOUR = re.compile(r"\bSettingsFootnote\(.*\)\.foreground(?:Style|Color)\(")
 LAYER_RADIUS = re.compile(r"\b(\w+(?:\.layer)?\??)\.cornerRadius\s*=\s*([^\n;]+)")
 
 
@@ -194,6 +198,8 @@ def design_findings(rel, line, text=""):
     rules = [rule for rule, pattern in DESIGN_RAW.items() if pattern.search(line)]
     if rel != "UI/ReduceMotion.swift" and REDUCE_MOTION_DIRECT.search(line):
         rules.append("reduce-motion-direct-read")
+    if FOOTNOTE_COLOUR.search(line):
+        rules.append("settings-footnote-colour")
     if CIRCULAR_SHAPE.search(line):
         rules.append("design-circular-corner")
     for receiver, value in LAYER_RADIUS.findall(line):

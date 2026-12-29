@@ -167,6 +167,45 @@ struct MCPSessionTests {
         #expect(try request(MCPSession(), "ping", id: "string-id")["id"] as? String == "string-id")
     }
 
+    @Test func batchKeepsBothScreenshotsAndTheClickOutcome() async throws {
+        let session = MCPSession()
+        _ = try initialize(session)
+        notify(session, method: "notifications/initialized")
+        let tab = UUID()
+        let steps: [[String: Any]] = [
+            ["tool": "page_click", "arguments": ["selector": "#go", "changes": false]],
+            ["tool": "page_screenshot"], ["tool": "page_screenshot", "arguments": ["fullPage": true]]
+        ]
+        let viewport = String(repeating: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", count: 8_125)
+        let fullPage = "AAAA" + viewport.dropFirst(4)
+        let batch = await MCPBatch.run(steps, on: tab, disabledTools: { [] }, canContinue: { true }) { tool, arguments in
+            if tool == "page_click" {
+                return MCPInputOutcome.adding(to: MCPProtocol.content("Clicked"), dispatched: true, observed: .completed)
+            }
+            let data = arguments["fullPage"] as? Bool == true ? fullPage : viewport
+            let image = ["type": "image", "mimeType": "image/jpeg", "data": data]
+            return ["content": [image], "isError": false]
+        }
+        let args: [String: Any] = ["tabId": tab.uuidString, "steps": steps]
+        let params: [String: Any] = ["name": "page_batch", "arguments": args]
+        let request = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": "batch/1", "method": "tools/call", "params": params])
+        var response: Data?
+        session.receive(request, perform: { _, _, done in done(batch) }) { response = $0 }
+        let bytes = try #require(response)
+        #expect(bytes.count <= MCPProtocol.messageLimit)
+        let reply = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        #expect(reply["id"] as? String == "batch/1")
+        let result = try #require(reply["result"] as? [String: Any])
+        let content = try #require(result["content"] as? [[String: String]])
+        let images = content.compactMap { $0["data"] }
+        #expect(images == [viewport, fullPage])
+        let structured = try #require(result["structuredContent"] as? [String: Any])
+        let rows = try #require(structured["steps"] as? [[String: Any]])
+        #expect(rows.count == steps.count)
+        let first = try #require(rows.first?["structuredContent"] as? [String: Any])
+        #expect((first["input"] as? [String: Any])?["status"] as? String == "completed")
+    }
+
     @Test func batchMetadataDoesNotCrowdOutContent() throws {
         let session = MCPSession()
         _ = try initialize(session)
@@ -366,5 +405,37 @@ struct MCPSessionTests {
         #expect(compactInstructions.contains("blocker"))
         #expect(compactInstructions.contains("read-only"))
         #expect(compactInstructions.contains("cannot be answered with page_dialog"))
+    }
+
+    @Test func serverInfoVersionDefaultsToUnknown() throws {
+        let result = try #require(try initialize(MCPSession())["result"] as? [String: Any])
+        let info = try #require(result["serverInfo"] as? [String: Any])
+        #expect(info["name"] as? String == "cra")
+        #expect(info["version"] as? String == "unknown")
+    }
+
+    @Test func serverInfoVersionNormalizesAndReportsConfiguredVersion() throws {
+        #expect(MCPSession.normalizedServerVersion(nil) == MCPSession.defaultServerVersion)
+        #expect(MCPSession.normalizedServerVersion("") == MCPSession.defaultServerVersion)
+        #expect(MCPSession.normalizedServerVersion("   \t\n") == MCPSession.defaultServerVersion)
+        #expect(MCPSession.normalizedServerVersion("__VERSION__") == MCPSession.defaultServerVersion)
+        #expect(MCPSession.normalizedServerVersion("  __VERSION__\n") == MCPSession.defaultServerVersion)
+        #expect(MCPSession.normalizedServerVersion("  0.1.55 \n") == "0.1.55")
+
+        let cases: [(String, String)] = [
+            ("0.1.55", "0.1.55"),
+            ("  2.3.4-beta.1 \n", "2.3.4-beta.1"),
+            ("", MCPSession.defaultServerVersion),
+            ("   \n\t", MCPSession.defaultServerVersion),
+            ("__VERSION__", MCPSession.defaultServerVersion),
+        ]
+        for (raw, expected) in cases {
+            let session = MCPSession(serverVersion: raw)
+            #expect(session.serverVersion == expected)
+            let result = try #require(try initialize(session)["result"] as? [String: Any])
+            let info = try #require(result["serverInfo"] as? [String: Any])
+            #expect(info["name"] as? String == "cra")
+            #expect(info["version"] as? String == expected)
+        }
     }
 }

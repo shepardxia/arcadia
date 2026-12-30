@@ -1,4 +1,18 @@
-# Releasing Cra
+# Releasing Arcadia
+
+Run [Release Arcadia](https://github.com/shepardxia/arcadia/actions/workflows/release.yml) from `main` with a higher `X.Y.Z` version. The default run produces verified artifacts for review. Check **Publish** to create the tag and release after verification. Pushing to `main` alone leaves installed copies unchanged.
+
+The two builds share a build number. A separate job signs the ZIPs and binary deltas with the `arcadia-release` environment secret `SPARKLE_PRIVATE_KEY`. Restrict that environment to the `main` branch. The signing step checks each ZIP's Info.plist against its app, the feed URL and the public key in `resources/Info.plist`, then verifies the signatures against that public key. Keep the original Sparkle key in the signing Mac's login Keychain under account `arcadia`. Never commit the private key or print it in workflow logs.
+
+For a local release, run `CRA_VERSION=X.Y.Z scripts/release.sh` on a Mac with the key. The apps go into `build/release/<architecture>/` and the archives and feeds into `build/dist/`. Developer builds omit the feed so a release cannot overwrite local work. Without Developer ID, release builds are ad hoc signed. Sparkle authenticates updates independently of Apple notarization.
+
+The latest GitHub release hosts `appcast.xml` and `appcast-intel.xml`, with corresponding `appcast-stable.xml` and `appcast-stable-intel.xml`. Both channels follow the newest release while `scripts/stable-version` contains `latest`. Use `scripts/promote.sh` to pin Stable separately.
+
+---
+
+# Upstream Cra release reference
+
+The sections below describe Cra's original infrastructure. Use the Arcadia workflow and Keychain account above for this fork.
 
 Goal: a build that installs like any other Mac app. Download the DMG, drag Cra to
 Applications, open it. No right-click, no warnings. That needs three things on top of

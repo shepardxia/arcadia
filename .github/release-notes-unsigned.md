@@ -1,18 +1,9 @@
 ## Install
 
-**Easiest: paste this into Terminal** (Applications → Utilities → Terminal)
+1. Download **Arcadia.dmg** for Apple silicon or **Arcadia-Intel.dmg** for Intel.
+2. Open the disk image and drag **Arcadia** into Applications. Launch it from there.
+3. This build is ad hoc signed and Apple has not notarized it. If macOS blocks it, review the warning and use **System Settings → Privacy & Security → Open Anyway** only if you trust the download.
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/crabrowser/cra/main/scripts/install.sh | bash
-```
+Arcadia checks for signed updates automatically. To check manually, choose **Arcadia → Check for Updates…**. Existing source builds need a one-time install of a release build to receive these updates.
 
-It puts Cra in your Applications folder and opens it, with no security prompts. From then on Cra keeps itself up to date.
-
-**Or download `Cra.dmg` below**
-
-1. Open `Cra.dmg` and drag Cra to Applications.
-2. Open Cra. macOS says it could not verify the app. Click **Done**.
-3. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to "Cra was blocked".
-4. Confirm with Touch ID or your password, then click **Open Anyway** once more.
-
-You only do this once. Cra is an early, independent open-source project and is not notarized by Apple yet; every line of it is in this repository.
+Arcadia shares its local browser data folder with Cra. If you already use Cra, back up that folder before switching and avoid running both browsers against it at once.

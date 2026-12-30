@@ -6,6 +6,12 @@
 
 <p align="center">A macOS browser.</p>
 
+## Install on macOS 14 or later
+
+Download Arcadia for [Apple silicon](https://github.com/shepardxia/arcadia/releases/latest/download/Arcadia.dmg) or [Intel](https://github.com/shepardxia/arcadia/releases/latest/download/Arcadia-Intel.dmg). Open the disk image, drag Arcadia to Applications, and launch it from there. The [release notes](https://github.com/shepardxia/arcadia/releases/latest) explain the first-launch warning for builds without Apple notarization.
+
+Release builds check for signed updates every eight hours. You can also choose **Arcadia → Check for Updates…**. If you built from source, install a release once to switch to automatic updates.
+
 ## Install from source
 
 On a Mac with Xcode 16 or newer, run this command from the repository root. It downloads the pinned Chromium engine, builds Arcadia, and installs it directly at `/Applications/Arcadia.app`.

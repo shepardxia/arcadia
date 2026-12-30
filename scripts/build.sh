@@ -109,8 +109,12 @@ sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_NUMBER/" resources/Info.
 # Only release builds (scripts/release.sh) check the update feed; a dev build would
 # otherwise replace itself with the latest release. Intel copies have their own feed,
 # since each update archive holds one CPU's app (scripts/appcast.sh).
-[ "$ARCH" = x86_64 ] && /usr/libexec/PlistBuddy -c "Set :SUFeedURL https://github.com/crabrowser/cra/releases/latest/download/appcast-intel.xml" "$APP/Contents/Info.plist"
-[ "${CRA_RELEASE:-}" = 1 ] || /usr/libexec/PlistBuddy -c "Delete :SUFeedURL" "$APP/Contents/Info.plist"
+if [ "${CRA_RELEASE:-}" != 1 ]; then
+  /usr/libexec/PlistBuddy -c "Delete :SUFeedURL" "$APP/Contents/Info.plist"
+elif [ "$ARCH" = x86_64 ]; then
+  FEED="$(plutil -extract SUFeedURL raw "$APP/Contents/Info.plist")"
+  plutil -replace SUFeedURL -string "${FEED%appcast.xml}appcast-intel.xml" "$APP/Contents/Info.plist"
+fi
 # Google API key for Safe Browsing (docs/release.md); CraEngine hands it to Chromium.
 [ -n "${CRA_GOOGLE_API_KEY:-}" ] && /usr/libexec/PlistBuddy -c "Add :CraGoogleAPIKey string $CRA_GOOGLE_API_KEY" "$APP/Contents/Info.plist"
 if [ "$EXE" = CraEngine ]; then
@@ -496,7 +500,7 @@ if [ -n "${CRA_INSTALL_DIR:-}" ]; then
 else
   echo "Built $FINAL_APP"
 fi
-if [[ "$BUILD_APP" == "$ROOT/build/Arcadia.app" && "${CRA_BUNDLE_ID:-dk.kildahl.cra}" == dk.kildahl.cra ]]; then
+if [[ "${CRA_RELEASE:-}" != 1 && "$BUILD_APP" == "$ROOT/build/Arcadia.app" && "${CRA_BUNDLE_ID:-dk.kildahl.cra}" == dk.kildahl.cra ]]; then
   "$LSREGISTER" -f "$FINAL_APP"
 else
   # Cross-architecture and test bundles have their own build paths or identifiers.

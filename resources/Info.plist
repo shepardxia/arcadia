@@ -107,9 +107,11 @@
 	<!-- Software updates: Sparkle with Arc's settings (8-hour checks, background downloads).
 	     scripts/build.sh drops SUFeedURL outside release builds. -->
 	<key>SUFeedURL</key>
-	<string>https://github.com/crabrowser/cra/releases/latest/download/appcast.xml</string>
+	<string>https://github.com/shepardxia/arcadia/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
-	<string>/ZvLn/gEyw0MSGRKJif47YTqQPI1WhxGYbF/nOBHu7E=</string>
+	<string>yCyAxnBRWtJ4fMk6EwWvsb3yAxKmiUTLNkgZavnkY2o=</string>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUAutomaticallyUpdate</key>

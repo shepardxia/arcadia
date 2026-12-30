@@ -1,10 +1,10 @@
 import Foundation
 
-/// Cra publishes the same notes for both CPUs. Keep the version pinned even on Stable.
+/// Arcadia publishes the same notes for both CPUs. Keep the version pinned even on Stable.
 public enum UpdateChangelog {
     public static func url(version: String) -> URL? {
         guard version.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil else { return nil }
-        return URL(string: "https://api.github.com/repos/crabrowser/cra/releases/tags/v\(version)")
+        return URL(string: "https://api.github.com/repos/shepardxia/arcadia/releases/tags/v\(version)")
     }
 
     /// Skip the release title, sponsors and download instructions. Older releases use Highlights lists.

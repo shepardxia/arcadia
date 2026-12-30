@@ -17,7 +17,7 @@ public enum UpdatedCardRow: String, CaseIterable, Sendable {
     /// Where the row goes, tagged with the card as its button.
     public var url: String {
         switch self {
-        case .whatsNew: SiteLinks.tagged("https://crabrowser.app/release-notes", from: .whatsNew)
+        case .whatsNew: "https://github.com/shepardxia/arcadia/releases/latest"
         case .sponsor: SiteLinks.tagged(Self.sponsorLink, from: .updatedCard)
         case .star: SiteLinks.tagged(Self.starLink, from: .updatedCard)
         }

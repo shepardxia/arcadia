@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes a release's two Sparkle feeds for one CPU (docs/release.md, "Channels"; GitHub #476):
 
-  appcast<suffix>.xml         what every Cra reads, and the New channel: the newest release, which only a Cra on
+  appcast<suffix>.xml         what every Arcadia reads, and the New channel: the newest release, which only a Cra on
                               Chrome's engine may install (sparkle:minimumUpdateVersion), then the Stable one
   appcast-stable<suffix>.xml  the Stable channel: the Stable release alone
 
@@ -18,8 +18,8 @@ FIRST_ENGINE_BUILD = "202611161309"  # Cra 0.1.44; CraCore's AppcastRelease.firs
 HEADER = """<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
-    <title>Cra</title>
-    <link>https://crabrowser.app/release-notes</link>
+    <title>Arcadia</title>
+    <link>https://github.com/shepardxia/arcadia/releases</link>
 """
 FOOTER = """  </channel>
 </rss>
@@ -33,7 +33,7 @@ def item(path, version):
         block = match.group(0)
         if re.search(r"<sparkle:shortVersionString>\s*%s\s*</sparkle:shortVersionString>" % re.escape(version), block):
             return MINIMUM.sub("", block if block.endswith("\n") else block + "\n")
-    sys.exit("appcast-feeds: no Cra %s in %s" % (version, path))
+    sys.exit("appcast-feeds: no Arcadia %s in %s" % (version, path))
 
 
 def engine_only(block):

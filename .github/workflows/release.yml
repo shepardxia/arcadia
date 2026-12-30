@@ -1,69 +1,66 @@
-name: Release
+name: Release Arcadia
 
-# Cut a release by pushing a tag: git tag v0.1.0 && git push origin v0.1.0
-# Signing and notarization run when the secrets below exist; otherwise the
-# job publishes an ad-hoc build with install steps from release-notes-unsigned.md.
-#
-# Secrets (Settings → Secrets and variables → Actions):
-#   MACOS_CERTIFICATE_P12        base64 of the Developer ID Application .p12
-#   MACOS_CERTIFICATE_PASSWORD   password of that .p12
-#   MACOS_SIGN_IDENTITY          e.g. "Developer ID Application: Victor Kildahl (TEAMID)"
-#   APPLE_ID                     Apple ID used for notarization
-#   APPLE_TEAM_ID                10-character team id
-#   APPLE_APP_PASSWORD           app-specific password for that Apple ID
-#   APPLE_API_KEY_P8             optional, preferred: an App Store Connect API key (.p8 text) with the
-#   APPLE_API_KEY_ID             Developer role, its key id and the issuer id. notarize.sh uses it in
-#   APPLE_API_ISSUER             place of the Apple ID, which breaks with a revoked app password.
-#   SPARKLE_PRIVATE_KEY          EdDSA key that signs updates (generate_keys --account cra -x),
-#                                required: installed copies only accept updates it signed
-#   MACOS_PROVISIONING_PROFILE   optional, base64 of the Developer ID provisioning profile
-#                                for dk.kildahl.cra: turns on passkeys (docs/release.md)
-#   CRA_GOOGLE_API_KEY           optional, Google API key limited to the Safe Browsing API:
-#                                turns on Safe Browsing (docs/release.md)
-
+# Run on main. Build jobs never receive the Sparkle key. Only publish=true
+# creates a tag and makes the new feeds visible to installed browsers.
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
       version:
-        description: Version to build (without the v)
+        description: Arcadia version (X.Y.Z)
         required: true
-        default: 0.1.0
+        type: string
+      publish:
+        description: Publish the verified release and update feeds
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
+concurrency: arcadia-release
+
+env:
+  CRA_VERSION: ${{ inputs.version }}
 
 jobs:
+  prepare:
+    if: github.repository == 'shepardxia/arcadia' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.version.outputs.build }}
+    steps:
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$CRA_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          latest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
+          if [[ -n "$latest" ]]; then
+            [[ "$latest" != "v$CRA_VERSION" && "$(printf '%s\n' "$latest" "v$CRA_VERSION" | sort -V | tail -1)" == "v$CRA_VERSION" ]] || exit 1
+          fi
+          echo "build=$(date -u +%Y%m%d%H%M)" >> "$GITHUB_OUTPUT"
+
   build:
-    name: Build, sign, notarize (${{ matrix.arch }})
-    # The SDK a release links against decides AppKit's behaviour (macos-15's 15.5 SDK rounded the
-    # page window's corners), so local builds use the same Xcode as this runner: Xcode 27, whose
-    # actool renders the Icon Composer icon's macOS 27 features (#863). Intel is cross-compiled on
-    # the same Apple silicon runner, with the same SDK.
-    runs-on: xcode-27
+    name: Package Arcadia (${{ matrix.arch }})
+    needs: prepare
+    runs-on: macos-26
     strategy:
-      # One CPU stopping (Apple's notary queue running past the wait) doesn't cancel the other's
-      # notarization: each job's rerun resumes on its own.
       fail-fast: false
       matrix:
         arch: [arm64, x86_64]
     env:
-      CRA_VERSION: ${{ github.event.inputs.version || github.ref_name }}
       CRA_ARCHS: ${{ matrix.arch }}
-      # The secrets context is not allowed in step `if`s, so resolve it once here.
+      CRA_BUILD: ${{ needs.prepare.outputs.build }}
       HAS_CERT: ${{ secrets.MACOS_CERTIFICATE_P12 != '' }}
     outputs:
       signed: ${{ steps.cert.outputs.signed }}
     steps:
-      - uses: actions/checkout@v7
-
-      - name: Normalise version
-        run: echo "CRA_VERSION=${CRA_VERSION#v}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # build.sh keeps the runner's own CPU in vendor/engine and the other one in vendor/engine-<arch>.
       - name: Cache the engine
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ matrix.arch == 'arm64' && 'vendor/engine' || format('vendor/engine-{0}', matrix.arch) }}
           key: engine-${{ matrix.arch }}-${{ hashFiles('scripts/fetch-engine.sh') }}
@@ -116,7 +113,7 @@ jobs:
       - name: Pick up a pending notarization
         id: pending
         continue-on-error: true
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: pending-${{ env.CRA_VERSION }}-${{ matrix.arch }}
           path: build/pending
@@ -128,7 +125,8 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          CRA_DEFER_SPARKLE: "1"
+          CRA_SKIP_SNAPSHOTS: "Upstream images use Cra branding, not Arcadia."
           CRA_GOOGLE_API_KEY: ${{ secrets.CRA_GOOGLE_API_KEY }}
           # The repository variable CRA_ALLOW_OLD_ENGINE=1 ships the pinned engine past release.sh's check
           # (docs/release.md). Delete the variable after the release.
@@ -141,7 +139,7 @@ jobs:
 
       - name: Upload the pending notarization
         if: ${{ failure() || cancelled() }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pending-${{ env.CRA_VERSION }}-${{ matrix.arch }}
           path: build/keep
@@ -149,79 +147,88 @@ jobs:
           overwrite: true
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: Cra-${{ env.CRA_VERSION }}-${{ matrix.arch }}
+          name: Arcadia-${{ env.CRA_VERSION }}-${{ matrix.arch }}
+          path: |
+            build/dist/Arcadia*.zip
+            build/dist/Arcadia*.dmg
+            build/dist/web-features-arm64.txt
+            !build/dist/*-dSYMs.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  sign:
+    needs: [prepare, build]
+    runs-on: macos-26
+    environment: arcadia-release
+    env:
+      CRA_BUILD: ${{ needs.prepare.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: Arcadia-${{ env.CRA_VERSION }}-*
+          path: build/dist
+          merge-multiple: true
+      - name: Check both packages and extract the final apps
+        run: |
+          scripts/fetch-sparkle.sh
+          for suffix in "" -Intel; do
+            test -s "build/dist/Arcadia$suffix.dmg"
+            ditto -x -k "build/dist/Arcadia$suffix.zip" "build/verify$suffix"
+            test "$(scripts/asset-suffix.sh "build/verify$suffix/Arcadia.app")" = "$suffix"
+          done
+      - name: Sign updates and verify against Arcadia's embedded key
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          test -n "$SPARKLE_PRIVATE_KEY"
+          for suffix in "" -Intel; do
+            scripts/sign-release.sh "build/verify$suffix/Arcadia.app"
+          done
+      - name: Check feeds and write checksums
+        run: |
+          cd build/dist
+          for file in appcast{,-stable}{,-intel}.xml; do test -s "$file"; done
+          shopt -s nullglob
+          shasum -a 256 Arcadia*.zip Arcadia*.dmg Arcadia*.delta > SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-${{ env.CRA_VERSION }}
           path: build/dist/*
+          compression-level: 0
+          if-no-files-found: error
 
   publish:
-    name: Publish
-    needs: build
+    if: inputs.publish
+    needs: [build, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      # Dispatches discord-release.yml, the one event a GITHUB_TOKEN release can still start.
-      actions: write
-    env:
-      CRA_VERSION: ${{ github.event.inputs.version || github.ref_name }}
     steps:
-      - uses: actions/checkout@v7
-
-      - name: Normalise version
-        run: echo "CRA_VERSION=${CRA_VERSION#v}" >> "$GITHUB_ENV"
-
-      # Both jobs' files in one folder; each wrote a SHA256SUMS.txt for its own CPU.
-      - name: Collect artifacts
-        uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          pattern: Cra-*
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-${{ env.CRA_VERSION }}
           path: dist
-          merge-multiple: true
-
-      - name: Checksums for both CPUs
-        run: |
-          cd dist
-          for f in Cra.dmg Cra.zip Cra-dSYMs.zip appcast.xml appcast-stable.xml Cra-Intel.dmg Cra-Intel.zip Cra-Intel-dSYMs.zip appcast-intel.xml appcast-stable-intel.xml; do
-            [ -f "$f" ] || { echo "Missing $f" >&2; exit 1; }
-          done
-          shopt -s nullglob
-          sha256sum Cra*.zip Cra*.dmg Cra*.delta > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: Cra-${{ env.CRA_VERSION }}
-          path: dist/*
-
-      - name: Publish GitHub release
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+      - name: Publish both CPUs and feeds together
         env:
           GH_TOKEN: ${{ github.token }}
           SIGNED: ${{ needs.build.outputs.signed == 'true' }}
         run: |
-          NOTES="$RUNNER_TEMP/notes.md"
-          echo "Cra ${CRA_VERSION} for macOS 14 and later, on Apple silicon and Intel." > "$NOTES"
-          echo >> "$NOTES"
-          # Unsigned builds stay regular releases: releases/latest (the website and
-          # scripts/install.sh) skips pre-releases.
-          if [ "$SIGNED" = "true" ]; then
-            echo "Download \`Cra.dmg\` (Apple silicon) or \`Cra-Intel.dmg\` (Intel) below, open it and drag Cra to Applications." >> "$NOTES"
+          (cd dist && sha256sum --check SHA256SUMS.txt)
+          notes="$RUNNER_TEMP/notes.md"
+          echo "Arcadia $CRA_VERSION for macOS 14 and later." > "$notes"
+          echo >> "$notes"
+          if [[ "$SIGNED" == true ]]; then
+            echo 'Open `Arcadia.dmg` (Apple silicon) or `Arcadia-Intel.dmg` (Intel) and drag Arcadia into Applications.' >> "$notes"
           else
-            cat .github/release-notes-unsigned.md >> "$NOTES"
+            cat .github/release-notes-unsigned.md >> "$notes"
           fi
-          gh release create "${{ github.ref_name }}" dist/* \
-            --title "Cra ${CRA_VERSION}" --notes-file "$NOTES" --verify-tag
-
-      # The Cra bot announces it in Discord's #announcements once the release notes page is up.
-      - name: Announce on Discord
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HAS_DISCORD: ${{ secrets.DISCORD_BOT_TOKEN != '' }}
-        run: |
-          if [ "$HAS_DISCORD" != "true" ]; then
-            echo "::notice::DISCORD_BOT_TOKEN isn't set, so ${CRA_VERSION} isn't announced on Discord"
-            exit 0
-          fi
-          gh workflow run discord-release.yml --ref main -f version="${CRA_VERSION}"
+          gh release create "v$CRA_VERSION" dist/* --target "$GITHUB_SHA" --latest \
+            --title "Arcadia $CRA_VERSION" --notes-file "$notes"

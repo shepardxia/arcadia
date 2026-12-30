@@ -3,7 +3,7 @@
 #   scripts/promote.sh 0.1.46            rewrite the feeds on the latest release, set scripts/stable-version and
 #                                        commit it with scripts/feed-counts.tsv (push main afterwards)
 #   scripts/promote.sh 0.1.46 --dry-run  write them to build/promote and upload nothing
-# The latest GitHub release carries the feeds every Cra reads (releases/latest/download/...): appcast.xml
+# The latest GitHub release carries the feeds every Arcadia reads (releases/latest/download/...): appcast.xml
 # (the newest release for engine builds, then Stable) and appcast-stable.xml (Stable alone), each per CPU.
 # Promoting rewrites both from the two releases' own appcasts, so the signatures stay the ones the releases
 # were signed with. The next release carries Stable forward from scripts/stable-version, so push the commit.
@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 VERSION="${1:?usage: scripts/promote.sh <version> [--dry-run]}"
 VERSION="${VERSION#v}"
 DRY="${2:-}"
-REPO=crabrowser/cra
+REPO=shepardxia/arcadia
 
 LATEST="$(gh release view -R "$REPO" --json tagName -q .tagName)"
 NEWEST="${LATEST#v}"
@@ -25,18 +25,18 @@ gh release view -R "$REPO" "v$VERSION" --json tagName >/dev/null || { echo "No r
 if [ -z "${CRA_PROMOTE_UNTESTED:-}" ]; then
   GATE="$(mktemp -d /tmp/cra-promote-gate.XXXXXX)"
   if ! gh release download -R "$REPO" "v$VERSION" -p "web-features-arm64.txt" -D "$GATE" --clobber 2>/dev/null; then
-    echo "Cra $VERSION has no web-features-arm64.txt: its web features were never run (CRA_PROMOTE_UNTESTED=\"<why>\")" >&2
+    echo "Arcadia $VERSION has no web-features-arm64.txt: its web features were never run (CRA_PROMOTE_UNTESTED=\"<why>\")" >&2
     rm -rf "$GATE"; exit 1
   fi
   cat "$GATE/web-features-arm64.txt"
   grep -qx "result: passed" "$GATE/web-features-arm64.txt" ||
-    { echo "Cra $VERSION failed its web features: not promoted" >&2; rm -rf "$GATE"; exit 1; }
+    { echo "Arcadia $VERSION failed its web features: not promoted" >&2; rm -rf "$GATE"; exit 1; }
   rm -rf "$GATE"
 else
   echo "Promoting without web features: $CRA_PROMOTE_UNTESTED"
 fi
 if [ "$(printf '%s\n%s\n' "$VERSION" "$NEWEST" | sort -V | tail -1)" != "$NEWEST" ]; then
-  echo "Cra $VERSION is newer than the latest release ($NEWEST)" >&2
+  echo "Arcadia $VERSION is newer than the latest release ($NEWEST)" >&2
   exit 1
 fi
 
@@ -66,9 +66,9 @@ printf '%s\n' "$VERSION" > scripts/stable-version
 # Committed here, those two files only (a shared checkout may hold other work), so the counts and the
 # Stable version can't be left behind. Pushing stays yours: the next release reads stable-version from main.
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  git commit -q -m "Stable is Cra $VERSION" -m "scripts/promote.sh: feeds on $LATEST; their download counts before the upload are in scripts/feed-counts.tsv." \
+  git commit -q -m "Stable is Arcadia $VERSION" -m "scripts/promote.sh: feeds on $LATEST; their download counts before the upload are in scripts/feed-counts.tsv." \
     -- scripts/stable-version scripts/feed-counts.tsv
-  echo "Stable is Cra $VERSION (feeds on $LATEST), committed as $(git rev-parse --short HEAD). Push main before the next release."
+  echo "Stable is Arcadia $VERSION (feeds on $LATEST), committed as $(git rev-parse --short HEAD). Push main before the next release."
 else
-  echo "Stable is Cra $VERSION (feeds on $LATEST). Commit scripts/stable-version and scripts/feed-counts.tsv."
+  echo "Stable is Arcadia $VERSION (feeds on $LATEST). Commit scripts/stable-version and scripts/feed-counts.tsv."
 fi
